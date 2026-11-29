@@ -48,7 +48,10 @@ pub mod visibility;
 pub mod workbook;
 pub mod xlsx;
 pub use banded::{BandedMap, StoredValue};
-pub use conditional_format::{CellConditionalRule, ConditionalOperator};
+pub use conditional_format::{
+    readable_ink_for_fill, wcag_contrast_ratio, CellConditionalRule, ColorScaleRule,
+    ConditionalOperator, ConditionalVisual, ConditionalVisualContext, DataBarRule,
+};
 pub use data_tools::{AutoFilterState, FindMatch, FindOptions, SheetValidation};
 pub use formula::{parse_formula, Formula};
 pub(crate) use formula::{BinOp, Expr};
@@ -797,12 +800,14 @@ impl Sheet {
         }
     }
 
-    /// Clear all conditional formatting rules that intersect `range`.
     pub fn clear_conditional_rules(&mut self, range: CellRange) -> usize {
-        let before = self.conditional_rules.len();
+        let a = &mut self.annotations;
+        let n = self.conditional_rules.len() + a.data_bars.len() + a.color_scales.len();
         self.conditional_rules
-            .retain(|rule| !rule.range.intersects(range));
-        before - self.conditional_rules.len()
+            .retain(|r| !r.range.intersects(range));
+        a.data_bars.retain(|r| !r.range.intersects(range));
+        a.color_scales.retain(|r| !r.range.intersects(range));
+        n - (self.conditional_rules.len() + a.data_bars.len() + a.color_scales.len())
     }
 
     /// Compute the effective style of `cell`, applying any matching conditional

@@ -1,7 +1,9 @@
 //! Conditional formatting rules for worksheet cell ranges.
 
+use std::collections::HashMap;
+
 use crate::style::FillColor;
-use crate::CellRange;
+use crate::{CellRange, CellRef, Sheet, Value};
 
 /// Comparison operator for a conditional formatting rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -155,6 +157,204 @@ impl ColorScaleRule {
     }
 }
 
+/// WCAG 2.1 relative luminance for a `0xRRGGBB` sRGB color in `[0.0, 1.0]`.
+pub fn relative_luminance(rgb: u32) -> f64 {
+    let channel = |shift: u32| -> f64 {
+        let c = ((rgb >> shift) & 0xFF) as f64 / 255.0;
+        if c <= 0.03928 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+}
+
+/// WCAG 2.1 contrast ratio between two `0xRRGGBB` sRGB colors (`1.0..=21.0`).
+pub fn wcag_contrast_ratio(rgb_a: u32, rgb_b: u32) -> f64 {
+    let lum_a = relative_luminance(rgb_a);
+    let lum_b = relative_luminance(rgb_b);
+    let (hi, lo) = if lum_a >= lum_b {
+        (lum_a, lum_b)
+    } else {
+        (lum_b, lum_a)
+    };
+    (hi + 0.05) / (lo + 0.05)
+}
+
+/// Returns a foreground text RGB (`0xRRGGBB`) guaranteed to achieve at least
+/// `4.5:1` WCAG AA contrast against `bg_rgb` across the entire 24-bit sRGB gamut.
+pub fn readable_ink_for_fill(bg_rgb: u32) -> u32 {
+    const DARK_INK: u32 = 0x111827;
+    const PURE_BLACK: u32 = 0x000000;
+    const PURE_WHITE: u32 = 0xFFFFFF;
+
+    let ratio_dark = wcag_contrast_ratio(bg_rgb, DARK_INK);
+    let ratio_white = wcag_contrast_ratio(bg_rgb, PURE_WHITE);
+    if ratio_dark >= 4.5 && ratio_dark >= ratio_white {
+        DARK_INK
+    } else if ratio_white >= 4.5 {
+        PURE_WHITE
+    } else {
+        PURE_BLACK
+    }
+}
+
+/// Projected in-cell visual overlays for data bars and color scales.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ConditionalVisual {
+    /// Normalized `[0.0, 1.0]` bar fill width (`0.0` = no bar).
+    pub data_bar_fraction: f32,
+    /// `0xRRGGBB` bar accent color, or `-1` when no bar applies.
+    pub data_bar_color: i32,
+    /// `0xRRGGBB` smooth color-scale fill, or `-1` when no color scale applies.
+    pub color_scale_bg: i32,
+    /// Guaranteed `>= 4.5:1` readable ink (`0xRRGGBB`) for `color_scale_bg`, or `-1`.
+    pub color_scale_fg: i32,
+}
+
+impl Default for ConditionalVisual {
+    fn default() -> Self {
+        Self {
+            data_bar_fraction: 0.0,
+            data_bar_color: -1,
+            color_scale_bg: -1,
+            color_scale_fg: -1,
+        }
+    }
+}
+
+/// Precomputed per-rule `(min, max)` bounds for fast O(1)-when-empty viewport projection.
+#[derive(Debug, Clone, Default)]
+pub struct ConditionalVisualContext {
+    data_bars: Vec<(DataBarRule, f64, f64)>,
+    color_scales: Vec<(ColorScaleRule, f64, f64)>,
+}
+
+fn cell_numeric(sheet: &Sheet, values: &HashMap<CellRef, Value>, cell: CellRef) -> Option<f64> {
+    match values.get(&cell) {
+        Some(Value::Number(n)) if n.is_finite() => Some(*n),
+        Some(Value::Empty) | None => sheet.raw(cell).and_then(parse_numeric),
+        Some(Value::Text(s)) => parse_numeric(s),
+        _ => None,
+    }
+}
+
+fn range_numeric_bounds(
+    sheet: &Sheet,
+    values: &HashMap<CellRef, Value>,
+    range: CellRange,
+) -> Option<(f64, f64)> {
+    let mut min_v = f64::INFINITY;
+    let mut max_v = f64::NEG_INFINITY;
+    let mut found = false;
+    // Iterate only populated cells when the range is large to stay O(populated).
+    let area =
+        (range.end.row - range.start.row + 1) as u64 * (range.end.col - range.start.col + 1) as u64;
+    if area <= 4_096 {
+        for r in range.start.row..=range.end.row {
+            for c in range.start.col..=range.end.col {
+                if let Some(v) = cell_numeric(sheet, values, CellRef { row: r, col: c }) {
+                    min_v = min_v.min(v);
+                    max_v = max_v.max(v);
+                    found = true;
+                }
+            }
+        }
+    } else {
+        for (cell, _) in sheet.cells.iter() {
+            if range.contains(*cell) {
+                if let Some(v) = cell_numeric(sheet, values, *cell) {
+                    min_v = min_v.min(v);
+                    max_v = max_v.max(v);
+                    found = true;
+                }
+            }
+        }
+    }
+    found.then_some((min_v, max_v))
+}
+
+impl ConditionalVisualContext {
+    /// Precompute range bounds for all data-bar and color-scale rules on `sheet`.
+    pub fn from_sheet(sheet: &Sheet, values: &HashMap<CellRef, Value>) -> Self {
+        if sheet.annotations.data_bars.is_empty() && sheet.annotations.color_scales.is_empty() {
+            return Self::default();
+        }
+        let data_bars = sheet
+            .annotations
+            .data_bars
+            .iter()
+            .filter_map(|rule| {
+                range_numeric_bounds(sheet, values, rule.range)
+                    .map(|(min_v, max_v)| (rule.clone(), min_v, max_v))
+            })
+            .collect();
+        let color_scales = sheet
+            .annotations
+            .color_scales
+            .iter()
+            .filter_map(|rule| {
+                range_numeric_bounds(sheet, values, rule.range)
+                    .map(|(min_v, max_v)| (rule.clone(), min_v, max_v))
+            })
+            .collect();
+        Self {
+            data_bars,
+            color_scales,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.data_bars.is_empty() && self.color_scales.is_empty()
+    }
+
+    /// Evaluate the conditional data bar and color scale visuals for `cell`.
+    pub fn visual_for(
+        &self,
+        sheet: &Sheet,
+        values: &HashMap<CellRef, Value>,
+        cell: CellRef,
+    ) -> ConditionalVisual {
+        if self.is_empty() {
+            return ConditionalVisual::default();
+        }
+        let Some(val) = cell_numeric(sheet, values, cell) else {
+            return ConditionalVisual::default();
+        };
+        let mut out = ConditionalVisual::default();
+        for (rule, min_v, max_v) in self.data_bars.iter().rev() {
+            if rule.range.contains(cell) {
+                let frac = if (*max_v - *min_v).abs() < 1e-12 {
+                    if val > 0.0 {
+                        1.0
+                    } else {
+                        0.0
+                    }
+                } else {
+                    rule.fraction(val, *min_v, *max_v)
+                };
+                out.data_bar_fraction = frac;
+                out.data_bar_color = if rule.color == 0 {
+                    -1
+                } else {
+                    (rule.color & 0x00FF_FFFF) as i32
+                };
+                break;
+            }
+        }
+        for (rule, min_v, max_v) in self.color_scales.iter().rev() {
+            if rule.range.contains(cell) {
+                let bg = rule.interpolate(val, *min_v, *max_v) & 0x00FF_FFFF;
+                out.color_scale_bg = bg as i32;
+                out.color_scale_fg = (readable_ink_for_fill(bg) & 0x00FF_FFFF) as i32;
+                break;
+            }
+        }
+        out
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -249,5 +449,60 @@ mod tests {
         };
         assert_eq!(scale.interpolate(0.0, 0.0, 100.0), 0x00FF_0000);
         assert_eq!(scale.interpolate(100.0, 0.0, 100.0), 0x0000_FF00);
+    }
+
+    #[test]
+    fn readable_ink_guarantees_wcag_aa_across_color_gamut() {
+        // Sample a dense 3D RGB cube (including dark, mid-tone, saturated, and bright colors).
+        for r in (0..=255u32).step_by(17) {
+            for g in (0..=255u32).step_by(17) {
+                for b in (0..=255u32).step_by(17) {
+                    let bg = (r << 16) | (g << 8) | b;
+                    let fg = readable_ink_for_fill(bg);
+                    let ratio = wcag_contrast_ratio(bg, fg);
+                    assert!(
+                        ratio >= 4.5,
+                        "bg #{bg:06X} with fg #{fg:06X} only achieved {ratio:.2}:1 (< 4.5:1)"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn conditional_visual_context_projects_data_bars_and_color_scales() {
+        let mut sheet = Sheet::new("CF");
+        sheet.set_str("A1", "10");
+        sheet.set_str("A2", "55");
+        sheet.set_str("A3", "100");
+        sheet.set_str("A4", "text");
+        let range = CellRange::parse("A1:A4").unwrap();
+        sheet.annotations.data_bars.push(DataBarRule {
+            range,
+            color: 0x2563EB,
+        });
+        sheet.annotations.color_scales.push(ColorScaleRule {
+            range,
+            min_color: 0xFEF2F2,
+            max_color: 0x166534,
+        });
+        let values = crate::evaluate(&sheet);
+        let ctx = ConditionalVisualContext::from_sheet(&sheet, &values);
+
+        let v1 = ctx.visual_for(&sheet, &values, CellRef::parse("A1").unwrap());
+        let v2 = ctx.visual_for(&sheet, &values, CellRef::parse("A2").unwrap());
+        let v3 = ctx.visual_for(&sheet, &values, CellRef::parse("A3").unwrap());
+        let v4 = ctx.visual_for(&sheet, &values, CellRef::parse("A4").unwrap());
+
+        assert_eq!(v1.data_bar_fraction, 0.0);
+        assert!((v2.data_bar_fraction - 0.5).abs() < 1e-5);
+        assert_eq!(v3.data_bar_fraction, 1.0);
+        assert_eq!(v3.data_bar_color, 0x2563EB);
+        assert_eq!(v1.color_scale_bg, 0xFEF2F2);
+        assert_eq!(v3.color_scale_bg, 0x166534);
+        assert!(wcag_contrast_ratio(v1.color_scale_bg as u32, v1.color_scale_fg as u32) >= 4.5);
+        assert!(wcag_contrast_ratio(v2.color_scale_bg as u32, v2.color_scale_fg as u32) >= 4.5);
+        assert!(wcag_contrast_ratio(v3.color_scale_bg as u32, v3.color_scale_fg as u32) >= 4.5);
+        assert_eq!(v4, ConditionalVisual::default());
     }
 }

@@ -29,6 +29,15 @@ pub(crate) struct ProjectedSheetGrid {
     /// `0xRRGGBB` per cell, `-1` for the paper's ink.
     pub(crate) cell_text_colors: Vec<i32>,
     pub(crate) cell_wraps: Vec<bool>,
+    /// `-1` = not boolean, `0` = FALSE, `1` = TRUE.
+    pub(crate) cell_bool_states: Vec<i32>,
+    pub(crate) cell_has_list_validation: Vec<bool>,
+    /// `0.0` = no data bar, `0.0..=1.0` = proportional bar fill fraction.
+    pub(crate) cell_data_bars: Vec<f32>,
+    /// `-1` = no color scale, `0xRRGGBB` = color scale background tint.
+    pub(crate) cell_color_scale_bgs: Vec<i32>,
+    /// `-1` = default ink, `0xRRGGBB` = >=4.5:1 contrast foreground ink.
+    pub(crate) cell_color_scale_fgs: Vec<i32>,
 }
 
 /// What a screen reader announces for a worksheet cell: its address, then its
@@ -114,6 +123,11 @@ pub(crate) fn project_sheet_grid_with_values(
     let mut cell_font_sizes = Vec::with_capacity(cap);
     let mut cell_text_colors = Vec::with_capacity(cap);
     let mut cell_wraps = Vec::with_capacity(cap);
+    let mut cell_bool_states = Vec::with_capacity(cap);
+    let mut cell_has_list_validation = Vec::with_capacity(cap);
+    let mut cell_data_bars = Vec::with_capacity(cap);
+    let mut cell_color_scale_bgs = Vec::with_capacity(cap);
+    let mut cell_color_scale_fgs = Vec::with_capacity(cap);
     for &row in &mat_rows {
         for &col in &mat_cols {
             let cell = CellRef { row, col };
@@ -163,6 +177,12 @@ pub(crate) fn project_sheet_grid_with_values(
                     .map_or(-1, |rgb| (rgb & 0x00FF_FFFF) as i32),
             );
             cell_wraps.push(effective.wrap);
+            cell_bool_states.push(bool_state_for_cell(&raw_val, values.get(&cell)));
+            cell_has_list_validation.push(has_list_validation(sheet, cell));
+            cell_data_bars.push(compute_data_bar_fraction(sheet, values, cell));
+            let (cs_bg, cs_fg) = compute_color_scale(sheet, values, cell);
+            cell_color_scale_bgs.push(cs_bg);
+            cell_color_scale_fgs.push(cs_fg);
         }
     }
 
@@ -182,7 +202,134 @@ pub(crate) fn project_sheet_grid_with_values(
         cell_font_sizes,
         cell_text_colors,
         cell_wraps,
+        cell_bool_states,
+        cell_has_list_validation,
+        cell_data_bars,
+        cell_color_scale_bgs,
+        cell_color_scale_fgs,
     }
+}
+
+fn bool_state_for_cell(raw_val: &str, value: Option<&Value>) -> i32 {
+    match value {
+        Some(Value::Bool(true)) => 1,
+        Some(Value::Bool(false)) => 0,
+        _ if raw_val.eq_ignore_ascii_case("TRUE") => 1,
+        _ if raw_val.eq_ignore_ascii_case("FALSE") => 0,
+        _ => -1,
+    }
+}
+
+fn has_list_validation(sheet: &Sheet, cell: CellRef) -> bool {
+    sheet
+        .validations
+        .iter()
+        .rfind(|r| r.range.contains(cell))
+        .is_some_and(|rule| {
+            matches!(
+                rule.rule.criteria,
+                loom_sheets_core::ValidationCriteria::List(_)
+            )
+        })
+}
+
+fn numeric_cell_value(
+    sheet: &Sheet,
+    values: &HashMap<CellRef, Value>,
+    cell: CellRef,
+) -> Option<f64> {
+    match values.get(&cell) {
+        Some(Value::Number(n)) if n.is_finite() => Some(*n),
+        _ => sheet
+            .raw(cell)
+            .and_then(|r| r.trim().parse::<f64>().ok())
+            .filter(|n| n.is_finite()),
+    }
+}
+
+fn range_min_max(
+    sheet: &Sheet,
+    values: &HashMap<CellRef, Value>,
+    range: loom_sheets_core::CellRange,
+) -> Option<(f64, f64)> {
+    let mut min_v = f64::INFINITY;
+    let mut max_v = f64::NEG_INFINITY;
+    let mut found = false;
+    for r in range.start.row..=range.end.row {
+        for c in range.start.col..=range.end.col {
+            if let Some(v) = numeric_cell_value(sheet, values, CellRef { row: r, col: c }) {
+                min_v = min_v.min(v);
+                max_v = max_v.max(v);
+                found = true;
+            }
+        }
+    }
+    found.then_some((min_v, max_v))
+}
+
+fn compute_data_bar_fraction(
+    sheet: &Sheet,
+    values: &HashMap<CellRef, Value>,
+    cell: CellRef,
+) -> f32 {
+    let Some(val) = numeric_cell_value(sheet, values, cell) else {
+        return 0.0;
+    };
+    for rule in &sheet.annotations.data_bars {
+        if rule.range.contains(cell) {
+            if let Some((min_v, max_v)) = range_min_max(sheet, values, rule.range) {
+                if (max_v - min_v).abs() < 1e-12 {
+                    return if val > 0.0 { 1.0 } else { 0.0 };
+                }
+                return rule.fraction(val, min_v, max_v);
+            }
+        }
+    }
+    0.0
+}
+
+fn relative_luminance(rgb: u32) -> f64 {
+    let chan = |shift: u32| -> f64 {
+        let c = ((rgb >> shift) & 0xFF) as f64 / 255.0;
+        if c <= 0.03928 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * chan(16) + 0.7152 * chan(8) + 0.0722 * chan(0)
+}
+
+fn contrast_fg_for_rgb(bg: u32) -> i32 {
+    let lum_bg = relative_luminance(bg);
+    let dark = 0x111827_u32;
+    let light = 0xFFFFFF_u32;
+    let ratio_dark = (lum_bg + 0.05) / (relative_luminance(dark) + 0.05);
+    let ratio_light = (relative_luminance(light) + 0.05) / (lum_bg + 0.05);
+    if ratio_dark >= ratio_light {
+        dark as i32
+    } else {
+        light as i32
+    }
+}
+
+fn compute_color_scale(
+    sheet: &Sheet,
+    values: &HashMap<CellRef, Value>,
+    cell: CellRef,
+) -> (i32, i32) {
+    let Some(val) = numeric_cell_value(sheet, values, cell) else {
+        return (-1, -1);
+    };
+    for rule in &sheet.annotations.color_scales {
+        if rule.range.contains(cell) {
+            if let Some((min_v, max_v)) = range_min_max(sheet, values, rule.range) {
+                let bg = rule.interpolate(val, min_v, max_v);
+                return ((bg & 0x00FF_FFFF) as i32, contrast_fg_for_rgb(bg));
+            }
+        }
+    }
+    (-1, -1)
 }
 
 #[cfg(test)]

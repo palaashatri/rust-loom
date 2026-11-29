@@ -48,6 +48,7 @@ pub(crate) fn register_cell_edit_action(
     state: &Rc<GuiState>,
     menu_service: &Arc<NativeMenuBar>,
 ) {
+    register_cell_control_actions(app, state, menu_service);
     let state = state.clone();
     let app_ref = app.as_weak();
     let menu_service = menu_service.clone();
@@ -134,6 +135,137 @@ pub(crate) fn register_cell_edit_action(
             }
         }
     });
+}
+
+fn commit_cell_control_value(
+    app: &SheetsApp,
+    state: &Rc<GuiState>,
+    menu_service: &Arc<NativeMenuBar>,
+    cell: CellRef,
+    next_value: &str,
+) {
+    if crate::close_operations::reject_admission(app, state)
+        || crate::mutation_guard::refused(app, state)
+    {
+        return;
+    }
+    crate::object_actions::cancel_active_gesture(app, state);
+    let committed = {
+        let mut current = state.current.borrow_mut();
+        let mut undo = state.undo_stack.borrow_mut();
+        let mut redo = state.redo_stack.borrow_mut();
+        commit_formula_edit(&mut current, &mut undo, &mut redo, cell, next_value)
+    };
+    if committed {
+        state.mark_content_dirty();
+        apply_sheet(app, state);
+        sync_menu_state(menu_service, app, state);
+        let values = evaluate_current(state);
+        let feedback = cell_feedback(cell, values.get(&cell));
+        app.set_formula_feedback(SharedString::from(feedback.message.clone()));
+        app.set_status_left(SharedString::from(feedback.message));
+    }
+}
+
+fn register_cell_control_actions(
+    app: &SheetsApp,
+    state: &Rc<GuiState>,
+    menu_service: &Arc<NativeMenuBar>,
+) {
+    let controls = app.global::<crate::CellControls>();
+    {
+        let state = state.clone();
+        let app_ref = app.as_weak();
+        let menu_service = menu_service.clone();
+        controls.on_toggle_bool(move |row, col| {
+            if let Some(app) = app_ref.upgrade() {
+                if row < 0 || col < 0 {
+                    return;
+                }
+                let cell = CellRef {
+                    row: row as u32,
+                    col: col as u32,
+                };
+                let next = {
+                    let current = state.current.borrow();
+                    let vals = evaluate_current(&state);
+                    let is_true = matches!(vals.get(&cell), Some(Value::Bool(true)))
+                        || current
+                            .raw(cell)
+                            .is_some_and(|r| r.eq_ignore_ascii_case("TRUE"));
+                    if is_true {
+                        "FALSE"
+                    } else {
+                        "TRUE"
+                    }
+                };
+                commit_cell_control_value(&app, &state, &menu_service, cell, next);
+            }
+        });
+    }
+    {
+        let state = state.clone();
+        let app_ref = app.as_weak();
+        controls.on_open_validation_dropdown(move |row, col| {
+            if let Some(app) = app_ref.upgrade() {
+                if row < 0 || col < 0 {
+                    return;
+                }
+                let cell = CellRef {
+                    row: row as u32,
+                    col: col as u32,
+                };
+                let items: Vec<SharedString> = {
+                    let current = state.current.borrow();
+                    match current.validations.iter().rfind(|r| r.range.contains(cell)) {
+                        Some(rule) => match &rule.rule.criteria {
+                            loom_sheets_core::ValidationCriteria::List(list) => {
+                                list.iter().map(SharedString::from).collect()
+                            }
+                            _ => Vec::new(),
+                        },
+                        None => Vec::new(),
+                    }
+                };
+                let ctrl = app.global::<crate::CellControls>();
+                if items.is_empty() {
+                    ctrl.set_dropdown_open(false);
+                } else {
+                    ctrl.set_dropdown_row(row);
+                    ctrl.set_dropdown_col(col);
+                    ctrl.set_dropdown_items(slint::ModelRc::new(slint::VecModel::from(items)));
+                    ctrl.set_dropdown_open(true);
+                }
+            }
+        });
+    }
+    {
+        let state = state.clone();
+        let app_ref = app.as_weak();
+        let menu_service = menu_service.clone();
+        controls.on_select_validation_item(move |row, col, value| {
+            if let Some(app) = app_ref.upgrade() {
+                let ctrl = app.global::<crate::CellControls>();
+                ctrl.set_dropdown_open(false);
+                if row < 0 || col < 0 {
+                    return;
+                }
+                let cell = CellRef {
+                    row: row as u32,
+                    col: col as u32,
+                };
+                commit_cell_control_value(&app, &state, &menu_service, cell, value.as_str());
+            }
+        });
+    }
+    {
+        let app_ref = app.as_weak();
+        controls.on_close_validation_dropdown(move || {
+            if let Some(app) = app_ref.upgrade() {
+                app.global::<crate::CellControls>().set_dropdown_open(false);
+            }
+        });
+    }
 }
 
 /// Quick-formula (Sum, Average, ...) and Fill Down. Both change the workbook,

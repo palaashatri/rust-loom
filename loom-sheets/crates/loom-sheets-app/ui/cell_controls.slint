@@ -1,0 +1,288 @@
+import { Theme } from "theme.slint";
+import { Doc } from "doc_palette.slint";
+import { Icon } from "icons.slint";
+
+export struct CellCheckboxItem {
+    row: int,
+    col: int,
+    x: length,
+    y: length,
+    width: length,
+    height: length,
+    checked: bool,
+    label: string,
+}
+
+export struct CellValidationItem {
+    row: int,
+    col: int,
+    x: length,
+    y: length,
+    width: length,
+    height: length,
+    label: string,
+}
+
+export global CellControls {
+    // Empty when the visible window has no matching cells, avoiding scroll work.
+    in-out property <[bool]> hide-cell-text: [];
+    // 0.0 = no data bar, 0.0..=1.0 = proportional bar width
+    in-out property <[float]> data-bar-fractions: [];
+    // -1 = Doc.accent, 0xRRGGBB = custom data bar color
+    in-out property <[int]> data-bar-colors: [];
+    // -1 = no color scale, 0xRRGGBB = color scale background tint
+    in-out property <[int]> color-scale-bgs: [];
+    // -1 = default ink, 0xRRGGBB = guaranteed >= 4.5:1 contrast foreground ink
+    in-out property <[int]> color-scale-fgs: [];
+
+    in-out property <[CellCheckboxItem]> checkboxes: [];
+    in-out property <[CellValidationItem]> validations: [];
+
+    in-out property <bool> dropdown-open: false;
+    in-out property <int> dropdown-row: -1;
+    in-out property <int> dropdown-col: -1;
+    in-out property <length> dropdown-x: 0px;
+    in-out property <length> dropdown-y: 0px;
+    in-out property <length> dropdown-width: 160px;
+    in-out property <[string]> dropdown-items: [];
+    in-out property <string> dropdown-current: "";
+
+    callback toggle-bool(int, int);
+    callback open-validation-dropdown(int, int);
+    callback select-validation-item(int, int, string);
+    callback close-validation-dropdown();
+
+    public pure function rgb-color(rgb: int, fallback: color) -> color {
+        if (rgb < 0) {
+            return fallback;
+        }
+        return rgba(
+            Math.mod(Math.floor(rgb / 65536), 256),
+            Math.mod(Math.floor(rgb / 256), 256),
+            Math.mod(rgb, 256),
+            1.0
+        );
+    }
+}
+
+export component CellDataBar inherits Rectangle {
+    in property <float> fraction: 0.0;
+    in property <int> bar-color: -1;
+    in property <length> cell-width: 100px;
+    in property <length> cell-height: 24px;
+    property <bool> high-contrast: Theme.active-theme == "high-contrast";
+
+    x: 2px;
+    y: root.high-contrast ? max(0px, root.cell-height - 4px) : 2px;
+    width: max(0px, (root.cell-width - 4px) * max(0.0, min(1.0, root.fraction)));
+    height: root.high-contrast ? 3px : max(0px, root.cell-height - 4px);
+    border-radius: root.high-contrast ? 1px : 3px;
+    background: root.high-contrast
+        ? Theme.palette().paper-ink
+        : CellControls.rgb-color(root.bar-color, Doc.accent);
+    opacity: root.high-contrast ? 1.0 : 0.22;
+    visible: root.fraction > 0.0;
+}
+
+component CellCheckboxControl inherits Rectangle {
+    in property <bool> checked: false;
+    in property <int> row-index: 0;
+    in property <int> col-index: 0;
+    in property <string> cell-label: "";
+    property <bool> high-contrast: Theme.active-theme == "high-contrast";
+
+    width: 16px;
+    height: 16px;
+    border-radius: 4px;
+    border-width: 1.5px;
+    border-color: root.high-contrast
+        ? Theme.palette().paper-ink
+        : (root.checked ? Doc.accent : Doc.muted);
+    background: root.checked
+        ? (root.high-contrast ? Theme.palette().paper-ink : Doc.accent)
+        : Theme.palette().paper;
+    accessible-role: checkbox;
+    accessible-checked: root.checked;
+    accessible-label: root.cell-label != "" ? root.cell-label : (root.checked ? "TRUE" : "FALSE");
+    accessible-action-default => {
+        CellControls.toggle-bool(root.row-index, root.col-index);
+    }
+
+    if root.checked : Icon {
+        x: 2px;
+        y: 2px;
+        size: 12px;
+        icon: "check";
+        tint: Theme.palette().paper;
+    }
+
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            CellControls.toggle-bool(root.row-index, root.col-index);
+        }
+    }
+}
+
+component CellValidationChevronControl inherits Rectangle {
+    in property <int> row-index: 0;
+    in property <int> col-index: 0;
+    in property <string> cell-label: "";
+
+    width: 18px;
+    height: 18px;
+    border-radius: 3px;
+    background: touch.has-hover ? Doc.well : transparent;
+    accessible-role: button;
+    accessible-label: root.cell-label != "" ? root.cell-label : "Open validation list";
+    accessible-action-default => {
+        CellControls.open-validation-dropdown(root.row-index, root.col-index);
+    }
+
+    Icon {
+        x: (parent.width - self.size) / 2;
+        y: (parent.height - self.size) / 2;
+        size: 10px;
+        icon: "chevron-down";
+        tint: Theme.active-theme == "high-contrast" ? Theme.palette().paper-ink : Doc.muted;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            CellControls.open-validation-dropdown(root.row-index, root.col-index);
+        }
+    }
+}
+
+export component ValidationDropdownPopup inherits Rectangle {
+    width: max(140px, CellControls.dropdown-width);
+    height: min(200px, CellControls.dropdown-items.length * 28px + 8px);
+    background: Theme.palette().paper;
+    border-width: 1px;
+    border-color: Theme.active-theme == "high-contrast"
+        ? Theme.palette().paper-ink
+        : Theme.palette().paper-line;
+    border-radius: Theme.tokens.metrics.radius-small;
+    drop-shadow-blur: 12px;
+    drop-shadow-offset-y: 4px;
+    drop-shadow-color: Theme.palette().shadow;
+    clip: true;
+    accessible-role: list;
+    accessible-label: "Validation choices";
+
+    FocusScope {
+        width: parent.width;
+        height: parent.height;
+        init => { self.focus(); }
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                CellControls.close-validation-dropdown();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    Flickable {
+        width: parent.width;
+        height: parent.height;
+        viewport-height: list-col.preferred-height;
+
+        list-col := VerticalLayout {
+            padding: 4px;
+            spacing: 2px;
+
+            for item in CellControls.dropdown-items : Rectangle {
+                height: 26px;
+                border-radius: 3px;
+                background: item-touch.has-hover
+                    ? Doc.well
+                    : (item == CellControls.dropdown-current ? Doc.select-soft : transparent);
+                accessible-role: list-item;
+                accessible-label: item;
+                accessible-action-default => {
+                    CellControls.select-validation-item(
+                        CellControls.dropdown-row,
+                        CellControls.dropdown-col,
+                        item
+                    );
+                }
+
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    spacing: 6px;
+
+                    Text {
+                        text: item;
+                        font-size: Theme.tokens.typography.caption;
+                        font-weight: item == CellControls.dropdown-current ? 600 : 400;
+                        color: Theme.palette().paper-ink;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+
+                    if item == CellControls.dropdown-current : Icon {
+                        y: (parent.height - self.size) / 2;
+                        size: 12px;
+                        icon: "check";
+                        tint: Theme.active-theme == "high-contrast" ? Theme.palette().paper-ink : Doc.accent;
+                    }
+                }
+
+                item-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        CellControls.select-validation-item(
+                            CellControls.dropdown-row,
+                            CellControls.dropdown-col,
+                            item
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Interactive controls rendered above the cell touch layer and unclipped by
+/// individual cells: in-cell boolean checkboxes, right-aligned validation
+/// dropdown chevrons, and the active inline validation picker popup.
+export component CellControlsLayer inherits Rectangle {
+    in property <int> editing-row: -1;
+    in property <int> editing-col: -1;
+
+    for cb in CellControls.checkboxes : CellCheckboxControl {
+        visible: !(cb.row == root.editing-row && cb.col == root.editing-col);
+        x: cb.x + max(0px, (cb.width - self.width) / 2);
+        y: cb.y + max(0px, (cb.height - self.height) / 2);
+        checked: cb.checked;
+        row-index: cb.row;
+        col-index: cb.col;
+        cell-label: cb.label;
+    }
+
+    for val in CellControls.validations : CellValidationChevronControl {
+        visible: !(val.row == root.editing-row && val.col == root.editing-col);
+        x: val.x + max(0px, val.width - self.width - 2px);
+        y: val.y + max(0px, (val.height - self.height) / 2);
+        row-index: val.row;
+        col-index: val.col;
+        cell-label: val.label;
+    }
+
+    if CellControls.dropdown-open : TouchArea {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        clicked => { CellControls.close-validation-dropdown(); }
+    }
+
+    if CellControls.dropdown-open : ValidationDropdownPopup {
+        x: max(2px, min(parent.width - self.width - 2px, CellControls.dropdown-x));
+        y: max(2px, min(parent.height - self.height - 2px, CellControls.dropdown-y));
+    }
+}
