@@ -9,7 +9,7 @@ import {
 } from "foundation.slint";
 import { Theme } from "theme.slint";
 import { ParagraphOptionsSection } from "paragraph_options.slint";
-import { FontPicker, WriterFontField, WriterFontList } from "font_picker.slint";
+import { WriterFontField } from "font_picker.slint";
 import { WriterFormatState } from "alignment_state.slint";
 import { WriterTableInspector } from "table_inspector.slint";
 
@@ -118,9 +118,6 @@ export component WriterFormatTab inherits VerticalLayout {
             WriterFontField {
                 horizontal-stretch: 1;
             }
-
-            // The open list sits cleanly beneath the full-width field; the panel scrolls.
-            if FontPicker.open : WriterFontList { }
 
             // Clean, zero-double-border Font Size stepper row.
             HorizontalLayout {

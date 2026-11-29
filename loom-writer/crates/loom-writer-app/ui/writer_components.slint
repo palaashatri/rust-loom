@@ -2,6 +2,8 @@ import { LoomStatusBar, LoomStatusText, LoomIconButton } from "foundation.slint"
 import { Theme } from "theme.slint";
 import { Icon } from "icons.slint";
 import { WriterDocumentEditor } from "writer_document_editor.slint";
+import { WriterFormatState } from "alignment_state.slint";
+import { WriterRuler } from "writer_ruler.slint";
 import { WriterCommentRect, WriterRenderBlock, WriterSelectionRect, WriterTableCellRect } from "writer_projection.slint";
 import { WriterPageGeometry } from "inspector.slint";
 import { WriterHeaderFooterState, WriterHeaderFooterText } from "writer_header_footer.slint";
@@ -119,11 +121,22 @@ export component WriterPageCanvas inherits Rectangle {
         root.native-y = -max(0px, min(root.page-scroll-y, page-scroll.viewport-height - page-scroll.height));
     }
 
-    page-scroll := Flickable {
+    if WriterFormatState.show-ruler : WriterRuler {
         x: 0px;
         y: 0px;
         width: parent.width;
-        height: parent.height;
+        page-width: root.page-width-pt * 1px;
+        margin-left: root.page-geometry.margin_left_pt * 1px;
+        margin-right: root.page-geometry.margin_right_pt * 1px;
+        zoom: root.page-zoom;
+        scroll-x: root.page-scroll-x;
+    }
+
+    page-scroll := Flickable {
+        x: 0px;
+        y: WriterFormatState.show-ruler ? 24px : 0px;
+        width: parent.width;
+        height: max(1px, parent.height - (WriterFormatState.show-ruler ? 24px : 0px));
         viewport-width: max(parent.width, page.width + 48px);
         viewport-height: max(parent.height, page.y + page.height + max(24px, page.gap));
         viewport-x <=> root.native-x;

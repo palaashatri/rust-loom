@@ -40,6 +40,8 @@ export global FontPicker {
     in-out property <int> search-focus-tick: 0;
     /// Raised to put the keyboard back on the closed field.
     in-out property <int> field-focus-tick: 0;
+    /// Window-relative bottom edge of the font field, for anchoring the floating popover.
+    in-out property <length> anchor-y: 0px;
     callback open-requested;
     callback close-requested;
     callback query-edited(string);
@@ -67,7 +69,13 @@ export component WriterFontField inherits Rectangle {
     accessible-role: none;
 
     in property <int> focus-tick: FontPicker.field-focus-tick;
+    in property <bool> open-sync: FontPicker.open;
     changed focus-tick => { field-focus.focus(); }
+    changed open-sync => {
+        if (root.open-sync) {
+            FontPicker.anchor-y = root.absolute-position.y + root.height + 4px;
+        }
+    }
     public function focus-field() { field-focus.focus(); }
 
     // The focusable element carries the name, so the control is announced once.
@@ -80,11 +88,13 @@ export component WriterFontField inherits Rectangle {
         accessible-expandable: true;
         accessible-expanded: FontPicker.open;
         accessible-action-default => {
+            FontPicker.anchor-y = root.absolute-position.y + root.height + 4px;
             if (FontPicker.open) { FontPicker.close-requested(); } else { FontPicker.open-requested(); }
         }
         key-pressed(event) => {
             if (event.modifiers.control || event.modifiers.alt || event.modifiers.meta) { return reject; }
             if (event.text == Key.Return || event.text == " " || event.text == Key.DownArrow) {
+                FontPicker.anchor-y = root.absolute-position.y + root.height + 4px;
                 FontPicker.open-requested();
                 return accept;
             }
@@ -96,6 +106,7 @@ export component WriterFontField inherits Rectangle {
                 || event.text == Key.F6 || event.text == Key.UpArrow || event.text == "") {
                 return reject;
             }
+            FontPicker.anchor-y = root.absolute-position.y + root.height + 4px;
             FontPicker.type-ahead(event.text);
             return accept;
         }
@@ -104,6 +115,7 @@ export component WriterFontField inherits Rectangle {
     touch := TouchArea {
         clicked => {
             field-focus.focus();
+            FontPicker.anchor-y = root.absolute-position.y + root.height + 4px;
             if (FontPicker.open) { FontPicker.close-requested(); } else { FontPicker.open-requested(); }
         }
     }
@@ -179,16 +191,20 @@ export component WriterFontList inherits Rectangle {
     property <length> row-height: max(24px, Theme.scaled-control-height);
     property <length> content-height: FontPicker.lines.length * root.row-height;
     property <length> list-height: FontPicker.lines.length > 0
-        ? min(220px, max(root.row-height, root.content-height))
+        ? min(196px, max(root.row-height, root.content-height))
         : 0px;
     property <length> max-scroll: max(0px, root.content-height - root.list-height);
     property <int> page-rows: max(1, Math.floor(root.list-height / root.row-height) - 1);
-    height: layout.preferred-height;
+    height: min(280px, layout.preferred-height);
+    max-height: 280px;
     clip: true;
     border-radius: Theme.tokens.metrics.radius-medium;
     border-width: 1px;
     border-color: Theme.palette().border-strong;
     background: Theme.palette().surface-raised;
+    drop-shadow-blur: 16px;
+    drop-shadow-color: Theme.palette().shadow;
+    drop-shadow-offset-y: 6px;
     accessible-role: groupbox;
     accessible-label: "Font list";
 

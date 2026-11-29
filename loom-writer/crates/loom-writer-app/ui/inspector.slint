@@ -7,6 +7,7 @@ import { Theme } from "theme.slint";
 import { WriterFormatState } from "alignment_state.slint";
 import { WriterHeaderFooterState } from "writer_header_footer.slint";
 import { WriterFormatTab } from "text_formatting.slint";
+import { FontPicker, WriterFontList } from "font_picker.slint";
 import { ImageWrapInspector } from "image_inspector.slint";
 import { PageImages } from "writer_projection.slint";
 
@@ -138,11 +139,15 @@ export component WriterInspector inherits LoomPanel {
     // The composer's init runs before this handler when the panel opens, so it
     // may already have taken focus; the panel must not take it back.
     changed active => {
+        if (!root.active && FontPicker.open) { FontPicker.close-requested(); }
         if (root.active && !root.comment-focus-pending && !root.quiet-open && !root.composer-took-focus) {
             tab-control.grab-focus();
         }
         root.composer-took-focus = false;
         if (root.active) { root.quiet-open = false; }
+    }
+    changed inspector-tab => {
+        if (root.inspector-tab != 0 && FontPicker.open) { FontPicker.close-requested(); }
     }
 
     width: 320px;
@@ -619,6 +624,26 @@ export component WriterInspector inherits LoomPanel {
                     border-radius: 1.5px;
                     background: Theme.palette().border-strong;
                     accessible-role: none;
+                }
+
+                // Floating popover font picker: renders above inspector controls without pushing them.
+                if FontPicker.open && root.inspector-tab == 0 : Rectangle {
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width;
+                    height: parent.height;
+                    TouchArea {
+                        clicked => { FontPicker.close-requested(); }
+                    }
+                    WriterFontList {
+                        x: Theme.tokens.space.xl;
+                        y: clamp(
+                            FontPicker.anchor-y - parent.absolute-position.y,
+                            Theme.tokens.space.xs,
+                            max(Theme.tokens.space.xs, parent.height - self.height - Theme.tokens.space.sm),
+                        );
+                        width: parent.width - 2 * Theme.tokens.space.xl;
+                    }
                 }
             }
 

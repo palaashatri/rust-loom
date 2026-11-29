@@ -87,6 +87,13 @@ pub(crate) fn publish(app: &WriterApp, doc: &WriterDocument) {
         .collect();
     app.set_outline_entries(Rc::new(VecModel::from(model)).into());
     PUBLISHED.with(|published| *published.borrow_mut() = rows);
+
+    let thumbs = app.global::<crate::PageThumbnailsState>();
+    let page_count = app.get_page_count().max(1);
+    thumbs.set_page_count(page_count);
+    let page_h = doc.page.page_style().height_pt.max(1.0);
+    let current_page = ((app.get_scroll_y() / page_h).floor() as i32 + 1).clamp(1, page_count);
+    thumbs.set_current_page(current_page);
 }
 
 /// Moves the caret to the `index`th heading and scrolls it to the top of the
@@ -133,6 +140,30 @@ pub(crate) fn wire(app: &WriterApp, state: &Rc<GuiState>) {
                 insert_toc(&app, &state_toc);
             }
         });
+    let state_page = Rc::clone(state);
+    let app_page = app.as_weak();
+    app.global::<crate::PageThumbnailsState>()
+        .on_jump_to_page(move |page| {
+            if let (Some(app), Ok(page)) = (app_page.upgrade(), usize::try_from(page)) {
+                jump_to_page(&app, &state_page, page);
+            }
+        });
+}
+
+/// Scrolls the viewport to the 1-based `page` number.
+pub(crate) fn jump_to_page(app: &WriterApp, state: &GuiState, page: usize) {
+    let snapshot = state.current.borrow().clone();
+    let page_count = app.get_page_count().max(1) as usize;
+    let target = page.clamp(1, page_count);
+    let page_h = snapshot.page.page_style().height_pt.max(1.0);
+    let mut viewport = *state.viewport.borrow();
+    viewport.scroll_y = normalize_page_scroll((target - 1) as f32 * page_h);
+    *state.viewport.borrow_mut() = viewport;
+    app.set_scroll_y(viewport.scroll_y);
+    app.global::<crate::PageThumbnailsState>()
+        .set_current_page(target as i32);
+    apply_document_with_viewport(app, &snapshot, viewport);
+    app.invoke_focus_page();
 }
 
 /// Inserts a formatted Table of Contents at the current selection with undo history.
@@ -154,5 +185,28 @@ pub(crate) fn insert_toc(app: &WriterApp, state: &Rc<GuiState>) {
         app.set_status_left(
             format!("Inserted Table of Contents ({} headings)", entries.len()).into(),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::actions_tests::{test_state, text_document};
+    use loom_desktop::ScriptedFileDialogs;
+
+    #[test]
+    fn jump_to_page_updates_scroll_and_current_page() {
+        let doc = text_document("Page 1");
+        let (app, state) = test_state(doc, Rc::new(ScriptedFileDialogs::new([], [])));
+        app.set_page_count(3);
+        wire(&app, &state);
+        app.global::<crate::PageThumbnailsState>()
+            .invoke_jump_to_page(2);
+        assert_eq!(
+            app.global::<crate::PageThumbnailsState>()
+                .get_current_page(),
+            2
+        );
+        assert!(app.get_scroll_y() > 0.0);
     }
 }

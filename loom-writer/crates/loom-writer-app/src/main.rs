@@ -53,6 +53,7 @@ mod print_preview;
 mod projection;
 mod projection_sync;
 mod revision_actions;
+mod ruler_actions;
 mod save_flow;
 mod start_hub;
 use command_dispatch::dispatch_command;
@@ -2570,6 +2571,7 @@ fn wire_writer_shared_callbacks(
     docx_actions::wire(app, state, &menu_service);
     save_flow::wire_loss_dialog(app, state, &menu_service);
     picture_actions::wire(app, state);
+    ruler_actions::wire(app, state);
     command_dispatch::wire_shortcuts(app);
     welcome_guide::wire(app, state, &menu_service);
     start_hub::wire(app, state, &menu_service);
