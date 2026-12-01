@@ -219,6 +219,7 @@ fn grown_dimensions(dimensions: SheetDimensions, viewport: SheetViewport) -> She
 /// visible rows or columns changed; floating objects always follow the scroll
 /// but keep their decoded images.
 pub(crate) fn project_scroll(app: &SheetsApp, state: &GuiState) {
+    let perf_started = crate::macos_window_sync::perf_frame_start();
     let sheet = state.current.borrow();
     let zoom = grid_zoom(app);
     let (viewport, dimensions, grew) = scrolled_viewport(app, &sheet, zoom);
@@ -295,6 +296,7 @@ pub(crate) fn project_scroll(app: &SheetsApp, state: &GuiState) {
     // The window changed underneath a live scroll; keep the pointer's offsets.
     app.set_grid_scroll_x(viewport_geometry.0);
     app.set_grid_scroll_y(viewport_geometry.1);
+    crate::macos_window_sync::finish_perf_frame(perf_started);
 }
 
 #[cfg(test)]

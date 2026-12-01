@@ -264,20 +264,6 @@ export component PresentSlideStrip inherits FocusScope {
         border-color: Theme.palette().border;
     }
 
-    LoomSplitHandle {
-        x: Theme.rtl ? 0px : parent.width - self.width / 2;
-        y: 8px;
-        height: max(0px, parent.height - 8px);
-        tab-focusable: false;
-        target-width <=> LoomPanelLayout.left-width;
-        default-width: 220px;
-        min-width-limit: 180px;
-        max-width-limit: 360px;
-        direction: Theme.rtl ? -1.0 : 1.0;
-        accessible-name: "Resize slide navigator";
-        width-committed(w) => { LoomPanelLayout.left-width-committed(w); }
-    }
-
     // While a thumbnail is dragged the strip owns the keyboard: Escape cancels
     // and nothing else reaches the deck. Tab never stops here.
     drag-keys := FocusScope {
@@ -481,5 +467,18 @@ export component PresentSlideStrip inherits FocusScope {
                 clicked => { root.add-slide(); }
             }
         }
+    }
+
+    LoomSplitHandle {
+        x: Theme.rtl ? 0px : parent.width - self.width;
+        y: 8px;
+        height: max(0px, parent.height - 8px);
+        target-width <=> LoomPanelLayout.left-width;
+        default-width: 220px;
+        min-width-limit: 180px;
+        max-width-limit: 360px;
+        direction: Theme.rtl ? -1.0 : 1.0;
+        accessible-name: "Resize slide navigator";
+        width-committed(w) => { LoomPanelLayout.left-width-committed(w); }
     }
 }

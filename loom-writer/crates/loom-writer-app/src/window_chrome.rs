@@ -31,6 +31,19 @@ pub(crate) fn record_perf_rebuild() {
     }
 }
 
+pub(crate) fn perf_frame_start() -> Option<std::time::Instant> {
+    WRITER_PERF_ENABLED
+        .load(std::sync::atomic::Ordering::Relaxed)
+        .then(std::time::Instant::now)
+}
+
+pub(crate) fn finish_perf_frame(started: Option<std::time::Instant>) {
+    if let Some(started) = started {
+        let ms = started.elapsed().as_secs_f32() * 1000.0;
+        WRITER_PERF_HUD.with(|s| s.borrow_mut().record_frame_ms(ms));
+    }
+}
+
 fn sync_toasts(app: &WriterApp) {
     use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
     let items: Vec<crate::LoomToastItem> = WRITER_TOASTS.with(|q| {

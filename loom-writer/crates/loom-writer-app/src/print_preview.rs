@@ -771,6 +771,7 @@ pub(crate) fn open_document(app: &WriterApp, doc: &WriterDocument) {
 
 /// Refreshes the Print Preview geometry and page content using the currently selected setup controls.
 pub(crate) fn refresh_preview(app: &WriterApp, state: &GuiState) {
+    let perf_started = crate::window_chrome::perf_frame_start();
     crate::window_chrome::record_perf_rebuild();
     let doc = state.current.borrow();
     refresh_preview_for_doc(app, &doc);

@@ -15,8 +15,23 @@ export struct WriterOutlineEntry {
 export component WriterOutlinePane inherits Rectangle {
     in property <[WriterOutlineEntry]> entries: [];
     in-out property <int> mode: 0; // 0 = Outline, 1 = Pages
+    in-out property <int> focused-index: -1;
+    in-out property <length> outline-scroll-y: 0px;
+    property <length> row-stride: Theme.tokens.metrics.control-height + 2px;
     callback jump(int);
     callback close-requested;
+
+    function reveal-entry(i: int) {
+        if (root.entries.length <= 0) { return; }
+        let clamped = clamp(i, 0, root.entries.length - 1);
+        let row_y = clamped * root.row-stride;
+        if (row_y < -root.outline-scroll-y) {
+            root.outline-scroll-y = -row_y;
+        } else if (row_y + root.row-stride > -root.outline-scroll-y + 320px) {
+            root.outline-scroll-y = min(0px, 320px - (row_y + root.row-stride));
+        }
+        root.focused-index = clamped;
+    }
 
     property <length> resolved-width: LoomPanelLayout.left-width > 0px ? LoomPanelLayout.left-width : 220px;
     width: root.resolved-width * (1.0 + 0.7 * (max(1.0, Theme.text-scale) - 1.0));
@@ -113,7 +128,8 @@ export component WriterOutlinePane inherits Rectangle {
 
         if root.mode == 0 : outline-flick := Flickable {
             vertical-stretch: 1;
-            property <length> row-stride: Theme.tokens.metrics.control-height + 2px;
+            viewport-y <=> root.outline-scroll-y;
+            property <length> row-stride: root.row-stride;
             property <int> first-visible: max(0, Math.floor(-self.viewport-y / self.row-stride) - 2);
             property <int> visible-count: min(
                 max(0, root.entries.length - self.first-visible),
@@ -129,6 +145,8 @@ export component WriterOutlinePane inherits Rectangle {
 
                 for offset in outline-flick.visible-count : Rectangle {
                     property <int> idx: outline-flick.first-visible + offset;
+                    property <int> want-focus: root.focused-index;
+                    changed want-focus => { if (self.want-focus == self.idx) { row-focus.focus(); } }
                     property <WriterOutlineEntry> entry: root.entries[idx];
                     x: Theme.tokens.space.sm;
                     y: idx * outline-flick.row-stride;
@@ -159,10 +177,14 @@ export component WriterOutlinePane inherits Rectangle {
                             horizontal-stretch: 1;
                         }
                     }
-                    // Keyboard: Tab reaches each heading, Enter or Space goes to it,
-                    // Escape closes the outline.
+                    // Keyboard: Tab reaches headings, Up/Down/Home/End move across
+                    // virtualized rows, Enter/Space jumps, Escape closes.
                     row-focus := FocusScope {
                         key-pressed(event) => {
+                            if (event.text == Key.DownArrow) { root.reveal-entry(idx + 1); return accept; }
+                            if (event.text == Key.UpArrow) { root.reveal-entry(idx - 1); return accept; }
+                            if (event.text == Key.Home) { root.reveal-entry(0); return accept; }
+                            if (event.text == Key.End) { root.reveal-entry(root.entries.length - 1); return accept; }
                             if (event.text == Key.Return || event.text == " ") { root.jump(idx); return accept; }
                             if (event.text == Key.Escape) { root.close-requested(); return accept; }
                             return reject;

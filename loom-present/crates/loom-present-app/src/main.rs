@@ -126,6 +126,7 @@ fn parse_args() -> Result<Args, String> {
                 args.scale_factor = factor;
             }
             "--theme-chooser" => args.theme_chooser = true,
+            "--perf-hud" => {}
             "--open" => args.open = Some(iterator.next().ok_or("--open needs a path")?),
             other if !other.starts_with('-') && args.open.is_none() => {
                 args.open = Some(other.to_string());
@@ -758,6 +759,7 @@ fn refresh_without_recovery(app: &PresentApp, state: &GuiState) {
 }
 
 fn refresh_with_recovery(app: &PresentApp, state: &GuiState, recover: bool) {
+    let perf_started = element_style_ui::parity_ui::perf_frame_start();
     let session = state.session.borrow();
     let document = &session.document;
     let slide_changed =
@@ -987,6 +989,7 @@ fn refresh_with_recovery(app: &PresentApp, state: &GuiState, recover: bool) {
     if slide_changed {
         app.invoke_focus_slide_after_change();
     }
+    element_style_ui::parity_ui::finish_perf_frame(perf_started);
 }
 
 fn apply_theme(app: &PresentApp, theme: &str) {

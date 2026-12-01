@@ -89,6 +89,19 @@ pub(crate) fn record_perf_rebuild() {
     }
 }
 
+pub(crate) fn perf_frame_start() -> Option<std::time::Instant> {
+    SHEETS_PERF_ENABLED
+        .load(std::sync::atomic::Ordering::Relaxed)
+        .then(std::time::Instant::now)
+}
+
+pub(crate) fn finish_perf_frame(started: Option<std::time::Instant>) {
+    if let Some(started) = started {
+        let ms = started.elapsed().as_secs_f32() * 1000.0;
+        SHEETS_PERF_HUD.with(|s| s.borrow_mut().record_frame_ms(ms));
+    }
+}
+
 fn sync_perf_hud(app: &crate::SheetsApp) {
     use slint::ComponentHandle;
     let hud = app.global::<crate::LoomPerfHudState>();
