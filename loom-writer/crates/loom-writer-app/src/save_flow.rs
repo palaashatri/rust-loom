@@ -506,6 +506,11 @@ fn write_and_commit(
     set_recovery_notice(None);
     file_title::sync(app, state);
     app.set_document_dirty(document_is_dirty(state));
+    let toast_intent = if checkpoint_result.is_ok() {
+        "success"
+    } else {
+        "warning"
+    };
     let status = match (format, checkpoint_result) {
         (_, Err(error)) => {
             eprintln!("Writer recovery checkpoint failed: {error}");
@@ -517,7 +522,7 @@ fn write_and_commit(
         }
     };
     app.set_status_left(SharedString::from(status.as_str()));
-    crate::window_chrome::push_toast(app, status, "success");
+    crate::window_chrome::push_toast(app, status, toast_intent);
     Ok(true)
 }
 

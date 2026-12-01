@@ -131,6 +131,8 @@ export component LoomTabStrip inherits Rectangle {
 
     height: Theme.tokens.metrics.sheet-tab-height + (Theme.scaled-control-height - Theme.tokens.metrics.control-height);
     border-radius: root.is-segmented ? Theme.tokens.metrics.radius-medium : 0px;
+    border-width: tabs-focus.has-focus ? 2px : 0px;
+    border-color: tabs-focus.has-focus ? Theme.palette().focus : transparent;
     background: root.is-segmented ? Theme.palette().surface-sunken : Theme.palette().chrome;
     accessible-role: tab;
     accessible-label: root.label;

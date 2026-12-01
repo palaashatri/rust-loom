@@ -139,12 +139,20 @@ impl PerfHudSampler {
 
     /// Formats the rolling FPS string for `LoomPerfHudState`.
     pub fn fps_text(&self) -> String {
-        format!("{:.0} fps", self.fps())
+        if self.samples_ms.is_empty() {
+            "-- fps".to_string()
+        } else {
+            format!("{:.0} fps", self.fps())
+        }
     }
 
     /// Formats the p95 frame time string for `LoomPerfHudState`.
     pub fn p95_text(&self) -> String {
-        format!("p95 {:.1} ms", self.p95_ms())
+        if self.samples_ms.is_empty() {
+            "p95 -- ms".to_string()
+        } else {
+            format!("p95 {:.1} ms", self.p95_ms())
+        }
     }
 
     /// Formats the current process RSS in MiB for `LoomPerfHudState`.

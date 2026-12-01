@@ -211,6 +211,8 @@ fn parts_fingerprint(slide: &Slide) -> String {
         }
         if let Some(table) = element.table() {
             format!("{table:?}").hash(&mut hasher);
+            let cell = crate::object_parts::active_cell_for(element);
+            format!("{:?}", (cell.x, cell.y, cell.w, cell.h, cell.text.as_str())).hash(&mut hasher);
         }
         if let Some(chart) = element.chart() {
             format!("{chart:?}").hash(&mut hasher);

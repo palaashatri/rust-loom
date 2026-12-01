@@ -898,7 +898,13 @@ pub(crate) fn export_pdf(app: &WriterApp, state: &GuiState) -> Result<Option<Pat
         .save_file(&crate::writer_export_request(state))
     {
         Ok(Some(path)) => {
-            crate::export_pdf_file(&path, &export_doc, view)?;
+            if let Err(error) = crate::export_pdf_file(&path, &export_doc, view) {
+                let msg = format!("Export failed: {error}");
+                preview.set_status_message(SharedString::from(msg.as_str()));
+                app.set_status_left(SharedString::from(msg.as_str()));
+                crate::window_chrome::push_toast(app, msg, "danger");
+                return Err(error);
+            }
             let name = path
                 .file_name()
                 .and_then(|n| n.to_str())
