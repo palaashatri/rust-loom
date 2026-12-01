@@ -65,6 +65,25 @@ export struct ThemeTokens {
     reduced-motion: bool,
 }
 
+export global ThemeSharedScales {
+    out property <TypeScale> typography: {
+        micro: 10px, caption: 11px, body: 13px, body-large: 14px,
+        title: 13px, heading: 20px, display: 24px, display-large: 32px,
+    };
+    out property <Leading> leading: { ui: 18px, caption: 15px, body: 20px, title: 18px };
+    out property <Spacing> space: { xs: 2px, sm: 4px, md: 8px, lg: 12px, xl: 16px, xxl: 24px, xxxl: 32px, xxxxl: 48px };
+    out property <Metrics> metrics: {
+        control-height: 28px, compact-control-height: 24px,
+        toolbar-height: 40px, context-toolbar-height: 40px,
+        labeled-toolbar-min-height: 48px, labeled-toolbar-max-height: 52px,
+        header-height: 40px, panel-header-height: 32px,
+        status-height: 28px, sheet-tab-height: 30px,
+        formula-bar-height: 32px, icon-size: 16px, icon-small: 14px,
+        focus-ring: 2px, focus-offset: 2px,
+        radius-small: 4px, radius-medium: 6px, radius-large: 10px,
+    };
+}
+
 export global ThemeHighContrastLight {
     in-out property <ThemeTokens> tokens: {
         palette: {
@@ -109,26 +128,14 @@ export global ThemeHighContrastLight {
             meter-good: #0a5c26,
             meter-warn: #7a3b00,
         },
-        typography: {
-            micro: 10px, caption: 11px, body: 13px, body-large: 14px,
-            title: 13px, heading: 20px, display: 24px, display-large: 32px,
-        },
-        leading: { ui: 18px, caption: 15px, body: 20px, title: 18px },
-        space: { xs: 2px, sm: 4px, md: 8px, lg: 12px, xl: 16px, xxl: 24px, xxxl: 32px, xxxxl: 48px },
+        typography: ThemeSharedScales.typography,
+        leading: ThemeSharedScales.leading,
+        space: ThemeSharedScales.space,
         motion: {
             instant-ms: 0, fast-ms: 0, standard-ms: 0, deliberate-ms: 0,
             ease-out-x1: 0.0, ease-out-y1: 1.0, ease-out-x2: 1.0, ease-out-y2: 1.0,
         },
-        metrics: {
-            control-height: 28px, compact-control-height: 24px,
-            toolbar-height: 40px, context-toolbar-height: 40px,
-            labeled-toolbar-min-height: 48px, labeled-toolbar-max-height: 52px,
-            header-height: 40px, panel-header-height: 32px,
-            status-height: 28px, sheet-tab-height: 30px,
-            formula-bar-height: 32px, icon-size: 16px, icon-small: 14px,
-            focus-ring: 2px, focus-offset: 2px,
-            radius-small: 4px, radius-medium: 6px, radius-large: 10px,
-        },
+        metrics: ThemeSharedScales.metrics,
         reduced-motion: true,
     };
 }
@@ -177,26 +184,14 @@ export global ThemeMonokaiDark {
             meter-good: #a6e22e,
             meter-warn: #e6db74,
         },
-        typography: {
-            micro: 10px, caption: 11px, body: 13px, body-large: 14px,
-            title: 13px, heading: 20px, display: 24px, display-large: 32px,
-        },
-        leading: { ui: 18px, caption: 15px, body: 20px, title: 18px },
-        space: { xs: 2px, sm: 4px, md: 8px, lg: 12px, xl: 16px, xxl: 24px, xxxl: 32px, xxxxl: 48px },
+        typography: ThemeSharedScales.typography,
+        leading: ThemeSharedScales.leading,
+        space: ThemeSharedScales.space,
         motion: {
             instant-ms: 0, fast-ms: 120, standard-ms: 180, deliberate-ms: 220,
             ease-out-x1: 0.33, ease-out-y1: 1.0, ease-out-x2: 0.68, ease-out-y2: 1.0,
         },
-        metrics: {
-            control-height: 28px, compact-control-height: 24px,
-            toolbar-height: 40px, context-toolbar-height: 40px,
-            labeled-toolbar-min-height: 48px, labeled-toolbar-max-height: 52px,
-            header-height: 40px, panel-header-height: 32px,
-            status-height: 28px, sheet-tab-height: 30px,
-            formula-bar-height: 32px, icon-size: 16px, icon-small: 14px,
-            focus-ring: 2px, focus-offset: 2px,
-            radius-small: 4px, radius-medium: 6px, radius-large: 10px,
-        },
+        metrics: ThemeSharedScales.metrics,
         reduced-motion: false,
     };
 }
@@ -245,26 +240,14 @@ export global ThemeMonokaiLight {
             meter-good: #2e7d00,
             meter-warn: #8a5a00,
         },
-        typography: {
-            micro: 10px, caption: 11px, body: 13px, body-large: 14px,
-            title: 13px, heading: 20px, display: 24px, display-large: 32px,
-        },
-        leading: { ui: 18px, caption: 15px, body: 20px, title: 18px },
-        space: { xs: 2px, sm: 4px, md: 8px, lg: 12px, xl: 16px, xxl: 24px, xxxl: 32px, xxxxl: 48px },
+        typography: ThemeSharedScales.typography,
+        leading: ThemeSharedScales.leading,
+        space: ThemeSharedScales.space,
         motion: {
             instant-ms: 0, fast-ms: 120, standard-ms: 180, deliberate-ms: 220,
             ease-out-x1: 0.33, ease-out-y1: 1.0, ease-out-x2: 0.68, ease-out-y2: 1.0,
         },
-        metrics: {
-            control-height: 28px, compact-control-height: 24px,
-            toolbar-height: 40px, context-toolbar-height: 40px,
-            labeled-toolbar-min-height: 48px, labeled-toolbar-max-height: 52px,
-            header-height: 40px, panel-header-height: 32px,
-            status-height: 28px, sheet-tab-height: 30px,
-            formula-bar-height: 32px, icon-size: 16px, icon-small: 14px,
-            focus-ring: 2px, focus-offset: 2px,
-            radius-small: 4px, radius-medium: 6px, radius-large: 10px,
-        },
+        metrics: ThemeSharedScales.metrics,
         reduced-motion: false,
     };
 }
@@ -313,26 +296,14 @@ export global ThemeSolarizedDark {
             meter-good: #9bb219,
             meter-warn: #d4a317,
         },
-        typography: {
-            micro: 10px, caption: 11px, body: 13px, body-large: 14px,
-            title: 13px, heading: 20px, display: 24px, display-large: 32px,
-        },
-        leading: { ui: 18px, caption: 15px, body: 20px, title: 18px },
-        space: { xs: 2px, sm: 4px, md: 8px, lg: 12px, xl: 16px, xxl: 24px, xxxl: 32px, xxxxl: 48px },
+        typography: ThemeSharedScales.typography,
+        leading: ThemeSharedScales.leading,
+        space: ThemeSharedScales.space,
         motion: {
             instant-ms: 0, fast-ms: 120, standard-ms: 180, deliberate-ms: 220,
             ease-out-x1: 0.33, ease-out-y1: 1.0, ease-out-x2: 0.68, ease-out-y2: 1.0,
         },
-        metrics: {
-            control-height: 28px, compact-control-height: 24px,
-            toolbar-height: 40px, context-toolbar-height: 40px,
-            labeled-toolbar-min-height: 48px, labeled-toolbar-max-height: 52px,
-            header-height: 40px, panel-header-height: 32px,
-            status-height: 28px, sheet-tab-height: 30px,
-            formula-bar-height: 32px, icon-size: 16px, icon-small: 14px,
-            focus-ring: 2px, focus-offset: 2px,
-            radius-small: 4px, radius-medium: 6px, radius-large: 10px,
-        },
+        metrics: ThemeSharedScales.metrics,
         reduced-motion: false,
     };
 }
@@ -381,26 +352,14 @@ export global ThemeSolarizedLight {
             meter-good: #586e00,
             meter-warn: #855e00,
         },
-        typography: {
-            micro: 10px, caption: 11px, body: 13px, body-large: 14px,
-            title: 13px, heading: 20px, display: 24px, display-large: 32px,
-        },
-        leading: { ui: 18px, caption: 15px, body: 20px, title: 18px },
-        space: { xs: 2px, sm: 4px, md: 8px, lg: 12px, xl: 16px, xxl: 24px, xxxl: 32px, xxxxl: 48px },
+        typography: ThemeSharedScales.typography,
+        leading: ThemeSharedScales.leading,
+        space: ThemeSharedScales.space,
         motion: {
             instant-ms: 0, fast-ms: 120, standard-ms: 180, deliberate-ms: 220,
             ease-out-x1: 0.33, ease-out-y1: 1.0, ease-out-x2: 0.68, ease-out-y2: 1.0,
         },
-        metrics: {
-            control-height: 28px, compact-control-height: 24px,
-            toolbar-height: 40px, context-toolbar-height: 40px,
-            labeled-toolbar-min-height: 48px, labeled-toolbar-max-height: 52px,
-            header-height: 40px, panel-header-height: 32px,
-            status-height: 28px, sheet-tab-height: 30px,
-            formula-bar-height: 32px, icon-size: 16px, icon-small: 14px,
-            focus-ring: 2px, focus-offset: 2px,
-            radius-small: 4px, radius-medium: 6px, radius-large: 10px,
-        },
+        metrics: ThemeSharedScales.metrics,
         reduced-motion: false,
     };
 }
@@ -449,26 +408,14 @@ export global ThemeNord {
             meter-good: #a3be8c,
             meter-warn: #ebcb8b,
         },
-        typography: {
-            micro: 10px, caption: 11px, body: 13px, body-large: 14px,
-            title: 13px, heading: 20px, display: 24px, display-large: 32px,
-        },
-        leading: { ui: 18px, caption: 15px, body: 20px, title: 18px },
-        space: { xs: 2px, sm: 4px, md: 8px, lg: 12px, xl: 16px, xxl: 24px, xxxl: 32px, xxxxl: 48px },
+        typography: ThemeSharedScales.typography,
+        leading: ThemeSharedScales.leading,
+        space: ThemeSharedScales.space,
         motion: {
             instant-ms: 0, fast-ms: 120, standard-ms: 180, deliberate-ms: 220,
             ease-out-x1: 0.33, ease-out-y1: 1.0, ease-out-x2: 0.68, ease-out-y2: 1.0,
         },
-        metrics: {
-            control-height: 28px, compact-control-height: 24px,
-            toolbar-height: 40px, context-toolbar-height: 40px,
-            labeled-toolbar-min-height: 48px, labeled-toolbar-max-height: 52px,
-            header-height: 40px, panel-header-height: 32px,
-            status-height: 28px, sheet-tab-height: 30px,
-            formula-bar-height: 32px, icon-size: 16px, icon-small: 14px,
-            focus-ring: 2px, focus-offset: 2px,
-            radius-small: 4px, radius-medium: 6px, radius-large: 10px,
-        },
+        metrics: ThemeSharedScales.metrics,
         reduced-motion: false,
     };
 }
@@ -517,26 +464,14 @@ export global ThemeCatppuccinMocha {
             meter-good: #a6e3a1,
             meter-warn: #f9e2af,
         },
-        typography: {
-            micro: 10px, caption: 11px, body: 13px, body-large: 14px,
-            title: 13px, heading: 20px, display: 24px, display-large: 32px,
-        },
-        leading: { ui: 18px, caption: 15px, body: 20px, title: 18px },
-        space: { xs: 2px, sm: 4px, md: 8px, lg: 12px, xl: 16px, xxl: 24px, xxxl: 32px, xxxxl: 48px },
+        typography: ThemeSharedScales.typography,
+        leading: ThemeSharedScales.leading,
+        space: ThemeSharedScales.space,
         motion: {
             instant-ms: 0, fast-ms: 120, standard-ms: 180, deliberate-ms: 220,
             ease-out-x1: 0.33, ease-out-y1: 1.0, ease-out-x2: 0.68, ease-out-y2: 1.0,
         },
-        metrics: {
-            control-height: 28px, compact-control-height: 24px,
-            toolbar-height: 40px, context-toolbar-height: 40px,
-            labeled-toolbar-min-height: 48px, labeled-toolbar-max-height: 52px,
-            header-height: 40px, panel-header-height: 32px,
-            status-height: 28px, sheet-tab-height: 30px,
-            formula-bar-height: 32px, icon-size: 16px, icon-small: 14px,
-            focus-ring: 2px, focus-offset: 2px,
-            radius-small: 4px, radius-medium: 6px, radius-large: 10px,
-        },
+        metrics: ThemeSharedScales.metrics,
         reduced-motion: false,
     };
 }
@@ -585,26 +520,14 @@ export global ThemeCatppuccinLatte {
             meter-good: #26731e,
             meter-warn: #8f550b,
         },
-        typography: {
-            micro: 10px, caption: 11px, body: 13px, body-large: 14px,
-            title: 13px, heading: 20px, display: 24px, display-large: 32px,
-        },
-        leading: { ui: 18px, caption: 15px, body: 20px, title: 18px },
-        space: { xs: 2px, sm: 4px, md: 8px, lg: 12px, xl: 16px, xxl: 24px, xxxl: 32px, xxxxl: 48px },
+        typography: ThemeSharedScales.typography,
+        leading: ThemeSharedScales.leading,
+        space: ThemeSharedScales.space,
         motion: {
             instant-ms: 0, fast-ms: 120, standard-ms: 180, deliberate-ms: 220,
             ease-out-x1: 0.33, ease-out-y1: 1.0, ease-out-x2: 0.68, ease-out-y2: 1.0,
         },
-        metrics: {
-            control-height: 28px, compact-control-height: 24px,
-            toolbar-height: 40px, context-toolbar-height: 40px,
-            labeled-toolbar-min-height: 48px, labeled-toolbar-max-height: 52px,
-            header-height: 40px, panel-header-height: 32px,
-            status-height: 28px, sheet-tab-height: 30px,
-            formula-bar-height: 32px, icon-size: 16px, icon-small: 14px,
-            focus-ring: 2px, focus-offset: 2px,
-            radius-small: 4px, radius-medium: 6px, radius-large: 10px,
-        },
+        metrics: ThemeSharedScales.metrics,
         reduced-motion: false,
     };
 }
