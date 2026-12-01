@@ -58,6 +58,7 @@ export component SlideSorterGrid inherits Rectangle {
                     Rectangle {
                         height: 140px;
                         horizontal-stretch: 1;
+                        cache-rendering-hint: true;
                         background: idx == root.active-index ? Theme.palette().selection-soft : Theme.palette().surface;
                         border-width: idx == root.active-index ? 2px : 1px;
                         border-color: idx == root.active-index ? Theme.palette().accent : Theme.palette().border;

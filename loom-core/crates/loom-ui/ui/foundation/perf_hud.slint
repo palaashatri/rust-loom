@@ -1,0 +1,50 @@
+import { Theme } from "../theme.slint";
+
+export global LoomPerfHudState {
+    in-out property <bool> enabled: false;
+    in-out property <string> fps-text: "60 fps";
+    in-out property <string> p95-text: "p95 0.0 ms";
+    in-out property <string> rss-text: "RSS 0 MB";
+    in-out property <string> rebuilds-text: "rebuilds 0";
+}
+
+export component LoomPerfHud inherits Rectangle {
+    visible: LoomPerfHudState.enabled;
+    width: 240px;
+    height: 26px;
+    border-radius: Theme.tokens.metrics.radius-small;
+    border-width: 1px;
+    border-color: Theme.palette().border;
+    background: Theme.palette().overlay;
+    accessible-role: AccessibleRole.none;
+
+    HorizontalLayout {
+        padding-left: Theme.tokens.space.sm;
+        padding-right: Theme.tokens.space.sm;
+        spacing: Theme.tokens.space.sm;
+        alignment: space-between;
+        cross-axis-alignment: center;
+
+        Text {
+            text: LoomPerfHudState.fps-text;
+            font-size: Theme.type.micro;
+            font-weight: 600;
+            color: Theme.palette().accent;
+        }
+        Text {
+            text: LoomPerfHudState.p95-text;
+            font-size: Theme.type.micro;
+            color: Theme.palette().ink;
+        }
+        Text {
+            text: LoomPerfHudState.rss-text;
+            font-size: Theme.type.micro;
+            color: Theme.palette().ink-secondary;
+        }
+        Text {
+            text: LoomPerfHudState.rebuilds-text;
+            font-size: Theme.type.micro;
+            color: Theme.palette().ink-secondary;
+        }
+    }
+}
