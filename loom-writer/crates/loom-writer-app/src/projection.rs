@@ -499,7 +499,7 @@ fn project_inner(
         let font_size = style.font_size_for_kind(block.kind.as_str());
         let marker = block.list_marker(numbers[line.block_index]);
         // The column the block's lines are aligned in: the text column less its indent.
-        let column_width = block.text_column_width(&style);
+        let column_width = (block.text_column_width(&style) - line.x_offset_pt).max(1.0);
         let x = ((line.bounds.x - base_page.x - style.margin_left_pt * zoom) / zoom).max(0.0);
         let y = ((line.bounds.y - base_page.y - style.margin_top_pt * zoom) / zoom).max(0.0);
         let height = (line.bounds.height / zoom)

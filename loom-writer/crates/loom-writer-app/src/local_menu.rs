@@ -38,6 +38,7 @@ pub(crate) const SUPPORTED_COMMANDS: &[&str] = &[
     "help.shortcuts",
     "view.inspector",
     "view.navigator",
+    "view.ruler",
     "view.zoom_in",
     "view.zoom_out",
     "view.zoom_actual",
@@ -213,6 +214,7 @@ pub(crate) fn writer_menu_bar() -> loom_desktop::MenuBar {
             vec![
                 MenuItem::check("view.inspector", "Format Inspector", false),
                 MenuItem::check("view.navigator", "Outline Navigator", false),
+                MenuItem::check("view.ruler", "Show Ruler", false),
             ],
             loom_desktop::appearance::menu_items(),
             loom_desktop::window_frame::menu_items(),

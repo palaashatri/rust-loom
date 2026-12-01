@@ -1,5 +1,4 @@
 import { FindBar } from "find_bar.slint";
-import { HorizontalRuler } from "horizontal_ruler.slint";
 import { Theme } from "theme.slint";
 import { WriterFormatState } from "alignment_state.slint";
 import { PageImages, WriterCommentRect, WriterPageImage, WriterRenderBlock, WriterSelectionRect, WriterTableCellRect } from "writer_projection.slint";
@@ -136,21 +135,11 @@ export component WriterDocumentEditor inherits Rectangle {
 
     focus-touch := TouchArea { clicked => { editor.focus(); } }
 
-    if WriterFormatState.show-ruler : HorizontalRuler {
+    Rectangle {
         x: 0px;
         y: 0px;
         width: root.width;
-        page-width: WriterFormatState.page-width-px;
-        margin-left: WriterFormatState.margin-left-px;
-        margin-right: WriterFormatState.margin-right-px;
-        zoom: root.page-zoom;
-    }
-
-    Rectangle {
-        x: 0px;
-        y: WriterFormatState.show-ruler ? 20px : 0px;
-        width: root.width;
-        height: max(1px, root.height - (WriterFormatState.show-ruler ? 20px : 0px));
+        height: root.height;
 
     if WriterFormatState.watermark-text != "" : Text {
         x: 0px;

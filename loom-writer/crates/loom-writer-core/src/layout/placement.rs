@@ -182,7 +182,7 @@ impl Placer {
                     height,
                     self.usable_width,
                 );
-                let x_off = excl_x;
+                let x_off = excl_x + line.x_offset_pt;
                 self.lines.push(FlowLine {
                     block_index: segment.block_index,
                     start: line.start,

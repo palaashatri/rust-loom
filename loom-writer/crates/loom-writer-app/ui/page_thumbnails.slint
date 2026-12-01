@@ -1,0 +1,125 @@
+import { Theme } from "theme.slint";
+
+/// One miniature page card in the left navigator's Pages mode.
+export struct WriterPageThumbnail {
+    page-number: int,
+    preview: string,
+    active: bool,
+}
+
+/// Shared state for Page Thumbnails mode in the left navigator.
+export global PageThumbnailsState {
+    in-out property <[WriterPageThumbnail]> thumbnails: [];
+    in-out property <int> page-count: 1;
+    in-out property <int> current-page: 1;
+    /// Aspect ratio height / width (e.g. 1.414 for portrait A4, 0.707 for landscape).
+    in-out property <float> aspect-ratio: 1.414;
+    callback jump-to-page(int);
+}
+
+/// Miniature page cards for the Pages mode of the left navigator.
+export component PageThumbnailsPane inherits Flickable {
+    callback close-requested;
+
+    viewport-width: self.width;
+    viewport-height: max(self.height, cards.preferred-height);
+
+    cards := VerticalLayout {
+        spacing: Theme.tokens.space.md;
+        padding-left: Theme.tokens.space.lg;
+        padding-right: Theme.tokens.space.lg;
+        padding-top: Theme.tokens.space.xs;
+        padding-bottom: Theme.tokens.space.md;
+        alignment: start;
+
+        for card in PageThumbnailsState.thumbnails : VerticalLayout {
+            spacing: Theme.tokens.space.xs;
+
+            page-card := Rectangle {
+                property <length> card-w: max(84px, cards.width - 2 * Theme.tokens.space.lg);
+                height: clamp(self.card-w * PageThumbnailsState.aspect-ratio, 72px, 168px);
+                border-radius: Theme.tokens.metrics.radius-medium;
+                border-width: card.active ? 2px : card-focus.has-focus ? 2px : 1px;
+                border-color: card.active ? Theme.palette().accent
+                    : card-focus.has-focus ? Theme.palette().focus
+                    : card-touch.has-hover ? Theme.palette().border-strong
+                    : Theme.palette().border;
+                background: Theme.palette().paper;
+                drop-shadow-blur: card.active ? 10px : 6px;
+                drop-shadow-offset-y: 2px;
+                drop-shadow-color: Theme.palette().shadow;
+                clip: true;
+                accessible-role: button;
+                accessible-label: "Page " + card.page-number + (card.active ? ", current page" : "");
+                accessible-description: "Jump to page " + card.page-number;
+                accessible-action-default => { PageThumbnailsState.jump-to-page(card.page-number); }
+
+                VerticalLayout {
+                    padding: Theme.tokens.space.md;
+                    spacing: Theme.tokens.space.xs;
+                    alignment: start;
+
+                    if card.preview != "" : Text {
+                        text: card.preview;
+                        font-size: Theme.type.micro;
+                        color: Theme.palette().paper-ink;
+                        opacity: 0.72;
+                        wrap: word-wrap;
+                        overflow: elide;
+                        max-height: 44px;
+                        horizontal-alignment: Theme.rtl ? right : left;
+                    }
+
+                    // Subtle miniature text-line skeleton below preview excerpt
+                    for line in [0, 1, 2, 3] : Rectangle {
+                        height: 3px;
+                        width: line == 3 ? 62% : line == 1 ? 92% : 100%;
+                        border-radius: 1.5px;
+                        background: Theme.palette().paper-muted;
+                        opacity: 0.25;
+                    }
+                }
+
+                card-focus := FocusScope {
+                    key-pressed(event) => {
+                        if (event.text == Key.Return || event.text == " ") {
+                            PageThumbnailsState.jump-to-page(card.page-number);
+                            return accept;
+                        }
+                        if (event.text == Key.Escape) {
+                            root.close-requested();
+                            return accept;
+                        }
+                        return reject;
+                    }
+                }
+                card-touch := TouchArea {
+                    clicked => { PageThumbnailsState.jump-to-page(card.page-number); }
+                }
+            }
+
+            // Centered page number pill beneath each miniature card (Pages-style)
+            HorizontalLayout {
+                alignment: center;
+                Rectangle {
+                    min-width: 24px;
+                    height: 18px;
+                    border-radius: 9px;
+                    background: card.active ? Theme.palette().accent : transparent;
+                    HorizontalLayout {
+                        padding-left: Theme.tokens.space.sm;
+                        padding-right: Theme.tokens.space.sm;
+                        Text {
+                            text: card.page-number;
+                            font-size: Theme.type.micro;
+                            font-weight: card.active ? 600 : 500;
+                            color: card.active ? Theme.palette().accent-ink : Theme.palette().ink-secondary;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
