@@ -553,6 +553,7 @@ fn parse_foreground_color(input: &str) -> Option<String> {
 /// Publish all selection-derived fields through the same model projection for
 /// initial load, edits, undo/redo, and pointer/keyboard selection changes.
 pub(crate) fn project_document_controls(app: &WriterApp, document: &WriterDocument) {
+    crate::ruler_actions::sync_from_document(app, document);
     let selection = document.selection();
     let range = DocumentSelection::range(selection.anchor, selection.focus);
     let mut formatting = formatting_state_for_selection(document, range.clone());

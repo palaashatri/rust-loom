@@ -179,7 +179,7 @@ fn line_origin(style: &PageStyle, block: &RichBlock, line: &FlowLine) -> f32 {
     if line.shaped_line.is_some() {
         return line.bounds.x;
     }
-    let column = block.text_column_width(style);
+    let column = (block.text_column_width(style) - line.x_offset_pt).max(1.0);
     let resolved = block
         .style
         .alignment

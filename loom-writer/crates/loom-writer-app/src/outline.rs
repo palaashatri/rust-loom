@@ -18,10 +18,12 @@ use crate::{
 const TOP_MARGIN: f32 = 28.0;
 
 type Row = (String, i32, bool);
+type ThumbKey = (i32, i32, u32, Vec<String>);
 
 std::thread_local! {
     /// What the pane currently shows, so unchanged text does not rebuild it.
     static PUBLISHED: RefCell<Vec<Row>> = const { RefCell::new(Vec::new()) };
+    static PUBLISHED_THUMBS: RefCell<Option<ThumbKey>> = const { RefCell::new(None) };
 }
 
 /// Bytes before the first character of block `index`; the same offset space
@@ -54,6 +56,68 @@ fn current_heading(entries: &[OutlineEntry], doc: &WriterDocument) -> Option<usi
         .rposition(|entry| entry.block_index <= caret_block)
 }
 
+fn publish_page_thumbnails(app: &WriterApp, doc: &WriterDocument) {
+    let thumbs = app.global::<crate::PageThumbnailsState>();
+    let page_style = doc.page.page_style();
+    let page_h = page_style.height_pt.max(1.0);
+    let aspect_ratio = (page_h / page_style.width_pt.max(1.0)).clamp(0.4, 2.5);
+    let pages = doc.paginate(&page_style).ok();
+    let page_count = pages
+        .as_ref()
+        .map(|p| p.len().max(1) as i32)
+        .unwrap_or_else(|| app.get_page_count().max(1));
+    let current_page = ((app.get_scroll_y() / page_h).floor() as i32 + 1).clamp(1, page_count);
+    let previews: Vec<String> = if let Some(pages) = pages {
+        pages
+            .iter()
+            .map(|page| {
+                let mut text = String::new();
+                for frag in &page.fragments {
+                    let t = frag.text.trim();
+                    if !t.is_empty() {
+                        if !text.is_empty() {
+                            text.push(' ');
+                        }
+                        text.push_str(t);
+                        if text.chars().count() >= 120 {
+                            break;
+                        }
+                    }
+                }
+                text.chars().take(120).collect()
+            })
+            .collect()
+    } else {
+        vec![String::new(); page_count as usize]
+    };
+    let key: ThumbKey = (
+        page_count,
+        current_page,
+        aspect_ratio.to_bits(),
+        previews.clone(),
+    );
+    if PUBLISHED_THUMBS.with(|cell| cell.borrow().as_ref() == Some(&key)) {
+        return;
+    }
+    let model: Vec<crate::WriterPageThumbnail> = previews
+        .iter()
+        .enumerate()
+        .map(|(i, preview)| {
+            let page_number = i as i32 + 1;
+            crate::WriterPageThumbnail {
+                page_number,
+                preview: preview.as_str().into(),
+                active: page_number == current_page,
+            }
+        })
+        .collect();
+    thumbs.set_page_count(page_count);
+    thumbs.set_current_page(current_page);
+    thumbs.set_aspect_ratio(aspect_ratio);
+    thumbs.set_thumbnails(Rc::new(VecModel::from(model)).into());
+    PUBLISHED_THUMBS.with(|cell| *cell.borrow_mut() = Some(key));
+}
+
 /// Shows the document's headings in the pane. Does nothing while the pane is
 /// hidden.
 pub(crate) fn publish(app: &WriterApp, doc: &WriterDocument) {
@@ -61,6 +125,7 @@ pub(crate) fn publish(app: &WriterApp, doc: &WriterDocument) {
     if !app.get_show_navigator() {
         return;
     }
+    publish_page_thumbnails(app, doc);
     let entries = extract_outline(&doc.blocks);
     let current = current_heading(&entries, doc);
     let rows: Vec<Row> = entries
@@ -87,13 +152,6 @@ pub(crate) fn publish(app: &WriterApp, doc: &WriterDocument) {
         .collect();
     app.set_outline_entries(Rc::new(VecModel::from(model)).into());
     PUBLISHED.with(|published| *published.borrow_mut() = rows);
-
-    let thumbs = app.global::<crate::PageThumbnailsState>();
-    let page_count = app.get_page_count().max(1);
-    thumbs.set_page_count(page_count);
-    let page_h = doc.page.page_style().height_pt.max(1.0);
-    let current_page = ((app.get_scroll_y() / page_h).floor() as i32 + 1).clamp(1, page_count);
-    thumbs.set_current_page(current_page);
 }
 
 /// Moves the caret to the `index`th heading and scrolls it to the top of the

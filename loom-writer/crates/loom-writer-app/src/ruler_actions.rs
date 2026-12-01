@@ -58,16 +58,16 @@ fn apply_margin(
 ) {
     let mut next = state.current.borrow().clone();
     let style = next.page.page_style();
-    let max_w = style.width_pt.max(144.0);
+    let max_w = style.width_pt.max(36.0);
     let mut left_val = style.margin_left_pt;
     let mut right_val = style.margin_right_pt;
     if let Some(left) = left_pt {
-        let max_left = (max_w - right_val - 72.0).max(18.0);
-        left_val = left.clamp(18.0, max_left);
+        let max_left = (max_w - right_val - 36.0).max(0.0);
+        left_val = left.clamp(0.0, max_left);
     }
     if let Some(right) = right_pt {
-        let max_right = (max_w - left_val - 72.0).max(18.0);
-        right_val = right.clamp(18.0, max_right);
+        let max_right = (max_w - left_val - 36.0).max(0.0);
+        right_val = right.clamp(0.0, max_right);
     }
     if let Ok(geom) = loom_writer_core::CustomPageGeometry::from_points(
         style.width_pt,
@@ -86,6 +86,24 @@ fn apply_margin(
     fmt.set_margin_right_px(right_val);
 }
 
+/// Sync ruler indent handles from the active paragraph at the current selection.
+pub(crate) fn sync_from_document(app: &WriterApp, doc: &loom_writer_core::WriterDocument) {
+    let first_para = loom_writer_core::selected_block_indices(doc, doc.selection())
+        .into_iter()
+        .find(|&i| {
+            doc.blocks
+                .get(i)
+                .is_some_and(|b| b.kind != loom_writer_core::TABLE_BLOCK_KIND && !b.is_image())
+        });
+    let (li, fli) = first_para
+        .and_then(|i| doc.blocks.get(i))
+        .map(|b| (b.style.left_indent, b.style.first_line_indent))
+        .unwrap_or((0.0, 0.0));
+    let ruler = app.global::<WriterRulerState>();
+    ruler.set_left_indent_px(li);
+    ruler.set_first_line_indent_px(fli);
+}
+
 fn apply_indent(
     app: &WriterApp,
     state: &Rc<GuiState>,
@@ -93,30 +111,28 @@ fn apply_indent(
     first_line_indent: Option<f32>,
 ) {
     let mut next = state.current.borrow().clone();
-    let idx = next
-        .selection()
-        .focus
-        .min(next.blocks.len().saturating_sub(1));
-    let mut updated_left = None;
-    let mut updated_first = None;
-    if let Some(block) = next.blocks.get_mut(idx) {
-        if let Some(li) = left_indent {
-            block.style.left_indent = li.clamp(0.0, 144.0);
-            updated_left = Some(block.style.left_indent);
-        }
-        if let Some(fli) = first_line_indent {
-            block.style.first_line_indent = fli.clamp(0.0, 144.0);
-            updated_first = Some(block.style.first_line_indent);
+    let indices: Vec<usize> = loom_writer_core::selected_block_indices(&next, next.selection())
+        .into_iter()
+        .filter(|&i| {
+            next.blocks
+                .get(i)
+                .is_some_and(|b| b.kind != loom_writer_core::TABLE_BLOCK_KIND && !b.is_image())
+        })
+        .collect();
+    for idx in indices {
+        if let Some(block) = next.blocks.get_mut(idx) {
+            if let Some(li) = left_indent {
+                block.style.left_indent = li.clamp(0.0, 144.0);
+                block.style.first_line_indent =
+                    block.style.first_line_indent.max(-block.style.left_indent);
+            }
+            if let Some(fli) = first_line_indent {
+                block.style.first_line_indent = fli.clamp(-block.style.left_indent, 144.0);
+            }
         }
     }
     let _ = apply_with_history(app, state, next, HistoryKind::DocumentAction);
-    let ruler = app.global::<WriterRulerState>();
-    if let Some(li) = updated_left {
-        ruler.set_left_indent_px(li);
-    }
-    if let Some(fli) = updated_first {
-        ruler.set_first_line_indent_px(fli);
-    }
+    sync_from_document(app, &state.current.borrow());
 }
 
 #[cfg(test)]

@@ -70,6 +70,7 @@ struct CachedBlock {
     runs: Vec<StyleRun>,
     direction: loom_text::ParagraphDirection,
     alignment: loom_text::Alignment,
+    first_line_indent_bits: u32,
     /// Where every grapheme of the text sits, independent of the wrap width.
     measure: Rc<LineMeasure>,
     /// Paragraph bidi levels, shared by every wrapped line of this block.
@@ -104,11 +105,21 @@ thread_local! {
 /// Wrapped lines and text counts for one block, from the cache when the block
 /// has not changed since it was last wrapped at this size and width.
 fn wrapped(block: &RichBlock, font_size: f32, width: f32) -> BlockInfo {
+    wrapped_with_first_line_indent(block, font_size, width, 0.0)
+}
+
+fn wrapped_with_first_line_indent(
+    block: &RichBlock,
+    font_size: f32,
+    width: f32,
+    first_line_indent: f32,
+) -> BlockInfo {
     WRAP_CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
         let generation = cache.generation;
         let text = block.text.as_str();
         let (font_bits, width_bits) = (font_size.to_bits(), width.to_bits());
+        let first_line_indent_bits = first_line_indent.to_bits();
         let epoch = crate::fonts::font_epoch();
         // The grapheme positions depend on the text, runs and size only, so a
         // block that is re-wrapped at a new width keeps them.
@@ -122,6 +133,7 @@ fn wrapped(block: &RichBlock, font_size: f32, width: f32) -> BlockInfo {
                 && hit.kind == block.kind
                 && hit.direction == block.style.direction
                 && hit.alignment == block.style.alignment
+                && hit.first_line_indent_bits == first_line_indent_bits
             {
                 if hit.width_bits == width_bits {
                     hit.seen = generation;
@@ -149,6 +161,62 @@ fn wrapped(block: &RichBlock, font_size: f32, width: f32) -> BlockInfo {
                     .into_iter()
                     .map(|span| (span, None))
                     .collect()
+            } else if first_line_indent.abs() > f32::EPSILON && !text.is_empty() {
+                let first_width = (width - first_line_indent).max(1.0);
+                let first_end = shape_wrapped_block_lines(block, font_size, first_width)
+                    .and_then(|v| v.into_iter().next().map(|(r, _)| r.end))
+                    .or_else(|| {
+                        measure
+                            .wrap(text, first_width)
+                            .into_iter()
+                            .next()
+                            .map(|(_, e)| e)
+                    })
+                    .unwrap_or(text.len())
+                    .clamp(text.chars().next().map_or(0, char::len_utf8), text.len());
+                let mut ranges = Vec::with_capacity(2);
+                ranges.push(0..first_end);
+                if first_end < text.len() {
+                    let rem = &text[first_end..];
+                    let mut rem_block = RichBlock::new(block.id, block.kind.as_str(), rem);
+                    rem_block.style = block.style.clone();
+                    rem_block.runs = block
+                        .runs
+                        .iter()
+                        .filter_map(|r| {
+                            if r.end <= first_end {
+                                return None;
+                            }
+                            let mut cloned = r.clone();
+                            cloned.start = r.start.saturating_sub(first_end);
+                            cloned.end = r.end.saturating_sub(first_end).min(rem.len());
+                            (cloned.start < cloned.end).then_some(cloned)
+                        })
+                        .collect();
+                    if let Some(rest) = shape_wrapped_block_lines(&rem_block, font_size, width) {
+                        for (r, _) in rest {
+                            ranges.push((first_end + r.start)..(first_end + r.end));
+                        }
+                    } else {
+                        let rem_measure = measure_block(&rem_block, font_size);
+                        for (s, e) in rem_measure.wrap(rem, width) {
+                            ranges.push((first_end + s)..(first_end + e));
+                        }
+                    }
+                }
+                let mut out = Vec::with_capacity(ranges.len());
+                let first_shaped = shape_block_lines(block, &ranges[..1], font_size, first_width);
+                out.push((
+                    (ranges[0].start, ranges[0].end),
+                    first_shaped.into_iter().next().flatten(),
+                ));
+                if ranges.len() > 1 {
+                    let rest_shaped = shape_block_lines(block, &ranges[1..], font_size, width);
+                    for (r, s) in ranges[1..].iter().zip(rest_shaped) {
+                        out.push(((r.start, r.end), s));
+                    }
+                }
+                out
             } else if let Some(shaped) = shape_wrapped_block_lines(block, font_size, width) {
                 shaped
                     .into_iter()
@@ -165,7 +233,8 @@ fn wrapped(block: &RichBlock, font_size: f32, width: f32) -> BlockInfo {
             };
         let lines: Vec<WrappedLine> = measured_lines
             .into_iter()
-            .map(|((start, end), shaped_line)| {
+            .enumerate()
+            .map(|(line_idx, ((start, end), shaped_line))| {
                 let shaped_line = shaped_line.map(Arc::new);
                 WrappedLine {
                     start,
@@ -173,7 +242,11 @@ fn wrapped(block: &RichBlock, font_size: f32, width: f32) -> BlockInfo {
                     advance_pt: shaped_line
                         .as_ref()
                         .map_or_else(|| measure.advance(start, end), |line| line.width_pt()),
-                    x_offset_pt: 0.0,
+                    x_offset_pt: if line_idx == 0 && block.kind != crate::TABLE_BLOCK_KIND {
+                        first_line_indent
+                    } else {
+                        0.0
+                    },
                     shaped_line,
                 }
             })
@@ -201,6 +274,7 @@ fn wrapped(block: &RichBlock, font_size: f32, width: f32) -> BlockInfo {
                 runs: block.runs.clone(),
                 direction: block.style.direction,
                 alignment: block.style.alignment,
+                first_line_indent_bits,
                 measure,
                 bidi_runs,
                 lines: lines.clone(),
@@ -274,12 +348,24 @@ fn wrapped_document_block(
     block: &RichBlock,
     font_size: f32,
     width: f32,
+    first_line_indent: f32,
 ) -> BlockInfo {
     if block.kind == crate::TABLE_BLOCK_KIND {
-        return wrapped(block, font_size, width);
+        return wrapped_with_first_line_indent(block, font_size, width, 0.0);
     }
     let advances = footnote_layout::inline_advances_for_block(doc, block.id, font_size);
-    wrapped_with_inline_advances(block, font_size, width, &advances)
+    if advances.is_empty() {
+        return wrapped_with_first_line_indent(block, font_size, width, first_line_indent);
+    }
+    let mut info = wrapped_with_inline_advances(block, font_size, width, &advances);
+    if first_line_indent.abs() > f32::EPSILON {
+        let mut lines: Vec<WrappedLine> = info.lines.iter().cloned().collect();
+        if let Some(first) = lines.first_mut() {
+            first.x_offset_pt = first_line_indent;
+        }
+        info.lines = lines.into();
+    }
+    info
 }
 
 fn wrap_block_with_exclusions(
@@ -297,7 +383,7 @@ fn wrap_block_with_exclusions(
             .iter()
             .any(|e| e.y_pt + e.height_pt + e.margins.bottom_pt > start_y);
     if !any_active {
-        return wrapped_document_block(doc, block, font_size, col_width);
+        return wrapped_document_block(doc, block, font_size, col_width, 0.0);
     }
 
     let mut ranges: Vec<Range<usize>> = Vec::new();
@@ -479,6 +565,20 @@ impl RichBlock {
         let usable = style.width_pt - style.margin_left_pt - style.margin_right_pt;
         (usable - self.text_start_pt(style)).max(1.0)
     }
+
+    /// First-line indent in points relative to [`Self::text_start_pt`], supporting
+    /// both positive paragraph indents and negative hanging indents.
+    pub fn first_line_indent_pt(&self, style: &PageStyle) -> f32 {
+        if self.kind == crate::TABLE_BLOCK_KIND
+            || self.is_image()
+            || !self.style.first_line_indent.is_finite()
+        {
+            return 0.0;
+        }
+        let min_fli = -self.text_start_pt(style);
+        let max_fli = (self.text_column_width(style) - 1.0).max(0.0);
+        self.style.first_line_indent.clamp(min_fli, max_fli)
+    }
 }
 
 struct Pagination {
@@ -545,7 +645,13 @@ impl WriterDocument {
                     &placer.exclusions,
                 )
             } else {
-                wrapped_document_block(self, block, font_size, col_width)
+                wrapped_document_block(
+                    self,
+                    block,
+                    font_size,
+                    col_width,
+                    block.first_line_indent_pt(style),
+                )
             };
             if let Some(image) = block.image.as_ref() {
                 if let Some(wrap) = image
@@ -621,6 +727,7 @@ impl WriterDocument {
                         next,
                         next_size,
                         next.text_column_width(style),
+                        next.first_line_indent_pt(style),
                     );
                     let next_height = next
                         .object_display_size(usable_width, usable_height)
@@ -662,8 +769,13 @@ impl WriterDocument {
                 .filter(|_| placer.used > 0.0)
             {
                 let next_size = style.font_size_for_kind(next.kind.as_str());
-                let next_info =
-                    wrapped_document_block(self, next, next_size, next.text_column_width(style));
+                let next_info = wrapped_document_block(
+                    self,
+                    next,
+                    next_size,
+                    next.text_column_width(style),
+                    next.first_line_indent_pt(style),
+                );
                 let next_height = next
                     .object_display_size(usable_width, usable_height)
                     .map_or_else(
@@ -991,6 +1103,7 @@ impl WriterDocument {
                             block,
                             font_size,
                             block.text_column_width(style),
+                            block.first_line_indent_pt(style),
                         );
                         cached_block = Some((block_index, info.clone()));
                         info
@@ -1017,7 +1130,11 @@ impl WriterDocument {
                     global_start: block_starts[block_index] + source.start,
                     page: page.index,
                     bounds: fragment.bounds,
-                    x_offset_pt: 0.0,
+                    x_offset_pt: if source.start == 0 {
+                        block.first_line_indent_pt(style)
+                    } else {
+                        0.0
+                    },
                     shaped_line,
                 });
             }
