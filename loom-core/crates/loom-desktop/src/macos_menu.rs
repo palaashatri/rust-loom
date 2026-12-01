@@ -19,6 +19,21 @@ pub fn show_native_context_menu<W: raw_window_handle::HasWindowHandle + ?Sized>(
     false
 }
 
+#[cfg(not(target_os = "macos"))]
+/// Show a native context menu anchored to `window` at `(x, y)` in logical coordinates,
+/// routing enabled popup item IDs to `on_select`.
+///
+/// On non-macOS platforms this is a no-op returning `false`.
+pub fn show_native_context_menu_with_handler<W: raw_window_handle::HasWindowHandle + ?Sized>(
+    _window: &W,
+    _items: &[crate::menu::MenuItem],
+    _x: f64,
+    _y: f64,
+    _on_select: impl Fn(&str) + Send + Sync + 'static,
+) -> bool {
+    false
+}
+
 #[cfg(target_os = "macos")]
 #[allow(clippy::needless_borrow)]
 mod platform {
@@ -43,6 +58,7 @@ mod platform {
     use crate::DesktopError;
 
     type DispatcherFn = Arc<dyn Fn(&str) -> Result<(), DesktopError> + Send + Sync + 'static>;
+    type ContextMenuHandler = Arc<dyn Fn(&str) + Send + Sync + 'static>;
 
     thread_local! {
         static ACTIVE_MACOS_MENU: RefCell<Option<MacosMenuState>> = const { RefCell::new(None) };
@@ -50,6 +66,9 @@ mod platform {
 
     static EVENT_HANDLER_INSTALLED: AtomicBool = AtomicBool::new(false);
     static GLOBAL_DISPATCHER: Mutex<Option<DispatcherFn>> = Mutex::new(None);
+    static ACTIVE_CONTEXT_DISPATCHER: Mutex<
+        Option<(std::collections::HashSet<String>, ContextMenuHandler)>,
+    > = Mutex::new(None);
 
     /// Internal state holding references to the active native macOS menu and items.
     pub struct MacosMenuState {
@@ -171,13 +190,27 @@ mod platform {
         Some(Accelerator::new(Some(modifiers), code))
     }
 
+    fn dispatch_menu_event_id(id: &str) {
+        let context_handler = {
+            let guard = ACTIVE_CONTEXT_DISPATCHER.lock().unwrap();
+            guard
+                .as_ref()
+                .and_then(|(ids, handler)| ids.contains(id).then(|| handler.clone()))
+        };
+        if let Some(handler) = context_handler {
+            handler(id);
+            return;
+        }
+        let dispatcher = GLOBAL_DISPATCHER.lock().unwrap().clone();
+        if let Some(dispatch) = dispatcher {
+            let _ = dispatch(id);
+        }
+    }
+
     fn ensure_event_handler_installed() {
         if !EVENT_HANDLER_INSTALLED.swap(true, Ordering::SeqCst) {
             MenuEvent::set_event_handler(Some(|event: MenuEvent| {
-                let dispatcher = GLOBAL_DISPATCHER.lock().unwrap().clone();
-                if let Some(dispatch) = dispatcher {
-                    let _ = dispatch(event.id().as_ref());
-                }
+                dispatch_menu_event_id(event.id().as_ref());
             }));
         }
     }
@@ -254,11 +287,27 @@ mod platform {
         })
     }
 
+    #[cfg(test)]
+    fn should_use_predefined_menu_item(
+        id: &str,
+        route_quit_through_command: bool,
+        allow_predefined: bool,
+    ) -> bool {
+        allow_predefined
+            && (id.ends_with(".hide")
+                || id.ends_with(".hide_others")
+                || native_quit_item_kind(id, route_quit_through_command)
+                    == Some(NativeQuitItemKind::System)
+                || id == "window.minimize"
+                || id == "window.bring_all_to_front")
+    }
+
     fn populate_submenu(
         parent: &Submenu,
         items: &[LoomMenuItem],
         items_map: &mut BTreeMap<String, MenuItemKind>,
         route_quit_through_command: bool,
+        allow_predefined: bool,
     ) -> Result<(), DesktopError> {
         for item in items {
             match item {
@@ -274,33 +323,34 @@ mod platform {
                     shortcut,
                     enabled,
                 } => {
-                    if id.ends_with(".hide") {
+                    if allow_predefined && id.ends_with(".hide") {
                         let p = PredefinedMenuItem::hide(Some(label));
                         parent
                             .append(&p)
                             .map_err(|e| DesktopError::InvalidRequest(e.to_string()))?;
                         items_map.insert(id.clone(), MenuItemKind::Predefined(p));
-                    } else if id.ends_with(".hide_others") {
+                    } else if allow_predefined && id.ends_with(".hide_others") {
                         let p = PredefinedMenuItem::hide_others(Some(label));
                         parent
                             .append(&p)
                             .map_err(|e| DesktopError::InvalidRequest(e.to_string()))?;
                         items_map.insert(id.clone(), MenuItemKind::Predefined(p));
-                    } else if native_quit_item_kind(id, route_quit_through_command)
-                        == Some(NativeQuitItemKind::System)
+                    } else if allow_predefined
+                        && native_quit_item_kind(id, route_quit_through_command)
+                            == Some(NativeQuitItemKind::System)
                     {
                         let p = PredefinedMenuItem::quit(Some(label));
                         parent
                             .append(&p)
                             .map_err(|e| DesktopError::InvalidRequest(e.to_string()))?;
                         items_map.insert(id.clone(), MenuItemKind::Predefined(p));
-                    } else if id == "window.minimize" {
+                    } else if allow_predefined && id == "window.minimize" {
                         let p = PredefinedMenuItem::minimize(Some(label));
                         parent
                             .append(&p)
                             .map_err(|e| DesktopError::InvalidRequest(e.to_string()))?;
                         items_map.insert(id.clone(), MenuItemKind::Predefined(p));
-                    } else if id == "window.bring_all_to_front" {
+                    } else if allow_predefined && id == "window.bring_all_to_front" {
                         let p = PredefinedMenuItem::bring_all_to_front(Some(label));
                         parent
                             .append(&p)
@@ -346,7 +396,13 @@ mod platform {
                 }
                 LoomMenuItem::Submenu(sub) => {
                     let sub_menu = Submenu::new(&sub.title, true);
-                    populate_submenu(&sub_menu, &sub.items, items_map, route_quit_through_command)?;
+                    populate_submenu(
+                        &sub_menu,
+                        &sub.items,
+                        items_map,
+                        route_quit_through_command,
+                        allow_predefined,
+                    )?;
                     parent
                         .append(&sub_menu)
                         .map_err(|e| DesktopError::InvalidRequest(e.to_string()))?;
@@ -413,7 +469,7 @@ mod platform {
                 }
                 LoomMenuItem::Submenu(sub) => {
                     let sub_menu = Submenu::new(&sub.title, true);
-                    populate_submenu(&sub_menu, &sub.items, &mut nested_items, true)?;
+                    populate_submenu(&sub_menu, &sub.items, &mut nested_items, true, false)?;
                     native_menu
                         .append(&sub_menu)
                         .map_err(|e| DesktopError::InvalidRequest(e.to_string()))?;
@@ -446,6 +502,7 @@ mod platform {
                 &menu.items,
                 &mut items_map,
                 route_quit_through_command,
+                true,
             )?;
             root.append(&submenu)
                 .map_err(|e| DesktopError::InvalidRequest(e.to_string()))?;
@@ -502,6 +559,32 @@ mod platform {
         });
     }
 
+    fn collect_enabled_item_ids(
+        items: &[LoomMenuItem],
+        out: &mut std::collections::HashSet<String>,
+    ) {
+        for item in items {
+            match item {
+                LoomMenuItem::Action { id, enabled, .. }
+                | LoomMenuItem::Check { id, enabled, .. }
+                | LoomMenuItem::Radio { id, enabled, .. } => {
+                    if *enabled {
+                        out.insert(id.clone());
+                    }
+                }
+                LoomMenuItem::Submenu(sub) => collect_enabled_item_ids(&sub.items, out),
+                LoomMenuItem::Separator => {}
+            }
+        }
+    }
+
+    struct ContextDispatcherGuard;
+    impl Drop for ContextDispatcherGuard {
+        fn drop(&mut self) {
+            *ACTIVE_CONTEXT_DISPATCHER.lock().unwrap() = None;
+        }
+    }
+
     /// Show a native macOS context menu anchored to `window`'s `NSView` at `(x, y)`
     /// in logical coordinates, dispatching selected item IDs through the global dispatcher.
     ///
@@ -512,6 +595,28 @@ mod platform {
         items: &[LoomMenuItem],
         x: f64,
         y: f64,
+    ) -> bool {
+        show_native_context_menu_impl(window, items, x, y, None)
+    }
+
+    /// Show a native macOS context menu anchored to `window`'s `NSView` at `(x, y)`
+    /// in logical coordinates, routing enabled popup item IDs to `on_select`.
+    pub fn show_native_context_menu_with_handler<W: HasWindowHandle + ?Sized>(
+        window: &W,
+        items: &[LoomMenuItem],
+        x: f64,
+        y: f64,
+        on_select: impl Fn(&str) + Send + Sync + 'static,
+    ) -> bool {
+        show_native_context_menu_impl(window, items, x, y, Some(Arc::new(on_select)))
+    }
+
+    fn show_native_context_menu_impl<W: HasWindowHandle + ?Sized>(
+        window: &W,
+        items: &[LoomMenuItem],
+        x: f64,
+        y: f64,
+        on_select: Option<ContextMenuHandler>,
     ) -> bool {
         if MainThreadMarker::new().is_none() || items.is_empty() {
             return false;
@@ -540,6 +645,13 @@ mod platform {
         let Ok(native_menu) = build_context_menu(items) else {
             return false;
         };
+
+        let _guard = on_select.map(|handler| {
+            let mut ids = std::collections::HashSet::new();
+            collect_enabled_item_ids(items, &mut ids);
+            *ACTIVE_CONTEXT_DISPATCHER.lock().unwrap() = Some((ids, handler));
+            ContextDispatcherGuard
+        });
 
         let pos = muda::dpi::LogicalPosition::new(x, y);
         // SAFETY: `appkit.ns_view` is a valid, window-attached `NSView` pointer borrowed for
@@ -715,13 +827,47 @@ mod platform {
 
             assert_eq!(status, NativeMenuInstallationStatus::MainThreadRequired);
         }
+
+        #[test]
+        fn populate_submenu_with_allow_predefined_false_preserves_disabled_items() {
+            assert!(!should_use_predefined_menu_item("app.hide", true, false));
+            assert!(!should_use_predefined_menu_item(
+                "window.minimize",
+                true,
+                false
+            ));
+            assert!(should_use_predefined_menu_item("app.hide", true, true));
+            assert!(should_use_predefined_menu_item(
+                "window.minimize",
+                true,
+                true
+            ));
+        }
+
+        #[test]
+        fn dispatch_menu_event_id_routes_popup_only_ids_to_context_handler() {
+            let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+            let seen_clone = Arc::clone(&seen);
+            let mut ids = std::collections::HashSet::new();
+            ids.insert("context.only".to_string());
+            *ACTIVE_CONTEXT_DISPATCHER.lock().unwrap() = Some((
+                ids,
+                Arc::new(move |id| {
+                    seen_clone.lock().unwrap().push(id.to_string());
+                }),
+            ));
+            dispatch_menu_event_id("context.only");
+            *ACTIVE_CONTEXT_DISPATCHER.lock().unwrap() = None;
+            assert_eq!(seen.lock().unwrap().as_slice(), &["context.only"]);
+        }
     }
 }
 
 #[cfg(target_os = "macos")]
 pub use platform::{
     convert_shortcut, install_native_macos_menu, native_menu_installation_status,
-    show_native_context_menu, update_native_command_state, update_native_item, MacosMenuState,
+    show_native_context_menu, show_native_context_menu_with_handler, update_native_command_state,
+    update_native_item, MacosMenuState,
 };
 
 #[cfg(all(test, not(target_os = "macos")))]

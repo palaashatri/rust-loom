@@ -82,9 +82,21 @@ fn font_picker_opens_navigates_selects_and_dismisses_via_keyboard_and_pointer() 
             .expect("Font family combobox is accessible");
     assert_eq!(combobox.accessible_value().as_deref(), Some("SF Pro Text"));
 
-    Theme::get(&window).set_rtl(true);
     window.set_open(true);
+    let ltr_opened_after =
+        loom_test_support::capture::snapshot_component(&window, 360.0, 360.0, 1.0)
+            .expect("render LTR open font picker after selection");
+    Theme::get(&window).set_rtl(true);
     let rtl_opened = loom_test_support::capture::snapshot_component(&window, 360.0, 360.0, 1.0)
         .expect("render RTL open font picker");
-    assert_ne!(opened, rtl_opened, "RTL mode mirrors font picker rendering");
+    assert_ne!(
+        ltr_opened_after, rtl_opened,
+        "RTL mode mirrors font picker rendering"
+    );
+
+    window.set_open(true);
+    window.set_enabled(false);
+    let _ = loom_test_support::capture::snapshot_component(&window, 360.0, 360.0, 1.0)
+        .expect("render disabled font picker");
+    assert!(!window.get_open(), "disabling closes open font picker");
 }

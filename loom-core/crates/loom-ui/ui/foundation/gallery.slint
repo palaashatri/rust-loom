@@ -49,6 +49,11 @@ export component FoundationGallery inherits Window {
     in-out property <string> canvas-status: "Playhead at 35%";
     in-out property <string> selected-font: "Inter";
     in-out property <string> font-search: "";
+    in-out property <[string]> filtered-fonts: [
+        "Inter", "SF Pro Text", "SF Pro Display", "Helvetica Neue",
+        "Georgia", "Menlo", "SF Mono", "JetBrains Mono",
+    ];
+    callback filter-fonts(string);
 
     Rectangle {
         width: 100%;
@@ -177,8 +182,10 @@ export component FoundationGallery inherits Window {
                                     cross-axis-alignment: center;
                                     LoomFontPicker {
                                         width: 240px;
+                                        fonts: root.filtered-fonts;
                                         selected-font <=> root.selected-font;
                                         search-query <=> root.font-search;
+                                        search-changed(q) => { root.filter-fonts(q); }
                                     }
                                     Text {
                                         text: "Selected: " + root.selected-font;
@@ -230,8 +237,10 @@ export component FoundationGallery inherits Window {
                                     cross-axis-alignment: center;
                                     LoomFontPicker {
                                         width: 240px;
+                                        fonts: root.filtered-fonts;
                                         selected-font <=> root.selected-font;
                                         search-query <=> root.font-search;
+                                        search-changed(q) => { root.filter-fonts(q); }
                                     }
                                     Text {
                                         text: "Selected: " + root.selected-font;

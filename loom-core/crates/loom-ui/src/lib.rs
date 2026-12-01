@@ -241,6 +241,42 @@ mod visual_tests {
     }
 
     #[test]
+    fn foundation_gallery_font_filter_narrows_and_restores_choices() {
+        use slint::{ComponentHandle, Model, SharedString, VecModel};
+        use std::rc::Rc;
+
+        loom_test_support::capture::set_platform();
+        let window = FoundationGallery::new().expect("create Loom foundation gallery");
+        let defaults: Vec<SharedString> = window.get_filtered_fonts().iter().collect();
+        assert_eq!(defaults.len(), 8);
+
+        let weak = window.as_weak();
+        let all_fonts = defaults.clone();
+        window.on_filter_fonts(move |query| {
+            let Some(win) = weak.upgrade() else { return };
+            let q = query.trim().to_ascii_lowercase();
+            let filtered: Vec<SharedString> = if q.is_empty() {
+                all_fonts.clone()
+            } else {
+                all_fonts
+                    .iter()
+                    .filter(|f| f.to_ascii_lowercase().contains(&q))
+                    .cloned()
+                    .collect()
+            };
+            win.set_filtered_fonts(Rc::new(VecModel::from(filtered)).into());
+        });
+
+        window.invoke_filter_fonts("Georgia".into());
+        let narrowed: Vec<SharedString> = window.get_filtered_fonts().iter().collect();
+        assert_eq!(narrowed, vec![SharedString::from("Georgia")]);
+
+        window.invoke_filter_fonts("".into());
+        let restored: Vec<SharedString> = window.get_filtered_fonts().iter().collect();
+        assert_eq!(restored.len(), 8);
+    }
+
+    #[test]
     fn reference_surface_is_deterministic_at_contract_viewports() {
         loom_test_support::capture::set_platform();
         let window = SmokeWindow::new().expect("create Loom UI reference window");

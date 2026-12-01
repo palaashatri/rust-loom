@@ -35,6 +35,7 @@ export component LoomFontPicker inherits Rectangle {
 
     in-out property <int> highlighted-index: 0;
     public function grab-focus() { trigger-scope.focus(); }
+    public function close-popup() { root.dismiss(); }
 
     private property <length> row-height: max(24px, Theme.scaled-control-height);
     private property <length> content-height: root.fonts.length * root.row-height;
@@ -56,10 +57,32 @@ export component LoomFontPicker inherits Rectangle {
     accessible-role: none;
 
     function select-font(font: string) {
+        if (!root.enabled) {
+            return;
+        }
         root.selected-font = font;
         root.open = false;
         root.font-selected(font);
         trigger-scope.focus();
+    }
+
+    function open-popup() {
+        if (!root.enabled) {
+            return;
+        }
+        root.open = true;
+        if (root.fonts.length == 0) {
+            root.highlighted-index = -1;
+        } else {
+            root.highlighted-index = clamp(root.highlighted-index, 0, root.fonts.length - 1);
+            root.reveal-highlighted();
+        }
+    }
+
+    changed enabled => {
+        if (!root.enabled) {
+            root.open = false;
+        }
     }
 
     function move-highlight(delta: int) {
@@ -118,8 +141,10 @@ export component LoomFontPicker inherits Rectangle {
             accessible-expandable: true;
             accessible-expanded: root.open;
             accessible-action-default => {
-                if (root.enabled) {
-                    root.open = !root.open;
+                if (root.open) {
+                    root.dismiss();
+                } else {
+                    root.open-popup();
                 }
             }
 
@@ -129,8 +154,7 @@ export component LoomFontPicker inherits Rectangle {
                 }
                 if (event.text == Key.DownArrow) {
                     if (!root.open) {
-                        root.open = true;
-                        root.highlighted-index = root.fonts.length > 0 ? clamp(root.highlighted-index, 0, root.fonts.length - 1) : -1;
+                        root.open-popup();
                     } else {
                         root.move-highlight(1);
                     }
@@ -153,8 +177,7 @@ export component LoomFontPicker inherits Rectangle {
                 }
                 if (event.text == Key.Return || event.text == Key.Space) {
                     if (!root.open) {
-                        root.open = true;
-                        root.highlighted-index = root.fonts.length > 0 ? clamp(root.highlighted-index, 0, root.fonts.length - 1) : -1;
+                        root.open-popup();
                     } else if (root.highlighted-index >= 0 && root.highlighted-index < root.fonts.length) {
                         root.select-font(root.fonts[root.highlighted-index]);
                     }
@@ -175,7 +198,11 @@ export component LoomFontPicker inherits Rectangle {
             mouse-cursor: root.enabled ? pointer : default;
             clicked => {
                 trigger-scope.focus();
-                root.open = !root.open;
+                if (root.open) {
+                    root.dismiss();
+                } else {
+                    root.open-popup();
+                }
             }
         }
 
@@ -232,7 +259,7 @@ export component LoomFontPicker inherits Rectangle {
         }
     }
 
-    if root.open : popup := Rectangle {
+    if root.open && root.enabled : popup := Rectangle {
         x: 0px;
         y: trigger-box.height + Theme.tokens.space.xs;
         width: max(root.width, 220px);

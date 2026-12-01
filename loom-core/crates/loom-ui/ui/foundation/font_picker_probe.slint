@@ -22,6 +22,7 @@ export component FontPickerProbeWindow inherits Window {
     in-out property <string> selected-font: "Inter";
     in-out property <string> last-search: "";
     in-out property <bool> open: false;
+    in-out property <bool> enabled: true;
     in-out property <int> highlighted-index: 0;
     in-out property <int> cancel-count: 0;
     in-out property <int> select-count: 0;
@@ -33,6 +34,7 @@ export component FontPickerProbeWindow inherits Window {
         fonts: root.fonts;
         selected-font <=> root.selected-font;
         open <=> root.open;
+        enabled: root.enabled;
         highlighted-index <=> root.highlighted-index;
         font-selected(font) => {
             root.selected-font = font;
