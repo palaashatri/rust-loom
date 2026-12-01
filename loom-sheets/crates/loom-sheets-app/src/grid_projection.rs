@@ -29,6 +29,17 @@ pub(crate) struct ProjectedSheetGrid {
     /// `0xRRGGBB` per cell, `-1` for the paper's ink.
     pub(crate) cell_text_colors: Vec<i32>,
     pub(crate) cell_wraps: Vec<bool>,
+    /// `-1` = not boolean, `0` = FALSE, `1` = TRUE.
+    pub(crate) cell_bool_states: Vec<i32>,
+    pub(crate) cell_has_list_validation: Vec<bool>,
+    /// `0.0` = no data bar, `0.0..=1.0` = proportional bar fill fraction.
+    pub(crate) cell_data_bars: Vec<f32>,
+    /// `-1` = Doc.accent, `0xRRGGBB` = custom data bar color.
+    pub(crate) cell_data_bar_colors: Vec<i32>,
+    /// `-1` = no color scale, `0xRRGGBB` = color scale background tint.
+    pub(crate) cell_color_scale_bgs: Vec<i32>,
+    /// `-1` = default ink, `0xRRGGBB` = >=4.5:1 contrast foreground ink.
+    pub(crate) cell_color_scale_fgs: Vec<i32>,
 }
 
 /// What a screen reader announces for a worksheet cell: its address, then its
@@ -85,6 +96,16 @@ pub(crate) fn project_sheet_grid_with_values(
     values: &HashMap<CellRef, Value>,
     viewport: SheetViewport,
 ) -> ProjectedSheetGrid {
+    let visual_ctx = loom_sheets_core::ConditionalVisualContext::from_sheet(sheet, values);
+    project_sheet_grid_with_visuals(sheet, values, &visual_ctx, viewport)
+}
+
+pub(crate) fn project_sheet_grid_with_visuals(
+    sheet: &Sheet,
+    values: &HashMap<CellRef, Value>,
+    visual_ctx: &loom_sheets_core::ConditionalVisualContext,
+    viewport: SheetViewport,
+) -> ProjectedSheetGrid {
     let mat_rows = materialized_rows(sheet, viewport);
     let mat_cols = materialized_cols(sheet, viewport);
     let rows: Vec<i32> = mat_rows.iter().map(|&row| row as i32).collect();
@@ -114,6 +135,15 @@ pub(crate) fn project_sheet_grid_with_values(
     let mut cell_font_sizes = Vec::with_capacity(cap);
     let mut cell_text_colors = Vec::with_capacity(cap);
     let mut cell_wraps = Vec::with_capacity(cap);
+    let has_data_bars = !sheet.annotations.data_bars.is_empty();
+    let has_color_scales = !sheet.annotations.color_scales.is_empty();
+    let has_validations = !sheet.validations.is_empty();
+    let mut cell_bool_states = Vec::with_capacity(cap);
+    let mut cell_has_list_validation = Vec::with_capacity(if has_validations { cap } else { 0 });
+    let mut cell_data_bars = Vec::with_capacity(if has_data_bars { cap } else { 0 });
+    let mut cell_data_bar_colors = Vec::with_capacity(if has_data_bars { cap } else { 0 });
+    let mut cell_color_scale_bgs = Vec::with_capacity(if has_color_scales { cap } else { 0 });
+    let mut cell_color_scale_fgs = Vec::with_capacity(if has_color_scales { cap } else { 0 });
     for &row in &mat_rows {
         for &col in &mat_cols {
             let cell = CellRef { row, col };
@@ -163,6 +193,24 @@ pub(crate) fn project_sheet_grid_with_values(
                     .map_or(-1, |rgb| (rgb & 0x00FF_FFFF) as i32),
             );
             cell_wraps.push(effective.wrap);
+            let is_formula = sheet
+                .raw(cell)
+                .is_some_and(|raw| raw.trim_start().starts_with('='));
+            cell_bool_states.push(bool_state_for_cell(is_formula, &raw_val, values.get(&cell)));
+            if has_validations {
+                cell_has_list_validation.push(has_list_validation(sheet, cell));
+            }
+            if has_data_bars || has_color_scales {
+                let visual = visual_ctx.visual_for(sheet, values, cell);
+                if has_data_bars {
+                    cell_data_bars.push(visual.data_bar_fraction);
+                    cell_data_bar_colors.push(visual.data_bar_color);
+                }
+                if has_color_scales {
+                    cell_color_scale_bgs.push(visual.color_scale_bg);
+                    cell_color_scale_fgs.push(visual.color_scale_fg);
+                }
+            }
         }
     }
 
@@ -182,7 +230,40 @@ pub(crate) fn project_sheet_grid_with_values(
         cell_font_sizes,
         cell_text_colors,
         cell_wraps,
+        cell_bool_states,
+        cell_has_list_validation,
+        cell_data_bars,
+        cell_data_bar_colors,
+        cell_color_scale_bgs,
+        cell_color_scale_fgs,
     }
+}
+
+fn bool_state_for_cell(is_formula: bool, display_val: &str, value: Option<&Value>) -> i32 {
+    if is_formula {
+        return -1;
+    }
+    match value {
+        Some(Value::Bool(true)) => 1,
+        Some(Value::Bool(false)) => 0,
+        _ if display_val.eq_ignore_ascii_case("TRUE") => 1,
+        _ if display_val.eq_ignore_ascii_case("FALSE") => 0,
+        _ => -1,
+    }
+}
+
+fn has_list_validation(sheet: &Sheet, cell: CellRef) -> bool {
+    sheet
+        .validations
+        .iter()
+        .rfind(|r| r.range.contains(cell))
+        .is_some_and(|rule| {
+            matches!(
+                rule.rule.criteria,
+                loom_sheets_core::ValidationCriteria::List(_)
+                    | loom_sheets_core::ValidationCriteria::RangeList(_)
+            )
+        })
 }
 
 #[cfg(test)]
@@ -469,5 +550,26 @@ pub(crate) fn grid_geometry_fit(
         visible_height,
         content_width,
         content_height,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn formula_boolean_cells_do_not_emit_checkbox_state() {
+        let mut sheet = Sheet::new("Test");
+        sheet.set_raw(CellRef { row: 0, col: 0 }, "=1>0".to_string());
+        sheet.set_raw(CellRef { row: 0, col: 1 }, "TRUE".to_string());
+        sheet.set_raw(CellRef { row: 0, col: 2 }, "FALSE".to_string());
+        let viewport = SheetViewport {
+            first_row: 0,
+            first_col: 0,
+            visible_rows: 1,
+            visible_cols: 3,
+        };
+        let projected = project_sheet_grid(&sheet, viewport);
+        assert_eq!(projected.cell_bool_states, vec![-1, 1, 0]);
     }
 }

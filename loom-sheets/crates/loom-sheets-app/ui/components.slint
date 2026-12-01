@@ -6,130 +6,20 @@ import {
 import { Icon } from "icons.slint";
 import { Theme } from "theme.slint";
 import { GridPointer, CellSpill, CellInk, CellRichFormat } from "grid_pointer.slint";
+import { CellControls, CellDataBar, CellControlsLayer } from "cell_controls.slint";
 import { CellOverflowLayer } from "cell_overflow.slint";
 import { MergedCellLayer } from "merged_cell_layer.slint";
 import { TableCanvasLayer, SheetTableState, SheetTableView, TableBandView } from "table_canvas_layer.slint";
 export { SheetTableState, SheetTableView, TableBandView } from "table_canvas_layer.slint";
 import { SheetHeaders } from "sheet_headers.slint";
-import { SheetScrollBar } from "sheet_scrollbar.slint";
+import { SheetSelectionOverlay, SheetScrollbars } from "sheet_grid_chrome.slint";
+export { SheetSelectionOverlay, SheetScrollbars } from "sheet_grid_chrome.slint";
 import { FormulaRefCellOverlay, FormulaAssist, FormulaAssistPopup } from "formula_assist.slint";
 
 export { SheetTabs, FormulaNameBar, SheetStatusRow } from "sheet_bars.slint";
 export { FormulaAssist, FormulaAssistPopup } from "formula_assist.slint";
 
 export { SheetActionToolbar } from "toolbar.slint";
-
-export component SheetSelectionOverlay inherits Rectangle {
-    in property <bool> active: false;
-    in property <bool> in-selection: false;
-    // Which sides of the cell lie on the selected range's outline. A range is
-    // drawn as one outline, not an outline on every cell.
-    in property <bool> edge-top: false;
-    in property <bool> edge-right: false;
-    in property <bool> edge-bottom: false;
-    in property <bool> edge-left: false;
-    callback fill-selection;
-    // High contrast draws the selection yellow, about 1.3:1 on the white grid;
-    // there the outline is the paper ink, which is 21:1 on that grid.
-    property <color> outline-color: Theme.is-high-contrast
-        ? Theme.palette().paper-ink : Theme.palette().accent;
-
-    x: 0px;
-    y: 0px;
-    background: transparent;
-    border-width: root.active && !Theme.is-high-contrast ? 2px : 0px;
-    border-color: root.outline-color;
-
-    // High contrast draws a 3px active ring: a paper hairline on the outside,
-    // which contrasts with the black gridline beside the cell, and a 2px ink ring
-    // inside it.
-    if root.active && Theme.is-high-contrast : Rectangle {
-        x: 0px;
-        y: 0px;
-        width: parent.width;
-        height: parent.height;
-        background: transparent;
-        border-width: 1px;
-        border-color: Theme.palette().paper;
-        Rectangle {
-            x: 1px;
-            y: 1px;
-            width: parent.width - 2px;
-            height: parent.height - 2px;
-            background: transparent;
-            border-width: 2px;
-            border-color: Theme.palette().paper-ink;
-        }
-    }
-
-    if !root.active && root.in-selection && root.edge-top : Rectangle { y: 0px; width: parent.width; height: 2px; background: root.outline-color; }
-    if !root.active && root.in-selection && root.edge-bottom : Rectangle { y: parent.height - 2px; width: parent.width; height: 2px; background: root.outline-color; }
-    if !root.active && root.in-selection && root.edge-left : Rectangle { x: 0px; width: 2px; height: parent.height; background: root.outline-color; }
-    if !root.active && root.in-selection && root.edge-right : Rectangle { x: parent.width - 2px; width: 2px; height: parent.height; background: root.outline-color; }
-
-    if root.active : Rectangle {
-        x: -2.5px;
-        y: -2.5px;
-        width: 5px;
-        height: 5px;
-        border-radius: 2.5px;
-        background: Theme.palette().paper;
-        border-width: 1px;
-        border-color: root.outline-color;
-    }
-
-    if root.active : Rectangle {
-        x: parent.width - 2.5px;
-        y: parent.height - 2.5px;
-        width: 5px;
-        height: 5px;
-        border-radius: 2.5px;
-        background: root.outline-color;
-        border-width: 1px;
-        border-color: Theme.palette().paper;
-        accessible-role: button;
-        accessible-label: "Selected cell fill handle";
-        TouchArea {
-            clicked => { root.fill-selection(); }
-        }
-    }
-}
-
-/// Both worksheet scrollbars are one named object so their extents and live
-/// offsets are reviewed together with the table surface.
-export component SheetScrollbars inherits Rectangle {
-    in property <bool> vertical-visible: false;
-    in property <bool> horizontal-visible: false;
-    in property <length> vertical-maximum: 0px;
-    in property <length> horizontal-maximum: 0px;
-    in property <length> vertical-page-size: 1px;
-    in property <length> horizontal-page-size: 1px;
-    in-out property <length> scroll-x: 0px;
-    in-out property <length> scroll-y: 0px;
-    // The bars start past the header bands, so they never cover a row or column label.
-    in property <length> band-width: 0px;
-    in property <length> band-height: 0px;
-
-    if root.vertical-visible : SheetScrollBar {
-        x: parent.width - Theme.tokens.space.md;
-        y: root.band-height;
-        width: Theme.tokens.space.md;
-        height: parent.height - root.band-height;
-        maximum: root.vertical-maximum;
-        page-size: root.vertical-page-size;
-        value <=> root.scroll-y;
-    }
-    if root.horizontal-visible : SheetScrollBar {
-        x: root.band-width;
-        y: parent.height - Theme.tokens.space.md;
-        width: parent.width - root.band-width;
-        height: Theme.tokens.space.md;
-        horizontal: true;
-        maximum: root.horizontal-maximum;
-        page-size: root.horizontal-page-size;
-        value <=> root.scroll-x;
-    }
-}
 
 export component SheetTable inherits Rectangle {
     // Header bands, scaled with the text like the rows (see SheetHeaders).
@@ -246,26 +136,25 @@ export component SheetTable inherits Rectangle {
                             property <int> font-px: cell-idx < root.cell-font-sizes.length ? root.cell-font-sizes[cell-idx] : 14;
                             property <int> ink: cell-idx < CellInk.colors.length ? CellInk.colors[cell-idx] : -1;
                             property <bool> wraps: cell-idx < CellInk.wraps.length && CellInk.wraps[cell-idx];
+                            property <bool> hide-text: cell-idx < CellControls.hide-cell-text.length && CellControls.hide-cell-text[cell-idx];
+                            property <float> data-bar: cell-idx < CellControls.data-bar-fractions.length ? CellControls.data-bar-fractions[cell-idx] : 0.0;
+                            property <int> data-bar-color: cell-idx < CellControls.data-bar-colors.length ? CellControls.data-bar-colors[cell-idx] : -1;
+                            property <int> cs-bg: Theme.active-theme != "high-contrast" && cell-idx < CellControls.color-scale-bgs.length ? CellControls.color-scale-bgs[cell-idx] : -1;
+                            property <int> cs-fg: Theme.active-theme != "high-contrast" && cell-idx < CellControls.color-scale-fgs.length ? CellControls.color-scale-fgs[cell-idx] : -1;
 
-                            // High-contrast paper-line is black, so using it
-                            // behind black paper text makes header and
-                            // selected cells disappear. Keep those cells on
-                            // the white paper token in that theme.
-                            property <color> readable-line: Theme.is-high-contrast
+                            // High-contrast paper-line is black; keep paper token.
+                            property <color> readable-line: Theme.active-theme == "high-contrast"
                                 ? Theme.palette().paper
                                 : Theme.palette().paper-line;
                             clip: true;
-                            // One hairline between cells: the surface reaches one
-                            // pixel past the cell's top and left edges, so only the
-                            // right and bottom borders are visible and neighbours
-                            // no longer stack into a double line. User borders
-                            // draw all four sides.
+                            // One hairline between cells; user borders draw all 4 sides.
                             Rectangle {
                                 x: -1px;
                                 y: -1px;
                                 width: parent.width + 1px;
                                 height: parent.height + 1px;
-                                background: fill-idx == 0 ? #FECACA
+                                background: cs-bg >= 0 ? CellControls.rgb-color(cs-bg, Theme.palette().paper)
+                                    : fill-idx == 0 ? #FECACA
                                     : fill-idx == 1 ? #FED7AA
                                     : fill-idx == 2 ? #FEF08A
                                     : fill-idx == 3 ? #BBF7D0
@@ -277,6 +166,7 @@ export component SheetTable inherits Rectangle {
                                 border-width: 1px;
                                 border-color: Theme.palette().paper-line;
                             }
+                            if data-bar > 0.0 : CellDataBar { fraction: data-bar; bar-color: data-bar-color; cell-width: parent.width; cell-height: parent.height; }
                             if border-top : Rectangle { x: 0px; y: 0px; width: parent.width; height: 2px; background: Theme.palette().ink; }
                             if border-bottom : Rectangle { x: 0px; y: parent.height - 2px; width: parent.width; height: 2px; background: Theme.palette().ink; }
                             if border-left : Rectangle { x: 0px; y: 0px; width: 2px; height: parent.height; background: Theme.palette().ink; }
@@ -286,13 +176,13 @@ export component SheetTable inherits Rectangle {
                                 x: 8px;
                                 width: parent.width - 16px;
                                 height: parent.height;
-                                text: (spill-kind == 1 || is-merged-covered) ? "" : root.cells[r * root.cols.length + c];
+                                text: (spill-kind == 1 || is-merged-covered || hide-text) ? "" : root.cells[r * root.cols.length + c];
                                 font-family: Theme.document-font-family;
                                 accessible-role: AccessibleRole.none;
                                 font-size: font-px * 1px * root.zoom-factor * max(1.0, Theme.text-scale);
                                 font-weight: is-bold ? 700 : 400;
                                 font-italic: is-italic;
-                                color: CellInk.paint(ink, Theme.palette().paper-ink);
+                                color: cs-fg >= 0 ? CellControls.rgb-color(cs-fg, Theme.palette().paper-ink) : CellInk.paint(ink, Theme.palette().paper-ink);
                                 wrap: wraps ? TextWrap.word-wrap : TextWrap.no-wrap;
                                 horizontal-alignment: (r * root.cols.length + c < root.cell-alignments.length ? root.cell-alignments[r * root.cols.length + c] : 0) == 1
                                     ? TextHorizontalAlignment.center
@@ -410,6 +300,15 @@ export component SheetTable inherits Rectangle {
                 }
 
                 CellOverflowLayer {
+                    x: root.grid-col-offset;
+                    y: root.grid-row-offset;
+                    width: root.grid-visible-width;
+                    height: root.grid-visible-height;
+                    editing-row: root.editing ? root.selected-row : -1;
+                    editing-col: root.editing ? root.selected-col : -1;
+                }
+
+                CellControlsLayer {
                     x: root.grid-col-offset;
                     y: root.grid-row-offset;
                     width: root.grid-visible-width;

@@ -85,9 +85,9 @@ export component SheetChart inherits Rectangle {
             return "No positive values to plot. Zero and negative values are omitted.";
         }
         if (root.kind == "pie") {
-            return "Zero and negative values are omitted from pie slices.";
+            return "Zero and negative values omitted from pie slices.";
         }
-        return "To change source: select two columns including headers, then choose Change Chart Source.";
+        return "";
     }
 
     function chart-summary() -> string {
@@ -168,13 +168,14 @@ export component SheetChart inherits Rectangle {
     height: min(400px * max(1.0, root.text-scale), max(1px, root.available-height - 24px));
     background: Theme.palette().paper;
     border-width: 1px;
-    border-color: Doc.line;
-    border-radius: Theme.tokens.space.sm;
-    drop-shadow-blur: 8px;
+    border-color: Theme.palette().paper-line;
+    border-radius: Theme.tokens.metrics.radius-large;
+    drop-shadow-blur: 16px;
+    drop-shadow-offset-y: 4px;
     drop-shadow-color: Theme.palette().shadow;
 
     VerticalLayout {
-        padding: Theme.tokens.space.md;
+        padding: Theme.tokens.space.lg;
         // Large text needs the room more than the gaps.
         spacing: root.text-scale > 1.0 ? Theme.tokens.space.xs : Theme.tokens.space.sm;
 
@@ -187,14 +188,34 @@ export component SheetChart inherits Rectangle {
             close-chart => { root.close-chart(); }
         }
 
-        Text {
-            text: "Source: " + root.source-range + " · Series: " + root.series-label + " · Unit: " + root.unit-label;
-            width: parent.width;
-            overflow: elide;
-            color: Doc.muted;
-            font-size: Theme.tokens.typography.caption * root.text-scale;
+        HorizontalLayout {
+            spacing: Theme.tokens.space.xs;
+            alignment: start;
+            if root.kind != "pie" : Rectangle {
+                y: (parent.height - self.height) / 2;
+                width: 8px;
+                height: 8px;
+                border-radius: 4px;
+                background: Doc.accent;
+            }
+            Text {
+                text: root.series-label;
+                horizontal-stretch: 1;
+                min-width: 0px;
+                overflow: elide;
+                color: Doc.muted;
+                font-size: Theme.tokens.typography.caption * root.text-scale;
+            }
+            Text {
+                text: " · " + root.source-range + (root.unit-label != "Not specified" ? " (" + root.unit-label + ")" : "");
+                horizontal-stretch: 0;
+                color: Doc.muted;
+                font-size: Theme.tokens.typography.caption * root.text-scale;
+            }
         }
         chart-guidance-text := Text {
+            visible: root.kind == "pie";
+            height: root.kind == "pie" ? self.preferred-height : 0px;
             text: root.chart-guidance();
             accessible-label: root.chart-guidance();
             wrap: word-wrap;
@@ -210,10 +231,8 @@ export component SheetChart inherits Rectangle {
         // Plot Area
         Rectangle {
             vertical-stretch: 1;
-            background: Doc.well;
-            border-width: 1px;
-            border-color: Doc.line;
-            border-radius: Theme.tokens.space.xs;
+            background: transparent;
+            border-width: 0px;
             clip: true;
             // Reserve enough height for the labels and a scaled bar area before
             // the percentage cap, so a short panel at a large text scale cannot
@@ -231,27 +250,30 @@ export component SheetChart inherits Rectangle {
                 horizontal-alignment: center;
                 vertical-alignment: center;
             }
-            // Horizontal gridlines
+            // Horizontal gridlines (subtle Numbers-style hairlines)
             Rectangle {
                 x: 0px;
                 y: parent.height * 0.25;
                 width: parent.width;
                 height: 1px;
-                background: Doc.line;
+                background: Theme.palette().paper-line;
+                opacity: Theme.active-theme == "high-contrast" ? 1.0 : 0.45;
             }
             Rectangle {
                 x: 0px;
                 y: parent.height * 0.50;
                 width: parent.width;
                 height: 1px;
-                background: Doc.line;
+                background: Theme.palette().paper-line;
+                opacity: Theme.active-theme == "high-contrast" ? 1.0 : 0.45;
             }
             Rectangle {
                 x: 0px;
                 y: parent.height * 0.75;
                 width: parent.width;
                 height: 1px;
-                background: Doc.line;
+                background: Theme.palette().paper-line;
+                opacity: Theme.active-theme == "high-contrast" ? 1.0 : 0.45;
             }
 
             // Series Data: bars, line, or pie depending on the live kind.
@@ -374,16 +396,10 @@ export component SheetChart inherits Rectangle {
                     min-width: 0px;
                     preferred-width: 0px;
                     height: parent.height;
-                    // The value and category labels render at the 10px micro
-                    // type token, so their boxes track the scaled line height
-                    // rather than a fixed 18/20px pair that over-allocated the
-                    // plot at every text scale.
+                    // Value/category boxes track scaled 10px micro line height.
                     property <length> value-label-height: 14px * max(1.0, root.text-scale);
                     property <length> category-label-height: 15px * max(1.0, root.text-scale);
-                    // A bar chart encodes magnitude by height, so the bars keep
-                    // a floor that scales with the text instead of being squeezed
-                    // to the 1px visibility minimum. Below this the chart would
-                    // show several distinct values as one identical line.
+                    // Keep bar height >= scaled floor so distinct values stay visible.
                     property <length> min-bar-area-height: 24px * max(1.0, root.text-scale);
                     property <length> bar-area-height: max(self.min-bar-area-height, parent.height - self.value-label-height - self.category-label-height - 8px * max(1.0, root.text-scale));
                     property <float> signed-bar-height: idx < root.normalized.length ? root.normalized[idx] : 0.0;
@@ -412,9 +428,7 @@ export component SheetChart inherits Rectangle {
                         background: Doc.accent;
                         border-width: idx == root.selected-point ? 2px : 0px;
                         border-color: Theme.palette().ink;
-                        border-radius: 3px;
-                        drop-shadow-blur: 2px;
-                        drop-shadow-color: Theme.palette().shadow;
+                        border-radius: 4px;
                     }
 
                     Rectangle {
@@ -422,7 +436,7 @@ export component SheetChart inherits Rectangle {
                         width: min(parent.width, bar-value-text.preferred-width + 6px);
                         height: bar-column.value-label-height;
                         y: max(0px, bar-column.bar-shape-y - self.height - 2px * max(1.0, root.text-scale));
-                        background: Doc.well;
+                        background: Theme.palette().paper;
                         border-radius: 2px;
                         bar-value-text := Text {
                             x: 0px;
@@ -456,19 +470,27 @@ export component SheetChart inherits Rectangle {
         }
 
         data-list := Rectangle {
-            // Compact paper-surface footer at rest; highlights when keyboard
+            // Compact borderless readout at rest; highlights when keyboard
             // focus enters chart data while preserving UI-36 reading & scroll paths.
             min-height: 10px + (8px + 1.25 * (Theme.tokens.typography.caption + 3 * Theme.tokens.typography.micro)) * max(1.0, root.text-scale);
             preferred-height: min(108px * max(1.0, root.text-scale), root.height * 0.38);
             vertical-stretch: 0;
             background: Theme.palette().paper;
-            border-width: 1px;
-            border-color: Theme.palette().paper-line;
+            border-width: 0px;
             border-radius: Theme.tokens.space.xs;
             accessible-role: list;
             accessible-label: root.title + " chart data";
             accessible-description: root.chart-summary();
             accessible-action-default => { root.focus-data(); }
+
+            Rectangle {
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                height: 1px;
+                background: Theme.palette().paper-line;
+                opacity: Theme.active-theme == "high-contrast" ? 1.0 : 0.5;
+            }
 
             data-focus := FocusScope {
                 width: parent.width;
@@ -486,9 +508,9 @@ export component SheetChart inherits Rectangle {
                 y: 4px;
                 width: parent.width - 8px;
                 height: parent.height - 8px;
-                background: root.data-focused ? Doc.select-soft : Doc.well;
-                border-width: 1px;
-                border-color: root.data-focused ? Doc.ring : Theme.palette().paper-line;
+                background: root.data-focused ? Doc.select-soft : transparent;
+                border-width: root.data-focused ? 1px : 0px;
+                border-color: Doc.ring;
                 border-radius: Theme.tokens.space.xs;
                 accessible-role: list-item;
                 accessible-label: root.point-label();

@@ -254,7 +254,17 @@ pub(crate) fn project_scroll(app: &SheetsApp, state: &GuiState) {
     let viewport_geometry = (app.get_grid_scroll_x(), app.get_grid_scroll_y());
     app.set_view_row_origin(viewport.first_row as i32);
     app.set_view_col_origin(viewport.first_col as i32);
-    let grid = project_sheet_grid_with_values(&sheet, &values, viewport);
+    let visual_ctx = state.evaluation_cache.borrow_mut().conditional_visuals_for(
+        *state.active_sheet_index.borrow(),
+        &sheet,
+        &values,
+    );
+    let grid = crate::grid_projection::project_sheet_grid_with_visuals(
+        &sheet,
+        &values,
+        &visual_ctx,
+        viewport,
+    );
     apply_grid(app, grid, None, &geometry, zoom);
     crate::parity_actions::sync_overlays(
         app,
@@ -373,5 +383,100 @@ fn publish_spill(app: &SheetsApp, grid: &ProjectedSheetGrid, geometry: &GridGeom
     }
     if let Some(model) = refresh_model(global.get_items(), spill.items) {
         global.set_items(model);
+    }
+    let controls = app.global::<crate::CellControls>();
+    let any_bool = grid.cell_bool_states.iter().any(|&s| s >= 0);
+    let any_val = grid.cell_has_list_validation.iter().any(|&v| v);
+    let hide_text: Vec<bool> = if any_bool {
+        grid.cell_bool_states.iter().map(|&s| s >= 0).collect()
+    } else {
+        Vec::new()
+    };
+    if let Some(model) = refresh_model(controls.get_hide_cell_text(), hide_text) {
+        controls.set_hide_cell_text(model);
+    }
+    let mut checkboxes = Vec::new();
+    let mut validations = Vec::new();
+    if any_bool || any_val {
+        let cols_len = grid.cols.len();
+        let mut y = 0.0_f32;
+        for (r_idx, &row) in grid.rows.iter().enumerate() {
+            let rh = geometry
+                .row_heights
+                .get(r_idx)
+                .copied()
+                .unwrap_or(24.0 * zoom);
+            let mut x = 0.0_f32;
+            for (c_idx, &col) in grid.cols.iter().enumerate() {
+                let cw = geometry
+                    .column_widths
+                    .get(c_idx)
+                    .copied()
+                    .unwrap_or(96.0 * zoom);
+                let cell_idx = r_idx * cols_len + c_idx;
+                let bool_state = grid.cell_bool_states.get(cell_idx).copied().unwrap_or(-1);
+                let label = grid.cell_labels.get(cell_idx).cloned().unwrap_or_default();
+                if bool_state >= 0 {
+                    checkboxes.push(crate::CellCheckboxItem {
+                        row,
+                        col,
+                        x,
+                        y,
+                        width: cw,
+                        height: rh,
+                        checked: bool_state == 1,
+                        label: label.clone().into(),
+                    });
+                }
+                if grid
+                    .cell_has_list_validation
+                    .get(cell_idx)
+                    .copied()
+                    .unwrap_or(false)
+                {
+                    validations.push(crate::CellValidationItem {
+                        row,
+                        col,
+                        x,
+                        y,
+                        width: cw,
+                        height: rh,
+                        label: label.into(),
+                    });
+                }
+                x += cw;
+            }
+            y += rh;
+        }
+    }
+    if let Some(model) = refresh_model(controls.get_checkboxes(), checkboxes) {
+        controls.set_checkboxes(model);
+    }
+    if let Some(model) = refresh_model(controls.get_validations(), validations) {
+        controls.set_validations(model);
+    }
+    if let Some(model) = refresh_model(
+        controls.get_data_bar_fractions(),
+        grid.cell_data_bars.clone(),
+    ) {
+        controls.set_data_bar_fractions(model);
+    }
+    if let Some(model) = refresh_model(
+        controls.get_data_bar_colors(),
+        grid.cell_data_bar_colors.clone(),
+    ) {
+        controls.set_data_bar_colors(model);
+    }
+    if let Some(model) = refresh_model(
+        controls.get_color_scale_bgs(),
+        grid.cell_color_scale_bgs.clone(),
+    ) {
+        controls.set_color_scale_bgs(model);
+    }
+    if let Some(model) = refresh_model(
+        controls.get_color_scale_fgs(),
+        grid.cell_color_scale_fgs.clone(),
+    ) {
+        controls.set_color_scale_fgs(model);
     }
 }
