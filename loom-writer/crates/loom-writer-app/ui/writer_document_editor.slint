@@ -219,10 +219,10 @@ export component WriterDocumentEditor inherits Rectangle {
                 + (cell.table-cell ? cell.border-width * root.page-zoom : 0px);
             height: max(1px, cell.height * root.page-zoom)
                 + (cell.table-cell ? cell.border-width * root.page-zoom : 0px);
-            background: Theme.is-high-contrast && cell.table-cell
+            background: Theme.active-theme == "high-contrast" && cell.table-cell
                 ? Theme.palette().paper
                 : cell.has-bg ? cell.bg-color : transparent;
-            border-color: Theme.is-high-contrast && cell.table-cell
+            border-color: Theme.active-theme == "high-contrast" && cell.table-cell
                 ? Theme.palette().paper-ink
                 : cell.table-cell
                     ? root.table-line(cell.has-bg ? root.luminance(cell.bg-color) : 1.0)
@@ -395,10 +395,10 @@ export component WriterDocumentEditor inherits Rectangle {
             y: selection.y * root.page-zoom;
             width: mark-width;
             height: max(1px, selection.height * root.page-zoom);
-            background: Theme.is-high-contrast && selection.table-cell
+            background: Theme.active-theme == "high-contrast" && selection.table-cell
                 ? Theme.palette().paper-ink
                 : selection.has-color ? selection.color
-                : Theme.is-high-contrast ? Theme.palette().paper-ink
+                : Theme.active-theme == "high-contrast" ? Theme.palette().paper-ink
                 : root.page-appearance == "black" ? #FFFFFF : #000000;
             visible: selection.caret && (editor.has-focus || root.selection-anchor == root.selection-focus);
             accessible-role: none;
