@@ -1,5 +1,5 @@
 import {
-    LoomPanel, LoomSectionHeader, LoomSegmentedControl, LoomButton, LoomTextField,
+    LoomPanel, LoomSectionHeader, LoomSegmentedControl, LoomButton, LoomTextField, LoomSplitHandle,
 } from "foundation.slint";
 import { Theme } from "theme.slint";
 import { PresentTableInspector } from "table_inspector.slint";
@@ -67,7 +67,8 @@ export component PresentInspector inherits LoomPanel {
 
     accessible-role: groupbox;
     accessible-label: "Slide inspector";
-    width: (root.compact ? 248px : 280px) * (1.0 + 0.7 * (max(1.0, Theme.text-scale) - 1.0));
+    in-out property <length> pane-width: 280px;
+    width: (root.compact ? 248px : root.pane-width) * (1.0 + 0.7 * (max(1.0, Theme.text-scale) - 1.0));
 
     FocusScope {
         width: 100%;
@@ -82,12 +83,16 @@ export component PresentInspector inherits LoomPanel {
             return reject;
         }
 
-        Rectangle {
-            x: Theme.rtl ? parent.width - 1px : 0px;
+        LoomSplitHandle {
+            x: Theme.rtl ? parent.width - self.width / 2 : 0px;
             y: 0px;
-            width: 1px;
             height: parent.height;
-            background: Theme.palette().border;
+            target-width <=> root.pane-width;
+            default-width: 280px;
+            min-width-limit: 240px;
+            max-width-limit: 420px;
+            direction: Theme.rtl ? 1.0 : -1.0;
+            accessible-name: "Resize slide inspector";
         }
 
         VerticalLayout {

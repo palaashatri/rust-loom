@@ -21,23 +21,34 @@ export global PageThumbnailsState {
 export component PageThumbnailsPane inherits Flickable {
     callback close-requested;
 
+    property <length> card-w: max(84px, self.width - 2 * Theme.tokens.space.lg);
+    property <length> card-h: clamp(self.card-w * PageThumbnailsState.aspect-ratio, 72px, 168px);
+    property <length> row-stride: self.card-h + Theme.tokens.space.xs + 18px + Theme.tokens.space.md;
+    property <int> first-visible: max(0, Math.floor(-self.viewport-y / self.row-stride) - 2);
+    property <int> visible-count: min(
+        max(0, PageThumbnailsState.thumbnails.length - self.first-visible),
+        Math.ceil(self.height / self.row-stride) + 5
+    );
+
     viewport-width: self.width;
-    viewport-height: max(self.height, cards.preferred-height);
+    viewport-height: max(self.height, PageThumbnailsState.thumbnails.length * self.row-stride + Theme.tokens.space.md);
 
-    cards := VerticalLayout {
-        spacing: Theme.tokens.space.md;
-        padding-left: Theme.tokens.space.lg;
-        padding-right: Theme.tokens.space.lg;
-        padding-top: Theme.tokens.space.xs;
-        padding-bottom: Theme.tokens.space.md;
-        alignment: start;
+    cards := Rectangle {
+        width: root.width;
+        height: root.viewport-height;
+        background: transparent;
 
-        for card in PageThumbnailsState.thumbnails : VerticalLayout {
+        for offset in root.visible-count : VerticalLayout {
+            property <int> idx: root.first-visible + offset;
+            property <WriterPageThumbnail> card: PageThumbnailsState.thumbnails[idx];
+            x: Theme.tokens.space.lg;
+            y: Theme.tokens.space.xs + idx * root.row-stride;
+            width: root.card-w;
             spacing: Theme.tokens.space.xs;
 
             page-card := Rectangle {
-                property <length> card-w: max(84px, cards.width - 2 * Theme.tokens.space.lg);
-                height: clamp(self.card-w * PageThumbnailsState.aspect-ratio, 72px, 168px);
+                width: root.card-w;
+                height: root.card-h;
                 border-radius: Theme.tokens.metrics.radius-medium;
                 border-width: card.active ? 2px : card-focus.has-focus ? 2px : 1px;
                 border-color: card.active ? Theme.palette().accent

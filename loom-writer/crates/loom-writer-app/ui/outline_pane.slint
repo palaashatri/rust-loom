@@ -1,4 +1,4 @@
-import { LoomIconButton, LoomSegmentedControl } from "foundation.slint";
+import { LoomIconButton, LoomSegmentedControl, LoomSplitHandle } from "foundation.slint";
 import { Theme } from "theme.slint";
 import { PageThumbnailsPane } from "page_thumbnails.slint";
 
@@ -18,13 +18,20 @@ export component WriterOutlinePane inherits Rectangle {
     callback jump(int);
     callback close-requested;
 
-    width: 220px * (1.0 + 0.7 * (max(1.0, Theme.text-scale) - 1.0));
+    in-out property <length> pane-width: 220px;
+    width: root.pane-width * (1.0 + 0.7 * (max(1.0, Theme.text-scale) - 1.0));
     background: Theme.palette().panel;
 
-    Rectangle {
-        x: Theme.rtl ? 0px : parent.width - 1px;
-        width: 1px;
-        background: Theme.palette().border;
+    LoomSplitHandle {
+        x: Theme.rtl ? 0px : parent.width - self.width / 2;
+        y: 0px;
+        height: parent.height;
+        target-width <=> root.pane-width;
+        default-width: 220px;
+        min-width-limit: 160px;
+        max-width-limit: 360px;
+        direction: Theme.rtl ? -1.0 : 1.0;
+        accessible-name: "Resize outline pane";
     }
 
     VerticalLayout {

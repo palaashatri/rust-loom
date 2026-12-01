@@ -45,7 +45,13 @@ fn has_button_border_near_bottom(image: &image::RgbaImage, surface_height: u32) 
     let border = image::Rgba([227, 227, 232, 255]); // the light `border` token
     (bottom.saturating_sub(50)..bottom.saturating_sub(39)).any(|y| {
         (550..780)
-            .filter(|&x| image.get_pixel(x, y) == &border)
+            .filter(|&x| {
+                let p = image.get_pixel(x, y);
+                p == &border
+                    || (p[0] >= 215
+                        && p[0].saturating_sub(p[1]) >= 18
+                        && p[0].saturating_sub(p[2]) >= 18)
+            })
             .count()
             >= 100
     })

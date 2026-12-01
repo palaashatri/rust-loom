@@ -32,11 +32,28 @@ export component SlideSorterGrid inherits Rectangle {
             }
         }
 
-        Flickable {
+        sorter-flick := Flickable {
             vertical-stretch: 1;
-            VerticalLayout {
-                spacing: Theme.tokens.space.md;
-                for row[idx] in root.slides : HorizontalLayout {
+            property <length> row-stride: 140px + Theme.tokens.space.md;
+            property <int> first-visible: max(0, Math.floor(-self.viewport-y / self.row-stride) - 2);
+            property <int> visible-count: min(
+                max(0, root.slides.length - self.first-visible),
+                Math.ceil(self.height / self.row-stride) + 5
+            );
+            viewport-width: self.width;
+            viewport-height: max(self.height, root.slides.length * self.row-stride);
+
+            Rectangle {
+                width: sorter-flick.viewport-width;
+                height: sorter-flick.viewport-height;
+                background: transparent;
+
+                for offset in sorter-flick.visible-count : HorizontalLayout {
+                    property <int> idx: sorter-flick.first-visible + offset;
+                    x: 0px;
+                    y: idx * sorter-flick.row-stride;
+                    width: parent.width;
+                    height: 140px;
                     spacing: Theme.tokens.space.md;
                     Rectangle {
                         height: 140px;
@@ -59,7 +76,7 @@ export component SlideSorterGrid inherits Rectangle {
                             }
                             MiniSlide {
                                 width: 200px;
-                                rows: row;
+                                rows: root.slides[idx];
                                 description: "Slide " + (idx + 1);
                             }
                             Rectangle { horizontal-stretch: 1; }
