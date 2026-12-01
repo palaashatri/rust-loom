@@ -140,6 +140,9 @@ mod platform {
 
     /// Mark the AppKit window's close button with a native dirty dot.
     pub fn set_document_edited<W: HasWindowHandle + ?Sized>(window: &W, edited: bool) {
+        let Some(_mtm) = MainThreadMarker::new() else {
+            return;
+        };
         let Ok(handle) = window.window_handle() else {
             return;
         };
@@ -160,6 +163,9 @@ mod platform {
         window: &W,
         path: Option<&std::path::Path>,
     ) {
+        let Some(_mtm) = MainThreadMarker::new() else {
+            return;
+        };
         let Ok(handle) = window.window_handle() else {
             return;
         };
@@ -205,6 +211,28 @@ mod platform {
                 (contrast.red, contrast.green, contrast.blue),
                 (0.0, 0.0, 0.0)
             );
+        }
+
+        struct UnreachableWindow;
+        impl raw_window_handle::HasWindowHandle for UnreachableWindow {
+            fn window_handle(
+                &self,
+            ) -> Result<raw_window_handle::WindowHandle<'_>, raw_window_handle::HandleError>
+            {
+                Err(raw_window_handle::HandleError::Unavailable)
+            }
+        }
+
+        #[test]
+        fn off_main_thread_window_helpers_safely_noop() {
+            std::thread::spawn(|| {
+                let win = UnreachableWindow;
+                super::set_document_edited(&win, true);
+                super::set_represented_path(&win, Some(std::path::Path::new("/tmp/test.loom")));
+                super::set_represented_path(&win, None);
+            })
+            .join()
+            .expect("worker thread completed");
         }
     }
 }
