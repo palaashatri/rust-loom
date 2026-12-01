@@ -7,7 +7,7 @@
 
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use loom_present_core::{
     compute_morph_plan, interpolate_morph_frame, ElementType, MorphPlan, PresentationDocument,
@@ -21,13 +21,15 @@ use crate::{
 };
 
 const FRAME_INTERVAL_MS: u64 = 16;
-const FRAME_STEP: f32 = 0.04;
+const MORPH_DURATION_MS: u64 = 400;
 
 struct ActiveMorph {
     plan: MorphPlan,
     from: Slide,
     to: Slide,
-    progress: f32,
+    target_slide_index: usize,
+    started: Instant,
+    duration: Duration,
     state: Weak<GuiState>,
 }
 
@@ -57,6 +59,13 @@ thread_local! {
 /// Cancels any in-flight Magic Move playback timer.
 pub(crate) fn cancel() {
     MORPH.with(|cell| cell.borrow_mut().stop());
+}
+
+/// Cancels any in-flight Magic Move playback and restores the active slide's full state.
+pub(crate) fn cancel_and_restore(app: &PresentApp, state: &Rc<GuiState>) {
+    cancel();
+    app.set_reveal(1.0);
+    refresh_without_recovery(app, state);
 }
 
 /// Returns whether a Magic Move transition timer is currently running.
@@ -127,7 +136,14 @@ fn apply_frame(
             .map(picture_view::image_for)
             .unwrap_or_default();
         images.push(img);
-        let part_row = backing.map(object_parts::parts_for).unwrap_or_default();
+        let part_row = backing
+            .map(|e| {
+                let mut visual = e.clone();
+                visual.width = item.width;
+                visual.height = item.height;
+                object_parts::parts_for(&visual)
+            })
+            .unwrap_or_default();
         parts.push(ModelRc::new(VecModel::from(part_row)));
         let fx = backing.and_then(|e| e.effects.as_ref());
         metas.push(ElementVisualMeta {
@@ -174,10 +190,11 @@ pub(crate) fn start(app: &PresentApp, state: &Rc<GuiState>, from: Slide, to: Sli
         return;
     }
     let plan = compute_morph_plan(&from, &to);
-    {
+    let target_slide_index = {
         let session = state.session.borrow();
         apply_frame(app, &session.document, &from, &to, &plan, 0.0);
-    }
+        session.document.active_index
+    };
     let app_weak = app.as_weak();
     let state_weak = Rc::downgrade(state);
     MORPH.with(|cell| {
@@ -186,7 +203,9 @@ pub(crate) fn start(app: &PresentApp, state: &Rc<GuiState>, from: Slide, to: Sli
             plan,
             from,
             to,
-            progress: 0.0,
+            target_slide_index,
+            started: Instant::now(),
+            duration: Duration::from_millis(MORPH_DURATION_MS),
             state: state_weak,
         });
         driver.timer.start(
@@ -224,6 +243,7 @@ fn tick(app_weak: &slint::Weak<PresentApp>) {
         plan: MorphPlan,
         from: Slide,
         to: Slide,
+        target_slide_index: usize,
         t: f32,
     }
 
@@ -238,8 +258,9 @@ fn tick(app_weak: &slint::Weak<PresentApp>) {
         let Some(active) = driver.active.as_mut() else {
             return StepOutcome::None;
         };
-        active.progress = (active.progress + FRAME_STEP).min(1.0);
-        if active.progress >= 1.0 {
+        let elapsed = Instant::now().saturating_duration_since(active.started);
+        let progress = (elapsed.as_secs_f32() / active.duration.as_secs_f32()).clamp(0.0, 1.0);
+        if progress >= 1.0 {
             let st = active.state.upgrade();
             driver.stop();
             StepOutcome::Finish(st)
@@ -249,7 +270,8 @@ fn tick(app_weak: &slint::Weak<PresentApp>) {
                 plan: active.plan.clone(),
                 from: active.from.clone(),
                 to: active.to.clone(),
-                t: active.progress,
+                target_slide_index: active.target_slide_index,
+                t: progress,
             }))
         } else {
             driver.stop();
@@ -259,15 +281,24 @@ fn tick(app_weak: &slint::Weak<PresentApp>) {
 
     match outcome {
         StepOutcome::Apply(frame) => {
+            let mut mismatched = false;
             if let Ok(session) = frame.state.session.try_borrow() {
-                apply_frame(
-                    &app,
-                    &session.document,
-                    &frame.from,
-                    &frame.to,
-                    &frame.plan,
-                    frame.t,
-                );
+                if session.document.active_index != frame.target_slide_index {
+                    mismatched = true;
+                } else {
+                    apply_frame(
+                        &app,
+                        &session.document,
+                        &frame.from,
+                        &frame.to,
+                        &frame.plan,
+                        frame.t,
+                    );
+                }
+            }
+            if mismatched {
+                cancel();
+                app.set_reveal(1.0);
             }
         }
         StepOutcome::Finish(state_opt) => {

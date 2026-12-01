@@ -2296,6 +2296,8 @@ fn wire_app_callbacks(app: &PresentApp, state: &Rc<GuiState>) {
                     s.clear_selection();
                 }
             }
+            morph_playback::cancel();
+            app.set_reveal(1.0);
             state.selected_element.set(0);
             refresh(&app, &state);
         });
@@ -2853,13 +2855,14 @@ fn wire_app_callbacks(app: &PresentApp, state: &Rc<GuiState>) {
         });
     }
     {
+        let state = state.clone();
         let app_ref = app.as_weak();
         app.on_toggle_preview_mode(move || {
             if let Some(app) = app_ref.upgrade() {
                 let next = !app.get_is_preview_mode();
                 app.set_is_preview_mode(next);
                 if !next {
-                    morph_playback::cancel();
+                    morph_playback::cancel_and_restore(&app, &state);
                     presenter::close();
                 }
             }

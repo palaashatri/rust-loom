@@ -550,6 +550,8 @@ pub(crate) fn wire_p1_controls(app: &PresentApp, state: &Rc<GuiState>) {
                         let mut session = state.session.borrow_mut();
                         if session.document.select_slide(idx as usize) {
                             session.clear_selection();
+                            crate::morph_playback::cancel();
+                            app.set_reveal(1.0);
                         }
                         drop(session);
                         state.selected_element.set(0);
@@ -699,6 +701,19 @@ pub(crate) fn handle_handle_moved(
             .and_then(|slide| slide.elements.iter().find(|item| item.id == element.id))
             .is_some_and(|item| item.element_type == loom_present_core::ElementType::Picture);
         if is_picture {
+            if matches!(
+                mode,
+                crate::HandleKind::ResizeEast | crate::HandleKind::ResizeWest
+            ) && element.width > 0.0
+            {
+                height = element.height * (width / element.width);
+            } else if matches!(
+                mode,
+                crate::HandleKind::ResizeNorth | crate::HandleKind::ResizeSouth
+            ) && element.height > 0.0
+            {
+                width = element.width * (height / element.height);
+            }
             (x, y, width, height) = crate::lock_aspect(
                 (element.x, element.y, element.width, element.height),
                 (x, y, width, height),

@@ -8,14 +8,16 @@ component ResizeHandle inherits Rectangle {
     in property <bool> is-rotate: false;
     in property <length> slide-width;
     in property <length> slide-height;
+    in property <length> hit-width: 24px;
+    in property <length> hit-height: 24px;
     callback focus-slide;
     callback pressed(string, bool);
     callback moved(string, float, float);
     callback released(string);
     callback cancelled(string);
 
-    width: 24px;
-    height: 24px;
+    width: root.hit-width;
+    height: root.hit-height;
     background: transparent;
 
     // Visual handle glyph centered inside the 24x24 px touch box.
@@ -103,6 +105,13 @@ export component SlideSelectionHandles inherits Rectangle {
     height: 100%;
     background: transparent;
 
+    // Keep 24x24 GOV-06 targets on normal elements, while clamping hit boxes on
+    // small selections (e.g. 20x20) so neighboring handle centers never overlap.
+    property <length> corner-w: clamp(root.width - 4px, 8px, 24px);
+    property <length> corner-h: clamp(root.height - 4px, 8px, 24px);
+    property <length> edge-w: clamp(root.width - 10px, 8px, 24px);
+    property <length> edge-h: clamp(root.height - 10px, 8px, 24px);
+
     // Stem connecting the top edge midpoint to the rotation knob.
     Rectangle {
         x: parent.width / 2 - 0.75px;
@@ -114,7 +123,9 @@ export component SlideSelectionHandles inherits Rectangle {
     }
 
     ResizeHandle {
-        handle-name: "nw"; x: -12px; y: -12px;
+        handle-name: "nw";
+        hit-width: root.corner-w; hit-height: root.corner-h;
+        x: -self.width / 2; y: -self.height / 2;
         slide-width: root.slide-width; slide-height: root.slide-height;
         focus-slide => { root.focus-slide(); }
         pressed(h, s) => { root.handle-pressed(h, s); }
@@ -123,7 +134,9 @@ export component SlideSelectionHandles inherits Rectangle {
         cancelled(h) => { root.handle-cancelled(h); }
     }
     ResizeHandle {
-        handle-name: "n"; x: parent.width / 2 - 12px; y: -12px;
+        handle-name: "n";
+        hit-width: root.edge-w; hit-height: root.corner-h;
+        x: parent.width / 2 - self.width / 2; y: -self.height / 2;
         slide-width: root.slide-width; slide-height: root.slide-height;
         focus-slide => { root.focus-slide(); }
         pressed(h, s) => { root.handle-pressed(h, s); }
@@ -132,7 +145,9 @@ export component SlideSelectionHandles inherits Rectangle {
         cancelled(h) => { root.handle-cancelled(h); }
     }
     ResizeHandle {
-        handle-name: "ne"; x: parent.width - 12px; y: -12px;
+        handle-name: "ne";
+        hit-width: root.corner-w; hit-height: root.corner-h;
+        x: parent.width - self.width / 2; y: -self.height / 2;
         slide-width: root.slide-width; slide-height: root.slide-height;
         focus-slide => { root.focus-slide(); }
         pressed(h, s) => { root.handle-pressed(h, s); }
@@ -141,7 +156,9 @@ export component SlideSelectionHandles inherits Rectangle {
         cancelled(h) => { root.handle-cancelled(h); }
     }
     ResizeHandle {
-        handle-name: "e"; x: parent.width - 12px; y: parent.height / 2 - 12px;
+        handle-name: "e";
+        hit-width: root.corner-w; hit-height: root.edge-h;
+        x: parent.width - self.width / 2; y: parent.height / 2 - self.height / 2;
         slide-width: root.slide-width; slide-height: root.slide-height;
         focus-slide => { root.focus-slide(); }
         pressed(h, s) => { root.handle-pressed(h, s); }
@@ -150,7 +167,9 @@ export component SlideSelectionHandles inherits Rectangle {
         cancelled(h) => { root.handle-cancelled(h); }
     }
     ResizeHandle {
-        handle-name: "se"; x: parent.width - 12px; y: parent.height - 12px;
+        handle-name: "se";
+        hit-width: root.corner-w; hit-height: root.corner-h;
+        x: parent.width - self.width / 2; y: parent.height - self.height / 2;
         slide-width: root.slide-width; slide-height: root.slide-height;
         focus-slide => { root.focus-slide(); }
         pressed(h, s) => { root.handle-pressed(h, s); }
@@ -159,7 +178,9 @@ export component SlideSelectionHandles inherits Rectangle {
         cancelled(h) => { root.handle-cancelled(h); }
     }
     ResizeHandle {
-        handle-name: "s"; x: parent.width / 2 - 12px; y: parent.height - 12px;
+        handle-name: "s";
+        hit-width: root.edge-w; hit-height: root.corner-h;
+        x: parent.width / 2 - self.width / 2; y: parent.height - self.height / 2;
         slide-width: root.slide-width; slide-height: root.slide-height;
         focus-slide => { root.focus-slide(); }
         pressed(h, s) => { root.handle-pressed(h, s); }
@@ -168,7 +189,9 @@ export component SlideSelectionHandles inherits Rectangle {
         cancelled(h) => { root.handle-cancelled(h); }
     }
     ResizeHandle {
-        handle-name: "sw"; x: -12px; y: parent.height - 12px;
+        handle-name: "sw";
+        hit-width: root.corner-w; hit-height: root.corner-h;
+        x: -self.width / 2; y: parent.height - self.height / 2;
         slide-width: root.slide-width; slide-height: root.slide-height;
         focus-slide => { root.focus-slide(); }
         pressed(h, s) => { root.handle-pressed(h, s); }
@@ -177,7 +200,9 @@ export component SlideSelectionHandles inherits Rectangle {
         cancelled(h) => { root.handle-cancelled(h); }
     }
     ResizeHandle {
-        handle-name: "w"; x: -12px; y: parent.height / 2 - 12px;
+        handle-name: "w";
+        hit-width: root.corner-w; hit-height: root.edge-h;
+        x: -self.width / 2; y: parent.height / 2 - self.height / 2;
         slide-width: root.slide-width; slide-height: root.slide-height;
         focus-slide => { root.focus-slide(); }
         pressed(h, s) => { root.handle-pressed(h, s); }

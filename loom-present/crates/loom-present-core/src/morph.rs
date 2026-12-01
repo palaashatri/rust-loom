@@ -179,32 +179,38 @@ pub fn compute_morph_plan(from: &Slide, to: &Slide) -> MorphPlan {
         }
     }
 
-    // Emit exiting elements first (behind matched/entering), then target-order matched/entering.
+    // Interleave exiting elements at their source stacking positions relative to matched elements
+    // so foreground outgoing elements stay in front of matched backgrounds.
     let mut items = Vec::with_capacity(from_len + to_len);
-    for (fi, src) in from.elements.iter().enumerate() {
-        if !from_matched[fi] {
-            let from_rect = MorphRect::from_element(src);
-            let mut to_rect = from_rect;
-            to_rect.opacity = 0.0;
-            items.push(MorphElementPair {
-                element_id: src.id.clone(),
-                element_type: src.element_type.clone(),
-                content: src.content.clone(),
-                from: from_rect,
-                to: to_rect,
-                kind: MorphItemKind::Exiting,
-                source_index: Some(fi),
-                target_index: None,
-            });
-        }
-    }
+    let push_exiting = |fi: usize, src: &SlideElement, items: &mut Vec<MorphElementPair>| {
+        let from_rect = MorphRect::from_element(src);
+        let mut to_rect = from_rect;
+        to_rect.opacity = 0.0;
+        items.push(MorphElementPair {
+            element_id: src.id.clone(),
+            element_type: src.element_type.clone(),
+            content: src.content.clone(),
+            from: from_rect,
+            to: to_rect,
+            kind: MorphItemKind::Exiting,
+            source_index: Some(fi),
+            target_index: None,
+        });
+    };
 
     let match_for_target: std::collections::HashMap<usize, usize> =
         pairs.into_iter().map(|(fi, ti)| (ti, fi)).collect();
+    let mut next_exit = 0usize;
 
     for (ti, target) in to.elements.iter().enumerate() {
         let to_rect = MorphRect::from_element(target);
         if let Some(&fi) = match_for_target.get(&ti) {
+            while next_exit < fi {
+                if !from_matched[next_exit] {
+                    push_exiting(next_exit, &from.elements[next_exit], &mut items);
+                }
+                next_exit += 1;
+            }
             let src = &from.elements[fi];
             let from_rect = MorphRect::from_element(src);
             items.push(MorphElementPair {
@@ -231,6 +237,13 @@ pub fn compute_morph_plan(from: &Slide, to: &Slide) -> MorphPlan {
                 target_index: Some(ti),
             });
         }
+    }
+
+    while next_exit < from_len {
+        if !from_matched[next_exit] {
+            push_exiting(next_exit, &from.elements[next_exit], &mut items);
+        }
+        next_exit += 1;
     }
 
     MorphPlan {
