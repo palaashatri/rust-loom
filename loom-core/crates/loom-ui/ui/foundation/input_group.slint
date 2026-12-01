@@ -1,0 +1,135 @@
+import { Theme } from "../theme.slint";
+
+export component LoomInputGroup inherits VerticalLayout {
+    in property <string> label: "Value";
+    in property <string> title: "";
+    in property <string> prefix: "";
+    in property <string> suffix: "";
+    in property <string> placeholder: "";
+    in-out property <string> value: "";
+    in property <bool> enabled: true;
+    in property <bool> invalid: false;
+    in property <length> field-min-width: 140px;
+    callback edited(string);
+    callback accepted(string);
+    callback cancelled();
+
+    spacing: Theme.tokens.space.xs;
+    horizontal-stretch: 1;
+    accessible-role: AccessibleRole.none;
+
+    if root.title != "" : Text {
+        text: root.title;
+        font-size: Theme.type.caption;
+        font-weight: 500;
+        color: root.enabled ? Theme.palette().ink-secondary : Theme.palette().ink-disabled;
+        overflow: elide;
+    }
+
+    frame := Rectangle {
+        height: Theme.scaled-control-height;
+        min-width: root.field-min-width;
+        horizontal-stretch: 1;
+        border-radius: Theme.tokens.metrics.radius-medium;
+        border-width: input.has-focus ? 2px : 1px;
+        border-color: root.invalid ? Theme.palette().danger
+            : input.has-focus ? Theme.palette().focus
+            : root.enabled ? Theme.palette().input-border
+            : Theme.palette().border-strong;
+        background: root.enabled ? Theme.palette().surface : Theme.palette().surface-sunken;
+        clip: true;
+
+        HorizontalLayout {
+            spacing: 0px;
+            padding: 0px;
+
+            if root.prefix != "" : Rectangle {
+                horizontal-stretch: 0;
+                background: Theme.palette().surface-sunken;
+                HorizontalLayout {
+                    padding-left: Theme.tokens.space.md;
+                    padding-right: Theme.tokens.space.md;
+                    alignment: center;
+                    Text {
+                        text: root.prefix;
+                        font-size: Theme.type.caption;
+                        font-weight: 500;
+                        color: Theme.palette().ink-secondary;
+                        vertical-alignment: center;
+                        accessible-role: none;
+                    }
+                }
+            }
+            if root.prefix != "" : Rectangle {
+                width: 1px;
+                background: Theme.palette().border;
+            }
+
+            Rectangle {
+                horizontal-stretch: 1;
+                background: transparent;
+
+                TouchArea {
+                    width: parent.width;
+                    height: parent.height;
+                    enabled: root.enabled;
+                    clicked => { input.focus(); }
+                }
+                input := TextInput {
+                    x: Theme.tokens.space.md;
+                    width: max(0px, parent.width - Theme.tokens.space.md * 2);
+                    height: parent.height;
+                    horizontal-alignment: Theme.rtl ? right : left;
+                    text <=> root.value;
+                    accessible-role: AccessibleRole.text-input;
+                    accessible-label: root.label;
+                    accessible-action-default => { input.focus(); }
+                    enabled: root.enabled;
+                    single-line: true;
+                    vertical-alignment: center;
+                    font-size: Theme.type.body;
+                    color: root.enabled ? Theme.palette().ink : Theme.palette().ink-disabled;
+                    edited => { root.value = input.text; root.edited(input.text); }
+                    accepted => { root.accepted(input.text); }
+                    key-pressed(event) => {
+                        if (event.text == Key.Escape) { root.cancelled(); return accept; }
+                        return reject;
+                    }
+                }
+                if input.text == "" && root.placeholder != "" : Text {
+                    x: Theme.tokens.space.md;
+                    width: max(0px, parent.width - Theme.tokens.space.md * 2);
+                    height: parent.height;
+                    text: root.placeholder;
+                    font-size: Theme.type.body;
+                    color: Theme.palette().ink-disabled;
+                    horizontal-alignment: Theme.rtl ? right : left;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+
+            if root.suffix != "" : Rectangle {
+                width: 1px;
+                background: Theme.palette().border;
+            }
+            if root.suffix != "" : Rectangle {
+                horizontal-stretch: 0;
+                background: Theme.palette().surface-sunken;
+                HorizontalLayout {
+                    padding-left: Theme.tokens.space.md;
+                    padding-right: Theme.tokens.space.md;
+                    alignment: center;
+                    Text {
+                        text: root.suffix;
+                        font-size: Theme.type.caption;
+                        font-weight: 500;
+                        color: Theme.palette().ink-secondary;
+                        vertical-alignment: center;
+                        accessible-role: none;
+                    }
+                }
+            }
+        }
+    }
+}

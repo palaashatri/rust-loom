@@ -1,5 +1,6 @@
 import { Theme } from "../theme.slint";
 import { Icon } from "../icons.slint";
+import { LoomTooltip } from "tooltip.slint";
 
 export component LoomButton inherits Rectangle {
     in property <string> label: "Action";
@@ -8,8 +9,13 @@ export component LoomButton inherits Rectangle {
     // responsive state). Falls back to the label, then the icon name.
     in property <string> accessible-name: "";
     in property <string> variant: "secondary";
+    in property <string> size: "md";
     in property <bool> enabled: true;
     in property <bool> selected: false;
+    in property <bool> destructive: false;
+    in property <bool> open: false;
+    in property <bool> dropdown-caret: false;
+    in property <bool> loading: false;
     // Left-align the icon and label (menu-style rows) instead of centering them.
     in property <bool> leading: false;
     callback clicked;
@@ -17,59 +23,81 @@ export component LoomButton inherits Rectangle {
     public function grab-focus() { focus.focus(); }
     out property <bool> has-focus: focus.has-focus;
 
+    private property <bool> interactive: root.enabled && !root.loading;
+    private property <bool> is-sm: root.size == "sm";
+    private property <bool> is-lg: root.size == "lg";
     private property <bool> primary: root.variant == "primary";
-    private property <bool> destructive: root.variant == "danger";
+    private property <bool> is-danger: root.variant == "danger" || root.destructive;
+    private property <bool> is-warning: root.variant == "warning";
+    private property <bool> is-success: root.variant == "success";
+    private property <bool> is-info: root.variant == "info";
+    private property <bool> is-outline: root.variant == "outline";
     private property <bool> ghost: root.variant == "ghost";
+    private property <length> h-pad: root.is-sm ? Theme.tokens.space.md : root.is-lg ? Theme.tokens.space.xl : Theme.tokens.space.lg;
+    private property <length> item-gap: root.is-sm ? Theme.tokens.space.xs : root.is-lg ? Theme.tokens.space.md : 6px;
+    private property <length> icon-px: root.is-sm ? 14px : Theme.tokens.metrics.icon-size;
     private property <color> foreground: !root.enabled ? Theme.palette().ink-disabled
         : root.primary ? Theme.palette().accent-ink
-        : root.destructive ? Theme.palette().danger
+        : root.is-danger ? Theme.palette().danger
+        : root.is-warning ? Theme.palette().warning
+        : root.is-success ? Theme.palette().success
+        : root.is-info ? Theme.palette().info
         : Theme.palette().ink;
 
     // Scales with the body text, so a double-size label fits inside the button.
-    // At 1.0x this equals the control height.
-    min-height: Theme.scaled-control-height;
-    preferred-height: Theme.scaled-control-height;
+    // At 1.0x this equals the control height for "md".
+    min-height: root.is-sm ? max(24px, Theme.scaled-control-height - 4px)
+        : root.is-lg ? max(36px, Theme.scaled-control-height + 8px)
+        : Theme.scaled-control-height;
+    preferred-height: root.min-height;
     measure := Text { visible: false; text: root.label; font-size: Theme.type.body; font-weight: root.primary ? 600 : 500; }
-    min-width: root.label == "" ? Theme.scaled-control-height
-        : max(Theme.tokens.metrics.control-height,
-            measure.preferred-width + (root.icon != "" ? Theme.tokens.metrics.icon-size + Theme.tokens.space.md : 0px) + Theme.tokens.space.xxl);
+    min-width: root.label == "" && !root.dropdown-caret ? root.min-height
+        : max(root.min-height,
+            measure.preferred-width
+            + (root.icon != "" || root.loading ? root.icon-px + root.item-gap : 0px)
+            + (root.dropdown-caret ? 12px + root.item-gap : 0px)
+            + root.h-pad * 2);
     preferred-width: root.min-width;
     border-radius: Theme.tokens.metrics.radius-medium;
-    border-width: focus.has-focus ? 2px : root.ghost ? 0px : 1px;
-    border-color: focus.has-focus ? Theme.palette().focus
-        : root.destructive ? (touch.has-hover || touch.pressed ? Theme.palette().danger : Theme.palette().border)
+    border-width: root.ghost ? 0px : 1px;
+    border-color: root.is-danger ? (touch.has-hover || touch.pressed ? Theme.palette().danger : Theme.palette().danger.with-alpha(0.45))
+        : root.is-warning ? (touch.has-hover || touch.pressed ? Theme.palette().warning : Theme.palette().warning.with-alpha(0.45))
+        : root.is-success ? (touch.has-hover || touch.pressed ? Theme.palette().success : Theme.palette().success.with-alpha(0.45))
+        : root.is-info ? (touch.has-hover || touch.pressed ? Theme.palette().info : Theme.palette().info.with-alpha(0.45))
         : root.primary ? Theme.palette().accent
+        : root.is-outline ? (touch.has-hover ? Theme.palette().input-border-hover : Theme.palette().input-border)
         : root.ghost ? transparent
         : Theme.palette().border;
-    drop-shadow-blur: root.ghost || !root.enabled ? 0px : 1px;
-    drop-shadow-offset-y: root.ghost || !root.enabled ? 0px : 0.5px;
-    drop-shadow-color: root.ghost || !root.enabled ? transparent : Theme.palette().shadow;
     background: !root.enabled ? (root.ghost ? transparent : Theme.palette().surface-sunken)
-        : root.primary ? (touch.pressed ? Theme.palette().accent-pressed : touch.has-hover ? Theme.palette().accent-hover : Theme.palette().accent)
-        : root.destructive ? (touch.pressed ? Theme.palette().danger-surface : touch.has-hover ? Theme.palette().danger-surface : Theme.palette().surface)
-        : root.ghost ? (touch.pressed ? Theme.palette().surface-sunken
+        : root.primary ? (touch.pressed || root.open ? Theme.palette().accent-pressed : touch.has-hover ? Theme.palette().accent-hover : Theme.palette().accent)
+        : root.is-danger ? (Theme.is-high-contrast ? Theme.palette().surface : (touch.pressed || root.open ? Theme.palette().danger.with-alpha(0.22) : touch.has-hover ? Theme.palette().danger.with-alpha(0.18) : Theme.palette().danger.with-alpha(0.12)))
+        : root.is-warning ? (Theme.is-high-contrast ? Theme.palette().surface : (touch.pressed || root.open ? Theme.palette().warning.with-alpha(0.22) : touch.has-hover ? Theme.palette().warning.with-alpha(0.18) : Theme.palette().warning.with-alpha(0.12)))
+        : root.is-success ? (Theme.is-high-contrast ? Theme.palette().surface : (touch.pressed || root.open ? Theme.palette().success.with-alpha(0.22) : touch.has-hover ? Theme.palette().success.with-alpha(0.18) : Theme.palette().success.with-alpha(0.12)))
+        : root.is-info ? (Theme.is-high-contrast ? Theme.palette().surface : (touch.pressed || root.open ? Theme.palette().info.with-alpha(0.22) : touch.has-hover ? Theme.palette().info.with-alpha(0.18) : Theme.palette().info.with-alpha(0.12)))
+        : root.is-outline ? (touch.pressed || root.open ? Theme.palette().surface-sunken : root.selected ? Theme.palette().selection-soft : touch.has-hover ? Theme.palette().panel : transparent)
+        : root.ghost ? (touch.pressed || root.open ? Theme.palette().surface-sunken
             : (root.selected || touch.has-hover) ? Theme.palette().selection-soft : transparent)
-        : touch.pressed ? Theme.palette().surface-sunken
+        : (touch.pressed || root.open) ? Theme.palette().surface-sunken
         : root.selected ? Theme.palette().selection-soft
         : touch.has-hover ? Theme.palette().panel
         : Theme.palette().surface-raised;
 
     accessible-role: button;
-    accessible-enabled: root.enabled;
+    accessible-enabled: root.interactive;
     accessible-label: root.accessible-name != "" ? root.accessible-name : root.label != "" ? root.label : root.icon;
     accessible-description: root.accessible-name != "" ? root.accessible-name : root.label;
-    accessible-action-default => { if (root.enabled) { root.clicked(); } }
+    accessible-action-default => { if (root.interactive) { root.clicked(); } }
 
     HorizontalLayout {
-        spacing: root.label != "" ? Theme.tokens.space.sm : 0px;
-        padding-left: root.label != "" ? Theme.tokens.space.lg : 0px;
-        padding-right: root.label != "" ? Theme.tokens.space.lg : 0px;
+        spacing: root.label != "" ? root.item-gap : 0px;
+        padding-left: root.label != "" || root.dropdown-caret ? root.h-pad : 0px;
+        padding-right: root.label != "" || root.dropdown-caret ? root.h-pad : 0px;
         alignment: root.leading ? start : center;
         cross-axis-alignment: center;
 
-        if !Theme.rtl && root.icon != "" : Icon {
-            size: Theme.tokens.metrics.icon-size;
-            icon: root.icon;
+        if !Theme.rtl && (root.loading || root.icon != "") : Icon {
+            size: root.icon-px;
+            icon: root.loading ? "refresh" : root.icon;
             tint: root.foreground;
         }
         // The button is the one element named by its label. Without this the
@@ -83,34 +111,39 @@ export component LoomButton inherits Rectangle {
             accessible-role: none;
             accessible-label: "";
         }
-        if Theme.rtl && root.icon != "" : Icon {
-            size: Theme.tokens.metrics.icon-size;
-            icon: root.icon;
+        if Theme.rtl && (root.loading || root.icon != "") : Icon {
+            size: root.icon-px;
+            icon: root.loading ? "refresh" : root.icon;
+            tint: root.foreground;
+        }
+        if root.dropdown-caret : Icon {
+            size: 12px;
+            icon: "chevron-down";
             tint: root.foreground;
         }
     }
 
     // An outer ring remains distinguishable from the primary button's fill.
     if focus.has-focus : Rectangle {
-        x: -4px;
-        y: -4px;
-        width: root.width + 8px;
-        height: root.height + 8px;
-        border-radius: root.border-radius + 4px;
-        border-width: 2px;
+        x: -3px;
+        y: -3px;
+        width: root.width + 6px;
+        height: root.height + 6px;
+        border-radius: root.border-radius + 3px;
+        border-width: Theme.tokens.metrics.focus-ring;
         border-color: Theme.palette().focus;
         background: transparent;
     }
 
     focus := FocusScope {
-        enabled: root.enabled;
+        enabled: root.interactive;
         key-pressed(event) => {
             if (event.text == Key.Space || event.text == Key.Return) { root.clicked(); return accept; }
             return reject;
         }
     }
     touch := TouchArea {
-        enabled: root.enabled;
+        enabled: root.interactive;
         clicked => { focus.focus(); root.clicked(); }
         pointer-event(event) => {
             if (event.kind == PointerEventKind.move) { root.pointer-hovered(); }
@@ -122,6 +155,7 @@ export component LoomIconButton inherits Rectangle {
     in property <string> icon: "more";
     in property <string> label: "Action";
     in property <string> tooltip: root.label;
+    in property <string> shortcut: "";
     in property <bool> enabled: true;
     in property <bool> selected: false;
     in property <bool> destructive: false;
@@ -181,9 +215,32 @@ export component LoomIconButton inherits Rectangle {
             return reject;
         }
     }
+    private property <bool> tooltip-shown: false;
+
+    tooltip-timer := Timer {
+        interval: 450ms;
+        running: touch.has-hover && root.enabled && !root.tooltip-shown && root.tooltip != "";
+        triggered => {
+            root.tooltip-shown = true;
+        }
+    }
+
     touch := TouchArea {
         enabled: root.enabled;
-        clicked => { focus.focus(); root.clicked(); }
+        clicked => { root.tooltip-shown = false; focus.focus(); root.clicked(); }
+        changed has-hover => {
+            if (!self.has-hover) {
+                root.tooltip-shown = false;
+            }
+        }
+    }
+
+    LoomTooltip {
+        x: (root.width - self.width) / 2;
+        y: root.height + 4px;
+        label: root.tooltip;
+        shortcut: root.shortcut;
+        shown: root.tooltip-shown && touch.has-hover;
     }
 }
 
@@ -254,7 +311,7 @@ export component LoomTextField inherits VerticalLayout {
         border-width: input.has-focus ? 2px : 1px;
         border-color: root.invalid ? Theme.palette().danger
             : input.has-focus ? Theme.palette().focus
-            : root.enabled ? Theme.palette().ink-secondary
+            : root.enabled ? Theme.palette().input-border
             : Theme.palette().border-strong;
         background: root.enabled ? Theme.palette().surface : Theme.palette().surface-sunken;
 
@@ -334,7 +391,9 @@ export component LoomSearchField inherits VerticalLayout {
         horizontal-stretch: 1;
         border-radius: Theme.tokens.metrics.radius-medium;
         border-width: input.has-focus ? 2px : 1px;
-        border-color: input.has-focus ? Theme.palette().focus : Theme.palette().border-strong;
+        border-color: input.has-focus ? Theme.palette().focus
+            : root.enabled ? Theme.palette().input-border
+            : Theme.palette().border-strong;
         background: root.enabled ? Theme.palette().surface : Theme.palette().surface-sunken;
 
         Icon {
@@ -368,6 +427,43 @@ export component LoomSearchField inherits VerticalLayout {
             font-size: Theme.type.body;
             color: root.enabled ? Theme.palette().ink : Theme.palette().ink-disabled;
             edited => { root.value = input.text; root.edited(input.text); }
+            key-pressed(event) => {
+                if (event.text == Key.Escape && root.value != "") {
+                    root.value = "";
+                    root.edited("");
+                    return accept;
+                }
+                return reject;
+            }
+        }
+        if root.enabled && root.value != "" : Rectangle {
+            x: Theme.rtl ? Theme.tokens.space.xs : parent.width - self.width - Theme.tokens.space.xs;
+            y: (parent.height - self.height) / 2;
+            width: 20px;
+            height: 20px;
+            border-radius: Theme.tokens.metrics.radius-small;
+            background: clear-touch.has-hover ? Theme.palette().panel : transparent;
+            accessible-role: button;
+            accessible-label: "Clear search";
+            accessible-action-default => {
+                root.value = "";
+                root.edited("");
+                input.focus();
+            }
+            Icon {
+                x: (parent.width - self.size) / 2;
+                y: (parent.height - self.size) / 2;
+                size: 12px;
+                icon: "close";
+                tint: Theme.palette().ink-secondary;
+            }
+            clear-touch := TouchArea {
+                clicked => {
+                    root.value = "";
+                    root.edited("");
+                    input.focus();
+                }
+            }
         }
         if input.text == "" : Text {
             x: Theme.rtl ? Theme.tokens.space.xxxxl - Theme.tokens.space.xxxl : Theme.tokens.space.xxxl;
