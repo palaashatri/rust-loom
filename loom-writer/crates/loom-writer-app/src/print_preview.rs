@@ -775,6 +775,7 @@ pub(crate) fn refresh_preview(app: &WriterApp, state: &GuiState) {
     crate::window_chrome::record_perf_rebuild();
     let doc = state.current.borrow();
     refresh_preview_for_doc(app, &doc);
+    crate::window_chrome::finish_perf_frame(perf_started);
 }
 
 fn refresh_preview_for_doc(app: &WriterApp, doc: &WriterDocument) {
