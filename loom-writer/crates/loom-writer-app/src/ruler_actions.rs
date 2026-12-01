@@ -162,9 +162,9 @@ mod tests {
             24.0
         );
 
-        assert!(state.history.borrow().undo.len() >= 1);
+        assert!(!state.history.borrow().undo.is_empty());
         let prev = state.history.borrow_mut().undo.pop().expect("undo entry");
-        *state.current.borrow_mut() = prev.document;
+        *state.current.borrow_mut() = prev.before;
         assert_eq!(
             state.current.borrow().blocks[0].style.first_line_indent,
             0.0

@@ -136,7 +136,7 @@ export component WriterPageCanvas inherits Rectangle {
         x: 0px;
         y: WriterFormatState.show-ruler ? 24px : 0px;
         width: parent.width;
-        height: max(1px, parent.height - (WriterFormatState.show-ruler ? 24px : 0px));
+        height: max(0px, parent.height - (WriterFormatState.show-ruler ? 24px : 0px));
         viewport-width: max(parent.width, page.width + 48px);
         viewport-height: max(parent.height, page.y + page.height + max(24px, page.gap));
         viewport-x <=> root.native-x;
