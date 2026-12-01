@@ -23,6 +23,7 @@ pub mod macos_window;
 pub mod menu;
 pub mod perf_hud;
 pub mod settings_file;
+pub mod toast_queue;
 pub mod ui_bindings;
 pub mod ui_font;
 pub mod window_frame;

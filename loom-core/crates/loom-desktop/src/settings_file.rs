@@ -65,6 +65,25 @@ pub fn write(path: &Path, key: &str, value: &str) -> io::Result<()> {
     result
 }
 
+/// Reads a persisted panel width in logical pixels for `application_id` and
+/// `key`, returning `None` if missing, invalid, or non-finite, and clamping
+/// valid values to `[min_px, max_px]`.
+pub fn read_panel_width(application_id: &str, key: &str, min_px: f32, max_px: f32) -> Option<f32> {
+    let path = path_for_application(application_id);
+    let raw = read(&path, key)?;
+    let parsed = raw.trim().parse::<f32>().ok()?;
+    if !parsed.is_finite() || parsed <= 0.0 {
+        return None;
+    }
+    Some(parsed.clamp(min_px, max_px))
+}
+
+/// Persists a panel width in logical pixels for `application_id` and `key`.
+pub fn write_panel_width(application_id: &str, key: &str, width_px: f32) -> io::Result<()> {
+    let path = path_for_application(application_id);
+    write(&path, key, &format!("{:.0}", width_px.round()))
+}
+
 fn read_text(path: &Path) -> Option<String> {
     let metadata = fs::metadata(path).ok()?;
     if !metadata.is_file() || metadata.len() > MAX_SETTINGS_BYTES {
@@ -130,5 +149,31 @@ mod tests {
         assert_eq!(read(&path, "window_frame"), None);
         fs::write(&path, vec![b'x'; (MAX_SETTINGS_BYTES + 1) as usize]).expect("oversized");
         assert_eq!(read(&path, "appearance"), None);
+    }
+
+    #[test]
+    fn panel_width_round_trip_clamps_to_bounds() {
+        let dir = std::env::temp_dir().join(format!("loom-panel-width-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("temp dir");
+        std::env::set_var("LOOM_CONFIG_DIR", &dir);
+        assert_eq!(
+            read_panel_width("org.loom.test", "panel_inspector_width", 260.0, 460.0),
+            None
+        );
+        write_panel_width("org.loom.test", "panel_inspector_width", 342.4)
+            .expect("write panel width");
+        assert_eq!(
+            read_panel_width("org.loom.test", "panel_inspector_width", 260.0, 460.0),
+            Some(342.0)
+        );
+        write_panel_width("org.loom.test", "panel_inspector_width", 999.0)
+            .expect("write out-of-range panel width");
+        assert_eq!(
+            read_panel_width("org.loom.test", "panel_inspector_width", 260.0, 460.0),
+            Some(460.0)
+        );
+        std::env::remove_var("LOOM_CONFIG_DIR");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

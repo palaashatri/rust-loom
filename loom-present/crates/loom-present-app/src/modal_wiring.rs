@@ -225,8 +225,16 @@ pub(crate) fn wire(app: &PresentApp, state: &Rc<GuiState>) {
                         &options,
                     );
                     match loom_storage::atomic_write(&path, &pdf_bytes) {
-                        Ok(()) => set_status(app, format!("Exported {}", path.display())),
-                        Err(err) => set_status(app, format!("Export failed: {err}")),
+                        Ok(()) => {
+                            let msg = format!("Exported {}", path.display());
+                            set_status(app, msg.as_str());
+                            crate::element_style_ui::parity_ui::push_toast(app, msg, "success");
+                        }
+                        Err(err) => {
+                            let msg = format!("Export failed: {err}");
+                            set_status(app, msg.as_str());
+                            crate::element_style_ui::parity_ui::push_toast(app, msg, "danger");
+                        }
                     }
                 }
                 Ok(None) => set_status(app, "Export cancelled"),

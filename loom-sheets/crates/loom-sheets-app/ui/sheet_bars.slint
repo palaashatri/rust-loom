@@ -119,6 +119,7 @@ export component SheetTabs inherits Rectangle {
         }
 
         LoomTabStrip {
+            variant: "folder";
             // Hug the tabs: the strip's own spacer would otherwise stretch it
             // across the toolbar and draw its bottom rule across the window.
             horizontal-stretch: 0;
@@ -138,6 +139,7 @@ export component SheetTabs inherits Rectangle {
         LoomToolbarSpacer { }
 
         LoomTabStrip {
+            variant: "folder";
             // Hug the tabs: the strip's own spacer would otherwise stretch it
             // across the toolbar and draw its bottom rule across the window.
             horizontal-stretch: 0;

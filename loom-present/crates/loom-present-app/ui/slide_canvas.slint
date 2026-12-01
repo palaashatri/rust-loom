@@ -1,4 +1,6 @@
 import { Theme } from "theme.slint";
+import { LoomToastStack, LoomToastItem, LoomToasts, LoomPerfHudState, LoomPanelLayout } from "foundation.slint";
+export { LoomToastItem, LoomToasts, LoomPerfHudState, LoomPanelLayout }
 import { SlideSelectionHandles } from "slide_handles.slint";
 
 import { ObjectPart, ElementVisualMeta, ObjectPartView, ElementInk, DocumentInk } from "object_part.slint";
@@ -7,6 +9,7 @@ export { ObjectPart, ElementVisualMeta, ElementInk }
 /// The editor canvas's table and chart parts, one list per element.
 /// Thumbnails and the presenter view carry theirs in `ThumbRows`.
 export global ObjectParts {
+    in-out property <string> parts-key: "";
     in-out property <[[ObjectPart]]> main: [];
     in-out property <[ElementVisualMeta]> element-meta: [];
     in-out property <int> sorter-active-index: 0;
@@ -480,6 +483,12 @@ export component PresentSlideCanvas inherits Rectangle {
                 vertical-alignment: center;
             }
         }
+    }
+    if !root.miniature && !root.fit-screen && LoomToasts.items.length > 0 : LoomToastStack {
+        x: max(12px, parent.width - self.preferred-width - 20px);
+        y: max(12px, parent.height - self.preferred-height - 24px);
+        toasts: LoomToasts.items;
+        dismiss-toast(id) => { LoomToasts.dismiss(id); }
     }
 }
 }

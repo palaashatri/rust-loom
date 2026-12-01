@@ -1,5 +1,5 @@
 import {
-    LoomPanel, LoomSectionHeader, LoomSegmentedControl, LoomButton, LoomTextField, LoomSplitHandle,
+    LoomPanel, LoomSectionHeader, LoomSegmentedControl, LoomTabStrip, LoomButton, LoomTextField, LoomSplitHandle, LoomPanelLayout,
 } from "foundation.slint";
 import { Theme } from "theme.slint";
 import { PresentTableInspector } from "table_inspector.slint";
@@ -67,8 +67,8 @@ export component PresentInspector inherits LoomPanel {
 
     accessible-role: groupbox;
     accessible-label: "Slide inspector";
-    in-out property <length> pane-width: 280px;
-    width: (root.compact ? 248px : root.pane-width) * (1.0 + 0.7 * (max(1.0, Theme.text-scale) - 1.0));
+    property <length> resolved-width: LoomPanelLayout.right-width > 0px ? LoomPanelLayout.right-width : 280px;
+    width: (root.compact ? 248px : root.resolved-width) * (1.0 + 0.7 * (max(1.0, Theme.text-scale) - 1.0));
 
     FocusScope {
         width: 100%;
@@ -85,14 +85,15 @@ export component PresentInspector inherits LoomPanel {
 
         LoomSplitHandle {
             x: Theme.rtl ? parent.width - self.width / 2 : 0px;
-            y: 0px;
-            height: parent.height;
-            target-width <=> root.pane-width;
+            y: 8px;
+            height: max(0px, parent.height - 8px);
+            target-width <=> LoomPanelLayout.right-width;
             default-width: 280px;
             min-width-limit: 240px;
             max-width-limit: 420px;
             direction: Theme.rtl ? 1.0 : -1.0;
             accessible-name: "Resize slide inspector";
+            width-committed(w) => { LoomPanelLayout.right-width-committed(w); }
         }
 
         VerticalLayout {
@@ -136,7 +137,8 @@ export component PresentInspector inherits LoomPanel {
                             font-size: Theme.type.body;
                             color: Theme.palette().ink-secondary;
                         }
-                        if root.selection-count > 0 : LoomSegmentedControl {
+                        if root.selection-count > 0 : LoomTabStrip {
+                            variant: "segmented";
                             items: ["Style", "Text", "Arrange"];
                             current <=> ElementInk.format-sub-tab;
                             label: "Format Sections";

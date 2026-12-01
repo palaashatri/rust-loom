@@ -208,19 +208,25 @@ pub(crate) fn queue_export(app: &SheetsApp, state: &GuiState, format: ExportForm
                 .export_operations
                 .borrow_mut()
                 .accept(operation.operation_id);
-            app.set_status_left(SharedString::from(format!(
+            let msg = format!(
                 "Exporting {} from {} to {}…",
                 operation.format.label(),
                 operation.source_name,
                 operation.path.display()
-            )))
+            );
+            app.set_status_left(SharedString::from(msg.as_str()));
+            crate::macos_window_sync::push_toast(app, msg, "success");
         }
-        Err(error) => app.set_status_left(SharedString::from(format!(
-            "{} export could not be queued for {} at {}: {error}",
-            operation.format.label(),
-            operation.source_name,
-            operation.path.display()
-        ))),
+        Err(error) => {
+            let msg = format!(
+                "{} export could not be queued for {} at {}: {error}",
+                operation.format.label(),
+                operation.source_name,
+                operation.path.display()
+            );
+            app.set_status_left(SharedString::from(msg.as_str()));
+            crate::macos_window_sync::push_toast(app, msg, "danger");
+        }
     }
 }
 

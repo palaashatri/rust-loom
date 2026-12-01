@@ -771,6 +771,7 @@ pub(crate) fn open_document(app: &WriterApp, doc: &WriterDocument) {
 
 /// Refreshes the Print Preview geometry and page content using the currently selected setup controls.
 pub(crate) fn refresh_preview(app: &WriterApp, state: &GuiState) {
+    crate::window_chrome::record_perf_rebuild();
     let doc = state.current.borrow();
     refresh_preview_for_doc(app, &doc);
 }
@@ -904,7 +905,8 @@ pub(crate) fn export_pdf(app: &WriterApp, state: &GuiState) -> Result<Option<Pat
                 .unwrap_or("document.pdf");
             let msg = format!("Exported {name} ({})", view.name());
             preview.set_status_message(SharedString::from(msg.as_str()));
-            app.set_status_left(SharedString::from(msg));
+            app.set_status_left(SharedString::from(msg.as_str()));
+            crate::window_chrome::push_toast(app, msg, "success");
             Ok(Some(path))
         }
         Ok(None) => {
@@ -915,7 +917,8 @@ pub(crate) fn export_pdf(app: &WriterApp, state: &GuiState) -> Result<Option<Pat
         Err(error) => {
             let msg = format!("Export dialog failed: {error}");
             preview.set_status_message(SharedString::from(msg.as_str()));
-            app.set_status_left(SharedString::from(msg.clone()));
+            app.set_status_left(SharedString::from(msg.as_str()));
+            crate::window_chrome::push_toast(app, msg.clone(), "danger");
             Err(msg)
         }
     }

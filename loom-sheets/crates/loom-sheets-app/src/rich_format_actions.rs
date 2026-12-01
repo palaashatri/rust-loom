@@ -67,13 +67,40 @@ pub(crate) fn publish_viewport(
     let merged_views = build_merged_views(sheet, values, viewport, selection, zoom);
 
     let rf = app.global::<CellRichFormat>();
-    rf.set_strikethroughs(ModelRc::new(VecModel::from(strikethroughs)));
-    rf.set_border_tops(ModelRc::new(VecModel::from(border_tops)));
-    rf.set_border_rights(ModelRc::new(VecModel::from(border_rights)));
-    rf.set_border_bottoms(ModelRc::new(VecModel::from(border_bottoms)));
-    rf.set_border_lefts(ModelRc::new(VecModel::from(border_lefts)));
-    rf.set_merged_covered(ModelRc::new(VecModel::from(merged_covered)));
-    rf.set_merged_views(ModelRc::new(VecModel::from(merged_views)));
+    if let Some(model) =
+        crate::scroll_projection::refresh_model(rf.get_strikethroughs(), strikethroughs)
+    {
+        rf.set_strikethroughs(model);
+    }
+    if let Some(model) = crate::scroll_projection::refresh_model(rf.get_border_tops(), border_tops)
+    {
+        rf.set_border_tops(model);
+    }
+    if let Some(model) =
+        crate::scroll_projection::refresh_model(rf.get_border_rights(), border_rights)
+    {
+        rf.set_border_rights(model);
+    }
+    if let Some(model) =
+        crate::scroll_projection::refresh_model(rf.get_border_bottoms(), border_bottoms)
+    {
+        rf.set_border_bottoms(model);
+    }
+    if let Some(model) =
+        crate::scroll_projection::refresh_model(rf.get_border_lefts(), border_lefts)
+    {
+        rf.set_border_lefts(model);
+    }
+    if let Some(model) =
+        crate::scroll_projection::refresh_model(rf.get_merged_covered(), merged_covered)
+    {
+        rf.set_merged_covered(model);
+    }
+    if let Some(model) =
+        crate::scroll_projection::refresh_model(rf.get_merged_views(), merged_views)
+    {
+        rf.set_merged_views(model);
+    }
 }
 
 fn projected_row_height(sheet: &Sheet, row: u32, zoom: f32) -> f32 {

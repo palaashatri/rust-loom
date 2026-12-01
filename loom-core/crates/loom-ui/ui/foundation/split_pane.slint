@@ -1,5 +1,14 @@
 import { Theme } from "../theme.slint";
 
+export global LoomPanelLayout {
+    // 0px means "use the panel's built-in default width" so standalone
+    // tests that do not run desktop persistence keep exact default widths.
+    in-out property <length> left-width: 0px;
+    in-out property <length> right-width: 0px;
+    callback left-width-committed(length);
+    callback right-width-committed(length);
+}
+
 export component LoomSplitHandle inherits Rectangle {
     in-out property <length> target-width: 240px;
     in property <length> default-width: 240px;
@@ -8,7 +17,10 @@ export component LoomSplitHandle inherits Rectangle {
     // +1 when dragging right increases width (left sidebar), -1 when dragging left increases width (right inspector).
     in property <float> direction: 1.0;
     in property <string> accessible-name: "Resize panel";
+    in property <bool> tab-focusable: true;
+    callback width-committed(length);
 
+    private property <length> resolved-width: root.target-width > 0px ? root.target-width : root.default-width;
     private property <length> drag-start-width: 240px;
 
     width: 6px;
@@ -18,7 +30,7 @@ export component LoomSplitHandle inherits Rectangle {
     accessible-label: root.accessible-name;
     accessible-value-minimum: root.min-width-limit / 1px;
     accessible-value-maximum: root.max-width-limit / 1px;
-    accessible-value: root.target-width / 1px;
+    accessible-value: root.resolved-width / 1px;
 
     Rectangle {
         x: (parent.width - self.width) / 2;
@@ -31,17 +43,21 @@ export component LoomSplitHandle inherits Rectangle {
     }
 
     focus := FocusScope {
+        focus-on-tab-navigation: root.tab-focusable;
         key-pressed(event) => {
             if (event.text == Key.LeftArrow) {
-                root.target-width = clamp(root.target-width - 12px * root.direction, root.min-width-limit, root.max-width-limit);
+                root.target-width = clamp(root.resolved-width - 12px * root.direction, root.min-width-limit, root.max-width-limit);
+                root.width-committed(root.target-width);
                 return accept;
             }
             if (event.text == Key.RightArrow) {
-                root.target-width = clamp(root.target-width + 12px * root.direction, root.min-width-limit, root.max-width-limit);
+                root.target-width = clamp(root.resolved-width + 12px * root.direction, root.min-width-limit, root.max-width-limit);
+                root.width-committed(root.target-width);
                 return accept;
             }
             if (event.text == Key.Home) {
                 root.target-width = root.default-width;
+                root.width-committed(root.target-width);
                 return accept;
             }
             return reject;
@@ -53,7 +69,9 @@ export component LoomSplitHandle inherits Rectangle {
         pointer-event(event) => {
             if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
                 focus.focus();
-                root.drag-start-width = root.target-width;
+                root.drag-start-width = root.resolved-width;
+            } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
+                root.width-committed(root.resolved-width);
             }
         }
         moved => {
@@ -67,6 +85,7 @@ export component LoomSplitHandle inherits Rectangle {
         }
         double-clicked => {
             root.target-width = root.default-width;
+            root.width-committed(root.target-width);
         }
     }
 }

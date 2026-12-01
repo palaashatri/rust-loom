@@ -1,6 +1,6 @@
 import {
     LoomPanel, LoomSectionHeader, LoomSegmentedControl, LoomIconButton, LoomButton,
-    LoomTextField, LoomNumericField,
+    LoomTextField, LoomNumericField, LoomSplitHandle, LoomPanelLayout,
 } from "foundation.slint";
 import { Icon } from "icons.slint";
 import { Theme } from "theme.slint";
@@ -150,7 +150,20 @@ export component WriterInspector inherits LoomPanel {
         if (root.inspector-tab != 0 && FontPicker.open) { FontPicker.close-requested(); }
     }
 
-    width: 320px;
+    width: LoomPanelLayout.right-width > 0px ? LoomPanelLayout.right-width : 320px;
+
+    LoomSplitHandle {
+        x: Theme.rtl ? parent.width - self.width / 2 : 0px;
+        y: 0px;
+        height: parent.height;
+        target-width <=> LoomPanelLayout.right-width;
+        default-width: 320px;
+        min-width-limit: 260px;
+        max-width-limit: 460px;
+        direction: Theme.rtl ? 1.0 : -1.0;
+        accessible-name: "Resize format inspector";
+        width-committed(w) => { LoomPanelLayout.right-width-committed(w); }
+    }
 
     // A 1 px divider on the canvas-side edge in the shared border token: in light
     // theme the panel and the canvas share one fill, so the edge needs its own line.

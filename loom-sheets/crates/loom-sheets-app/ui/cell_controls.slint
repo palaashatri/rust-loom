@@ -132,7 +132,6 @@ component CellCheckboxControl inherits Rectangle {
     }
 
     TouchArea {
-        mouse-cursor: pointer;
         clicked => {
             CellControls.toggle-bool(root.row-index, root.col-index);
         }
@@ -177,7 +176,6 @@ component CellValidationChevronControl inherits Rectangle {
     }
 
     touch := TouchArea {
-        mouse-cursor: pointer;
         clicked => {
             CellControls.open-validation-dropdown(root.row-index, root.col-index);
         }
@@ -290,7 +288,6 @@ export component ValidationDropdownPopup inherits Rectangle {
                 }
 
                 item-touch := TouchArea {
-                    mouse-cursor: pointer;
                     clicked => {
                         CellControls.select-validation-item(
                             CellControls.dropdown-row,

@@ -133,7 +133,9 @@ pub(crate) fn sync_overlays(
             })
             .collect()
     });
-    g.set_audit_highlights(ModelRc::new(VecModel::from(rects)));
+    if let Some(model) = crate::scroll_projection::refresh_model(g.get_audit_highlights(), rects) {
+        g.set_audit_highlights(model);
+    }
 }
 
 /// Wires P0 parity callbacks on `SheetsParityState`.

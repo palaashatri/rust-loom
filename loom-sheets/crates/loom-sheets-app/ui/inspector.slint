@@ -1,6 +1,6 @@
 import {
     LoomTextField, LoomSearchField, LoomSegmentedControl,
-    LoomPanel, LoomToggle, LoomButton, LoomIconButton,
+    LoomPanel, LoomToggle, LoomButton, LoomIconButton, LoomSplitHandle, LoomPanelLayout,
 } from "foundation.slint";
 import { Theme } from "theme.slint";
 import { SheetFieldRow, SheetStepperRow, SheetFillRow, SheetTextColorRow, SheetChoiceRow, SheetHeading } from "inspector_rows.slint";
@@ -78,7 +78,20 @@ export component SheetInspector inherits LoomPanel {
 
     public function focus-inspector() { panel-focus.focus(); }
 
-    width: 320px;
+    width: LoomPanelLayout.right-width > 0px ? LoomPanelLayout.right-width : 320px;
+
+    LoomSplitHandle {
+        x: Theme.rtl ? parent.width - self.width / 2 : 0px;
+        y: 0px;
+        height: parent.height;
+        target-width <=> LoomPanelLayout.right-width;
+        default-width: 320px;
+        min-width-limit: 260px;
+        max-width-limit: 460px;
+        direction: Theme.rtl ? 1.0 : -1.0;
+        accessible-name: "Resize sheet inspector";
+        width-committed(w) => { LoomPanelLayout.right-width-committed(w); }
+    }
 
     changed active => {
         if (root.active) {

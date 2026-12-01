@@ -10,6 +10,144 @@ loom_desktop::window_chrome_bindings!(WriterApp, set_status_left);
 pub(crate) fn init_macos_polish(app: &WriterApp) {
     set_macos_app_icon();
     sync_shortcut_labels(app);
+    wire_desktop_polish(app);
+}
+
+thread_local! {
+    static WRITER_TOASTS: std::cell::RefCell<loom_desktop::toast_queue::ToastQueue> =
+        std::cell::RefCell::new(loom_desktop::toast_queue::ToastQueue::new());
+    static WRITER_TOAST_TIMER: slint::Timer = slint::Timer::default();
+    static WRITER_PERF_HUD: std::cell::RefCell<loom_desktop::perf_hud::PerfHudSampler> =
+        std::cell::RefCell::new(loom_desktop::perf_hud::PerfHudSampler::new(60));
+    static WRITER_PERF_TIMER: slint::Timer = slint::Timer::default();
+}
+
+static WRITER_PERF_ENABLED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn record_perf_rebuild() {
+    if WRITER_PERF_ENABLED.load(std::sync::atomic::Ordering::Relaxed) {
+        WRITER_PERF_HUD.with(|s| s.borrow_mut().record_rebuild());
+    }
+}
+
+fn sync_toasts(app: &WriterApp) {
+    use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+    let items: Vec<crate::LoomToastItem> = WRITER_TOASTS.with(|q| {
+        q.borrow()
+            .entries()
+            .iter()
+            .map(|e| crate::LoomToastItem {
+                id: e.id,
+                message: SharedString::from(e.message.as_str()),
+                intent: SharedString::from(e.intent.as_str()),
+            })
+            .collect()
+    });
+    app.global::<crate::LoomToasts>()
+        .set_items(ModelRc::new(VecModel::from(items)));
+}
+
+pub(crate) fn push_toast(app: &WriterApp, message: impl Into<String>, intent: &str) {
+    WRITER_TOASTS.with(|q| {
+        q.borrow_mut().push(message, intent);
+    });
+    sync_toasts(app);
+    let weak = slint::ComponentHandle::as_weak(app);
+    WRITER_TOAST_TIMER.with(|timer| {
+        timer.start(
+            slint::TimerMode::Repeated,
+            std::time::Duration::from_millis(500),
+            move || {
+                let empty = WRITER_TOASTS.with(|q| {
+                    let mut q = q.borrow_mut();
+                    let _ = q.prune_expired(std::time::Instant::now());
+                    q.entries().is_empty()
+                });
+                if let Some(app) = weak.upgrade() {
+                    sync_toasts(&app);
+                }
+                if empty {
+                    WRITER_TOAST_TIMER.with(|t| t.stop());
+                }
+            },
+        );
+    });
+}
+
+fn sync_perf_hud(app: &WriterApp) {
+    use slint::ComponentHandle;
+    let hud = app.global::<crate::LoomPerfHudState>();
+    WRITER_PERF_HUD.with(|s| {
+        let s = s.borrow();
+        hud.set_fps_text(s.fps_text().into());
+        hud.set_p95_text(s.p95_text().into());
+        hud.set_rss_text(loom_desktop::perf_hud::PerfHudSampler::rss_text().into());
+        hud.set_rebuilds_text(s.rebuilds_text().into());
+    });
+}
+
+pub(crate) fn wire_desktop_polish(app: &WriterApp) {
+    use slint::ComponentHandle;
+    let layout = app.global::<crate::LoomPanelLayout>();
+    if let Some(w) = loom_desktop::settings_file::read_panel_width(
+        "org.loom.writer",
+        "panel_outline_width",
+        160.0,
+        360.0,
+    ) {
+        layout.set_left_width(w);
+    }
+    if let Some(w) = loom_desktop::settings_file::read_panel_width(
+        "org.loom.writer",
+        "panel_inspector_width",
+        260.0,
+        460.0,
+    ) {
+        layout.set_right_width(w);
+    }
+    layout.on_left_width_committed(|w| {
+        let _ = loom_desktop::settings_file::write_panel_width(
+            "org.loom.writer",
+            "panel_outline_width",
+            w,
+        );
+    });
+    layout.on_right_width_committed(|w| {
+        let _ = loom_desktop::settings_file::write_panel_width(
+            "org.loom.writer",
+            "panel_inspector_width",
+            w,
+        );
+    });
+
+    let weak = app.as_weak();
+    app.global::<crate::LoomToasts>().on_dismiss(move |id| {
+        WRITER_TOASTS.with(|q| {
+            q.borrow_mut().dismiss(id);
+        });
+        if let Some(app) = weak.upgrade() {
+            sync_toasts(&app);
+        }
+    });
+
+    if loom_desktop::perf_hud::PerfHudSampler::is_enabled() {
+        WRITER_PERF_ENABLED.store(true, std::sync::atomic::Ordering::Relaxed);
+        app.global::<crate::LoomPerfHudState>().set_enabled(true);
+        sync_perf_hud(app);
+        let weak = app.as_weak();
+        WRITER_PERF_TIMER.with(|timer| {
+            timer.start(
+                slint::TimerMode::Repeated,
+                std::time::Duration::from_millis(500),
+                move || {
+                    if let Some(app) = weak.upgrade() {
+                        sync_perf_hud(&app);
+                    }
+                },
+            );
+        });
+    }
 }
 
 pub(crate) fn set_macos_app_icon() {
@@ -28,6 +166,11 @@ pub(crate) fn sync_shortcut_labels(app: &WriterApp) {
     };
     app.global::<crate::WelcomeGuideState>()
         .set_mod_key(mod_key.into());
+    if loom_desktop::perf_hud::PerfHudSampler::is_enabled() {
+        WRITER_PERF_ENABLED.store(true, std::sync::atomic::Ordering::Relaxed);
+        app.global::<crate::LoomPerfHudState>().set_enabled(true);
+        sync_perf_hud(app);
+    }
 }
 
 /// The two window-frame commands for Writer's command registry, so the View
@@ -196,5 +339,21 @@ mod tests {
                 .is_none(),
             "Table controls hide when Text sub-tab is active"
         );
+    }
+
+    #[test]
+    fn toast_push_and_dismiss_updates_global_model() {
+        let dialogs: std::rc::Rc<dyn loom_desktop::FileDialogService> =
+            std::rc::Rc::new(loom_desktop::ScriptedFileDialogs::new([], []));
+        let (app, _state) = test_state(text_document("hello"), dialogs);
+        wire_desktop_polish(&app);
+        push_toast(&app, "Saved document", "success");
+        let toasts = app.global::<crate::LoomToasts>();
+        let items = toasts.get_items();
+        assert_eq!(slint::Model::row_count(&items), 1);
+        let first = slint::Model::row_data(&items, 0).expect("toast item");
+        assert_eq!(first.message, "Saved document");
+        toasts.invoke_dismiss(first.id);
+        assert_eq!(slint::Model::row_count(&toasts.get_items()), 0);
     }
 }

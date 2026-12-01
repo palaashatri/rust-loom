@@ -186,7 +186,7 @@ export component LoomTabStrip inherits Rectangle {
                 if (root.enabled) { root.current = rel; root.selected(rel); }
             }
         }
-        Rectangle { horizontal-stretch: 1; background: transparent; }
+        if !Theme.rtl : Rectangle { horizontal-stretch: 1; background: transparent; }
     }
     Rectangle {
         x: 0px;

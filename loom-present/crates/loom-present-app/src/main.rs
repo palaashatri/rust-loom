@@ -1084,6 +1084,7 @@ fn render_headless(args: &Args, output: &str) -> Result<(), String> {
         menu_service: None,
         drag_state: RefCell::new(DragState::default()),
     };
+    element_style_ui::parity_ui::wire_desktop_polish(&app);
     refresh(&app, &state);
     if args.palette {
         app.set_palette_query(SharedString::from("ex"));
@@ -2973,8 +2974,16 @@ fn wire_app_callbacks(app: &PresentApp, state: &Rc<GuiState>) {
                     Ok(Some(path)) => {
                         let pdf_bytes = export_pdf(&state.session.borrow().document);
                         match loom_storage::atomic_write(&path, &pdf_bytes) {
-                            Ok(()) => set_status(&app, format!("Exported {}", path.display())),
-                            Err(error) => set_status(&app, format!("Export failed: {error}")),
+                            Ok(()) => {
+                                let msg = format!("Exported {}", path.display());
+                                set_status(&app, msg.as_str());
+                                element_style_ui::parity_ui::push_toast(&app, msg, "success");
+                            }
+                            Err(error) => {
+                                let msg = format!("Export failed: {error}");
+                                set_status(&app, msg.as_str());
+                                element_style_ui::parity_ui::push_toast(&app, msg, "danger");
+                            }
                         }
                     }
                     Ok(None) => set_status(&app, "Export cancelled"),

@@ -1,4 +1,4 @@
-import { LoomIconButton } from "foundation.slint";
+import { LoomIconButton, LoomSplitHandle, LoomPanelLayout } from "foundation.slint";
 import { Theme } from "theme.slint";
 import { PresentSlideCanvas, ObjectPart } from "slide_canvas.slint";
 
@@ -32,6 +32,7 @@ export component MiniSlide inherits Rectangle {
     in property <bool> live-dynamic-bg: false;
     in property <image> live-dynamic-bg-image;
     height: self.width * (root.aspect-ratio-wide ? 0.5625 : 0.75);
+    cache-rendering-hint: true;
     accessible-role: image;
     accessible-label: root.description;
     PresentSlideCanvas {
@@ -213,7 +214,8 @@ export component PresentSlideStrip inherits FocusScope {
     property <int> drop-gap: root.dragging ? max(0, min(root.titles.length, round((root.pointer-y - strip-flick.viewport-y) / root.pitch))) : -1;
     property <int> drop-target: root.drop-gap > root.drag-from ? root.drop-gap - 1 : root.drop-gap;
 
-    width: max(220px, 4 * Theme.tokens.metrics.control-height * max(1.0, Theme.text-scale) + 3 * Theme.tokens.space.xs + 2 * Theme.tokens.space.sm);
+    property <length> resolved-width: LoomPanelLayout.left-width > 0px ? LoomPanelLayout.left-width : 220px;
+    width: max(root.resolved-width, 4 * Theme.tokens.metrics.control-height * max(1.0, Theme.text-scale) + 3 * Theme.tokens.space.xs + 2 * Theme.tokens.space.sm);
     // Keys from the thumbnails and the strip's buttons pass up to this scope, which
     // handles F6. It is not a Tab stop and takes no click of its own.
     focus-on-tab-navigation: false;
@@ -260,6 +262,20 @@ export component PresentSlideStrip inherits FocusScope {
         background: Theme.palette().panel;
         border-width: 1px;
         border-color: Theme.palette().border;
+    }
+
+    LoomSplitHandle {
+        x: Theme.rtl ? 0px : parent.width - self.width / 2;
+        y: 8px;
+        height: max(0px, parent.height - 8px);
+        tab-focusable: false;
+        target-width <=> LoomPanelLayout.left-width;
+        default-width: 220px;
+        min-width-limit: 180px;
+        max-width-limit: 360px;
+        direction: Theme.rtl ? -1.0 : 1.0;
+        accessible-name: "Resize slide navigator";
+        width-committed(w) => { LoomPanelLayout.left-width-committed(w); }
     }
 
     // While a thumbnail is dragged the strip owns the keyboard: Escape cancels

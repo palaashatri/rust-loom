@@ -1,0 +1,91 @@
+import { Theme } from "theme.slint";
+import {
+    LoomButton, LoomButtonGroup, LoomButtonGroupItemData,
+    LoomSearchField, LoomInputGroup, LoomKbd,
+    LoomSplitHandle, LoomToastStack, LoomToastItem,
+    LoomTabStrip, LoomFontPicker, LoomPerfHud, LoomPerfHudState,
+} from "foundation.slint";
+
+export { Theme, LoomPerfHudState }
+
+export component GpuiPrimitivesProbeWindow inherits Window {
+    width: 640px;
+    height: 480px;
+    background: Theme.palette().canvas;
+
+    in-out property <bool> loading-btn-clicked: false;
+    in-out property <string> group-clicked-id: "";
+    in-out property <string> search-value: "query";
+    in-out property <string> input-group-value: "12";
+    in-out property <length> split-width: 240px;
+    in-out property <length> split-committed-width: 0px;
+    in-out property <int> dismissed-toast-id: -1;
+    in-out property <int> tab-current: 0;
+    in-out property <[string]> fonts: [];
+    in-out property <string> selected-font: "Inter";
+    in-out property <bool> font-open: false;
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+
+        HorizontalLayout {
+            spacing: 8px;
+            LoomButton {
+                label: "Loading";
+                loading: true;
+                clicked => { root.loading-btn-clicked = true; }
+            }
+            LoomButtonGroup {
+                items: [
+                    { id: "bold", label: "B", icon: "", selected: true, enabled: true, accessible-name: "Bold" },
+                    { id: "italic", label: "I", icon: "", selected: false, enabled: true, accessible-name: "Italic" },
+                ];
+                item-clicked(idx, id) => { root.group-clicked-id = id; }
+            }
+            LoomKbd { keys: "Cmd+K"; }
+        }
+
+        LoomSearchField {
+            value <=> root.search-value;
+            label: "Probe search";
+        }
+
+        LoomInputGroup {
+            label: "Probe input";
+            prefix: "W";
+            suffix: "pt";
+            value <=> root.input-group-value;
+        }
+
+        LoomTabStrip {
+            variant: "segmented";
+            items: ["Style", "Text", "Arrange"];
+            current <=> root.tab-current;
+            label: "Probe tabs";
+        }
+
+        LoomSplitHandle {
+            height: 24px;
+            target-width <=> root.split-width;
+            default-width: 240px;
+            min-width-limit: 160px;
+            max-width-limit: 360px;
+            accessible-name: "Probe splitter";
+            width-committed(w) => { root.split-committed-width = w; }
+        }
+
+        LoomPerfHud { }
+
+        LoomToastStack {
+            toasts: [{ id: 42, message: "Saved", intent: "success" }];
+            dismiss-toast(id) => { root.dismissed-toast-id = id; }
+        }
+
+        LoomFontPicker {
+            fonts: root.fonts;
+            selected-font <=> root.selected-font;
+            open <=> root.font-open;
+        }
+    }
+}

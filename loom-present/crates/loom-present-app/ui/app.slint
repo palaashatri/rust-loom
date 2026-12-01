@@ -1,24 +1,21 @@
-import { CommandPalette, CommandPaletteItem } from "components.slint";
-import { Theme, ResponsivePolicy } from "theme.slint";
+import {CommandPalette,CommandPaletteItem} from "components.slint";
+import {Theme,ResponsivePolicy} from "theme.slint";
 import {
     PresentSlideStrip, PresentSlideCanvas, PresentNotesEditor, ThumbRows,
     PresentStatusBar, PresentToolbarOverflow, SlideSorterGrid, ElementInk
 } from "present_components.slint";
-import { PresentActionToolbar, PresentToolbarMenu } from "toolbar.slint";
-import { PresentInspector } from "inspector.slint";
-import { PresentModals, WelcomeGuideState, StartHubState, PrintPreviewState, FindReplaceState } from "present_modals.slint";
-import { PresentShortcutScope } from "shortcut_scope.slint";
-import {
-    LoomButton, LoomIconButton, LoomTitleBar, LoomWindowResizeEdges,
-    LocalMenu, LocalMenuBar, LocalMenuLabels, LocalMenuEntry, LocalMenuPopup,
-} from "foundation.slint";
-import { RecoveryFailureNotice } from "recovery_failure_notice.slint";
+import {PresentActionToolbar,PresentToolbarMenu} from "toolbar.slint";
+import {PresentInspector} from "inspector.slint";
+import {PresentModals,WelcomeGuideState,StartHubState,PrintPreviewState,FindReplaceState} from "present_modals.slint";
+import {PresentShortcutScope} from "shortcut_scope.slint";
+import {LoomButton,LoomIconButton,LoomTitleBar,LoomWindowResizeEdges,LocalMenu,LocalMenuBar,LocalMenuLabels,LocalMenuEntry,LocalMenuPopup} from "foundation.slint";
+import {RecoveryFailureNotice} from "recovery_failure_notice.slint";
 
-export { Theme, ResponsivePolicy } from "theme.slint";
-export { LocalMenu, LocalMenuEntry } from "foundation.slint";
-export { WelcomeGuideState, StartHubState, PrintPreviewState, FindReplaceState }
-export { FontPicker, FontPickerLine } from "font_picker.slint";
-export { PresenterWindow, ThumbRows, ObjectPart, ObjectParts, ElementInk } from "presenter.slint";
+export {Theme,ResponsivePolicy} from "theme.slint";
+export {LocalMenu,LocalMenuEntry,LoomToasts,LoomToastItem,LoomPerfHudState,LoomPanelLayout} from "foundation.slint";
+export {WelcomeGuideState,StartHubState,PrintPreviewState,FindReplaceState}
+export {FontPicker,FontPickerLine} from "font_picker.slint";
+export {PresenterWindow,ThumbRows,ObjectPart,ObjectParts,ElementInk} from "presenter.slint";
 
 export component PresentApp inherits Window {
     icon: @image-url("../../../../loom-core/crates/loom-ui/ui/app-icons/loom-present.png");

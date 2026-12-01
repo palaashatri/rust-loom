@@ -1,5 +1,6 @@
 import {
     LoomButton, LoomIconButton, LoomStatusBar, LoomStatusText,
+    LoomToastStack, LoomToasts, LoomPerfHud,
 } from "foundation.slint";
 import { Theme } from "theme.slint";
 export { PresentSlideCanvas, ObjectPart, ObjectParts, ElementInk } from "slide_canvas.slint";
@@ -63,6 +64,7 @@ export component PresentStatusBar inherits LoomStatusBar {
     in property <string> trailing-text: "";
 
     // Right-to-left puts the leading status at the right edge.
+    LoomPerfHud { }
     if !Theme.rtl : LoomStatusText {
         text: root.leading-text;
         strong: true;

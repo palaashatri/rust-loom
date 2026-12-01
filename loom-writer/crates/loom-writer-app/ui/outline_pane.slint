@@ -1,4 +1,4 @@
-import { LoomIconButton, LoomSegmentedControl, LoomSplitHandle } from "foundation.slint";
+import { LoomIconButton, LoomTabStrip, LoomSplitHandle, LoomPanelLayout } from "foundation.slint";
 import { Theme } from "theme.slint";
 import { PageThumbnailsPane } from "page_thumbnails.slint";
 
@@ -18,20 +18,21 @@ export component WriterOutlinePane inherits Rectangle {
     callback jump(int);
     callback close-requested;
 
-    in-out property <length> pane-width: 220px;
-    width: root.pane-width * (1.0 + 0.7 * (max(1.0, Theme.text-scale) - 1.0));
+    property <length> resolved-width: LoomPanelLayout.left-width > 0px ? LoomPanelLayout.left-width : 220px;
+    width: root.resolved-width * (1.0 + 0.7 * (max(1.0, Theme.text-scale) - 1.0));
     background: Theme.palette().panel;
 
     LoomSplitHandle {
         x: Theme.rtl ? 0px : parent.width - self.width / 2;
         y: 0px;
         height: parent.height;
-        target-width <=> root.pane-width;
+        target-width <=> LoomPanelLayout.left-width;
         default-width: 220px;
         min-width-limit: 160px;
         max-width-limit: 360px;
         direction: Theme.rtl ? -1.0 : 1.0;
         accessible-name: "Resize outline pane";
+        width-committed(w) => { LoomPanelLayout.left-width-committed(w); }
     }
 
     VerticalLayout {
@@ -83,11 +84,13 @@ export component WriterOutlinePane inherits Rectangle {
         HorizontalLayout {
             padding-left: Theme.tokens.space.md;
             padding-right: Theme.tokens.space.md;
-            LoomSegmentedControl {
+            LoomTabStrip {
+                variant: "segmented";
                 horizontal-stretch: 1;
                 items: ["Outline", "Pages"];
                 current <=> root.mode;
                 label: "Navigator mode";
+                selected(idx) => { root.mode = idx; }
             }
         }
 
@@ -108,18 +111,28 @@ export component WriterOutlinePane inherits Rectangle {
             }
         }
 
-        if root.mode == 0 : Flickable {
+        if root.mode == 0 : outline-flick := Flickable {
             vertical-stretch: 1;
+            property <length> row-stride: Theme.tokens.metrics.control-height + 2px;
+            property <int> first-visible: max(0, Math.floor(-self.viewport-y / self.row-stride) - 2);
+            property <int> visible-count: min(
+                max(0, root.entries.length - self.first-visible),
+                Math.ceil(self.height / self.row-stride) + 5
+            );
             viewport-width: self.width;
-            viewport-height: max(self.height, rows.preferred-height);
+            viewport-height: max(self.height, root.entries.length * self.row-stride);
 
-            rows := VerticalLayout {
-                spacing: 2px;
-                padding-left: Theme.tokens.space.sm;
-                padding-right: Theme.tokens.space.sm;
-                alignment: start;
+            rows := Rectangle {
+                width: outline-flick.width;
+                height: outline-flick.viewport-height;
+                background: transparent;
 
-                for entry[idx] in root.entries : Rectangle {
+                for offset in outline-flick.visible-count : Rectangle {
+                    property <int> idx: outline-flick.first-visible + offset;
+                    property <WriterOutlineEntry> entry: root.entries[idx];
+                    x: Theme.tokens.space.sm;
+                    y: idx * outline-flick.row-stride;
+                    width: max(0px, parent.width - 2 * Theme.tokens.space.sm);
                     height: Theme.tokens.metrics.control-height;
                     border-radius: Theme.tokens.metrics.radius-small;
                     border-width: row-focus.has-focus ? 2px : 0px;

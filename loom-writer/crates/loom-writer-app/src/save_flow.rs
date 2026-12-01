@@ -157,7 +157,9 @@ pub(super) fn wire_loss_dialog(
                     Ok(true) => finish_pending_replacement(&app, &state, &menu_service),
                     Ok(false) => {}
                     Err(error) => {
-                        app.set_status_left(SharedString::from(format!("Save failed: {error}")));
+                        let msg = format!("Save failed: {error}");
+                        app.set_status_left(SharedString::from(msg.as_str()));
+                        crate::window_chrome::push_toast(&app, msg, "danger");
                     }
                 }
                 app.invoke_focus_page();
@@ -514,7 +516,8 @@ fn write_and_commit(
             format!("Saved Loom full-fidelity document {}", path.display())
         }
     };
-    app.set_status_left(SharedString::from(status));
+    app.set_status_left(SharedString::from(status.as_str()));
+    crate::window_chrome::push_toast(app, status, "success");
     Ok(true)
 }
 
