@@ -273,6 +273,7 @@ where
             "--start-hub" => args.start_hub = true,
             "--print-preview" => args.print_preview = true,
             "--word-count" => args.word_count = true,
+            "--perf-hud" => {}
             other if !other.starts_with('-') && args.open.is_none() => {
                 args.open = Some(other.to_string());
             }

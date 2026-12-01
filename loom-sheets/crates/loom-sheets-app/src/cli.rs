@@ -115,6 +115,7 @@ where
                 args.zoom = Some(zoom);
             }
             "--open" => args.open = Some(it.next().ok_or("--open needs a path")?),
+            "--perf-hud" => {}
             other if !other.starts_with('-') && args.open.is_none() => {
                 args.open = Some(other.to_string())
             }

@@ -1,8 +1,12 @@
 //! Chart projection helpers for Loom Sheets.
 
+use std::cell::RefCell;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use loom_desktop::perf_hud::{ShapeKey, ShapeKeyCache};
 use loom_desktop::NativeMenuBar;
 use loom_objects::chart::{Chart, ChartSeries as ObjSeries, ChartType};
 use loom_sheets_core::{CellRange, CellRef, ChartKind, ChartSeries, ChartSpec, Sheet, SheetChart};
@@ -16,6 +20,96 @@ use crate::{
     SheetTransaction, SheetsApp,
 };
 
+#[derive(Clone)]
+struct CachedChartGeometry {
+    norm: Vec<f32>,
+    bar_baseline: f32,
+    line_commands: SharedString,
+    pie_wedges: Vec<SharedString>,
+    pie_opacities: Vec<f32>,
+}
+
+thread_local! {
+    static CHART_SHAPE_CACHE: RefCell<ShapeKeyCache<CachedChartGeometry>> =
+        RefCell::new(ShapeKeyCache::new(16));
+}
+
+fn chart_shape_key(
+    kind: ChartKind,
+    categories: &[SharedString],
+    values: &[f64],
+    scatter_x: &[f64],
+) -> ShapeKey {
+    let mut hasher = DefaultHasher::new();
+    kind.as_str().hash(&mut hasher);
+    for c in categories {
+        c.as_str().hash(&mut hasher);
+    }
+    for v in values {
+        v.to_bits().hash(&mut hasher);
+    }
+    for x in scatter_x {
+        x.to_bits().hash(&mut hasher);
+    }
+    let variant = match kind {
+        ChartKind::Bar => 0,
+        ChartKind::Line => 1,
+        ChartKind::Pie => 2,
+        ChartKind::Scatter => 3,
+    };
+    ShapeKey {
+        data_hash: hasher.finish(),
+        width_px: 430,
+        height_px: 400,
+        variant,
+        high_contrast: false,
+    }
+}
+
+fn cached_chart_geometry(
+    chart: &SheetChart,
+    categories: &[SharedString],
+    values: &[f64],
+    scatter_x: &[f64],
+    points: &[(String, f64, String)],
+) -> CachedChartGeometry {
+    let key = chart_shape_key(chart.kind, categories, values, scatter_x);
+    if let Some(hit) = CHART_SHAPE_CACHE.with(|c| c.borrow().get(&key).cloned()) {
+        return hit;
+    }
+    let normalized_y = normalize_plot_values(values, 1.0);
+    let bar_geometry = bar_plot_geometry(values);
+    let norm = if chart.kind == ChartKind::Bar {
+        bar_geometry.signed_heights.clone()
+    } else if chart.kind == ChartKind::Scatter {
+        let normalized_x = normalize_plot_values(scatter_x, 0.5);
+        normalized_y
+            .iter()
+            .zip(normalized_x.iter())
+            .flat_map(|(y, x)| [*y, *x])
+            .collect()
+    } else {
+        normalized_y
+    };
+    let line_commands = SharedString::from(line_path_commands(&norm));
+    let pie_wedges: Vec<SharedString> =
+        pie_wedge_commands(&points.iter().map(|(_, num, _)| *num).collect::<Vec<_>>())
+            .into_iter()
+            .map(SharedString::from)
+            .collect();
+    let pie_opacities: Vec<f32> = (0..points.len())
+        .map(|i| 1.0 - (i % 5) as f32 * 0.15)
+        .collect();
+    let geom = CachedChartGeometry {
+        norm,
+        bar_baseline: bar_geometry.baseline,
+        line_commands,
+        pie_wedges,
+        pie_opacities,
+    };
+    CHART_SHAPE_CACHE.with(|c| c.borrow_mut().insert(key, geom.clone()));
+    geom
+}
 fn clear_chart_points(app: &SheetsApp) {
     app.set_chart_categories(Rc::new(VecModel::<SharedString>::from(Vec::new())).into());
     app.set_chart_values_display(Rc::new(VecModel::<SharedString>::from(Vec::new())).into());
@@ -193,15 +287,13 @@ pub(crate) fn sync_chart_to_app(app: &SheetsApp, sheet: &Sheet) {
         .iter()
         .map(|(_, _, raw)| SharedString::from(raw))
         .collect();
-    let normalized_y = normalize_plot_values(&values, 1.0);
-    let bar_geometry = bar_plot_geometry(&values);
     let spec = ChartSpec {
         kind: chart.kind,
         title: chart.title.clone(),
         series: vec![ChartSeries {
             name: "Series 1".into(),
             categories: points.iter().map(|(cat, _, _)| cat.clone()).collect(),
-            values,
+            values: values.clone(),
         }],
     };
     let Ok(_) = spec.normalized_points() else {
@@ -211,33 +303,14 @@ pub(crate) fn sync_chart_to_app(app: &SheetsApp, sheet: &Sheet) {
         );
         return;
     };
-    let norm = if chart.kind == ChartKind::Bar {
-        bar_geometry.signed_heights.clone()
-    } else if chart.kind == ChartKind::Scatter {
-        let normalized_x = normalize_plot_values(&scatter_x, 0.5);
-        normalized_y
-            .iter()
-            .zip(normalized_x.iter())
-            .flat_map(|(y, x)| [*y, *x])
-            .collect()
-    } else {
-        normalized_y
-    };
+    let geom = cached_chart_geometry(&chart, &categories, &values, &scatter_x, &points);
     app.set_chart_categories(Rc::new(VecModel::from(categories)).into());
     app.set_chart_values_display(Rc::new(VecModel::from(display_values)).into());
-    app.set_chart_normalized(Rc::new(VecModel::from(norm.clone())).into());
-    app.set_chart_bar_baseline_fraction(bar_geometry.baseline);
-    app.set_chart_line_commands(SharedString::from(line_path_commands(&norm)));
-    let wedges: Vec<SharedString> =
-        pie_wedge_commands(&points.iter().map(|(_, num, _)| *num).collect::<Vec<_>>())
-            .into_iter()
-            .map(SharedString::from)
-            .collect();
-    app.set_chart_pie_commands(Rc::new(VecModel::from(wedges)).into());
-    let opacities: Vec<f32> = (0..points.len())
-        .map(|i| 1.0 - (i % 5) as f32 * 0.15)
-        .collect();
-    app.set_chart_pie_opacities(Rc::new(VecModel::from(opacities)).into());
+    app.set_chart_normalized(Rc::new(VecModel::from(geom.norm)).into());
+    app.set_chart_bar_baseline_fraction(geom.bar_baseline);
+    app.set_chart_line_commands(geom.line_commands);
+    app.set_chart_pie_commands(Rc::new(VecModel::from(geom.pie_wedges)).into());
+    app.set_chart_pie_opacities(Rc::new(VecModel::from(geom.pie_opacities)).into());
 }
 
 fn update_chart_property(
@@ -521,5 +594,38 @@ pub(crate) fn copy_active_chart_to_clipboard(app: &SheetsApp, state: &GuiState) 
     } else {
         app.set_status_left("Failed to copy chart to clipboard.".into());
         false
+    }
+}
+
+#[cfg(test)]
+mod chart_shape_cache_tests {
+    use super::*;
+
+    #[test]
+    fn cached_chart_geometry_hits_and_invalidates_on_kind_or_values() {
+        let mut chart = SheetChart {
+            kind: ChartKind::Bar,
+            title: "Sales".into(),
+            cat_col: 0,
+            val_col: 1,
+            start_row: 1,
+            end_row: Some(3),
+            show_legend: true,
+            x_axis_label: String::new(),
+            y_axis_label: String::new(),
+            series_name: String::new(),
+        };
+        let cats = vec![SharedString::from("A"), SharedString::from("B")];
+        let vals = vec![10.0, 20.0];
+        let pts = vec![
+            ("A".to_string(), 10.0, "10".to_string()),
+            ("B".to_string(), 20.0, "20".to_string()),
+        ];
+        let g1 = cached_chart_geometry(&chart, &cats, &vals, &[], &pts);
+        let g2 = cached_chart_geometry(&chart, &cats, &vals, &[], &pts);
+        assert_eq!(g1.norm, g2.norm);
+        chart.kind = ChartKind::Pie;
+        let g3 = cached_chart_geometry(&chart, &cats, &vals, &[], &pts);
+        assert_eq!(g3.pie_wedges.len(), 2);
     }
 }

@@ -403,7 +403,6 @@ export component LoomFontPicker inherits Rectangle {
                                 row-touch := TouchArea {
                                     width: parent.width;
                                     height: parent.height;
-                                    mouse-cursor: pointer;
                                     clicked => {
                                         root.highlighted-index = idx;
                                         root.select-font(font);

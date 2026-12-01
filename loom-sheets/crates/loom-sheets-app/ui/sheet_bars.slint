@@ -1,4 +1,4 @@
-import { LoomButton, LoomIconButton, LoomTextField, LoomToolbarSpacer, LoomTabStrip } from "foundation.slint";
+import { LoomButton, LoomIconButton, LoomTextField, LoomToolbarSpacer, LoomTabStrip, LoomPerfHud, LoomToasts } from "foundation.slint";
 import { LoomStatusBar, LoomStatusText } from "foundation.slint";
 import { Theme } from "theme.slint";
 import { SheetsOperationStatusText } from "operation_status_text.slint";
@@ -119,6 +119,7 @@ export component SheetTabs inherits Rectangle {
         }
 
         LoomTabStrip {
+            variant: "folder";
             // Hug the tabs: the strip's own spacer would otherwise stretch it
             // across the toolbar and draw its bottom rule across the window.
             horizontal-stretch: 0;
@@ -138,6 +139,7 @@ export component SheetTabs inherits Rectangle {
         LoomToolbarSpacer { }
 
         LoomTabStrip {
+            variant: "folder";
             // Hug the tabs: the strip's own spacer would otherwise stretch it
             // across the toolbar and draw its bottom rule across the window.
             horizontal-stretch: 0;
@@ -349,9 +351,37 @@ export component SheetStatusRow inherits LoomStatusBar {
     in property <string> state: "";
 
     if !root.rtl : SheetsOperationStatusText { message: root.operation; }
+    if !root.rtl && LoomToasts.items.length > 0 : Rectangle {
+        height: 22px;
+        border-radius: Theme.tokens.metrics.radius-small;
+        border-width: 1px;
+        border-color: Theme.palette().border;
+        background: Theme.palette().overlay;
+        HorizontalLayout {
+            padding-left: Theme.tokens.space.sm;
+            padding-right: Theme.tokens.space.xs;
+            spacing: Theme.tokens.space.xs;
+            cross-axis-alignment: center;
+            Text {
+                text: LoomToasts.items[LoomToasts.items.length - 1].message;
+                font-size: Theme.type.micro;
+                color: Theme.palette().ink;
+                vertical-alignment: center;
+                max-width: 240px;
+                overflow: elide;
+            }
+            LoomIconButton {
+                icon: "close";
+                label: "Dismiss notification";
+                clicked => { LoomToasts.dismiss(LoomToasts.items[LoomToasts.items.length - 1].id); }
+            }
+        }
+    }
+    if !root.rtl : LoomPerfHud { }
     if !root.rtl : LoomStatusText { text: root.summary; horizontal-alignment: right; }
     if !root.rtl : LoomStatusText { text: root.state; horizontal-alignment: right; }
     if root.rtl : LoomStatusText { text: root.state; horizontal-alignment: left; }
     if root.rtl : LoomStatusText { text: root.summary; horizontal-alignment: left; }
+    if root.rtl : LoomPerfHud { }
     if root.rtl : SheetsOperationStatusText { message: root.operation; horizontal-alignment: right; }
 }

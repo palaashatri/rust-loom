@@ -188,6 +188,52 @@ pub(crate) fn rows_for(document: &PresentationDocument, slide: Option<&Slide>) -
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static PARTS_BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn parts_fingerprint(slide: &Slide) -> String {
+    let mut hasher = DefaultHasher::new();
+    slide.id.hash(&mut hasher);
+    for element in &slide.elements {
+        element.id.hash(&mut hasher);
+        element_type_index(&element.element_type).hash(&mut hasher);
+        element.content.hash(&mut hasher);
+        element.locked.hash(&mut hasher);
+        element.flip_h.hash(&mut hasher);
+        element.flip_v.hash(&mut hasher);
+        if let Some(ref eff) = element.effects {
+            format!("{eff:?}").hash(&mut hasher);
+        }
+        if !element.style.is_default() {
+            format!("{:?}", element.style).hash(&mut hasher);
+        }
+        if let Some(table) = element.table() {
+            format!("{table:?}").hash(&mut hasher);
+            let cell = crate::object_parts::active_cell_for(element);
+            format!(
+                "{:?}",
+                (cell.fx, cell.fy, cell.fw, cell.fh, cell.text.as_str())
+            )
+            .hash(&mut hasher);
+        }
+        if let Some(chart) = element.chart() {
+            format!("{chart:?}").hash(&mut hasher);
+        }
+        for value in [
+            element.x,
+            element.y,
+            element.width,
+            element.height,
+            element.rotation_deg,
+        ] {
+            value.to_bits().hash(&mut hasher);
+        }
+    }
+    format!("{:016x}", hasher.finish())
+}
+
 /// Brings the canvas pictures and the slide strip's thumbnails in line with the
 /// document.
 pub(crate) fn sync(app: &PresentApp, document: &PresentationDocument) {
@@ -196,8 +242,16 @@ pub(crate) fn sync(app: &PresentApp, document: &PresentationDocument) {
         app.get_element_images(),
         images_for(document, document.active_slide()),
     ));
-    app.global::<crate::ObjectParts>()
-        .set_active_cells(ModelRc::new(VecModel::from(
+    let parts_key = document
+        .active_slide()
+        .map_or_else(String::new, parts_fingerprint);
+    let parts = app.global::<crate::ObjectParts>();
+    if parts.get_parts_key().as_str() != parts_key {
+        #[cfg(test)]
+        PARTS_BUILT.with(|c| c.set(c.get() + 1));
+        crate::element_style_ui::parity_ui::record_perf_rebuild();
+        parts.set_parts_key(parts_key.into());
+        parts.set_active_cells(ModelRc::new(VecModel::from(
             document
                 .active_slide()
                 .map(|slide| slide.elements.as_slice())
@@ -206,8 +260,7 @@ pub(crate) fn sync(app: &PresentApp, document: &PresentationDocument) {
                 .map(crate::object_parts::active_cell_for)
                 .collect::<Vec<_>>(),
         )));
-    app.global::<crate::ObjectParts>()
-        .set_main(ModelRc::new(VecModel::from(
+        parts.set_main(ModelRc::new(VecModel::from(
             document
                 .active_slide()
                 .map(|slide| slide.elements.as_slice())
@@ -216,8 +269,7 @@ pub(crate) fn sync(app: &PresentApp, document: &PresentationDocument) {
                 .map(|e| ModelRc::new(VecModel::from(crate::object_parts::parts_for(e))))
                 .collect::<Vec<_>>(),
         )));
-    app.global::<crate::ObjectParts>()
-        .set_element_meta(ModelRc::new(VecModel::from(
+        parts.set_element_meta(ModelRc::new(VecModel::from(
             document
                 .active_slide()
                 .map(|slide| slide.elements.as_slice())
@@ -242,6 +294,7 @@ pub(crate) fn sync(app: &PresentApp, document: &PresentationDocument) {
                 })
                 .collect::<Vec<_>>(),
         )));
+    }
     sync_thumbnails(app, document);
     if app.global::<crate::ElementInk>().get_slide_sorter_open() {
         let parts = app.global::<crate::ObjectParts>();
@@ -338,5 +391,29 @@ pub(crate) fn insert_from_picker(app: &PresentApp, state: &GuiState) {
             crate::set_status(app, format!("Inserted {name}"));
         }
         Err(error) => crate::set_status(app, format!("Could not insert image: {error}")),
+    }
+}
+
+#[cfg(test)]
+mod parts_revision_tests {
+    use super::*;
+
+    #[test]
+    fn unchanged_slide_skips_object_parts_rebuild_and_locked_triggers_rebuild() {
+        loom_test_support::capture::set_platform();
+        let app = PresentApp::new().expect("create PresentApp");
+        let mut doc = PresentationDocument::new("test", "Test");
+        PARTS_BUILT.with(|c| c.set(0));
+        sync(&app, &doc);
+        assert_eq!(PARTS_BUILT.with(|c| c.get()), 1);
+        sync(&app, &doc);
+        assert_eq!(PARTS_BUILT.with(|c| c.get()), 1);
+        if let Some(slide) = doc.active_slide_mut() {
+            if let Some(el) = slide.elements.first_mut() {
+                el.locked = true;
+            }
+        }
+        sync(&app, &doc);
+        assert_eq!(PARTS_BUILT.with(|c| c.get()), 2);
     }
 }

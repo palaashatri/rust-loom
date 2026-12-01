@@ -11,11 +11,12 @@ use slint::Model as _;
 
 /// Update `current` in place when it is a `VecModel`, so repeaters keep their
 /// elements. Returns a fresh model only when the property held something else.
-fn refresh_model<T>(current: ModelRc<T>, next: Vec<T>) -> Option<ModelRc<T>>
+pub(crate) fn refresh_model<T>(current: ModelRc<T>, next: Vec<T>) -> Option<ModelRc<T>>
 where
     T: Clone + PartialEq + 'static,
 {
     match current.as_any().downcast_ref::<VecModel<T>>() {
+        Some(model) if next.is_empty() && model.row_count() == 0 => None,
         Some(model) if model.row_count() == next.len() => {
             for (index, item) in next.into_iter().enumerate() {
                 if model.row_data(index).as_ref() != Some(&item) {
@@ -52,6 +53,7 @@ pub(super) fn apply_grid(
     geometry: &GridGeometry,
     zoom: f32,
 ) {
+    crate::macos_window_sync::record_perf_rebuild();
     publish_spill(app, &grid, geometry, zoom);
     sync_model!(app, get_cols, set_cols, grid.cols);
     sync_model!(app, get_rows, set_rows, grid.rows);
@@ -148,11 +150,15 @@ fn scrolled_viewport(
     };
     let default_col_width = valid_dimension(app.get_grid_col_width(), GRID_COL_WIDTH * zoom);
     let default_row_height = GRID_ROW_HEIGHT * zoom;
-    let scaled_cols: std::collections::BTreeMap<u32, f32> = sheet
-        .col_widths
-        .iter()
-        .map(|(&col, &width)| (col, width * zoom))
-        .collect();
+    let scaled_cols: std::collections::BTreeMap<u32, f32> = if sheet.col_widths.is_empty() {
+        std::collections::BTreeMap::new()
+    } else {
+        sheet
+            .col_widths
+            .iter()
+            .map(|(&col, &width)| (col, width * zoom))
+            .collect()
+    };
     let scaled_rows = crate::scaled_row_heights(sheet, zoom);
     let window_at = |dimensions| {
         viewport_from_dimensions(
@@ -174,14 +180,18 @@ fn scrolled_viewport(
     // Scrolling toward the end of the sheet makes more of it: a spreadsheet
     // has no last row to hit. The window is then worked out again against the
     // longer sheet, so it reaches the new rows instead of stopping short.
-    let grown = grown_dimensions(dimensions, window_at(dimensions));
+    let initial = window_at(dimensions);
+    let grown = grown_dimensions(dimensions, initial);
     let did_grow = grown != dimensions;
-    if did_grow {
+    let final_viewport = if did_grow {
         app.set_workbook_rows(grown.rows as i32);
         app.set_workbook_cols(grown.cols as i32);
         dimensions = grown;
-    }
-    (window_at(dimensions), dimensions, did_grow)
+        window_at(dimensions)
+    } else {
+        initial
+    };
+    (final_viewport, dimensions, did_grow)
 }
 
 /// Rows and columns the grid keeps beyond the last visible one.
@@ -209,6 +219,7 @@ fn grown_dimensions(dimensions: SheetDimensions, viewport: SheetViewport) -> She
 /// visible rows or columns changed; floating objects always follow the scroll
 /// but keep their decoded images.
 pub(crate) fn project_scroll(app: &SheetsApp, state: &GuiState) {
+    let perf_started = crate::macos_window_sync::perf_frame_start();
     let sheet = state.current.borrow();
     let zoom = grid_zoom(app);
     let (viewport, dimensions, grew) = scrolled_viewport(app, &sheet, zoom);
@@ -285,6 +296,7 @@ pub(crate) fn project_scroll(app: &SheetsApp, state: &GuiState) {
     // The window changed underneath a live scroll; keep the pointer's offsets.
     app.set_grid_scroll_x(viewport_geometry.0);
     app.set_grid_scroll_y(viewport_geometry.1);
+    crate::macos_window_sync::finish_perf_frame(perf_started);
 }
 
 #[cfg(test)]

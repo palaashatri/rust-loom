@@ -16,71 +16,68 @@ import {SheetObjectLayer,SheetObjectView}from"objects.slint";
 import {CommandPalette,CommandPaletteItem}from"../../../../loom-core/crates/loom-ui/ui/components.slint";
 import {FormulaNameBar,SheetActionToolbar,SheetGridSurface,SheetInspector,SheetTabs,SheetStatusRow,FormulaAssistPopup}from"components.slint";
 import {Theme,ResponsivePolicy}from"theme.slint";
-export {DataToolsState,Theme,ResponsivePolicy,LocalMenu,LocalMenuEntry}
+export {Theme,ResponsivePolicy}from"theme.slint";
+export {DataToolsState}from"data_tools.slint";
+export {LocalMenu,LocalMenuEntry,LoomToasts,LoomToastItem,LoomPerfHudState,LoomPanelLayout}from"foundation.slint";
 export {GridPointer,CellSpill,CellInk,CellRichFormat,CellControls,CellCheckboxItem,CellValidationItem}from"grid_pointer.slint";
-export {SheetsParityState} from "fill_handle.slint";
-export {FormulaAssist} from "formula_assist.slint";
-export {SheetTableState} from "table_canvas_layer.slint";
+export {SheetsParityState}from"fill_handle.slint";
+export {FormulaAssist}from"formula_assist.slint";
+export {SheetTableState}from"table_canvas_layer.slint";
 export component SheetsApp inherits Window {
     init=>{Theme.application="sheets";}
     icon: @image-url("../../../../loom-core/crates/loom-ui/ui/app-icons/loom-sheets.png");
     in-out property <string> window-title:"Untitled";
     title:root.window-title;
     default-font-family:Theme.ui-font-family;
-    in property <bool> custom-chrome: false;
-    no-frame: root.custom-chrome;
+    in property<bool>custom-chrome:false;
+    no-frame:root.custom-chrome;
     callback window-drag;
     callback window-close;
     callback window-resize(int);
-    min-width: 900px;
-    min-height: 680px;
-    preferred-width: 1280px;
-    preferred-height: 800px;
-    background: Theme.palette().canvas;
-    in property <bool> show-quick-formulas: false;
-    in property <bool> local-menu-visible: true;
-    in property <[string]> local-menu-labels: ["File", "Edit", "View", "Table", "Help"];
-    in property <[LocalMenuEntry]> local-menu-items: [];
-    in property <[LocalMenuEntry]> local-menu-popup-items: [];
-    in-out property <int> local-menu-open-index: -1;
-    in-out property <int> local-menu-selected-index: -1;
-    in-out property <int> local-menu-popup-selected-index: -1;
+    min-width:900px;
+    min-height:680px;
+    preferred-width:1280px;
+    preferred-height:800px;
+    background:Theme.palette().canvas;
+    in property<bool>show-quick-formulas:false;
+    in property<bool>local-menu-visible:true;
+    in property<[string]>local-menu-labels:["File","Edit","View","Table","Help"];
+    in property<[LocalMenuEntry]>local-menu-items:[];
+    in property<[LocalMenuEntry]>local-menu-popup-items:[];
+    in-out property<int>local-menu-open-index:-1;
+    in-out property<int>local-menu-selected-index:-1;
+    in-out property<int>local-menu-popup-selected-index:-1;
     callback local-menu-opened(int);
     callback local-menu-move(int);
     callback local-menu-action(string);
-    in property <bool> wide-toolbar: false;
-    in property <bool> icon-only-toolbar: false;
-    in property <bool> labeled-toolbar: false;
-    in property <bool> labeled-export: false;
-    in property <bool> overflow-toolbar: false;
-    in property <bool> rtl: false;
-    in-out property <bool> toolbar-overflow-open: false;
-    in-out property <int> toolbar-menu: 0;
-    in property <string> mod-key: "Ctrl+";
-    property <length> toolbar-menu-x: 0px;
+    in property<bool>wide-toolbar:false;
+    in property<bool>icon-only-toolbar:false;
+    in property<bool>labeled-toolbar:false;
+    in property<bool>labeled-export:false;
+    in property<bool>overflow-toolbar:false;
+    in property<bool>rtl:false;
+    in-out property<bool>toolbar-overflow-open:false;
+    in-out property<int>toolbar-menu:0;
+    in property<string>mod-key:"Ctrl+";
+    property<length>toolbar-menu-x:0px;
     callback toolbar-command(string);
-    callback shortcut-pressed(string, bool, bool) -> bool;
-    in-out property <bool> show-inspector: false;
-    in-out property <bool> inspector-preference: false;
-    in-out property <bool> inspector-quiet-open: false;
-    in property <bool> inspector-available: true;
-    property <bool> inspector-visible: root.show-inspector && root.inspector-available;
-    property <bool> inspector-docked-visible: root.inspector-visible && !root.icon-only-toolbar;
-    property <bool> compact-inspector-visible: root.inspector-visible && root.icon-only-toolbar;
-    in property <bool> can-undo: false;
-    in property <bool> can-redo: false;
-    in-out property <int> inspector-tab: 0;
-    in property <bool> inspector-show-table: true;
-    in property <bool> inspector-show-cell: true;
+    callback shortcut-pressed(string,bool,bool)->bool;
+    in-out property<bool>show-inspector:false;
+    in-out property<bool>inspector-preference:false;
+    in-out property<bool>inspector-quiet-open:false;
+    in property<bool>inspector-available:true;
+    property<bool>inspector-visible:root.show-inspector&&root.inspector-available;
+    property<bool>inspector-docked-visible:root.inspector-visible&&!root.icon-only-toolbar;
+    property<bool>compact-inspector-visible:root.inspector-visible&&root.icon-only-toolbar;
+    in property<bool>can-undo:false;
+    in property<bool>can-redo:false;
+    in-out property<int>inspector-tab:0;
+    in property<bool>inspector-show-table:true;
+    in property<bool>inspector-show-cell:true;
     callback window-resized(length);
-    changed rtl => {
-        Theme.rtl = root.rtl;
-    }
-    changed chart-visible => {
-        if (!root.chart-visible && root.chart-focused) { root.chart-focused = false; grid-surface.focus-grid(); }
-    }
-    changed width => {
-        root.window-resized(root.width);
+    changed rtl=>{Theme.rtl=root.rtl;}
+    changed chart-visible=>{if(!root.chart-visible&&root.chart-focused){root.chart-focused=false;grid-surface.focus-grid();}}
+    changed width=>{root.window-resized(root.width);
     }
     in property <string> sheet-name: "Untitled";
     in property <string> status-left: "";

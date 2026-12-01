@@ -126,6 +126,7 @@ fn parse_args() -> Result<Args, String> {
                 args.scale_factor = factor;
             }
             "--theme-chooser" => args.theme_chooser = true,
+            "--perf-hud" => {}
             "--open" => args.open = Some(iterator.next().ok_or("--open needs a path")?),
             other if !other.starts_with('-') && args.open.is_none() => {
                 args.open = Some(other.to_string());
@@ -758,6 +759,7 @@ fn refresh_without_recovery(app: &PresentApp, state: &GuiState) {
 }
 
 fn refresh_with_recovery(app: &PresentApp, state: &GuiState, recover: bool) {
+    let perf_started = element_style_ui::parity_ui::perf_frame_start();
     let session = state.session.borrow();
     let document = &session.document;
     let slide_changed =
@@ -987,6 +989,7 @@ fn refresh_with_recovery(app: &PresentApp, state: &GuiState, recover: bool) {
     if slide_changed {
         app.invoke_focus_slide_after_change();
     }
+    element_style_ui::parity_ui::finish_perf_frame(perf_started);
 }
 
 fn apply_theme(app: &PresentApp, theme: &str) {
@@ -1084,6 +1087,7 @@ fn render_headless(args: &Args, output: &str) -> Result<(), String> {
         menu_service: None,
         drag_state: RefCell::new(DragState::default()),
     };
+    element_style_ui::parity_ui::wire_desktop_polish(&app);
     refresh(&app, &state);
     if args.palette {
         app.set_palette_query(SharedString::from("ex"));
@@ -2973,8 +2977,16 @@ fn wire_app_callbacks(app: &PresentApp, state: &Rc<GuiState>) {
                     Ok(Some(path)) => {
                         let pdf_bytes = export_pdf(&state.session.borrow().document);
                         match loom_storage::atomic_write(&path, &pdf_bytes) {
-                            Ok(()) => set_status(&app, format!("Exported {}", path.display())),
-                            Err(error) => set_status(&app, format!("Export failed: {error}")),
+                            Ok(()) => {
+                                let msg = format!("Exported {}", path.display());
+                                set_status(&app, msg.as_str());
+                                element_style_ui::parity_ui::push_toast(&app, msg, "success");
+                            }
+                            Err(error) => {
+                                let msg = format!("Export failed: {error}");
+                                set_status(&app, msg.as_str());
+                                element_style_ui::parity_ui::push_toast(&app, msg, "danger");
+                            }
                         }
                     }
                     Ok(None) => set_status(&app, "Export cancelled"),

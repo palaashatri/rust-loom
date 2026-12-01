@@ -253,6 +253,9 @@ pub(crate) const ALLOWED: &[&str] = &[
     "toggle_col_field",
     "toggle_row_field",
     "toggle_val_field",
+    // Desktop UI polish (toast dismissal & panel width persistence; no workbook mutation).
+    "dismiss",
+    "right_width_committed",
 ];
 
 /// True, with the visible paused status set, when a workbook change must be

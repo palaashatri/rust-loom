@@ -1,19 +1,16 @@
 import { CommandPaletteItem } from "../../../../loom-core/crates/loom-ui/ui/components.slint";
-import {
-    LoomButton, LoomTitleBar,
-    LocalMenu, LocalMenuBar, LocalMenuLabels, LocalMenuEntry,
-} from "foundation.slint";
-import { Icon } from "icons.slint";
-import { WriterShortcutScope } from "shortcut_scope.slint";
-import { WriterFormatState } from "alignment_state.slint";
-import { Theme, ResponsivePolicy } from "theme.slint";
+import {LoomButton,LoomTitleBar,LocalMenu,LocalMenuBar,LocalMenuLabels,LocalMenuEntry} from "foundation.slint";
+import {Icon} from "icons.slint";
+import {WriterShortcutScope} from "shortcut_scope.slint";
+import {WriterFormatState} from "alignment_state.slint";
+import {Theme,ResponsivePolicy} from "theme.slint";
 import { WriterActionToolbar, WriterToolbarMenu, WriterPageCanvas, WriterStatusBar, WriterRenderBlock, WriterSelectionRect, WriterCommentRect, WriterTableCellRect, WriterOutlinePane, WriterOutlineEntry } from "writer_components.slint";
 import { WriterInspector, WriterCommentEntry, WriterPageGeometry } from "inspector.slint";
 import { WriterOverlays } from "writer_overlays.slint";
-export { Theme, ResponsivePolicy } from "theme.slint";
-export { LocalMenu, LocalMenuEntry } from "foundation.slint";
-export { FontPicker, FontPickerLine } from "font_picker.slint";
-export { Palette as WidgetPalette } from "std-widgets.slint";
+export {Theme,ResponsivePolicy}from"theme.slint";
+export {LocalMenu,LocalMenuEntry,LoomToasts,LoomToastItem,LoomPerfHudState,LoomPanelLayout}from"foundation.slint";
+export {FontPicker,FontPickerLine}from"font_picker.slint";
+export {Palette as WidgetPalette}from"std-widgets.slint";
 export {
     WriterFormatState,DocxSaveWarningState,WriterHeaderFooterState,WriterHeaderFooterLine,
     WriterFootnoteState,WriterFootnoteLine,WriterFootnoteReference,WriterReviewState,

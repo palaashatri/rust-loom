@@ -157,7 +157,9 @@ pub(super) fn wire_loss_dialog(
                     Ok(true) => finish_pending_replacement(&app, &state, &menu_service),
                     Ok(false) => {}
                     Err(error) => {
-                        app.set_status_left(SharedString::from(format!("Save failed: {error}")));
+                        let msg = format!("Save failed: {error}");
+                        app.set_status_left(SharedString::from(msg.as_str()));
+                        crate::window_chrome::push_toast(&app, msg, "danger");
                     }
                 }
                 app.invoke_focus_page();
@@ -504,6 +506,11 @@ fn write_and_commit(
     set_recovery_notice(None);
     file_title::sync(app, state);
     app.set_document_dirty(document_is_dirty(state));
+    let toast_intent = if checkpoint_result.is_ok() {
+        "success"
+    } else {
+        "warning"
+    };
     let status = match (format, checkpoint_result) {
         (_, Err(error)) => {
             eprintln!("Writer recovery checkpoint failed: {error}");
@@ -514,7 +521,8 @@ fn write_and_commit(
             format!("Saved Loom full-fidelity document {}", path.display())
         }
     };
-    app.set_status_left(SharedString::from(status));
+    app.set_status_left(SharedString::from(status.as_str()));
+    crate::window_chrome::push_toast(app, status, toast_intent);
     Ok(true)
 }
 

@@ -1636,10 +1636,11 @@ fn tab_order_is_logical_named_visible_and_free_of_traps() {
         let strip = names(Part::Strip);
         assert_eq!(
             strip.len(),
-            6,
-            "three slides, Add, Delete and Move Slide Down (Move Slide Up is disabled on the first slide): {strip:?}"
+            7,
+            "three slides, Resize slide navigator, Add, Delete and Move Slide Down (Move Slide Up is disabled on the first slide): {strip:?}"
         );
         assert!(strip[0].starts_with("Slide 1"));
+        assert!(strip.iter().any(|name| name == "Resize slide navigator"));
         assert_eq!(
             names(Part::Objects).len(),
             s.state.session.borrow().document.slides[0].elements.len(),

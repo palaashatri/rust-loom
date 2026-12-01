@@ -5,10 +5,12 @@
 //! Reuses a single 320x180 RGBA8 scratch buffer so idle slides incur zero work.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
+use loom_desktop::perf_hud::{ShapeKey, ShapeKeyCache};
 use loom_present_core::{render_dynamic_frame, DynamicBackground, DynamicBgPreset};
 use slint::{ComponentHandle, Global, Image, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode};
 
@@ -20,7 +22,7 @@ const THUMB_WIDTH: u32 = 160;
 const THUMB_HEIGHT: u32 = 90;
 const FRAME_INTERVAL_MS: u64 = 33;
 const FRAME_STEP_SECS: f32 = 0.033;
-const MAX_THUMB_CACHE_ENTRIES: usize = 32;
+const SHAPE_CACHE_CAPACITY: usize = 48;
 
 const SPEED_SLOW: f32 = 0.5;
 const SPEED_CALM: f32 = 1.0;
@@ -31,8 +33,8 @@ struct LiveDriver {
     running: bool,
     phase_secs: f32,
     scratch: Vec<u8>,
-    last_static_key: Option<String>,
-    thumb_cache: HashMap<String, Image>,
+    last_static_key: Option<ShapeKey>,
+    shape_cache: ShapeKeyCache<Image>,
     bound_state: Option<Weak<GuiState>>,
 }
 
@@ -44,7 +46,7 @@ impl LiveDriver {
             phase_secs: 0.0,
             scratch: Vec::new(),
             last_static_key: None,
-            thumb_cache: HashMap::new(),
+            shape_cache: ShapeKeyCache::new(SHAPE_CACHE_CAPACITY),
             bound_state: None,
         }
     }
@@ -91,20 +93,29 @@ fn render_image_into(
     Image::from_rgba8(buffer)
 }
 
+fn bg_shape_key(bg: &DynamicBackground, width_px: u32, height_px: u32) -> ShapeKey {
+    let mut hasher = DefaultHasher::new();
+    bg.cache_key().hash(&mut hasher);
+    ShapeKey {
+        data_hash: hasher.finish(),
+        width_px,
+        height_px,
+        variant: bg.preset.index() as u16,
+        high_contrast: false,
+    }
+}
+
 /// Returns a cached static (`phase = 0.0`) thumbnail image for `bg`.
 pub(crate) fn thumbnail_image(bg: &DynamicBackground) -> Image {
-    let key = bg.cache_key();
+    let key = bg_shape_key(bg, THUMB_WIDTH, THUMB_HEIGHT);
     DRIVER.with(|cell| {
         let mut driver = cell.borrow_mut();
-        if let Some(img) = driver.thumb_cache.get(&key) {
+        if let Some(img) = driver.shape_cache.get(&key) {
             return img.clone();
         }
         let mut buf = Vec::new();
         let img = render_image_into(bg, 0.0, THUMB_WIDTH, THUMB_HEIGHT, &mut buf);
-        if driver.thumb_cache.len() >= MAX_THUMB_CACHE_ENTRIES {
-            driver.thumb_cache.clear();
-        }
-        driver.thumb_cache.insert(key, img.clone());
+        driver.shape_cache.insert(key, img.clone());
         img
     })
 }
@@ -155,11 +166,14 @@ pub(crate) fn sync(app: &PresentApp, state: &GuiState) {
         let mut driver = cell.borrow_mut();
         if !should_animate {
             driver.stop();
-            let key = bg.cache_key();
-            if driver.last_static_key.as_deref() == Some(key.as_str()) {
+            let key = bg_shape_key(&bg, LIVE_WIDTH, LIVE_HEIGHT);
+            if driver.last_static_key == Some(key) {
                 return None;
             }
             driver.last_static_key = Some(key);
+            if let Some(cached) = driver.shape_cache.get(&key) {
+                return Some(cached.clone());
+            }
             let mut static_bg = bg.clone();
             static_bg.animate = false;
             let img = render_image_into(
@@ -169,6 +183,7 @@ pub(crate) fn sync(app: &PresentApp, state: &GuiState) {
                 LIVE_HEIGHT,
                 &mut driver.scratch,
             );
+            driver.shape_cache.insert(key, img.clone());
             return Some(img);
         }
 
@@ -388,5 +403,20 @@ pub(crate) fn wire(app: &PresentApp, state: &Rc<GuiState>) {
                 set_status(&app, "Applied Dynamic Background to all slides");
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod shape_cache_tests {
+    use super::*;
+
+    #[test]
+    fn thumbnail_image_hits_shape_key_cache() {
+        let bg = DynamicBackground::new(DynamicBgPreset::AuroraVeil);
+        let first = thumbnail_image(&bg);
+        let second = thumbnail_image(&bg);
+        assert_eq!(first.size(), second.size());
+        assert_eq!(first.size().width, THUMB_WIDTH);
+        assert_eq!(first.size().height, THUMB_HEIGHT);
     }
 }

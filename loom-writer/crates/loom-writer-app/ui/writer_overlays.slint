@@ -1,6 +1,6 @@
 import { TemplateChooserModal, WriterTemplateCatalog } from "template_chooser.slint";
 import { CommandPaletteItem } from "../../../../loom-core/crates/loom-ui/ui/components.slint";
-import { LoomWindowResizeEdges, LocalMenuEntry, LocalMenuPopup } from "foundation.slint";
+import { LoomWindowResizeEdges, LocalMenuEntry, LocalMenuPopup, LoomToastStack, LoomToasts, LoomPerfHud } from "foundation.slint";
 import { FindBar, FindBarOverlay, FindRect } from "find_bar.slint";
 import { WriterSaveChangesDialog } from "save_changes_dialog.slint";
 import { HyperlinkDialog } from "hyperlink_dialog.slint";
@@ -241,6 +241,18 @@ PictureAltDialog {}
             remove-link => { WriterFormatState.hyperlink-remove(); }
             cancel => { WriterFormatState.hyperlink-cancel(); }
         }
+    }
+
+    if LoomToasts.items.length > 0 : LoomToastStack {
+        x: max(12px, root.width - self.preferred-width - 16px);
+        y: max(12px, root.height - self.preferred-height - 36px);
+        toasts: LoomToasts.items;
+        dismiss-toast(id) => { LoomToasts.dismiss(id); }
+    }
+
+    LoomPerfHud {
+        x: max(12px, root.width - self.width - 16px);
+        y: 88px;
     }
 
     LoomWindowResizeEdges {
