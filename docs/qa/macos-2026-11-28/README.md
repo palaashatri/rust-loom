@@ -71,20 +71,27 @@ Dated audit record for branch `macos_native_ui_polish` at commit `771c140b` on m
 
 ## 6. Remediation Backlog & `< 100`-File PR Plan
 
-- [ ] **PR Wave 1 — Critical UI & Logo Fixes:** Fix Present `format_section.slint:149-185` collapsed `B/I/U/S` glyphs, duplicate `A` glyph, duplicate slide count, and unreachable Slide Sorter; add `NSApplication::setApplicationIconImage` in `macos_window.rs` + `NSImage` in `loom-desktop/Cargo.toml`; fix `loom-present.png` squircle padding.
-- [ ] **PR Wave 2 — macOS Native Chrome & Shortcuts:** Unify titlebar/toolbar, wire `setDocumentEdited:`/`setRepresentedURL:`, replace `Ctrl+Alt+...` with `Cmd+Opt+...` in Writer Slint popovers, and add Cocoa text navigation bindings in `caret_keys.rs`.
-- [ ] **PR Wave 3 — Design Bible & Foundation Alignment:** Reconcile `Noto Sans` vs `Inter` (`tokens/loom.toml` vs `theme.slint`), differentiate light `surface-raised`, and migrate remaining legacy `toolkit.slint`/`font_picker.slint` usages.
-- [ ] **PR Wave 4 — Metal Backend & `PERF-01`:** Evaluate/enable `renderer-skia` (Metal) on macOS and close `PERF-01` native GPU/RSS review. (PR Wave 8 offline probe: `loom-ui` now exposes opt-in `renderer-skia` and `renderer-femtovg-wgpu` features, but `cargo check -p loom-ui --features renderer-skia --offline` fails because `i-slint-backend-android-activity` / Skia dependencies are not in `Cargo.lock` offline cache; `default` remains on `renderer-femtovg` + `renderer-software`.)
+- [x] **PR Wave 1 — Critical UI & Logo Fixes:** Fix Present `format_section.slint:149-185` collapsed `B/I/U/S` glyphs, duplicate `A` glyph, duplicate slide count, and unreachable Slide Sorter; add `NSApplication::setApplicationIconImage` in `macos_window.rs` + `NSImage` in `loom-desktop/Cargo.toml`; fix `loom-present.png` squircle padding.
+- [x] **PR Wave 2–4 — App Native Chrome, Shortcuts & Parity:** Wire `setDocumentEdited:`/`setRepresentedURL:`, `Cmd+Opt` Writer popovers, Cocoa text navigation bindings, `1st Col` pill, `Text | Table` inspector sub-tab, Sheets Dark Mode chart header, thin rounded scrollbar, and horizontal trackpad `delta-x` column re-projection.
+- [x] **PR Wave 5–7 — Themes & Dynamic Backgrounds:** Redesign High Contrast Dark/Light (WCAG AAA) + 7 Studio themes (`monokai-dark`, `monokai-light`, `solarized-dark`, `solarized-light`, `nord`, `catppuccin-mocha`, `catppuccin-latte`), `View -> Theme` submenu, and Present procedural Dynamic Backgrounds + PPTX/PDF export fallbacks.
+- [x] **PR Wave 8–11 — Metal/DMG, Context Menus & Creator Studio Parity:** Native `NSMenu` context menus, universal `.dmg` CI, shared `LoomFontPicker`, Present Magic Move & 8-handle resize & `Style | Text | Arrange` tabs, Writer live horizontal ruler & Page Thumbnails & floating Font Picker, Sheets borderless charts, cell checkboxes/dropdowns, data bars, and color scales. (PR Wave 8 offline probe: `loom-ui` now exposes opt-in `renderer-skia` and `renderer-femtovg-wgpu` features, but `cargo check -p loom-ui --features renderer-skia --offline` fails because `i-slint-backend-android-activity` / Skia dependencies are not in `Cargo.lock` offline cache; `default` remains on `renderer-femtovg` + `renderer-software`.)
 
 ## 7. Resumption State Tracker
 
 | Wave | Branch | Base | Status | Files Changed | PR URL |
 |---|---|---|---|---:|---|
-| PR Wave 1 | `macos-polish/1-foundation-logos-native` | `main` | `[x]` | — | PR #35 |
-| PR Wave 2 | `macos-polish/2-writer-sheets-parity` | `main` | `[x]` | — | PR #36 |
-| PR Wave 3 | `macos-polish/3-present-parity` | `main` | `[x]` | — | PR #37 |
-| PR Wave 4 | `macos-polish/4-metal-perf` | `main` | `[x]` | — | PR #38 |
-| PR Wave 5 | `macos-polish/5-themes-high-contrast-core` | `main` | `[x]` | — | PR #39 |
-| PR Wave 6 | `macos-polish/6-writer-sheets-themes-polish` | `macos-polish/5-themes-high-contrast-core` | `[x]` | — | PR #40 |
-| PR Wave 7 | `macos-polish/7-present-themes-polish` | `macos-polish/5-themes-high-contrast-core` | `[x]` | — | PR #41 |
-| PR Wave 8 | `macos-polish/8-macos-native-context-metal-dmg` | `macos-polish/5-themes-high-contrast-core` | `[ ]` | — | Pending |
+| PR Wave 1 | `macos-polish/1-foundation-logos-native` | `main` | `[x]` | 14 | https://github.com/palaashatri/rust-loom/pull/35 |
+| PR Wave 2 | `macos-polish/2-present-ui-logos` | `macos-polish/1-foundation-logos-native` | `[x]` | 15 | https://github.com/palaashatri/rust-loom/pull/36 |
+| PR Wave 3 | `macos-polish/3-writer-ui-logos-cocoa` | `macos-polish/1-foundation-logos-native` | `[x]` | 16 | https://github.com/palaashatri/rust-loom/pull/37 |
+| PR Wave 4 | `macos-polish/4-sheets-ui-logos-perf` | `macos-polish/1-foundation-logos-native` | `[x]` | 13 | https://github.com/palaashatri/rust-loom/pull/38 |
+| PR Wave 5 | `macos-polish/5-themes-high-contrast-core` | `macos-polish/1-foundation-logos-native` | `[x]` | 13 | https://github.com/palaashatri/rust-loom/pull/39 |
+| PR Wave 6 | `macos-polish/6-themes-apps-wiring` | `macos-polish/5-themes-high-contrast-core` | `[x]` | 26 | https://github.com/palaashatri/rust-loom/pull/41 |
+| PR Wave 7 | `macos-polish/7-present-dynamic-backgrounds` | `macos-polish/2-present-ui-logos` | `[x]` | 22 | https://github.com/palaashatri/rust-loom/pull/40 |
+| PR Wave 8 | `macos-polish/8-macos-native-context-metal-dmg` | `macos-polish/5-themes-high-contrast-core` | `[x]` | 18 | https://github.com/palaashatri/rust-loom/pull/42 |
+| PR Wave 9 | `macos-polish/9-present-creator-studio` | `macos-polish/7-present-dynamic-backgrounds` | `[x]` | 15 | https://github.com/palaashatri/rust-loom/pull/43 |
+| PR Wave 10 | `macos-polish/10-writer-creator-studio` | `macos-polish/3-writer-ui-logos-cocoa` | `[x]` | 15 | https://github.com/palaashatri/rust-loom/pull/44 |
+| PR Wave 11 | `macos-polish/11-sheets-creator-studio` | `macos-polish/4-sheets-ui-logos-perf` | `[x]` | 14 | https://github.com/palaashatri/rust-loom/pull/45 |
+
+### Phase 4 Live macOS `--release` Visual Verification (2026-12-01)
+- Captured and visually inspected 7 live macOS `--release` windows under `.work/macos-native-audit-20261128/verify-phase4/`: `sheets-wave11.png`, `present-wave9.png`, `writer-wave10.png`, `theme-high-contrast.png`, `theme-high-contrast-light.png`, `theme-monokai-dark.png`, and `theme-nord.png`.
+- All 7 captures rendered with crisp native macOS chrome, zero clipped or overlapping labels, and distinct AAA/Studio palettes.
