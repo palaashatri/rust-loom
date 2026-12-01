@@ -17,6 +17,8 @@ use crate::{GuiState, SheetsApp};
 pub(crate) const MUTATING: &[&str] = &[
     "add_row",
     "add_sheet",
+    "select_validation_item",
+    "toggle_bool",
     "add_table_col",
     "adjust_col_width",
     "adjust_decimals",
@@ -127,6 +129,8 @@ pub(crate) const ALLOWED: &[&str] = &[
     // Navigation, selection, scrolling, zoom, and view layout.
     "begin_edit",
     "cancel_selected_cell",
+    "close_validation_dropdown",
+    "open_validation_dropdown",
     "cancel_template",
     "cell_clicked",
     "cell_dragged",

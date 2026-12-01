@@ -179,7 +179,7 @@ fn register_cell_control_actions(
         let menu_service = menu_service.clone();
         controls.on_toggle_bool(move |row, col| {
             if let Some(app) = app_ref.upgrade() {
-                if row < 0 || col < 0 {
+                if crate::mutation_guard::refused(&app, &state) || row < 0 || col < 0 {
                     return;
                 }
                 let cell = CellRef {
@@ -215,9 +215,9 @@ fn register_cell_control_actions(
                     row: row as u32,
                     col: col as u32,
                 };
-                let items: Vec<SharedString> = {
+                let (items, current_val): (Vec<SharedString>, String) = {
                     let current = state.current.borrow();
-                    match current.validations.iter().rfind(|r| r.range.contains(cell)) {
+                    let list = match current.validations.iter().rfind(|r| r.range.contains(cell)) {
                         Some(rule) => match &rule.rule.criteria {
                             loom_sheets_core::ValidationCriteria::List(list) => {
                                 list.iter().map(SharedString::from).collect()
@@ -225,14 +225,27 @@ fn register_cell_control_actions(
                             _ => Vec::new(),
                         },
                         None => Vec::new(),
-                    }
+                    };
+                    let cur = current.raw(cell).unwrap_or_default().to_owned();
+                    (list, cur)
                 };
                 let ctrl = app.global::<crate::CellControls>();
                 if items.is_empty() {
                     ctrl.set_dropdown_open(false);
                 } else {
+                    use slint::Model as _;
+                    if let Some(anchor) = ctrl
+                        .get_validations()
+                        .iter()
+                        .find(|v| v.row == row && v.col == col)
+                    {
+                        ctrl.set_dropdown_x(anchor.x);
+                        ctrl.set_dropdown_y(anchor.y + anchor.height);
+                        ctrl.set_dropdown_width(anchor.width.max(140.0));
+                    }
                     ctrl.set_dropdown_row(row);
                     ctrl.set_dropdown_col(col);
+                    ctrl.set_dropdown_current(SharedString::from(current_val));
                     ctrl.set_dropdown_items(slint::ModelRc::new(slint::VecModel::from(items)));
                     ctrl.set_dropdown_open(true);
                 }
@@ -245,6 +258,9 @@ fn register_cell_control_actions(
         let menu_service = menu_service.clone();
         controls.on_select_validation_item(move |row, col, value| {
             if let Some(app) = app_ref.upgrade() {
+                if crate::mutation_guard::refused(&app, &state) {
+                    return;
+                }
                 let ctrl = app.global::<crate::CellControls>();
                 ctrl.set_dropdown_open(false);
                 if row < 0 || col < 0 {

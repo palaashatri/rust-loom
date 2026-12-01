@@ -375,53 +375,61 @@ fn publish_spill(app: &SheetsApp, grid: &ProjectedSheetGrid, geometry: &GridGeom
         global.set_items(model);
     }
     let controls = app.global::<crate::CellControls>();
-    let hide_text: Vec<bool> = grid.cell_bool_states.iter().map(|&s| s >= 0).collect();
+    let any_bool = grid.cell_bool_states.iter().any(|&s| s >= 0);
+    let any_val = grid.cell_has_list_validation.iter().any(|&v| v);
+    let hide_text: Vec<bool> = if any_bool {
+        grid.cell_bool_states.iter().map(|&s| s >= 0).collect()
+    } else {
+        Vec::new()
+    };
     if let Some(model) = refresh_model(controls.get_hide_cell_text(), hide_text) {
         controls.set_hide_cell_text(model);
     }
-    let cols_len = grid.cols.len();
     let mut checkboxes = Vec::new();
     let mut validations = Vec::new();
-    let mut y = 0.0_f32;
-    for (r_idx, &row) in grid.rows.iter().enumerate() {
-        let rh = geometry.row_heights.get(r_idx).copied().unwrap_or(24.0) * zoom;
-        let mut x = 0.0_f32;
-        for (c_idx, &col) in grid.cols.iter().enumerate() {
-            let cw = geometry.column_widths.get(c_idx).copied().unwrap_or(96.0) * zoom;
-            let cell_idx = r_idx * cols_len + c_idx;
-            let bool_state = grid.cell_bool_states.get(cell_idx).copied().unwrap_or(-1);
-            let label = grid.cell_labels.get(cell_idx).cloned().unwrap_or_default();
-            if bool_state >= 0 {
-                checkboxes.push(crate::CellCheckboxItem {
-                    row,
-                    col,
-                    x,
-                    y,
-                    width: cw,
-                    height: rh,
-                    checked: bool_state == 1,
-                    label: label.clone().into(),
-                });
+    if any_bool || any_val {
+        let cols_len = grid.cols.len();
+        let mut y = 0.0_f32;
+        for (r_idx, &row) in grid.rows.iter().enumerate() {
+            let rh = geometry.row_heights.get(r_idx).copied().unwrap_or(24.0) * zoom;
+            let mut x = 0.0_f32;
+            for (c_idx, &col) in grid.cols.iter().enumerate() {
+                let cw = geometry.column_widths.get(c_idx).copied().unwrap_or(96.0) * zoom;
+                let cell_idx = r_idx * cols_len + c_idx;
+                let bool_state = grid.cell_bool_states.get(cell_idx).copied().unwrap_or(-1);
+                let label = grid.cell_labels.get(cell_idx).cloned().unwrap_or_default();
+                if bool_state >= 0 {
+                    checkboxes.push(crate::CellCheckboxItem {
+                        row,
+                        col,
+                        x,
+                        y,
+                        width: cw,
+                        height: rh,
+                        checked: bool_state == 1,
+                        label: label.clone().into(),
+                    });
+                }
+                if grid
+                    .cell_has_list_validation
+                    .get(cell_idx)
+                    .copied()
+                    .unwrap_or(false)
+                {
+                    validations.push(crate::CellValidationItem {
+                        row,
+                        col,
+                        x,
+                        y,
+                        width: cw,
+                        height: rh,
+                        label: label.into(),
+                    });
+                }
+                x += cw;
             }
-            if grid
-                .cell_has_list_validation
-                .get(cell_idx)
-                .copied()
-                .unwrap_or(false)
-            {
-                validations.push(crate::CellValidationItem {
-                    row,
-                    col,
-                    x,
-                    y,
-                    width: cw,
-                    height: rh,
-                    label: label.into(),
-                });
-            }
-            x += cw;
+            y += rh;
         }
-        y += rh;
     }
     if let Some(model) = refresh_model(controls.get_checkboxes(), checkboxes) {
         controls.set_checkboxes(model);
@@ -434,6 +442,12 @@ fn publish_spill(app: &SheetsApp, grid: &ProjectedSheetGrid, geometry: &GridGeom
         grid.cell_data_bars.clone(),
     ) {
         controls.set_data_bar_fractions(model);
+    }
+    if let Some(model) = refresh_model(
+        controls.get_data_bar_colors(),
+        grid.cell_data_bar_colors.clone(),
+    ) {
+        controls.set_data_bar_colors(model);
     }
     if let Some(model) = refresh_model(
         controls.get_color_scale_bgs(),

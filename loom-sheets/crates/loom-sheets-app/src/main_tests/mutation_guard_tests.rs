@@ -42,6 +42,13 @@ fn table() -> Vec<(&'static str, Action)> {
     vec![
         a("add_row", |app| app.invoke_add_row()),
         a("add_sheet", |app| app.invoke_add_sheet()),
+        a("select_validation_item", |app| {
+            app.global::<crate::CellControls>()
+                .invoke_select_validation_item(0, 0, "Yes".into())
+        }),
+        a("toggle_bool", |app| {
+            app.global::<crate::CellControls>().invoke_toggle_bool(0, 0)
+        }),
         a("add_table_col", |app| app.invoke_add_table_col()),
         a("adjust_col_width", |app| app.invoke_adjust_col_width(10)),
         a("adjust_decimals", |app| app.invoke_adjust_decimals(1)),
