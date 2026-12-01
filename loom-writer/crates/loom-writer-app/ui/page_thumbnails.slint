@@ -49,6 +49,7 @@ export component PageThumbnailsPane inherits Flickable {
             page-card := Rectangle {
                 width: root.card-w;
                 height: root.card-h;
+                cache-rendering-hint: true;
                 border-radius: Theme.tokens.metrics.radius-medium;
                 border-width: card.active ? 2px : card-focus.has-focus ? 2px : 1px;
                 border-color: card.active ? Theme.palette().accent
