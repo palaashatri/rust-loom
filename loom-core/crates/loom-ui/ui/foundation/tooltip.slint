@@ -1,0 +1,67 @@
+import { Theme } from "../theme.slint";
+
+export component LoomKbd inherits Rectangle {
+    in property <string> keys: "";
+
+    height: 18px;
+    min-width: 18px;
+    border-radius: Theme.tokens.metrics.radius-small;
+    border-width: 1px;
+    border-color: Theme.palette().border-strong;
+    background: Theme.palette().surface-sunken;
+
+    HorizontalLayout {
+        padding-left: 5px;
+        padding-right: 5px;
+        alignment: center;
+        cross-axis-alignment: center;
+
+        Text {
+            text: root.keys;
+            font-size: Theme.type.micro;
+            font-weight: 600;
+            color: Theme.palette().ink-secondary;
+            vertical-alignment: center;
+            accessible-role: none;
+            accessible-label: "";
+        }
+    }
+}
+
+export component LoomTooltip inherits Rectangle {
+    in property <string> label: "";
+    in property <string> shortcut: "";
+    in property <bool> shown: false;
+
+    visible: root.shown && root.label != "";
+    height: 26px;
+    border-radius: Theme.tokens.metrics.radius-small;
+    border-width: 1px;
+    border-color: Theme.palette().border;
+    background: Theme.palette().overlay;
+    drop-shadow-blur: 8px;
+    drop-shadow-offset-y: 2px;
+    drop-shadow-color: Theme.palette().shadow;
+    accessible-role: AccessibleRole.none;
+
+    HorizontalLayout {
+        padding-left: Theme.tokens.space.md;
+        padding-right: Theme.tokens.space.md;
+        spacing: Theme.tokens.space.sm;
+        alignment: center;
+        cross-axis-alignment: center;
+
+        Text {
+            text: root.label;
+            font-size: Theme.type.caption;
+            font-weight: 500;
+            color: Theme.palette().ink;
+            vertical-alignment: center;
+            accessible-role: none;
+            accessible-label: "";
+        }
+        if root.shortcut != "" : LoomKbd {
+            keys: root.shortcut;
+        }
+    }
+}

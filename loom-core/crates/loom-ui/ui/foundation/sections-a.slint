@@ -2,7 +2,7 @@ import { Theme } from "../theme.slint";
 import {
     LoomButton, LoomIconButton, LoomTextField, LoomNumericField, LoomSearchField,
     LoomToggle, LoomSegmentedControl, LoomProgressBar,
-    LoomTabStrip,
+    LoomTabStrip, LoomButtonGroup, LoomInputGroup, LoomKbd,
 } from "../foundation.slint";
 
 export component GallerySection inherits Rectangle {
@@ -52,7 +52,28 @@ export component ButtonsSection inherits Rectangle {
                 LoomButton { label: "Delete"; icon: "trash"; variant: "danger"; }
                 LoomButton { label: "Unavailable"; enabled: false; }
                 LoomIconButton { icon: "settings"; label: "Settings"; tooltip: "Open settings"; }
-                LoomIconButton { icon: "eye"; label: "Preview"; tooltip: "Toggle preview"; selected: true; }
+                LoomIconButton { icon: "eye"; label: "Preview"; tooltip: "Toggle preview"; shortcut: "Cmd+P"; selected: true; }
+                Rectangle { horizontal-stretch: 1; background: transparent; }
+            }
+            HorizontalLayout {
+                spacing: Theme.tokens.space.md;
+                alignment: start;
+                cross-axis-alignment: center;
+                LoomButton { label: "Outline"; variant: "outline"; size: "sm"; }
+                LoomButton { label: "Export"; variant: "secondary"; dropdown-caret: true; }
+                LoomButton { label: "Saving"; variant: "primary"; loading: true; size: "lg"; }
+                LoomButton { label: "Warning"; variant: "warning"; }
+                LoomButton { label: "Success"; variant: "success"; }
+                LoomButton { label: "Info"; variant: "info"; }
+                LoomButtonGroup {
+                    size: "sm";
+                    items: [
+                        { id: "bold", label: "B", icon: "", selected: true, enabled: true, accessible-name: "Bold" },
+                        { id: "italic", label: "I", icon: "", selected: false, enabled: true, accessible-name: "Italic" },
+                        { id: "underline", label: "U", icon: "", selected: false, enabled: true, accessible-name: "Underline" },
+                    ];
+                }
+                LoomKbd { keys: "Cmd+K"; }
                 Rectangle { horizontal-stretch: 1; background: transparent; }
             }
         }
@@ -74,31 +95,39 @@ export component FieldsSection inherits Rectangle {
                 spacing: Theme.tokens.space.lg;
                 alignment: start;
                 LoomTextField {
-                    width: 240px;
+                    width: 190px;
                     value <=> root.sample-value;
                     label: "Document title";
                     title: "Document title";
                     placeholder: "Untitled";
                 }
                 LoomTextField {
-                    width: 220px;
+                    width: 170px;
                     value: "Invalid value";
                     label: "Invalid example";
                     title: "Invalid example";
                     invalid: true;
                 }
                 LoomNumericField {
-                    width: 180px;
+                    width: 140px;
                     value: "12.5";
                     label: "Font size";
                     unit: "pt";
                     invalid: true;
                 }
                 LoomSearchField {
-                    width: 260px;
+                    width: 190px;
                     value <=> root.search-value;
                     title: "Search this gallery";
                     placeholder: "Search this gallery";
+                }
+                LoomInputGroup {
+                    width: 130px;
+                    title: "Margin";
+                    label: "Margin";
+                    prefix: "L";
+                    suffix: "pt";
+                    value: "36";
                 }
                 Rectangle { horizontal-stretch: 1; background: transparent; }
             }

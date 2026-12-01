@@ -219,7 +219,7 @@ export component PresentApp inherits Window {
     in-out property <bool> aspect-ratio-wide: true;
 
     callback new-deck;
-    /// A key the window did not use. Rust explains a typed letter instead of dropping it.
+    /// Key not used by window; Rust explains typed letter.
     callback window-key-unhandled(string);
     callback dispatch-shortcut(string, bool, bool, bool) -> bool;
     callback open-deck;
@@ -289,7 +289,7 @@ export component PresentApp inherits Window {
     callback toggle-inspector;
     callback toggle-preview-mode;
     callback open-presenter;
-    /// Alt+letter or F10 opens the in-window menu named by that key.
+    /// Alt+letter or F10 opens the in-window menu.
     function open-menu-for-key(event: KeyEvent) -> bool {
         let target = LocalMenu.target(event);
         if (!root.local-menu-visible || root.is-preview-mode || target < 0) { return false; }
@@ -770,8 +770,6 @@ export component PresentApp inherits Window {
         backspace => { root.palette-backspace(); }
         close-requested => { root.palette-open = false; root.palette-close(); }
     }
-
-
 
     changed pptx-import-warning-open => { if (!root.pptx-import-warning-open) { root.focus-editor(); } }
     changed save-changes-open => {

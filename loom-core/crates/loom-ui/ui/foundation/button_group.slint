@@ -1,0 +1,120 @@
+import { Theme } from "../theme.slint";
+import { Icon } from "../icons.slint";
+
+export struct LoomButtonGroupItemData {
+    id: string,
+    label: string,
+    icon: string,
+    selected: bool,
+    enabled: bool,
+    accessible-name: string,
+}
+
+export component LoomButtonGroup inherits Rectangle {
+    in property <[LoomButtonGroupItemData]> items: [];
+    in property <string> size: "md";
+    in property <bool> enabled: true;
+    callback item-clicked(int, string);
+
+    private property <bool> is-sm: root.size == "sm";
+    private property <length> ctrl-h: root.is-sm
+        ? max(24px, Theme.scaled-control-height - 4px)
+        : Theme.scaled-control-height;
+    private property <length> icon-px: root.is-sm ? 14px : Theme.tokens.metrics.icon-size;
+
+    min-height: root.ctrl-h;
+    preferred-height: root.ctrl-h;
+    border-radius: Theme.tokens.metrics.radius-medium;
+    border-width: 1px;
+    border-color: Theme.palette().border;
+    background: Theme.palette().surface-raised;
+    clip: true;
+
+    HorizontalLayout {
+        spacing: 0px;
+        padding: 0px;
+
+        for item[idx] in root.items : HorizontalLayout {
+            spacing: 0px;
+
+            if idx > 0 : Rectangle {
+                width: 1px;
+                background: Theme.palette().border;
+            }
+
+            btn := Rectangle {
+                private property <bool> item-enabled: root.enabled && item.enabled;
+                min-width: item.label == "" ? root.ctrl-h
+                    : max(root.ctrl-h, lbl.preferred-width + (item.icon != "" ? root.icon-px + 4px : 0px) + Theme.tokens.space.lg * 2);
+                height: root.ctrl-h;
+                background: !item-enabled ? Theme.palette().surface-sunken
+                    : touch.pressed ? Theme.palette().surface-sunken
+                    : item.selected ? Theme.palette().selection-soft
+                    : touch.has-hover ? Theme.palette().panel
+                    : transparent;
+                accessible-role: button;
+                accessible-enabled: item-enabled;
+                accessible-checked: item.selected;
+                accessible-label: item.accessible-name != "" ? item.accessible-name
+                    : item.label != "" ? item.label : item.icon;
+                accessible-action-default => {
+                    if (item-enabled) { root.item-clicked(idx, item.id); }
+                }
+
+                HorizontalLayout {
+                    spacing: item.label != "" ? Theme.tokens.space.xs : 0px;
+                    padding-left: item.label != "" ? Theme.tokens.space.md : 0px;
+                    padding-right: item.label != "" ? Theme.tokens.space.md : 0px;
+                    alignment: center;
+                    cross-axis-alignment: center;
+
+                    if item.icon != "" : Icon {
+                        size: root.icon-px;
+                        icon: item.icon;
+                        tint: !item-enabled ? Theme.palette().ink-disabled
+                            : item.selected ? Theme.palette().accent
+                            : Theme.palette().ink;
+                    }
+                    lbl := Text {
+                        visible: item.label != "";
+                        width: item.label != "" ? self.preferred-width : 0px;
+                        text: item.label;
+                        font-size: Theme.type.body;
+                        font-weight: item.selected ? 600 : 500;
+                        color: !item-enabled ? Theme.palette().ink-disabled
+                            : item.selected ? Theme.palette().accent
+                            : Theme.palette().ink;
+                        vertical-alignment: center;
+                        accessible-role: none;
+                        accessible-label: "";
+                    }
+                }
+
+                focus := FocusScope {
+                    enabled: item-enabled;
+                    key-pressed(event) => {
+                        if (event.text == Key.Space || event.text == Key.Return) {
+                            root.item-clicked(idx, item.id);
+                            return accept;
+                        }
+                        return reject;
+                    }
+                }
+                if focus.has-focus : Rectangle {
+                    x: 1px;
+                    y: 1px;
+                    width: max(0px, parent.width - 2px);
+                    height: max(0px, parent.height - 2px);
+                    border-radius: max(0px, Theme.tokens.metrics.radius-medium - 2px);
+                    border-width: Theme.tokens.metrics.focus-ring;
+                    border-color: Theme.palette().focus;
+                    background: transparent;
+                }
+                touch := TouchArea {
+                    enabled: item-enabled;
+                    clicked => { focus.focus(); root.item-clicked(idx, item.id); }
+                }
+            }
+        }
+    }
+}
