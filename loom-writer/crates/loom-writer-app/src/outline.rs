@@ -18,10 +18,12 @@ use crate::{
 const TOP_MARGIN: f32 = 28.0;
 
 type Row = (String, i32, bool);
+type ThumbKey = (i32, i32, u32, Vec<String>);
 
 std::thread_local! {
     /// What the pane currently shows, so unchanged text does not rebuild it.
     static PUBLISHED: RefCell<Vec<Row>> = const { RefCell::new(Vec::new()) };
+    static PUBLISHED_THUMBS: RefCell<Option<ThumbKey>> = const { RefCell::new(None) };
 }
 
 /// Bytes before the first character of block `index`; the same offset space
@@ -54,6 +56,68 @@ fn current_heading(entries: &[OutlineEntry], doc: &WriterDocument) -> Option<usi
         .rposition(|entry| entry.block_index <= caret_block)
 }
 
+fn publish_page_thumbnails(app: &WriterApp, doc: &WriterDocument) {
+    let thumbs = app.global::<crate::PageThumbnailsState>();
+    let page_style = doc.page.page_style();
+    let page_h = page_style.height_pt.max(1.0);
+    let aspect_ratio = (page_h / page_style.width_pt.max(1.0)).clamp(0.4, 2.5);
+    let pages = doc.paginate(&page_style).ok();
+    let page_count = pages
+        .as_ref()
+        .map(|p| p.len().max(1) as i32)
+        .unwrap_or_else(|| app.get_page_count().max(1));
+    let current_page = ((app.get_scroll_y() / page_h).floor() as i32 + 1).clamp(1, page_count);
+    let previews: Vec<String> = if let Some(pages) = pages {
+        pages
+            .iter()
+            .map(|page| {
+                let mut text = String::new();
+                for frag in &page.fragments {
+                    let t = frag.text.trim();
+                    if !t.is_empty() {
+                        if !text.is_empty() {
+                            text.push(' ');
+                        }
+                        text.push_str(t);
+                        if text.chars().count() >= 120 {
+                            break;
+                        }
+                    }
+                }
+                text.chars().take(120).collect()
+            })
+            .collect()
+    } else {
+        vec![String::new(); page_count as usize]
+    };
+    let key: ThumbKey = (
+        page_count,
+        current_page,
+        aspect_ratio.to_bits(),
+        previews.clone(),
+    );
+    if PUBLISHED_THUMBS.with(|cell| cell.borrow().as_ref() == Some(&key)) {
+        return;
+    }
+    let model: Vec<crate::WriterPageThumbnail> = previews
+        .iter()
+        .enumerate()
+        .map(|(i, preview)| {
+            let page_number = i as i32 + 1;
+            crate::WriterPageThumbnail {
+                page_number,
+                preview: preview.as_str().into(),
+                active: page_number == current_page,
+            }
+        })
+        .collect();
+    thumbs.set_page_count(page_count);
+    thumbs.set_current_page(current_page);
+    thumbs.set_aspect_ratio(aspect_ratio);
+    thumbs.set_thumbnails(Rc::new(VecModel::from(model)).into());
+    PUBLISHED_THUMBS.with(|cell| *cell.borrow_mut() = Some(key));
+}
+
 /// Shows the document's headings in the pane. Does nothing while the pane is
 /// hidden.
 pub(crate) fn publish(app: &WriterApp, doc: &WriterDocument) {
@@ -61,6 +125,7 @@ pub(crate) fn publish(app: &WriterApp, doc: &WriterDocument) {
     if !app.get_show_navigator() {
         return;
     }
+    publish_page_thumbnails(app, doc);
     let entries = extract_outline(&doc.blocks);
     let current = current_heading(&entries, doc);
     let rows: Vec<Row> = entries
@@ -133,6 +198,30 @@ pub(crate) fn wire(app: &WriterApp, state: &Rc<GuiState>) {
                 insert_toc(&app, &state_toc);
             }
         });
+    let state_page = Rc::clone(state);
+    let app_page = app.as_weak();
+    app.global::<crate::PageThumbnailsState>()
+        .on_jump_to_page(move |page| {
+            if let (Some(app), Ok(page)) = (app_page.upgrade(), usize::try_from(page)) {
+                jump_to_page(&app, &state_page, page);
+            }
+        });
+}
+
+/// Scrolls the viewport to the 1-based `page` number.
+pub(crate) fn jump_to_page(app: &WriterApp, state: &GuiState, page: usize) {
+    let snapshot = state.current.borrow().clone();
+    let page_count = app.get_page_count().max(1) as usize;
+    let target = page.clamp(1, page_count);
+    let page_h = snapshot.page.page_style().height_pt.max(1.0);
+    let mut viewport = *state.viewport.borrow();
+    viewport.scroll_y = normalize_page_scroll((target - 1) as f32 * page_h);
+    *state.viewport.borrow_mut() = viewport;
+    app.set_scroll_y(viewport.scroll_y);
+    app.global::<crate::PageThumbnailsState>()
+        .set_current_page(target as i32);
+    apply_document_with_viewport(app, &snapshot, viewport);
+    app.invoke_focus_page();
 }
 
 /// Inserts a formatted Table of Contents at the current selection with undo history.
@@ -154,5 +243,28 @@ pub(crate) fn insert_toc(app: &WriterApp, state: &Rc<GuiState>) {
         app.set_status_left(
             format!("Inserted Table of Contents ({} headings)", entries.len()).into(),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::actions_tests::{test_state, text_document};
+    use loom_desktop::ScriptedFileDialogs;
+
+    #[test]
+    fn jump_to_page_updates_scroll_and_current_page() {
+        let doc = text_document("Page 1");
+        let (app, state) = test_state(doc, Rc::new(ScriptedFileDialogs::new([], [])));
+        app.set_page_count(3);
+        wire(&app, &state);
+        app.global::<crate::PageThumbnailsState>()
+            .invoke_jump_to_page(2);
+        assert_eq!(
+            app.global::<crate::PageThumbnailsState>()
+                .get_current_page(),
+            2
+        );
+        assert!(app.get_scroll_y() > 0.0);
     }
 }

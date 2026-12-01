@@ -11,6 +11,7 @@ mod appearance;
 mod caret_keys;
 mod caret_scroll;
 mod clipboard_actions;
+mod cocoa_keys;
 mod command_dispatch;
 mod document_formatting;
 mod docx_actions;
@@ -52,6 +53,7 @@ mod print_preview;
 mod projection;
 mod projection_sync;
 mod revision_actions;
+mod ruler_actions;
 mod save_flow;
 mod start_hub;
 use command_dispatch::dispatch_command;
@@ -1429,7 +1431,7 @@ fn compute_render_projection(
     doc: &WriterDocument,
     viewport: PageViewport,
 ) -> ComputedProjection {
-    let hc = Theme::get(app).get_active_theme() == "high-contrast";
+    let hc = Theme::get(app).get_is_high_contrast();
     ComputedProjection {
         projection: projection::project_with_viewport_scale_and_theme(
             doc,
@@ -2569,6 +2571,7 @@ fn wire_writer_shared_callbacks(
     docx_actions::wire(app, state, &menu_service);
     save_flow::wire_loss_dialog(app, state, &menu_service);
     picture_actions::wire(app, state);
+    ruler_actions::wire(app, state);
     command_dispatch::wire_shortcuts(app);
     welcome_guide::wire(app, state, &menu_service);
     start_hub::wire(app, state, &menu_service);
@@ -3705,6 +3708,7 @@ fn run_gui_with_dialogs(args: &Args, dialogs: Rc<dyn FileDialogService>) -> Resu
     #[cfg(all(target_os = "windows", not(test)))]
     windows_platform::install_alt_modifier_guard(&app);
     window_chrome::start(&app, appearance::APPLICATION_ID);
+    window_chrome::init_macos_polish(&app);
     configure_direction(&app, args.rtl);
     // The saved appearance, unless `--theme` was given.
     appearance::start(

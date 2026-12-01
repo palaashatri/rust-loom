@@ -1,5 +1,6 @@
-import { LoomIconButton } from "foundation.slint";
+import { LoomIconButton, LoomSegmentedControl } from "foundation.slint";
 import { Theme } from "theme.slint";
+import { PageThumbnailsPane } from "page_thumbnails.slint";
 
 /// One heading in the document outline. `level` is 1 for the largest heading;
 /// `current` marks the heading the caret is under.
@@ -13,6 +14,7 @@ export struct WriterOutlineEntry {
 /// the caret to that heading and scrolls it into view.
 export component WriterOutlinePane inherits Rectangle {
     in property <[WriterOutlineEntry]> entries: [];
+    in-out property <int> mode: 0; // 0 = Outline, 1 = Pages
     callback jump(int);
     callback close-requested;
 
@@ -70,7 +72,24 @@ export component WriterOutlinePane inherits Rectangle {
             }
         }
 
-        if root.entries.length == 0 : HorizontalLayout {
+        // Segmented switcher: Outline | Pages
+        HorizontalLayout {
+            padding-left: Theme.tokens.space.md;
+            padding-right: Theme.tokens.space.md;
+            LoomSegmentedControl {
+                horizontal-stretch: 1;
+                items: ["Outline", "Pages"];
+                current <=> root.mode;
+                label: "Navigator mode";
+            }
+        }
+
+        if root.mode == 1 : PageThumbnailsPane {
+            vertical-stretch: 1;
+            close-requested => { root.close-requested(); }
+        }
+
+        if root.mode == 0 && root.entries.length == 0 : HorizontalLayout {
             padding-left: Theme.tokens.space.md;
             padding-right: Theme.tokens.space.md;
             Text {
@@ -82,7 +101,7 @@ export component WriterOutlinePane inherits Rectangle {
             }
         }
 
-        Flickable {
+        if root.mode == 0 : Flickable {
             vertical-stretch: 1;
             viewport-width: self.width;
             viewport-height: max(self.height, rows.preferred-height);

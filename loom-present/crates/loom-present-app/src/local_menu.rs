@@ -55,6 +55,7 @@ pub(crate) const SUPPORTED_COMMANDS: &[&str] = &[
     "view.inspector",
     "view.navigator",
     "view.notes",
+    "view.slide_sorter",
     "view.preview",
     "view.presenter",
     "view.zoom_in",
@@ -64,6 +65,14 @@ pub(crate) const SUPPORTED_COMMANDS: &[&str] = &[
     "view.appearance.light",
     "view.appearance.dark",
     "view.appearance.high_contrast",
+    "view.appearance.high_contrast_light",
+    "view.appearance.monokai_dark",
+    "view.appearance.monokai_light",
+    "view.appearance.solarized_dark",
+    "view.appearance.solarized_light",
+    "view.appearance.nord",
+    "view.appearance.catppuccin_mocha",
+    "view.appearance.catppuccin_latte",
     "view.window-frame.system",
     "view.window-frame.loom",
     "help.welcome_guide",
@@ -124,6 +133,7 @@ pub(crate) fn build_present_menu_bar() -> loom_desktop::MenuBar {
         vec![
             loom_desktop::MenuItem::check("view.navigator", "Navigator", true),
             loom_desktop::MenuItem::check("view.notes", "Speaker Notes", false),
+            loom_desktop::MenuItem::check("view.slide_sorter", "Slide Sorter", false),
             loom_desktop::MenuItem::check("view.inspector", "Format Inspector", false),
         ]
         .into_iter()

@@ -1,5 +1,4 @@
 import { FindBar } from "find_bar.slint";
-import { HorizontalRuler } from "horizontal_ruler.slint";
 import { Theme } from "theme.slint";
 import { WriterFormatState } from "alignment_state.slint";
 import { PageImages, WriterCommentRect, WriterPageImage, WriterRenderBlock, WriterSelectionRect, WriterTableCellRect } from "writer_projection.slint";
@@ -7,7 +6,7 @@ import { PageImages, WriterCommentRect, WriterPageImage, WriterRenderBlock, Writ
 component PictureCornerHandle inherits Rectangle {
     width: 8px;
     height: 8px;
-    background: Theme.active-theme == "high-contrast" ? Theme.palette().paper-ink : Theme.palette().selection;
+    background: Theme.is-high-contrast ? Theme.palette().paper-ink : Theme.palette().selection;
     border-width: 1px;
     border-color: Theme.palette().paper;
     accessible-role: none;
@@ -38,7 +37,7 @@ component PageImageView inherits Rectangle {
         height: parent.height;
         background: Theme.palette().surface-sunken;
         border-width: max(1px, 1px * root.page-zoom);
-        border-color: Theme.active-theme == "high-contrast"
+        border-color: Theme.is-high-contrast
             ? Theme.palette().border
             : Theme.palette().danger;
         border-radius: Theme.tokens.metrics.radius-small;
@@ -67,7 +66,7 @@ component PageImageView inherits Rectangle {
         width: parent.width;
         height: parent.height;
         border-width: 2px;
-        border-color: Theme.active-theme == "high-contrast" ? Theme.palette().paper-ink : Theme.palette().selection;
+        border-color: Theme.is-high-contrast ? Theme.palette().paper-ink : Theme.palette().selection;
         visible: pic.selected;
         accessible-role: none;
     }
@@ -136,21 +135,11 @@ export component WriterDocumentEditor inherits Rectangle {
 
     focus-touch := TouchArea { clicked => { editor.focus(); } }
 
-    if WriterFormatState.show-ruler : HorizontalRuler {
+    Rectangle {
         x: 0px;
         y: 0px;
         width: root.width;
-        page-width: WriterFormatState.page-width-px;
-        margin-left: WriterFormatState.margin-left-px;
-        margin-right: WriterFormatState.margin-right-px;
-        zoom: root.page-zoom;
-    }
-
-    Rectangle {
-        x: 0px;
-        y: WriterFormatState.show-ruler ? 20px : 0px;
-        width: root.width;
-        height: max(1px, root.height - (WriterFormatState.show-ruler ? 20px : 0px));
+        height: root.height;
 
     if WriterFormatState.watermark-text != "" : Text {
         x: 0px;
@@ -196,7 +185,7 @@ export component WriterDocumentEditor inherits Rectangle {
             background: comment.fill;
             // High contrast outlines each anchor in page ink, so its edge does not
             // depend on the highlight colour.
-            border-width: Theme.active-theme == "high-contrast" ? 2px : 0px;
+            border-width: Theme.is-high-contrast ? 2px : 0px;
             border-color: Theme.palette().paper-ink;
             accessible-role: none;
         }
@@ -269,7 +258,7 @@ export component WriterDocumentEditor inherits Rectangle {
             width: max(1px, cell.width * root.page-zoom);
             height: max(1px, cell.height * root.page-zoom);
             background: Theme.palette().selection.with-alpha(0.22);
-            border-color: Theme.active-theme == "high-contrast" && cell.table-cell
+            border-color: Theme.is-high-contrast && cell.table-cell
                 ? cell.selection-border-color
                 : Theme.palette().selection;
             border-width: max(1px, 2px * root.page-zoom);
@@ -316,7 +305,7 @@ export component WriterDocumentEditor inherits Rectangle {
             width: max(1px, block.width * root.page-zoom);
             height: block.height * root.page-zoom;
             accessible-role: none;
-            property <color> ink: Theme.active-theme == "high-contrast" && block.table-cell
+            property <color> ink: Theme.is-high-contrast && block.table-cell
                 ? Theme.palette().paper-ink
                 : block.has-color ? block.color
                 : root.page-appearance == "black" ? #FFFFFF : #000000;
@@ -348,7 +337,7 @@ export component WriterDocumentEditor inherits Rectangle {
                 font-size: segment.size * 1px * root.page-zoom;
                 font-weight: segment.weight;
                 font-italic: segment.italic;
-                color: Theme.active-theme == "high-contrast" && block.table-cell
+                color: Theme.is-high-contrast && block.table-cell
                     ? Theme.palette().paper-ink
                     : segment.has-color ? segment.color : parent.ink;
                 wrap: block.positioned ? TextWrap.no-wrap : TextWrap.word-wrap;

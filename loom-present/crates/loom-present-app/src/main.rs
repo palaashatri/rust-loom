@@ -323,9 +323,13 @@ enum HandleKind {
     #[default]
     Move,
     ResizeNorthWest,
+    ResizeNorth,
     ResizeNorthEast,
-    ResizeSouthWest,
+    ResizeEast,
     ResizeSouthEast,
+    ResizeSouth,
+    ResizeSouthWest,
+    ResizeWest,
     Rotate,
     Marquee,
 }
@@ -495,9 +499,13 @@ pub(crate) fn element_type_index(element_type: &ElementType) -> i32 {
 fn handle_kind(value: &str) -> HandleKind {
     match value {
         "nw" => HandleKind::ResizeNorthWest,
+        "n" => HandleKind::ResizeNorth,
         "ne" => HandleKind::ResizeNorthEast,
-        "sw" => HandleKind::ResizeSouthWest,
+        "e" => HandleKind::ResizeEast,
         "se" => HandleKind::ResizeSouthEast,
+        "s" => HandleKind::ResizeSouth,
+        "sw" => HandleKind::ResizeSouthWest,
+        "w" => HandleKind::ResizeWest,
         "rotate" => HandleKind::Rotate,
         _ => HandleKind::Move,
     }
@@ -586,6 +594,9 @@ fn resize_target(
     dx: f32,
     dy: f32,
 ) -> (f32, f32, f32, f32) {
+    const MIN_SIZE: f32 = 20.0;
+    let min_w = MIN_SIZE.min(element.width.max(1.0));
+    let min_h = MIN_SIZE.min(element.height.max(1.0));
     let right = element.x + element.width;
     let bottom = element.y + element.height;
     let mut x = element.x;
@@ -594,31 +605,31 @@ fn resize_target(
     let mut height = element.height;
     if matches!(
         handle,
-        HandleKind::ResizeNorthWest | HandleKind::ResizeSouthWest
+        HandleKind::ResizeNorthWest | HandleKind::ResizeSouthWest | HandleKind::ResizeWest
     ) {
-        x = (element.x + dx).min(right - 1.0);
+        x = (element.x + dx).min(right - min_w);
         width = right - x;
     }
     if matches!(
         handle,
-        HandleKind::ResizeNorthEast | HandleKind::ResizeSouthEast
+        HandleKind::ResizeNorthEast | HandleKind::ResizeSouthEast | HandleKind::ResizeEast
     ) {
-        width = (element.width + dx).max(1.0);
+        width = (element.width + dx).max(min_w);
     }
     if matches!(
         handle,
-        HandleKind::ResizeNorthWest | HandleKind::ResizeNorthEast
+        HandleKind::ResizeNorthWest | HandleKind::ResizeNorthEast | HandleKind::ResizeNorth
     ) {
-        y = (element.y + dy).min(bottom - 1.0);
+        y = (element.y + dy).min(bottom - min_h);
         height = bottom - y;
     }
     if matches!(
         handle,
-        HandleKind::ResizeSouthWest | HandleKind::ResizeSouthEast
+        HandleKind::ResizeSouthWest | HandleKind::ResizeSouthEast | HandleKind::ResizeSouth
     ) {
-        height = (element.height + dy).max(1.0);
+        height = (element.height + dy).max(min_h);
     }
-    (x, y, width.max(1.0), height.max(1.0))
+    (x, y, width.max(min_w), height.max(min_h))
 }
 
 fn resize_targets(
@@ -629,6 +640,15 @@ fn resize_targets(
     dy: f32,
 ) -> ((f32, f32, f32, f32), Vec<SnapGuide>) {
     let (x, y, width, height) = resize_target(element, handle, dx, dy);
+    if matches!(
+        handle,
+        HandleKind::ResizeNorth
+            | HandleKind::ResizeSouth
+            | HandleKind::ResizeEast
+            | HandleKind::ResizeWest
+    ) {
+        return ((x, y, width, height), Vec::new());
+    }
     let snap = calculate_smart_snapping(
         (x, y, width, height),
         &reference_bounds(session, std::slice::from_ref(element)),
@@ -960,6 +980,7 @@ fn refresh_with_recovery(app: &PresentApp, state: &GuiState, recover: bool) {
     // borrows the session again.
     drop(drag);
     drop(session);
+    dynamic_bg_view::sync(app, state);
     if let Some(menu_service) = &state.menu_service {
         sync_menu_state(menu_service, app, state);
     }
@@ -1867,15 +1888,24 @@ fn run_gui_with_dialogs(args: &Args, dialogs: Rc<dyn FileDialogService>) -> Resu
     app.show().map_err(|error| error.to_string())?;
     #[cfg(target_os = "macos")]
     {
+        let app_icon = include_bytes!(
+            "../../../../loom-core/crates/loom-ui/ui/app-icons/loom-present.512.png"
+        );
+        loom_desktop::macos_window::set_app_icon(app_icon);
         // The native window handle is available only after the event loop has
-        // created the window; apply the titlebar appearance then.
+        // created the window; apply the titlebar appearance, edited dot, and
+        // represented file path then.
         let weak = app.as_weak();
+        let initial_dirty = deck_is_dirty(&state);
+        let initial_path = state.save_path.borrow().clone();
         slint::invoke_from_event_loop(move || {
+            loom_desktop::macos_window::set_app_icon(app_icon);
             if let Some(app) = weak.upgrade() {
                 loom_desktop::macos_window::apply(
                     &app.window().window_handle(),
                     app.global::<crate::Theme>().get_active_theme().as_str(),
                 );
+                file_title::sync_macos_window(&app, initial_dirty, initial_path.as_deref());
             }
         })
         .ok();
@@ -2044,6 +2074,7 @@ fn wire_app_callbacks(app: &PresentApp, state: &Rc<GuiState>) {
     deck_guard::wire(app, state);
     table_actions::wire(app, state);
     element_style_ui::wire(app, state);
+    dynamic_bg_view::wire(app, state);
     modal_wiring::wire(app, state);
     recovery_deferred::wire_callbacks(app, state);
     {
@@ -2265,6 +2296,8 @@ fn wire_app_callbacks(app: &PresentApp, state: &Rc<GuiState>) {
                     s.clear_selection();
                 }
             }
+            morph_playback::cancel();
+            app.set_reveal(1.0);
             state.selected_element.set(0);
             refresh(&app, &state);
         });
@@ -2822,12 +2855,14 @@ fn wire_app_callbacks(app: &PresentApp, state: &Rc<GuiState>) {
         });
     }
     {
+        let state = state.clone();
         let app_ref = app.as_weak();
         app.on_toggle_preview_mode(move || {
             if let Some(app) = app_ref.upgrade() {
                 let next = !app.get_is_preview_mode();
                 app.set_is_preview_mode(next);
                 if !next {
+                    morph_playback::cancel_and_restore(&app, &state);
                     presenter::close();
                 }
             }
@@ -3010,10 +3045,16 @@ mod appearance;
 mod appearance_tests;
 mod clipboard_actions;
 mod command_dispatch;
+#[cfg(test)]
+mod creator_studio_tests;
 mod deck_guard;
+#[cfg(test)]
+mod dynamic_bg_tests;
+mod dynamic_bg_view;
 mod find_replace_ui;
 mod font_picker;
 mod modal_wiring;
+mod morph_playback;
 mod print_preview;
 mod start_hub;
 mod welcome_guide;

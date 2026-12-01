@@ -196,6 +196,7 @@ pub(crate) fn dispatch_command(app: &WriterApp, id: &str) -> bool {
         "view.ruler" => {
             let fmt = app.global::<crate::WriterFormatState>();
             fmt.set_show_ruler(!fmt.get_show_ruler());
+            app.invoke_view_state_changed();
         }
         "insert.comment" => app.invoke_open_comment_composer(),
         "writer.footnotes" => app.global::<WriterFootnoteState>().invoke_open_editor(),

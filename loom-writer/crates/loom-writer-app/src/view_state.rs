@@ -13,6 +13,7 @@ use loom_desktop::{CommandStateProjection, NativeMenuBar};
 use crate::{outline, sync_menu_state, GuiState, WriterApp};
 
 pub(crate) const NAVIGATOR: &str = "view.navigator";
+pub(crate) const RULER: &str = "view.ruler";
 
 /// Handles the navigator command; false for any other id.
 pub(crate) fn dispatch(app: &WriterApp, id: &str) -> bool {
@@ -30,6 +31,10 @@ pub(crate) fn dispatch(app: &WriterApp, id: &str) -> bool {
 pub(crate) fn project(projection: &mut CommandStateProjection, app: &WriterApp) {
     if let Some(mut item) = projection.get(NAVIGATOR).cloned() {
         item.checked = Some(app.get_show_navigator());
+        projection.insert(item);
+    }
+    if let Some(mut item) = projection.get(RULER).cloned() {
+        item.checked = Some(app.global::<crate::WriterFormatState>().get_show_ruler());
         projection.insert(item);
     }
 }
