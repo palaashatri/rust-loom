@@ -69,11 +69,11 @@ export component SheetScrollBar inherits Rectangle {
         // high contrast is a solid white lane that reads as a scroll position.
         visible: root.maximum > 0px;
         border-radius: (root.horizontal ? self.height : self.width) / 2;
-        border-width: root.hc ? 2px : 1px;
-        border-color: root.hc
+        border-width: Theme.is-high-contrast ? 2px : 1px;
+        border-color: Theme.is-high-contrast
             ? #000000
             : Theme.palette().border-strong.with-alpha(root.active ? 0.55 : 0.35);
-        background: root.hc
+        background: Theme.is-high-contrast
             ? Theme.palette().accent
             : root.active ? Theme.palette().accent.with-alpha(0.85)
             : Theme.palette().ink-secondary.with-alpha(0.48);
