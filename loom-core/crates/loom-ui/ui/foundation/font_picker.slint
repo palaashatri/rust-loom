@@ -366,12 +366,23 @@ export component LoomFontPicker inherits Rectangle {
                         viewport-width: self.width;
                         viewport-height: max(self.height, root.content-height);
 
-                        VerticalLayout {
+                        Rectangle {
                             width: scroller.viewport-width;
                             height: root.content-height;
-                            alignment: start;
+                            background: transparent;
 
-                            for font[idx] in root.fonts : Rectangle {
+                            property <int> first-visible: max(0, Math.floor(-root.scroll-y / root.row-height) - 2);
+                            property <int> visible-count: min(
+                                max(0, root.fonts.length - self.first-visible),
+                                Math.ceil(scroller.height / root.row-height) + 5
+                            );
+
+                            for offset in self.visible-count : Rectangle {
+                                property <int> idx: parent.first-visible + offset;
+                                property <string> font: root.fonts[idx];
+                                x: 0px;
+                                y: idx * root.row-height;
+                                width: parent.width;
                                 height: root.row-height;
                                 border-radius: Theme.tokens.metrics.radius-small;
                                 border-width: idx == root.highlighted-index ? 1px : 0px;

@@ -121,42 +121,57 @@ export component LoomTabStrip inherits Rectangle {
     in property <[string]> items: [];
     in-out property <int> current: 0;
     in property <string> label: "Tabs";
+    in property <string> variant: "underline";
     in property <bool> enabled: true;
     callback selected(int);
 
+    private property <bool> is-pill: root.variant == "pill";
+    private property <bool> is-segmented: root.variant == "segmented";
+    private property <bool> is-folder: root.variant == "folder";
+
     height: Theme.tokens.metrics.sheet-tab-height + (Theme.scaled-control-height - Theme.tokens.metrics.control-height);
-    background: Theme.palette().chrome;
+    border-radius: root.is-segmented ? Theme.tokens.metrics.radius-medium : 0px;
+    background: root.is-segmented ? Theme.palette().surface-sunken : Theme.palette().chrome;
     accessible-role: tab;
     accessible-label: root.label;
 
     HorizontalLayout {
-        spacing: 0px;
-        padding-left: Theme.tokens.space.md;
-        padding-right: Theme.tokens.space.md;
+        spacing: root.is-pill || root.is-segmented ? 2px : 0px;
+        padding: root.is-segmented ? 2px : 0px;
+        padding-left: root.is-segmented ? 2px : Theme.tokens.space.md;
+        padding-right: root.is-segmented ? 2px : Theme.tokens.space.md;
         // Tabs start at the reading-start edge: left in LTR, right in RTL.
         alignment: Theme.rtl ? end : start;
         cross-axis-alignment: stretch;
         for item[idx] in root.items : Rectangle {
             property <int> rel: Theme.rtl ? root.items.length - 1 - idx : idx;
+            property <bool> is-active: rel == root.current;
             min-width: max(64px, tab-label.preferred-width + Theme.tokens.space.xxl);
             preferred-width: max(64px, tab-label.preferred-width + Theme.tokens.space.xxl);
+            border-radius: (root.is-pill || root.is-segmented) ? Theme.tokens.metrics.radius-small : 0px;
+            border-width: root.is-folder && is-active ? 1px : 0px;
+            border-color: root.is-folder && is-active ? Theme.palette().border : transparent;
             background: tab-touch.pressed ? Theme.palette().surface-sunken
+                : (root.is-segmented && is-active) ? Theme.palette().surface-raised
+                : (root.is-pill && is-active) ? Theme.palette().selection-soft
+                : (root.is-folder && is-active) ? Theme.palette().surface
                 : tab-touch.has-hover ? Theme.palette().surface-raised
                 : transparent;
-            Rectangle {
-                x: Theme.tokens.space.sm;
-                y: parent.height - 2px;
-                width: parent.width - Theme.tokens.space.md;
+            if !root.is-pill && !root.is-segmented : Rectangle {
+                x: root.is-folder ? 0px : Theme.tokens.space.sm;
+                y: root.is-folder ? 0px : parent.height - 2px;
+                width: root.is-folder ? parent.width : parent.width - Theme.tokens.space.md;
                 height: 2px;
                 border-radius: 1px;
-                background: rel == root.current ? Theme.palette().accent : transparent;
+                background: is-active ? Theme.palette().accent : transparent;
             }
             tab-label := Text {
                 text: root.items[rel];
                 font-size: Theme.type.body;
-                font-weight: rel == root.current ? 600 : 500;
+                font-weight: is-active ? 600 : 500;
                 color: !root.enabled ? Theme.palette().ink-disabled
-                    : rel == root.current ? Theme.palette().ink
+                    : (root.is-pill && is-active) ? Theme.palette().accent
+                    : is-active ? Theme.palette().ink
                     : Theme.palette().ink-secondary;
                 horizontal-alignment: center;
                 vertical-alignment: center;

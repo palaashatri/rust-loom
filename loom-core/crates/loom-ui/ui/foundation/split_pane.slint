@@ -1,0 +1,72 @@
+import { Theme } from "../theme.slint";
+
+export component LoomSplitHandle inherits Rectangle {
+    in-out property <length> target-width: 240px;
+    in property <length> default-width: 240px;
+    in property <length> min-width-limit: 160px;
+    in property <length> max-width-limit: 420px;
+    // +1 when dragging right increases width (left sidebar), -1 when dragging left increases width (right inspector).
+    in property <float> direction: 1.0;
+    in property <string> accessible-name: "Resize panel";
+
+    private property <length> drag-start-width: 240px;
+
+    width: 6px;
+    horizontal-stretch: 0;
+    background: transparent;
+    accessible-role: slider;
+    accessible-label: root.accessible-name;
+    accessible-value-minimum: root.min-width-limit / 1px;
+    accessible-value-maximum: root.max-width-limit / 1px;
+    accessible-value: root.target-width / 1px;
+
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: 0px;
+        width: (touch.has-hover || touch.pressed || focus.has-focus) ? 2px : 1px;
+        height: parent.height;
+        background: (touch.has-hover || touch.pressed || focus.has-focus)
+            ? Theme.palette().accent
+            : Theme.palette().border;
+    }
+
+    focus := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.LeftArrow) {
+                root.target-width = clamp(root.target-width - 12px * root.direction, root.min-width-limit, root.max-width-limit);
+                return accept;
+            }
+            if (event.text == Key.RightArrow) {
+                root.target-width = clamp(root.target-width + 12px * root.direction, root.min-width-limit, root.max-width-limit);
+                return accept;
+            }
+            if (event.text == Key.Home) {
+                root.target-width = root.default-width;
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: col-resize;
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                focus.focus();
+                root.drag-start-width = root.target-width;
+            }
+        }
+        moved => {
+            if (self.pressed) {
+                root.target-width = clamp(
+                    root.drag-start-width + (self.mouse-x - self.pressed-x) * root.direction,
+                    root.min-width-limit,
+                    root.max-width-limit
+                );
+            }
+        }
+        double-clicked => {
+            root.target-width = root.default-width;
+        }
+    }
+}

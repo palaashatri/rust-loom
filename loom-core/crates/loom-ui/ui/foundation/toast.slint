@@ -1,0 +1,96 @@
+import { Theme } from "../theme.slint";
+import { Icon } from "../icons.slint";
+
+export struct LoomToastItem {
+    id: int,
+    message: string,
+    intent: string,
+}
+
+export global LoomToasts {
+    in-out property <[LoomToastItem]> items: [];
+    callback dismiss(int);
+}
+
+export component LoomToast inherits Rectangle {
+    in property <string> message: "";
+    in property <string> intent: "info";
+    callback dismissed();
+
+    private property <color> accent-color: root.intent == "success" ? Theme.palette().success
+        : root.intent == "warning" ? Theme.palette().warning
+        : root.intent == "danger" ? Theme.palette().danger
+        : Theme.palette().info;
+
+    min-height: 36px;
+    min-width: 220px;
+    max-width: 380px;
+    border-radius: Theme.tokens.metrics.radius-medium;
+    border-width: 1px;
+    border-color: Theme.is-high-contrast ? Theme.palette().border : root.accent-color.with-alpha(0.45);
+    background: Theme.palette().overlay;
+    drop-shadow-blur: 10px;
+    drop-shadow-offset-y: 3px;
+    drop-shadow-color: Theme.palette().shadow;
+    accessible-role: text;
+    accessible-label: root.message;
+
+    HorizontalLayout {
+        padding-left: Theme.tokens.space.md;
+        padding-right: Theme.tokens.space.sm;
+        padding-top: Theme.tokens.space.sm;
+        padding-bottom: Theme.tokens.space.sm;
+        spacing: Theme.tokens.space.sm;
+        alignment: space-between;
+        cross-axis-alignment: center;
+
+        Rectangle {
+            width: 4px;
+            height: 18px;
+            border-radius: 2px;
+            background: root.accent-color;
+        }
+        Text {
+            text: root.message;
+            font-size: Theme.type.caption;
+            font-weight: 500;
+            color: Theme.palette().ink;
+            wrap: word-wrap;
+            horizontal-stretch: 1;
+            accessible-role: none;
+        }
+        Rectangle {
+            width: 22px;
+            height: 22px;
+            border-radius: Theme.tokens.metrics.radius-small;
+            background: close-touch.has-hover ? Theme.palette().panel : transparent;
+            accessible-role: button;
+            accessible-label: "Dismiss notification";
+            accessible-action-default => { root.dismissed(); }
+            Icon {
+                x: (parent.width - self.size) / 2;
+                y: (parent.height - self.size) / 2;
+                size: 12px;
+                icon: "close";
+                tint: Theme.palette().ink-secondary;
+            }
+            close-touch := TouchArea {
+                clicked => { root.dismissed(); }
+            }
+        }
+    }
+}
+
+export component LoomToastStack inherits VerticalLayout {
+    in property <[LoomToastItem]> toasts: [];
+    callback dismiss-toast(int);
+
+    spacing: Theme.tokens.space.sm;
+    alignment: end;
+
+    for toast in root.toasts : LoomToast {
+        message: toast.message;
+        intent: toast.intent;
+        dismissed => { root.dismiss-toast(toast.id); }
+    }
+}
