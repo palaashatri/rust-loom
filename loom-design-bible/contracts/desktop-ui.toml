@@ -30,6 +30,8 @@ required-viewports = [[1024, 720], [1280, 800], [1440, 900], [1920, 1200]]
 required-text-scales = [1.0, 1.25, 1.5]
 accessibility-text-scale = 2.0
 required-directions = ["ltr", "rtl"]
+# Full 11-theme runtime catalog (validated by audit-ui-foundation.py & loom-ui contrast tests).
+# ui-foundation.toml intentionally retains only the 3 locked visual gallery baseline themes.
 required-themes = ["light", "dark", "high-contrast", "high-contrast-light", "monokai-dark", "monokai-light", "solarized-dark", "solarized-light", "nord", "catppuccin-mocha", "catppuccin-latte"]
 max-unintentional-overlap-px = 0
 max-control-label-clipping-px = 0

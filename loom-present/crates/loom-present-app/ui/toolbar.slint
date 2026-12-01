@@ -1,5 +1,6 @@
 import { LabeledToolbar, ToolbarSpacer } from "components.slint";
 import { LoomMenuItem, LoomToolbarItem, LoomOverflowTrigger } from "foundation.slint";
+import { ElementInk } from "object_part.slint";
 import { Theme } from "theme.slint";
 
 /// One icon-over-label row in three groups: View/Zoom/Add Slide on the
@@ -233,7 +234,7 @@ export component PresentToolbarMenu inherits Rectangle {
 
     // Keyboard: Down/Up move the highlighted row, Return or Space runs it.
     in-out property <int> selected: 0;
-    property <int> row-count: root.kind == 0 ? 15 : 3;
+    property <int> row-count: root.kind == 0 ? 16 : 3;
     property <[string]> appearance-ids: [
         "view.appearance.system", "view.appearance.light",
         "view.appearance.dark", "view.appearance.high_contrast",
@@ -247,8 +248,9 @@ export component PresentToolbarMenu inherits Rectangle {
         if (root.kind == 0) {
             if (row == 0) { root.toggle-navigator(); }
             else if (row == 1) { root.toggle-notes(); }
-            else if (row == 14) { root.open-welcome-guide(); }
-            else { root.choose-appearance(root.appearance-ids[row - 2]); }
+            else if (row == 2) { ElementInk.toggle-slide-sorter(); }
+            else if (row == 15) { root.open-welcome-guide(); }
+            else { root.choose-appearance(root.appearance-ids[row - 3]); }
         } else {
             root.choose-zoom(row);
         }
@@ -326,92 +328,98 @@ export component PresentToolbarMenu inherits Rectangle {
             activated => { root.toggle-notes(); root.close-requested(); }
         }
         if root.kind == 0 : LoomMenuItem {
+            label: "Slide Sorter";
+            checked: ElementInk.slide-sorter-open;
+            selected: root.selected == 2;
+            activated => { ElementInk.toggle-slide-sorter(); root.close-requested(); }
+        }
+        if root.kind == 0 : LoomMenuItem {
             label: "Appearance: System";
             checked: Theme.appearance == "system";
             checkable: true;
-            selected: root.selected == 2;
+            selected: root.selected == 3;
             activated => { root.choose-appearance("view.appearance.system"); root.close-requested(); }
         }
         if root.kind == 0 : LoomMenuItem {
             label: "Appearance: Light";
             checked: Theme.appearance == "light";
             checkable: true;
-            selected: root.selected == 3;
+            selected: root.selected == 4;
             activated => { root.choose-appearance("view.appearance.light"); root.close-requested(); }
         }
         if root.kind == 0 : LoomMenuItem {
             label: "Appearance: Dark";
             checked: Theme.appearance == "dark";
             checkable: true;
-            selected: root.selected == 4;
+            selected: root.selected == 5;
             activated => { root.choose-appearance("view.appearance.dark"); root.close-requested(); }
         }
         if root.kind == 0 : LoomMenuItem {
             label: "Appearance: High Contrast";
             checked: Theme.appearance == "high-contrast";
             checkable: true;
-            selected: root.selected == 5;
+            selected: root.selected == 6;
             activated => { root.choose-appearance("view.appearance.high_contrast"); root.close-requested(); }
         }
         if root.kind == 0 : LoomMenuItem {
             label: "Appearance: High Contrast Light";
             checked: Theme.appearance == "high-contrast-light";
             checkable: true;
-            selected: root.selected == 6;
+            selected: root.selected == 7;
             activated => { root.choose-appearance("view.appearance.high_contrast_light"); root.close-requested(); }
         }
         if root.kind == 0 : LoomMenuItem {
             label: "Appearance: Monokai Dark";
             checked: Theme.appearance == "monokai-dark";
             checkable: true;
-            selected: root.selected == 7;
+            selected: root.selected == 8;
             activated => { root.choose-appearance("view.appearance.monokai_dark"); root.close-requested(); }
         }
         if root.kind == 0 : LoomMenuItem {
             label: "Appearance: Monokai Light";
             checked: Theme.appearance == "monokai-light";
             checkable: true;
-            selected: root.selected == 8;
+            selected: root.selected == 9;
             activated => { root.choose-appearance("view.appearance.monokai_light"); root.close-requested(); }
         }
         if root.kind == 0 : LoomMenuItem {
             label: "Appearance: Solarized Dark";
             checked: Theme.appearance == "solarized-dark";
             checkable: true;
-            selected: root.selected == 9;
+            selected: root.selected == 10;
             activated => { root.choose-appearance("view.appearance.solarized_dark"); root.close-requested(); }
         }
         if root.kind == 0 : LoomMenuItem {
             label: "Appearance: Solarized Light";
             checked: Theme.appearance == "solarized-light";
             checkable: true;
-            selected: root.selected == 10;
+            selected: root.selected == 11;
             activated => { root.choose-appearance("view.appearance.solarized_light"); root.close-requested(); }
         }
         if root.kind == 0 : LoomMenuItem {
             label: "Appearance: Nord";
             checked: Theme.appearance == "nord";
             checkable: true;
-            selected: root.selected == 11;
+            selected: root.selected == 12;
             activated => { root.choose-appearance("view.appearance.nord"); root.close-requested(); }
         }
         if root.kind == 0 : LoomMenuItem {
             label: "Appearance: Catppuccin Mocha";
             checked: Theme.appearance == "catppuccin-mocha";
             checkable: true;
-            selected: root.selected == 12;
+            selected: root.selected == 13;
             activated => { root.choose-appearance("view.appearance.catppuccin_mocha"); root.close-requested(); }
         }
         if root.kind == 0 : LoomMenuItem {
             label: "Appearance: Catppuccin Latte";
             checked: Theme.appearance == "catppuccin-latte";
             checkable: true;
-            selected: root.selected == 13;
+            selected: root.selected == 14;
             activated => { root.choose-appearance("view.appearance.catppuccin_latte"); root.close-requested(); }
         }
         if root.kind == 0 : LoomMenuItem {
             label: "Welcome Guide";
-            selected: root.selected == 14;
+            selected: root.selected == 15;
             activated => { root.open-welcome-guide(); root.close-requested(); }
         }
         if root.kind == 1 : LoomMenuItem {

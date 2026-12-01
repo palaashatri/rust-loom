@@ -960,6 +960,7 @@ fn refresh_with_recovery(app: &PresentApp, state: &GuiState, recover: bool) {
     // borrows the session again.
     drop(drag);
     drop(session);
+    dynamic_bg_view::sync(app, state);
     if let Some(menu_service) = &state.menu_service {
         sync_menu_state(menu_service, app, state);
     }
@@ -1867,15 +1868,24 @@ fn run_gui_with_dialogs(args: &Args, dialogs: Rc<dyn FileDialogService>) -> Resu
     app.show().map_err(|error| error.to_string())?;
     #[cfg(target_os = "macos")]
     {
+        let app_icon = include_bytes!(
+            "../../../../loom-core/crates/loom-ui/ui/app-icons/loom-present.512.png"
+        );
+        loom_desktop::macos_window::set_app_icon(app_icon);
         // The native window handle is available only after the event loop has
-        // created the window; apply the titlebar appearance then.
+        // created the window; apply the titlebar appearance, edited dot, and
+        // represented file path then.
         let weak = app.as_weak();
+        let initial_dirty = deck_is_dirty(&state);
+        let initial_path = state.save_path.borrow().clone();
         slint::invoke_from_event_loop(move || {
+            loom_desktop::macos_window::set_app_icon(app_icon);
             if let Some(app) = weak.upgrade() {
                 loom_desktop::macos_window::apply(
                     &app.window().window_handle(),
                     app.global::<crate::Theme>().get_active_theme().as_str(),
                 );
+                file_title::sync_macos_window(&app, initial_dirty, initial_path.as_deref());
             }
         })
         .ok();
@@ -2044,6 +2054,7 @@ fn wire_app_callbacks(app: &PresentApp, state: &Rc<GuiState>) {
     deck_guard::wire(app, state);
     table_actions::wire(app, state);
     element_style_ui::wire(app, state);
+    dynamic_bg_view::wire(app, state);
     modal_wiring::wire(app, state);
     recovery_deferred::wire_callbacks(app, state);
     {
@@ -3011,6 +3022,9 @@ mod appearance_tests;
 mod clipboard_actions;
 mod command_dispatch;
 mod deck_guard;
+#[cfg(test)]
+mod dynamic_bg_tests;
+mod dynamic_bg_view;
 mod find_replace_ui;
 mod font_picker;
 mod modal_wiring;

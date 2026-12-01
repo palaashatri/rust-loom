@@ -428,11 +428,12 @@ export component LoomToggle inherits Rectangle {
             border-color: focus.has-focus ? Theme.palette().focus
                 : root.checked ? Theme.palette().accent
                 : Theme.palette().ink-secondary;
-            // High contrast's off track is the black surface: the white knob would
+            // Dark high contrast's off track is the black surface: the white knob would
             // otherwise be drawn on a white track of the same colour.
+            // High contrast light keeps the dark ink-secondary track so the white knob stays distinct.
             background: !root.enabled ? Theme.palette().surface-sunken
                 : root.checked ? (touch.has-hover ? Theme.palette().accent-hover : Theme.palette().accent)
-                : Theme.is-high-contrast ? Theme.palette().surface
+                : Theme.active-theme == "high-contrast" ? Theme.palette().surface
                 : Theme.palette().ink-secondary;
             Rectangle {
                 x: root.checked != Theme.rtl ? 16px : 2px;
