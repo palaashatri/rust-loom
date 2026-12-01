@@ -148,6 +148,7 @@ pub(crate) fn register_sheet_actions(
             if let Some(app) = app_ref.upgrade() {
                 let idx = idx as usize;
                 if idx < state.sheets.borrow().len() && idx != *state.active_sheet_index.borrow() {
+                    app.global::<crate::CellControls>().set_dropdown_open(false);
                     crate::object_actions::cancel_active_gesture(&app, &state);
                     state.advance_object_context();
                     let cur = state.current.borrow().clone();

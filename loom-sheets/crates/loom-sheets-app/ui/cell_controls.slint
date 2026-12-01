@@ -46,6 +46,7 @@ export global CellControls {
     in-out property <length> dropdown-width: 160px;
     in-out property <[string]> dropdown-items: [];
     in-out property <string> dropdown-current: "";
+    in-out property <int> dropdown-highlighted: 0;
 
     callback toggle-bool(int, int);
     callback open-validation-dropdown(int, int);
@@ -180,6 +181,32 @@ export component ValidationDropdownPopup inherits Rectangle {
                 CellControls.close-validation-dropdown();
                 return accept;
             }
+            if (event.text == Key.DownArrow && CellControls.dropdown-items.length > 0) {
+                CellControls.dropdown-highlighted = min(CellControls.dropdown-highlighted + 1, CellControls.dropdown-items.length - 1);
+                return accept;
+            }
+            if (event.text == Key.UpArrow && CellControls.dropdown-items.length > 0) {
+                CellControls.dropdown-highlighted = max(0, CellControls.dropdown-highlighted - 1);
+                return accept;
+            }
+            if (event.text == Key.Home && CellControls.dropdown-items.length > 0) {
+                CellControls.dropdown-highlighted = 0;
+                return accept;
+            }
+            if (event.text == Key.End && CellControls.dropdown-items.length > 0) {
+                CellControls.dropdown-highlighted = CellControls.dropdown-items.length - 1;
+                return accept;
+            }
+            if ((event.text == Key.Return || event.text == Key.Space)
+                && CellControls.dropdown-highlighted >= 0
+                && CellControls.dropdown-highlighted < CellControls.dropdown-items.length) {
+                CellControls.select-validation-item(
+                    CellControls.dropdown-row,
+                    CellControls.dropdown-col,
+                    CellControls.dropdown-items[CellControls.dropdown-highlighted]
+                );
+                return accept;
+            }
             return reject;
         }
     }
@@ -193,10 +220,12 @@ export component ValidationDropdownPopup inherits Rectangle {
             padding: 4px;
             spacing: 2px;
 
-            for item in CellControls.dropdown-items : Rectangle {
+            for item[idx] in CellControls.dropdown-items : Rectangle {
                 height: 26px;
                 border-radius: 3px;
-                background: item-touch.has-hover
+                border-width: idx == CellControls.dropdown-highlighted ? 1px : 0px;
+                border-color: idx == CellControls.dropdown-highlighted ? Theme.palette().focus : transparent;
+                background: item-touch.has-hover || idx == CellControls.dropdown-highlighted
                     ? Doc.well
                     : (item == CellControls.dropdown-current ? Doc.select-soft : transparent);
                 accessible-role: list-item;

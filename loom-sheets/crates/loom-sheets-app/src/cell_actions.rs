@@ -149,6 +149,22 @@ fn commit_cell_control_value(
     {
         return;
     }
+    let validation_err = {
+        let current = state.current.borrow();
+        let vals = evaluate_current(state);
+        current.validate_cell_input(cell, next_value, &vals).err()
+    };
+    let dt = app.global::<crate::DataToolsState>();
+    if let Some(msg) = validation_err {
+        let feedback = format!("Validation failed for {}: {msg}", cell.to_a1());
+        dt.set_val_feedback(SharedString::from(feedback.clone()));
+        dt.set_val_feedback_error(true);
+        app.set_formula_feedback(SharedString::from(feedback.clone()));
+        app.set_status_left(SharedString::from(feedback));
+        return;
+    }
+    dt.set_val_feedback_error(false);
+    dt.set_val_feedback(SharedString::default());
     crate::object_actions::cancel_active_gesture(app, state);
     let committed = {
         let mut current = state.current.borrow_mut();
@@ -173,6 +189,7 @@ fn register_cell_control_actions(
     menu_service: &Arc<NativeMenuBar>,
 ) {
     let controls = app.global::<crate::CellControls>();
+    let dropdown_sheet: Rc<std::cell::Cell<Option<usize>>> = Rc::new(std::cell::Cell::new(None));
     {
         let state = state.clone();
         let app_ref = app.as_weak();
@@ -188,6 +205,12 @@ fn register_cell_control_actions(
                 };
                 let next = {
                     let current = state.current.borrow();
+                    if current
+                        .raw(cell)
+                        .is_some_and(|r| r.trim_start().starts_with('='))
+                    {
+                        return;
+                    }
                     let vals = evaluate_current(&state);
                     let is_true = matches!(vals.get(&cell), Some(Value::Bool(true)))
                         || current
@@ -206,6 +229,7 @@ fn register_cell_control_actions(
     {
         let state = state.clone();
         let app_ref = app.as_weak();
+        let dropdown_sheet = dropdown_sheet.clone();
         controls.on_open_validation_dropdown(move |row, col| {
             if let Some(app) = app_ref.upgrade() {
                 if row < 0 || col < 0 {
@@ -222,6 +246,26 @@ fn register_cell_control_actions(
                             loom_sheets_core::ValidationCriteria::List(list) => {
                                 list.iter().map(SharedString::from).collect()
                             }
+                            loom_sheets_core::ValidationCriteria::RangeList(range) => {
+                                let vals = evaluate_current(&state);
+                                let mut out = Vec::new();
+                                for r in range.start.row..=range.end.row {
+                                    for c in range.start.col..=range.end.col {
+                                        let src = CellRef { row: r, col: c };
+                                        let text = vals
+                                            .get(&src)
+                                            .filter(|v| !matches!(v, Value::Empty))
+                                            .map(Value::display)
+                                            .or_else(|| current.raw(src).map(str::to_string))
+                                            .unwrap_or_default();
+                                        let t = text.trim();
+                                        if !t.is_empty() {
+                                            out.push(SharedString::from(t));
+                                        }
+                                    }
+                                }
+                                out
+                            }
                             _ => Vec::new(),
                         },
                         None => Vec::new(),
@@ -231,6 +275,7 @@ fn register_cell_control_actions(
                 };
                 let ctrl = app.global::<crate::CellControls>();
                 if items.is_empty() {
+                    dropdown_sheet.set(None);
                     ctrl.set_dropdown_open(false);
                 } else {
                     use slint::Model as _;
@@ -243,10 +288,16 @@ fn register_cell_control_actions(
                         ctrl.set_dropdown_y(anchor.y + anchor.height);
                         ctrl.set_dropdown_width(anchor.width.max(140.0));
                     }
+                    let highlighted = items
+                        .iter()
+                        .position(|item| item.as_str() == current_val)
+                        .unwrap_or(0) as i32;
                     ctrl.set_dropdown_row(row);
                     ctrl.set_dropdown_col(col);
+                    ctrl.set_dropdown_highlighted(highlighted);
                     ctrl.set_dropdown_current(SharedString::from(current_val));
                     ctrl.set_dropdown_items(slint::ModelRc::new(slint::VecModel::from(items)));
+                    dropdown_sheet.set(Some(*state.active_sheet_index.borrow()));
                     ctrl.set_dropdown_open(true);
                 }
             }
@@ -256,6 +307,7 @@ fn register_cell_control_actions(
         let state = state.clone();
         let app_ref = app.as_weak();
         let menu_service = menu_service.clone();
+        let dropdown_sheet = dropdown_sheet.clone();
         controls.on_select_validation_item(move |row, col, value| {
             if let Some(app) = app_ref.upgrade() {
                 if crate::mutation_guard::refused(&app, &state) {
@@ -263,7 +315,8 @@ fn register_cell_control_actions(
                 }
                 let ctrl = app.global::<crate::CellControls>();
                 ctrl.set_dropdown_open(false);
-                if row < 0 || col < 0 {
+                let opened = dropdown_sheet.take();
+                if opened != Some(*state.active_sheet_index.borrow()) || row < 0 || col < 0 {
                     return;
                 }
                 let cell = CellRef {
@@ -277,6 +330,7 @@ fn register_cell_control_actions(
     {
         let app_ref = app.as_weak();
         controls.on_close_validation_dropdown(move || {
+            dropdown_sheet.set(None);
             if let Some(app) = app_ref.upgrade() {
                 app.global::<crate::CellControls>().set_dropdown_open(false);
             }

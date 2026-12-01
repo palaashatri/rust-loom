@@ -96,6 +96,16 @@ pub(crate) fn project_sheet_grid_with_values(
     values: &HashMap<CellRef, Value>,
     viewport: SheetViewport,
 ) -> ProjectedSheetGrid {
+    let visual_ctx = loom_sheets_core::ConditionalVisualContext::from_sheet(sheet, values);
+    project_sheet_grid_with_visuals(sheet, values, &visual_ctx, viewport)
+}
+
+pub(crate) fn project_sheet_grid_with_visuals(
+    sheet: &Sheet,
+    values: &HashMap<CellRef, Value>,
+    visual_ctx: &loom_sheets_core::ConditionalVisualContext,
+    viewport: SheetViewport,
+) -> ProjectedSheetGrid {
     let mat_rows = materialized_rows(sheet, viewport);
     let mat_cols = materialized_cols(sheet, viewport);
     let rows: Vec<i32> = mat_rows.iter().map(|&row| row as i32).collect();
@@ -125,7 +135,6 @@ pub(crate) fn project_sheet_grid_with_values(
     let mut cell_font_sizes = Vec::with_capacity(cap);
     let mut cell_text_colors = Vec::with_capacity(cap);
     let mut cell_wraps = Vec::with_capacity(cap);
-    let visual_ctx = loom_sheets_core::ConditionalVisualContext::from_sheet(sheet, values);
     let has_data_bars = !sheet.annotations.data_bars.is_empty();
     let has_color_scales = !sheet.annotations.color_scales.is_empty();
     let has_validations = !sheet.validations.is_empty();
@@ -228,6 +237,9 @@ pub(crate) fn project_sheet_grid_with_values(
 }
 
 fn bool_state_for_cell(raw_val: &str, value: Option<&Value>) -> i32 {
+    if raw_val.trim_start().starts_with('=') {
+        return -1;
+    }
     match value {
         Some(Value::Bool(true)) => 1,
         Some(Value::Bool(false)) => 0,
@@ -246,6 +258,7 @@ fn has_list_validation(sheet: &Sheet, cell: CellRef) -> bool {
             matches!(
                 rule.rule.criteria,
                 loom_sheets_core::ValidationCriteria::List(_)
+                    | loom_sheets_core::ValidationCriteria::RangeList(_)
             )
         })
 }

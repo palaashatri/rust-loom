@@ -254,7 +254,17 @@ pub(crate) fn project_scroll(app: &SheetsApp, state: &GuiState) {
     let viewport_geometry = (app.get_grid_scroll_x(), app.get_grid_scroll_y());
     app.set_view_row_origin(viewport.first_row as i32);
     app.set_view_col_origin(viewport.first_col as i32);
-    let grid = project_sheet_grid_with_values(&sheet, &values, viewport);
+    let visual_ctx = state.evaluation_cache.borrow_mut().conditional_visuals_for(
+        *state.active_sheet_index.borrow(),
+        &sheet,
+        &values,
+    );
+    let grid = crate::grid_projection::project_sheet_grid_with_visuals(
+        &sheet,
+        &values,
+        &visual_ctx,
+        viewport,
+    );
     apply_grid(app, grid, None, &geometry, zoom);
     crate::parity_actions::sync_overlays(
         app,
@@ -391,10 +401,18 @@ fn publish_spill(app: &SheetsApp, grid: &ProjectedSheetGrid, geometry: &GridGeom
         let cols_len = grid.cols.len();
         let mut y = 0.0_f32;
         for (r_idx, &row) in grid.rows.iter().enumerate() {
-            let rh = geometry.row_heights.get(r_idx).copied().unwrap_or(24.0) * zoom;
+            let rh = geometry
+                .row_heights
+                .get(r_idx)
+                .copied()
+                .unwrap_or(24.0 * zoom);
             let mut x = 0.0_f32;
             for (c_idx, &col) in grid.cols.iter().enumerate() {
-                let cw = geometry.column_widths.get(c_idx).copied().unwrap_or(96.0) * zoom;
+                let cw = geometry
+                    .column_widths
+                    .get(c_idx)
+                    .copied()
+                    .unwrap_or(96.0 * zoom);
                 let cell_idx = r_idx * cols_len + c_idx;
                 let bool_state = grid.cell_bool_states.get(cell_idx).copied().unwrap_or(-1);
                 let label = grid.cell_labels.get(cell_idx).cloned().unwrap_or_default();
