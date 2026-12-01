@@ -199,9 +199,16 @@ export component SheetChart inherits Rectangle {
                 background: Doc.accent;
             }
             Text {
-                text: root.series-label + " · " + root.source-range + (root.unit-label != "Not specified" ? " (" + root.unit-label + ")" : "");
+                text: root.series-label;
                 horizontal-stretch: 1;
+                min-width: 0px;
                 overflow: elide;
+                color: Doc.muted;
+                font-size: Theme.tokens.typography.caption * root.text-scale;
+            }
+            Text {
+                text: " · " + root.source-range + (root.unit-label != "Not specified" ? " (" + root.unit-label + ")" : "");
+                horizontal-stretch: 0;
                 color: Doc.muted;
                 font-size: Theme.tokens.typography.caption * root.text-scale;
             }
@@ -389,16 +396,10 @@ export component SheetChart inherits Rectangle {
                     min-width: 0px;
                     preferred-width: 0px;
                     height: parent.height;
-                    // The value and category labels render at the 10px micro
-                    // type token, so their boxes track the scaled line height
-                    // rather than a fixed 18/20px pair that over-allocated the
-                    // plot at every text scale.
+                    // Value/category boxes track scaled 10px micro line height.
                     property <length> value-label-height: 14px * max(1.0, root.text-scale);
                     property <length> category-label-height: 15px * max(1.0, root.text-scale);
-                    // A bar chart encodes magnitude by height, so the bars keep
-                    // a floor that scales with the text instead of being squeezed
-                    // to the 1px visibility minimum. Below this the chart would
-                    // show several distinct values as one identical line.
+                    // Keep bar height >= scaled floor so distinct values stay visible.
                     property <length> min-bar-area-height: 24px * max(1.0, root.text-scale);
                     property <length> bar-area-height: max(self.min-bar-area-height, parent.height - self.value-label-height - self.category-label-height - 8px * max(1.0, root.text-scale));
                     property <float> signed-bar-height: idx < root.normalized.length ? root.normalized[idx] : 0.0;

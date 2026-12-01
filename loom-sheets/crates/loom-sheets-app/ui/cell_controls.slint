@@ -95,10 +95,12 @@ component CellCheckboxControl inherits Rectangle {
     width: 16px;
     height: 16px;
     border-radius: 4px;
-    border-width: 1.5px;
-    border-color: root.high-contrast
-        ? Theme.palette().paper-ink
-        : (root.checked ? Doc.accent : Doc.muted);
+    border-width: focus.has-focus ? 2px : 1.5px;
+    border-color: focus.has-focus
+        ? Theme.palette().focus
+        : (root.high-contrast
+            ? Theme.palette().paper-ink
+            : (root.checked ? Doc.accent : Doc.muted));
     background: root.checked
         ? (root.high-contrast ? Theme.palette().paper-ink : Doc.accent)
         : Theme.palette().paper;
@@ -117,6 +119,18 @@ component CellCheckboxControl inherits Rectangle {
         tint: Theme.palette().paper;
     }
 
+    focus := FocusScope {
+        width: parent.width;
+        height: parent.height;
+        key-pressed(event) => {
+            if (event.text == Key.Space || event.text == Key.Return) {
+                CellControls.toggle-bool(root.row-index, root.col-index);
+                return accept;
+            }
+            return reject;
+        }
+    }
+
     TouchArea {
         mouse-cursor: pointer;
         clicked => {
@@ -133,6 +147,8 @@ component CellValidationChevronControl inherits Rectangle {
     width: 18px;
     height: 18px;
     border-radius: 3px;
+    border-width: focus.has-focus ? 1.5px : 0px;
+    border-color: focus.has-focus ? Theme.palette().focus : transparent;
     background: touch.has-hover ? Doc.well : transparent;
     accessible-role: button;
     accessible-label: root.cell-label != "" ? root.cell-label : "Open validation list";
@@ -146,6 +162,18 @@ component CellValidationChevronControl inherits Rectangle {
         size: 10px;
         icon: "chevron-down";
         tint: Theme.active-theme == "high-contrast" ? Theme.palette().paper-ink : Doc.muted;
+    }
+
+    focus := FocusScope {
+        width: parent.width;
+        height: parent.height;
+        key-pressed(event) => {
+            if (event.text == Key.Space || event.text == Key.Return) {
+                CellControls.open-validation-dropdown(root.row-index, root.col-index);
+                return accept;
+            }
+            return reject;
+        }
     }
 
     touch := TouchArea {

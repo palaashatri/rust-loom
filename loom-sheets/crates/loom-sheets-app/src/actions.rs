@@ -1598,6 +1598,9 @@ pub(crate) fn delete_active_sheet(
     menu_service: &Arc<NativeMenuBar>,
 ) -> bool {
     crate::object_actions::cancel_active_gesture(app, state);
+    let controls = app.global::<crate::CellControls>();
+    controls.invoke_close_validation_dropdown();
+    controls.set_dropdown_open(false);
     let count = state.sheets.borrow().len();
     if count <= 1 {
         app.set_status_left("Cannot delete the only worksheet".into());

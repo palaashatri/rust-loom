@@ -317,6 +317,7 @@ fn register_cell_control_actions(
                 ctrl.set_dropdown_open(false);
                 let opened = dropdown_sheet.take();
                 if opened != Some(*state.active_sheet_index.borrow()) || row < 0 || col < 0 {
+                    app.invoke_focus_grid();
                     return;
                 }
                 let cell = CellRef {
@@ -324,6 +325,7 @@ fn register_cell_control_actions(
                     col: col as u32,
                 };
                 commit_cell_control_value(&app, &state, &menu_service, cell, value.as_str());
+                app.invoke_focus_grid();
             }
         });
     }
@@ -332,7 +334,12 @@ fn register_cell_control_actions(
         controls.on_close_validation_dropdown(move || {
             dropdown_sheet.set(None);
             if let Some(app) = app_ref.upgrade() {
-                app.global::<crate::CellControls>().set_dropdown_open(false);
+                let ctrl = app.global::<crate::CellControls>();
+                let was_open = ctrl.get_dropdown_open();
+                ctrl.set_dropdown_open(false);
+                if was_open {
+                    app.invoke_focus_grid();
+                }
             }
         });
     }

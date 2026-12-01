@@ -193,7 +193,10 @@ pub(crate) fn project_sheet_grid_with_visuals(
                     .map_or(-1, |rgb| (rgb & 0x00FF_FFFF) as i32),
             );
             cell_wraps.push(effective.wrap);
-            cell_bool_states.push(bool_state_for_cell(&raw_val, values.get(&cell)));
+            let is_formula = sheet
+                .raw(cell)
+                .is_some_and(|raw| raw.trim_start().starts_with('='));
+            cell_bool_states.push(bool_state_for_cell(is_formula, &raw_val, values.get(&cell)));
             if has_validations {
                 cell_has_list_validation.push(has_list_validation(sheet, cell));
             }
@@ -236,15 +239,15 @@ pub(crate) fn project_sheet_grid_with_visuals(
     }
 }
 
-fn bool_state_for_cell(raw_val: &str, value: Option<&Value>) -> i32 {
-    if raw_val.trim_start().starts_with('=') {
+fn bool_state_for_cell(is_formula: bool, display_val: &str, value: Option<&Value>) -> i32 {
+    if is_formula {
         return -1;
     }
     match value {
         Some(Value::Bool(true)) => 1,
         Some(Value::Bool(false)) => 0,
-        _ if raw_val.eq_ignore_ascii_case("TRUE") => 1,
-        _ if raw_val.eq_ignore_ascii_case("FALSE") => 0,
+        _ if display_val.eq_ignore_ascii_case("TRUE") => 1,
+        _ if display_val.eq_ignore_ascii_case("FALSE") => 0,
         _ => -1,
     }
 }
@@ -547,5 +550,26 @@ pub(crate) fn grid_geometry_fit(
         visible_height,
         content_width,
         content_height,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn formula_boolean_cells_do_not_emit_checkbox_state() {
+        let mut sheet = Sheet::new("Test");
+        sheet.set_raw(CellRef { row: 0, col: 0 }, "=1>0".to_string());
+        sheet.set_raw(CellRef { row: 0, col: 1 }, "TRUE".to_string());
+        sheet.set_raw(CellRef { row: 0, col: 2 }, "FALSE".to_string());
+        let viewport = SheetViewport {
+            first_row: 0,
+            first_col: 0,
+            visible_rows: 1,
+            visible_cols: 3,
+        };
+        let projected = project_sheet_grid(&sheet, viewport);
+        assert_eq!(projected.cell_bool_states, vec![-1, 1, 0]);
     }
 }
