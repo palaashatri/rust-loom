@@ -382,5 +382,6 @@ export component SheetStatusRow inherits LoomStatusBar {
     if !root.rtl : LoomStatusText { text: root.state; horizontal-alignment: right; }
     if root.rtl : LoomStatusText { text: root.state; horizontal-alignment: left; }
     if root.rtl : LoomStatusText { text: root.summary; horizontal-alignment: left; }
+    if root.rtl : LoomPerfHud { }
     if root.rtl : SheetsOperationStatusText { message: root.operation; horizontal-alignment: right; }
 }
