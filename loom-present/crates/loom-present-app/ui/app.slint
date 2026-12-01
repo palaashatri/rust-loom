@@ -786,8 +786,8 @@ export component PresentApp inherits Window {
         height: root.height;
         slides: root.slide-thumbs;
         active-index: max(0, ElementInk.active-slide-number - 1);
-        select-slide(idx) => { root.select-slide(idx); ElementInk.slide-sorter-open = false; }
-        close-sorter => { ElementInk.slide-sorter-open = false; }
+        select-slide(idx) => { root.select-slide(idx); ElementInk.slide-sorter-open = false; root.view-state-changed(); }
+        close-sorter => { ElementInk.slide-sorter-open = false; root.view-state-changed(); }
     }
 
     if root.is-preview-mode : TouchArea {
