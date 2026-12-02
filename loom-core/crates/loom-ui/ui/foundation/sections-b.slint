@@ -269,7 +269,7 @@ export component CanvasSection inherits Rectangle {
                     property <length> obj-y: 28px;
                     property <length> obj-w: 440px;
                     property <length> obj-h: 104px;
-                    property <length> handle-size: 24px;
+                    property <length> handle-size: 28px;
 
                     Rectangle {
                         x: obj-x;
@@ -295,7 +295,7 @@ export component CanvasSection inherits Rectangle {
                                     text: "Slide";
                                     font-size: Theme.type.caption;
                                     font-weight: 600;
-                                    color: Theme.palette().accent;
+                                    color: Theme.control-accent;
                                     horizontal-alignment: center;
                                     vertical-alignment: center;
                                 }
@@ -372,6 +372,7 @@ export component RowsSectionWindow inherits Window {
     preferred-height: 700px;
     background: Theme.palette().canvas;
     VerticalLayout {
+        padding: Theme.tokens.space.xl;
         alignment: start;
         RowsSection { }
         Rectangle { vertical-stretch: 1; background: transparent; }
@@ -385,6 +386,7 @@ export component OverlaysSectionWindow inherits Window {
     preferred-height: 700px;
     background: Theme.palette().canvas;
     VerticalLayout {
+        padding: Theme.tokens.space.xl;
         alignment: start;
         OverlaysSection { }
         Rectangle { vertical-stretch: 1; background: transparent; }
@@ -398,6 +400,7 @@ export component DataSectionWindow inherits Window {
     preferred-height: 700px;
     background: Theme.palette().canvas;
     VerticalLayout {
+        padding: Theme.tokens.space.xl;
         alignment: start;
         DataSection { }
         Rectangle { vertical-stretch: 1; background: transparent; }
@@ -411,6 +414,7 @@ export component CanvasSectionWindow inherits Window {
     preferred-height: 700px;
     background: Theme.palette().canvas;
     VerticalLayout {
+        padding: Theme.tokens.space.xl;
         alignment: start;
         CanvasSection { }
         Rectangle { vertical-stretch: 1; background: transparent; }

@@ -40,24 +40,24 @@ export global Theme {
     private property <ThemeTokens> light-tokens: {
         palette: {
             canvas: #f5f5f7, canvas-alt: #ececf0, surface: #ffffff,
-            surface-raised: #f4f5f8, surface-sunken: #ededf0, chrome: #f9f9fb,
-            panel: #f5f5f7, overlay: #fffffff8, ink: #1d1d1f,
+            surface-raised: #ffffff, surface-sunken: #e9e9ee, chrome: #f9f9fb,
+            panel: #efeff2, overlay: #fffffff8, ink: #1d1d1f,
             ink-secondary: #62626a,
             // Keep disabled labels subordinate while meeting the 4.5:1
             // body-text floor on light canvas, panel, surface, and wells.
             ink-disabled: #686870, accent: #0071e3,
             accent-hover: #006bd8, accent-pressed: #0062c4, accent-ink: #ffffff,
-            success: #1e8e3e, warning: #b45309, danger: #d92d20, info: #0071e3,
-            border: #e3e3e8, border-strong: #c9c9d0,
-            input-border: #c9c9d0, input-border-hover: #a8a8b3,
+            success: #157330, warning: #9a4304, danger: #bc2016, info: #005ec2,
+            border: #d2d2da, border-strong: #a4a4b0,
+            input-border: #b2b2be, input-border-hover: #8a8a96,
             focus: #0071e3,
-            selection: #0071e3, selection-soft: #e6f0fc, danger-surface: #fdecea,
-            shadow: #00000018, scrim: #0000004d, grid-major: #c9c9d0,
-            grid-minor: #e3e3e8, paper: #ffffff, paper-ink: #1d1d1f,
+            selection: #0071e3, selection-soft: #edf4fe, danger-surface: #fdecea,
+            shadow: #00000018, scrim: #0000004d, grid-major: #a4a4b0,
+            grid-minor: #d2d2da, paper: #ffffff, paper-ink: #1d1d1f,
             paper-muted: #6e6e73, paper-line: #e5e5ea, media-stage: #0a0a0c,
-            content-accent: #0071e3, content-accent-soft: #e6f0fc,
+            content-accent: #0071e3, content-accent-soft: #edf4fe,
             content-cool: #1a8f6e, content-cool-soft: #e3f6ef,
-            meter-good: #1e8e3e, meter-warn: #b45309,
+            meter-good: #157330, meter-warn: #9a4304,
         },
         typography: {
             micro: 10px, caption: 11px, body: 13px, body-large: 14px,
@@ -91,7 +91,9 @@ export global Theme {
     in-out property <string> application: "";
     out property <bool> is-high-contrast: active-theme == "high-contrast" || active-theme == "high-contrast-light";
     out property <bool> is-dark: active-theme == "dark" || active-theme == "high-contrast" || active-theme == "monokai-dark" || active-theme == "solarized-dark" || active-theme == "nord" || active-theme == "catppuccin-mocha";
-    out property <color> control-accent: !is-dark ? tokens.palette.accent-pressed : tokens.palette.accent;
+    out property <color> control-accent: !is-dark ? tokens.palette.accent-pressed
+        : active-theme == "dark" && application == "" ? tokens.palette.selection
+        : tokens.palette.accent;
     // The user's choice: "system", "light", "dark" or "high-contrast". Hosts
     // set it together with `active-theme`; while it is "system", a change of
     // the operating system's preference re-resolves `active-theme` on its own.
@@ -185,8 +187,8 @@ export global ThemeDark {
             ink-secondary: #a1a1a8, ink-disabled: #9a9aa2, accent: #0968d8,
             accent-hover: #0a62cc, accent-pressed: #0757b8, accent-ink: #ffffff,
             success: #34c759, warning: #ffb340, danger: #ff6961, info: #4da3ff,
-            border: #37373c, border-strong: #48484e,
-            input-border: #3f3f46, input-border-hover: #52525b,
+            border: #424249, border-strong: #5b5b63,
+            input-border: #52525b, input-border-hover: #71717a,
             focus: #4da3ff,
             selection: #4da3ff, selection-soft: #14283f, danger-surface: #361919,
             shadow: #00000099, scrim: #000000b3, grid-major: #3a3a40,
