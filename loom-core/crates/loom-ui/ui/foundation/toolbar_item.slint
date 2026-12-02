@@ -1,0 +1,88 @@
+// Canonical foundation icon-over-label toolbar item.
+
+import { Theme, ResponsivePolicy } from "../theme.slint";
+import { Icon } from "../icons.slint";
+
+/// Canonical foundation toolbar item (icon over label).
+export component IconOverLabelToolbarItem inherits Rectangle {
+    in property <string> icon: "generic";
+    in property <string> label: "";
+    in property <string> accessible-name: "";
+    in property <bool> enabled: true;
+    in property <bool> checked: false;
+    property <color> on-tint: Theme.control-accent;
+    callback clicked;
+    callback arrow(int);
+    public function focus-item() { focus.focus(); }
+
+    min-width: max(48px, label-text.preferred-width + 16px);
+    preferred-width: max(48px, label-text.preferred-width + 16px);
+    min-height: ResponsivePolicy.labeled-toolbar-min-height + ResponsivePolicy.toolbar-label-extra;
+    max-height: ResponsivePolicy.labeled-toolbar-max-height + ResponsivePolicy.toolbar-label-extra;
+    border-radius: Theme.tokens.metrics.radius-medium;
+    border-width: 0px;
+    border-color: transparent;
+    background: !root.enabled ? transparent
+        : touch.pressed ? Theme.palette().surface-sunken
+        : root.checked ? Theme.palette().selection-soft
+        : touch.has-hover ? Theme.palette().surface-sunken
+        : transparent;
+    accessible-role: button;
+    accessible-label: root.accessible-name != "" ? root.accessible-name : root.label != "" ? root.label : root.icon;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
+
+    VerticalLayout {
+        spacing: 3px;
+        padding-top: 4px;
+        padding-bottom: 4px;
+        padding-left: 6px;
+        padding-right: 6px;
+        alignment: center;
+        cross-axis-alignment: center;
+        Icon {
+            size: 18px * max(1.0, Theme.text-scale);
+            icon: root.icon;
+            tint: !root.enabled ? Theme.palette().ink-disabled
+                : root.checked ? root.on-tint : Theme.palette().ink;
+        }
+        label-text := Text {
+            text: root.label;
+            font-size: Theme.type.caption;
+            min-height: Theme.leading.caption;
+            wrap: no-wrap;
+            font-weight: root.checked ? 600 : 500;
+            color: !root.enabled ? Theme.palette().ink-disabled
+                : root.checked ? root.on-tint : Theme.palette().ink-secondary;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    state-outline := Rectangle {
+        x: Theme.tokens.metrics.focus-offset;
+        y: Theme.tokens.metrics.focus-offset;
+        width: max(0px, root.width - 2 * Theme.tokens.metrics.focus-offset);
+        height: max(0px, root.height - 2 * Theme.tokens.metrics.focus-offset);
+        border-radius: max(0px, Theme.tokens.metrics.radius-medium - Theme.tokens.metrics.focus-offset);
+        border-width: focus.has-focus ? Theme.tokens.metrics.focus-ring : root.checked ? 1px : 0px;
+        border-color: focus.has-focus ? Theme.palette().focus
+            : root.checked ? (Theme.is-high-contrast ? Theme.palette().accent : Theme.palette().accent.with-alpha(0.35))
+            : transparent;
+        background: transparent;
+    }
+
+    focus := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == Key.Space || event.text == Key.Return) { root.clicked(); return accept; }
+            if (event.text == Key.LeftArrow) { root.arrow(-1); }
+            if (event.text == Key.RightArrow) { root.arrow(1); }
+            return reject;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => { focus.focus(); root.clicked(); }
+    }
+}

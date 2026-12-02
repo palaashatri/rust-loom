@@ -72,6 +72,7 @@ impl<V> ShapeKeyCache<V> {
 pub struct PerfHudSampler {
     samples_ms: VecDeque<f32>,
     max_samples: usize,
+    last_tick: Option<std::time::Instant>,
     /// Total number of UI model rebuilds observed since startup.
     pub model_rebuilds: u64,
 }
@@ -88,6 +89,7 @@ impl PerfHudSampler {
         Self {
             samples_ms: VecDeque::with_capacity(max_samples),
             max_samples: max_samples.max(1),
+            last_tick: None,
             model_rebuilds: 0,
         }
     }
@@ -104,6 +106,18 @@ impl PerfHudSampler {
             self.samples_ms.pop_front();
         }
         self.samples_ms.push_back(ms.max(0.0));
+    }
+
+    /// Records the inter-frame interval since the previous present/frame tick.
+    ///
+    /// The first call seeds the baseline timestamp without recording a sample
+    /// so frame pacing metrics reflect true intervals between rendered frames.
+    pub fn record_present_tick(&mut self) {
+        let now = std::time::Instant::now();
+        if let Some(prev) = self.last_tick.replace(now) {
+            let dt_ms = now.saturating_duration_since(prev).as_secs_f32() * 1000.0;
+            self.record_frame_ms(dt_ms);
+        }
     }
 
     /// Increments the model rebuild counter.
@@ -124,10 +138,10 @@ impl PerfHudSampler {
         sorted[idx]
     }
 
-    /// Computes the rolling average FPS from recorded frame durations.
+    /// Computes the rolling average FPS from recorded frame durations (`0.0` when empty).
     pub fn fps(&self) -> f32 {
         if self.samples_ms.is_empty() {
-            return 60.0;
+            return 0.0;
         }
         let avg_ms = self.samples_ms.iter().sum::<f32>() / self.samples_ms.len() as f32;
         if avg_ms <= 0.1 {
@@ -166,21 +180,69 @@ impl PerfHudSampler {
     }
 }
 
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+mod mach_rss {
+    use std::ffi::{c_int, c_uint, c_void};
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct TimeValue {
+        seconds: c_int,
+        microseconds: c_int,
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct MachTaskBasicInfo {
+        virtual_size: u64,
+        resident_size: u64,
+        resident_size_max: u64,
+        user_time: TimeValue,
+        system_time: TimeValue,
+        policy: c_int,
+        suspend_count: c_int,
+    }
+
+    const MACH_TASK_BASIC_INFO: c_uint = 20;
+    const KERN_SUCCESS: c_int = 0;
+
+    extern "C" {
+        fn mach_task_self() -> c_uint;
+        fn task_info(
+            target_task: c_uint,
+            flavor: c_uint,
+            task_info_out: *mut c_void,
+            task_info_out_cnt: *mut c_uint,
+        ) -> c_int;
+    }
+
+    pub(super) fn resident_mb() -> f32 {
+        let mut info = MachTaskBasicInfo::default();
+        let mut count =
+            (std::mem::size_of::<MachTaskBasicInfo>() / std::mem::size_of::<c_uint>()) as c_uint;
+        // SAFETY: `info` is a zero-initialized `MachTaskBasicInfo` buffer of `count`
+        // 32-bit natural words matching `MACH_TASK_BASIC_INFO` on macOS.
+        let status = unsafe {
+            task_info(
+                mach_task_self(),
+                MACH_TASK_BASIC_INFO,
+                (&mut info as *mut MachTaskBasicInfo).cast::<c_void>(),
+                &mut count,
+            )
+        };
+        if status == KERN_SUCCESS {
+            info.resident_size as f32 / (1024.0 * 1024.0)
+        } else {
+            0.0
+        }
+    }
+}
+
 /// Returns the current process resident set size (RSS) in MiB.
 #[cfg(target_os = "macos")]
 pub fn current_rss_mb() -> f32 {
-    let pid = std::process::id().to_string();
-    let Ok(output) = std::process::Command::new("ps")
-        .args(["-o", "rss=", "-p", &pid])
-        .output()
-    else {
-        return 0.0;
-    };
-    let kb = String::from_utf8_lossy(&output.stdout)
-        .trim()
-        .parse::<f32>()
-        .unwrap_or(0.0);
-    kb / 1024.0
+    mach_rss::resident_mb()
 }
 
 /// Returns the current process resident set size (RSS) in MiB.
@@ -230,6 +292,15 @@ mod tests {
 
     #[test]
     fn perf_hud_sampler_computes_p95_and_fps() {
+        let mut sampler = PerfHudSampler::new(20);
+        assert_eq!(sampler.fps(), 0.0);
+        assert_eq!(sampler.fps_text(), "-- fps");
+        assert_eq!(sampler.p95_text(), "p95 -- ms");
+        sampler.record_present_tick();
+        assert_eq!(sampler.fps(), 0.0);
+        sampler.record_present_tick();
+        assert!(sampler.fps() > 0.0);
+
         let mut sampler = PerfHudSampler::new(20);
         for i in 1..=20 {
             sampler.record_frame_ms(i as f32);

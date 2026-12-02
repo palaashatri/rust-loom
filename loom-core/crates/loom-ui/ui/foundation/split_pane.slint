@@ -65,6 +65,10 @@ export component LoomSplitHandle inherits Rectangle {
     }
 
     touch := TouchArea {
+        x: (parent.width - 28px) / 2;
+        y: 0px;
+        width: 28px;
+        height: parent.height;
         mouse-cursor: col-resize;
         pointer-event(event) => {
             if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {

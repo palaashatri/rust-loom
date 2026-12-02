@@ -1,8 +1,8 @@
 // Loom UI Foundation vNext.
 //
-// This is the only canonical import surface for new generic Loom UI controls.
-// Applications MUST NOT import it while the UI foundation acceptance gate is
-// blocked in loom-bootstrap/contracts/workflow.toml.
+// This is the only canonical import surface for generic Loom UI controls.
+// Foundation acceptance status is ACCEPTED in
+// loom-design-bible/contracts/ui-foundation.toml.
 
 export {
     LoomButton,
@@ -25,6 +25,7 @@ export { LoomNumericField } from "foundation/numeric_field.slint";
 
 export {
     LoomToolbar,
+    LoomLabeledToolbar,
     LoomToolbarGroup,
     LoomToolbarSpacer,
     LoomToolbarDivider,
@@ -36,6 +37,11 @@ export {
     LoomStatusBar,
     LoomStatusText,
 } from "foundation/chrome.slint";
+
+export {
+    LoomCommandPalette,
+    LoomCommandPaletteItem,
+} from "foundation/command_palette.slint";
 
 export {
     LoomMenu, LoomMenuItem,

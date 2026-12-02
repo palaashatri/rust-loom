@@ -20,8 +20,8 @@ export component LoomCanvasHandle inherits Rectangle {
     callback nudged(int, int);
     callback picked();
 
-    width: 24px;
-    height: 24px;
+    width: 28px;
+    height: 28px;
     background: transparent;
     accessible-role: button;
     accessible-label: root.label;
@@ -160,6 +160,8 @@ export component LoomTimelineMarker inherits Rectangle {
         border-color: Theme.palette().border;
         background: Theme.palette().surface-sunken;
         Rectangle {
+            x: 0px;
+            y: 0px;
             width: clamp(root.position * parent.width, 0px, parent.width);
             height: parent.height;
             border-radius: parent.border-radius;

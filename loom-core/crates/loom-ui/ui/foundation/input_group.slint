@@ -9,10 +9,15 @@ export component LoomInputGroup inherits VerticalLayout {
     in-out property <string> value: "";
     in property <bool> enabled: true;
     in property <bool> invalid: false;
-    in property <length> field-min-width: 140px;
+    in property <length> field-min-width: 112px;
     callback edited(string);
     callback accepted(string);
     callback cancelled();
+
+    prefix-measure := Text { visible: false; text: root.prefix; font-size: Theme.type.caption; font-weight: 500; }
+    suffix-measure := Text { visible: false; text: root.suffix; font-size: Theme.type.caption; font-weight: 500; }
+    private property <length> prefix-total-w: root.prefix != "" ? prefix-measure.preferred-width + Theme.tokens.space.md * 2 + 1px : 0px;
+    private property <length> suffix-total-w: root.suffix != "" ? suffix-measure.preferred-width + Theme.tokens.space.md * 2 + 1px : 0px;
 
     spacing: Theme.tokens.space.xs;
     horizontal-stretch: 1;
@@ -28,7 +33,7 @@ export component LoomInputGroup inherits VerticalLayout {
 
     frame := Rectangle {
         height: Theme.scaled-control-height;
-        min-width: root.field-min-width;
+        min-width: max(root.field-min-width, root.prefix-total-w + root.suffix-total-w + 56px);
         horizontal-stretch: 1;
         border-radius: Theme.tokens.metrics.radius-medium;
         border-width: input.has-focus ? 2px : 1px;

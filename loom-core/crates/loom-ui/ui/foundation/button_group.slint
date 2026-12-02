@@ -72,7 +72,7 @@ export component LoomButtonGroup inherits Rectangle {
                         size: root.icon-px;
                         icon: item.icon;
                         tint: !item-enabled ? Theme.palette().ink-disabled
-                            : item.selected ? Theme.palette().accent
+                            : item.selected ? Theme.control-accent
                             : Theme.palette().ink;
                     }
                     lbl := Text {
@@ -82,7 +82,7 @@ export component LoomButtonGroup inherits Rectangle {
                         font-size: Theme.type.body;
                         font-weight: item.selected ? 600 : 500;
                         color: !item-enabled ? Theme.palette().ink-disabled
-                            : item.selected ? Theme.palette().accent
+                            : item.selected ? Theme.control-accent
                             : Theme.palette().ink;
                         vertical-alignment: center;
                         accessible-role: none;

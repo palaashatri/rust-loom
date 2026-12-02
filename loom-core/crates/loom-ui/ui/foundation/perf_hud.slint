@@ -2,18 +2,19 @@ import { Theme } from "../theme.slint";
 
 export global LoomPerfHudState {
     in-out property <bool> enabled: false;
-    in-out property <string> fps-text: "60 fps";
-    in-out property <string> p95-text: "p95 0.0 ms";
+    in-out property <string> fps-text: "-- fps";
+    in-out property <string> p95-text: "p95 -- ms";
     in-out property <string> rss-text: "RSS 0 MB";
     in-out property <string> rebuilds-text: "rebuilds 0";
 }
 
 export component LoomPerfHud inherits Rectangle {
     visible: LoomPerfHudState.enabled;
-    width: 280px;
-    height: 26px;
+    width: LoomPerfHudState.enabled ? 280px : 0px;
+    height: LoomPerfHudState.enabled ? 26px : 0px;
+    clip: true;
     border-radius: Theme.tokens.metrics.radius-small;
-    border-width: 1px;
+    border-width: LoomPerfHudState.enabled ? 1px : 0px;
     border-color: Theme.palette().border;
     background: Theme.palette().overlay;
     accessible-role: AccessibleRole.none;
@@ -29,7 +30,7 @@ export component LoomPerfHud inherits Rectangle {
             text: LoomPerfHudState.fps-text;
             font-size: Theme.type.micro;
             font-weight: 600;
-            color: Theme.palette().accent;
+            color: Theme.control-accent;
         }
         Text {
             text: LoomPerfHudState.p95-text;
