@@ -383,7 +383,9 @@ export component LoomColorPalette inherits Rectangle {
     in property <string> hex-error: "";
     in property <int> columns: 8;
     in property <bool> enabled: true;
-    in property <bool> show-spectrum: true;
+    in property <bool> show-spectrum: false;
+    in property <bool> allow-opacity: false;
+    in property <color> current-color: transparent;
     in-out property <float> hue: 210.0;
     in-out property <float> saturation: 0.85;
     in-out property <float> brightness: 0.75;
@@ -417,13 +419,40 @@ export component LoomColorPalette inherits Rectangle {
         return hex-digit(floor(clamp(v, 0, 255) / 16)) + hex-digit(Math.mod(clamp(v, 0, 255), 16));
     }
 
+    public function sync-hsb-from-color(c: color) {
+        let r = clamp(c.red / 255.0, 0.0, 1.0);
+        let g = clamp(c.green / 255.0, 0.0, 1.0);
+        let b = clamp(c.blue / 255.0, 0.0, 1.0);
+        let max_c = max(r, max(g, b));
+        let min_c = min(r, min(g, b));
+        let delta = max_c - min_c;
+        root.brightness = max_c;
+        root.saturation = max_c > 0.0001 ? delta / max_c : 0.0;
+        if (delta > 0.0001) {
+            if (max_c == r) {
+                root.hue = Math.mod(((g - b) / delta) * 60.0 + 360.0, 360.0);
+            } else if (max_c == g) {
+                root.hue = ((b - r) / delta + 2.0) * 60.0;
+            } else {
+                root.hue = ((r - g) / delta + 4.0) * 60.0;
+            }
+        }
+        root.color-opacity = root.allow-opacity ? clamp(c.alpha / 255.0, 0.0, 1.0) : 1.0;
+    }
+
+    changed current-color => {
+        if (root.current-color.alpha > 0) {
+            root.sync-hsb-from-color(root.current-color);
+        }
+    }
+
     function sync-hex-from-hsb() {
         let c = Colors.hsv(clamp(root.hue, 0.0, 360.0), clamp(root.saturation, 0.0, 1.0), clamp(root.brightness, 0.0, 1.0));
         let alpha-byte = Math.round(clamp(root.color-opacity, 0.0, 1.0) * 255.0);
         root.hex-input = "#" + byte-hex(c.red) + byte-hex(c.green) + byte-hex(c.blue)
-            + (alpha-byte < 255 ? byte-hex(alpha-byte) : "");
+            + (root.allow-opacity && alpha-byte < 255 ? byte-hex(alpha-byte) : "");
         root.hex-edited(root.hex-input);
-        root.hsb-changed(root.hue, root.saturation, root.brightness, root.color-opacity);
+        root.hsb-changed(root.hue, root.saturation, root.brightness, root.allow-opacity ? root.color-opacity : 1.0);
     }
 
     min-width: max(264px, palette-layout.min-width);
@@ -502,7 +531,10 @@ export component LoomColorPalette inherits Rectangle {
                                 && root.selected-hex != ""
                                 && root.selected-hex == self.entry.hex;
                             enabled: root.enabled;
-                            picked(hex) => { root.select-color(hex); }
+                            picked(hex) => {
+                                root.sync-hsb-from-color(self.entry.swatch);
+                                root.select-color(hex);
+                            }
                             close-requested => { root.close-requested(); }
                         }
                     }
@@ -530,7 +562,10 @@ export component LoomColorPalette inherits Rectangle {
                             && root.selected-hex != ""
                             && root.selected-hex == recent.hex;
                         enabled: root.enabled;
-                        picked(hex) => { root.select-color(hex); }
+                        picked(hex) => {
+                            root.sync-hsb-from-color(recent.swatch);
+                            root.select-color(hex);
+                        }
                         close-requested => { root.close-requested(); }
                     }
                 }
@@ -546,12 +581,23 @@ export component LoomColorPalette inherits Rectangle {
                     height: 64px;
                     horizontal-stretch: 1;
                     border-radius: Theme.tokens.metrics.radius-small;
-                    border-width: 1px;
-                    border-color: Theme.palette().border-strong;
+                    border-width: sb-focus.has-focus ? 2px : 1px;
+                    border-color: sb-focus.has-focus ? Theme.palette().focus : Theme.palette().border-strong;
                     clip: true;
                     background: @linear-gradient(90deg, Colors.hsv(root.hue, 0.0, 1.0) 0%, Colors.hsv(root.hue, 1.0, 1.0) 100%);
                     accessible-role: slider;
                     accessible-label: root.kind-label + " saturation and brightness";
+                    accessible-value: root.saturation;
+                    accessible-value-minimum: 0.0;
+                    accessible-value-maximum: 1.0;
+                    accessible-action-increment => {
+                        root.saturation = clamp(root.saturation + 0.05, 0.0, 1.0);
+                        root.sync-hex-from-hsb();
+                    }
+                    accessible-action-decrement => {
+                        root.saturation = clamp(root.saturation - 0.05, 0.0, 1.0);
+                        root.sync-hex-from-hsb();
+                    }
 
                     Rectangle {
                         width: parent.width;
@@ -570,20 +616,34 @@ export component LoomColorPalette inherits Rectangle {
                         background: root.spectrum-rgb;
                     }
 
-                    sb-touch := TouchArea {
+                    sb-focus := FocusScope {
+                        width: parent.width;
+                        height: parent.height;
                         enabled: root.enabled;
-                        pointer-event(event) => {
-                            if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
-                                root.saturation = clamp(self.mouse-x / max(1px, parent.width), 0.0, 1.0);
-                                root.brightness = 1.0 - clamp(self.mouse-y / max(1px, parent.height), 0.0, 1.0);
-                                root.sync-hex-from-hsb();
-                            }
+                        key-pressed(event) => {
+                            if (event.text == Key.Escape) { root.close-requested(); return accept; }
+                            if (event.text == Key.LeftArrow) { root.saturation = clamp(root.saturation - 0.05, 0.0, 1.0); root.sync-hex-from-hsb(); return accept; }
+                            if (event.text == Key.RightArrow) { root.saturation = clamp(root.saturation + 0.05, 0.0, 1.0); root.sync-hex-from-hsb(); return accept; }
+                            if (event.text == Key.UpArrow) { root.brightness = clamp(root.brightness + 0.05, 0.0, 1.0); root.sync-hex-from-hsb(); return accept; }
+                            if (event.text == Key.DownArrow) { root.brightness = clamp(root.brightness - 0.05, 0.0, 1.0); root.sync-hex-from-hsb(); return accept; }
+                            return reject;
                         }
-                        moved => {
-                            if (self.pressed) {
-                                root.saturation = clamp(self.mouse-x / max(1px, parent.width), 0.0, 1.0);
-                                root.brightness = 1.0 - clamp(self.mouse-y / max(1px, parent.height), 0.0, 1.0);
-                                root.sync-hex-from-hsb();
+                        sb-touch := TouchArea {
+                            enabled: root.enabled;
+                            pointer-event(event) => {
+                                if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                                    sb-focus.focus();
+                                    root.saturation = clamp(self.mouse-x / max(1px, parent.width), 0.0, 1.0);
+                                    root.brightness = 1.0 - clamp(self.mouse-y / max(1px, parent.height), 0.0, 1.0);
+                                    root.sync-hex-from-hsb();
+                                }
+                            }
+                            moved => {
+                                if (self.pressed) {
+                                    root.saturation = clamp(self.mouse-x / max(1px, parent.width), 0.0, 1.0);
+                                    root.brightness = 1.0 - clamp(self.mouse-y / max(1px, parent.height), 0.0, 1.0);
+                                    root.sync-hex-from-hsb();
+                                }
                             }
                         }
                     }
@@ -594,8 +654,8 @@ export component LoomColorPalette inherits Rectangle {
                     height: 12px;
                     horizontal-stretch: 1;
                     border-radius: Theme.tokens.metrics.radius-small;
-                    border-width: 1px;
-                    border-color: Theme.palette().border-strong;
+                    border-width: hue-focus.has-focus ? 2px : 1px;
+                    border-color: hue-focus.has-focus ? Theme.palette().focus : Theme.palette().border-strong;
                     clip: true;
                     background: @linear-gradient(90deg,
                         Colors.hsv(0, 1, 1) 0%,
@@ -610,6 +670,14 @@ export component LoomColorPalette inherits Rectangle {
                     accessible-value: root.hue;
                     accessible-value-minimum: 0.0;
                     accessible-value-maximum: 360.0;
+                    accessible-action-increment => {
+                        root.hue = clamp(root.hue + 10.0, 0.0, 360.0);
+                        root.sync-hex-from-hsb();
+                    }
+                    accessible-action-decrement => {
+                        root.hue = clamp(root.hue - 10.0, 0.0, 360.0);
+                        root.sync-hex-from-hsb();
+                    }
 
                     Rectangle {
                         x: clamp(root.hue / 360.0, 0.0, 1.0) * (parent.width - 8px);
@@ -622,25 +690,39 @@ export component LoomColorPalette inherits Rectangle {
                         background: Colors.hsv(root.hue, 1.0, 1.0);
                     }
 
-                    hue-touch := TouchArea {
+                    hue-focus := FocusScope {
+                        width: parent.width;
+                        height: parent.height;
                         enabled: root.enabled;
-                        pointer-event(event) => {
-                            if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
-                                root.hue = clamp(self.mouse-x / max(1px, parent.width), 0.0, 1.0) * 360.0;
-                                root.sync-hex-from-hsb();
-                            }
+                        key-pressed(event) => {
+                            if (event.text == Key.Escape) { root.close-requested(); return accept; }
+                            if (event.text == Key.LeftArrow) { root.hue = clamp(root.hue - 10.0, 0.0, 360.0); root.sync-hex-from-hsb(); return accept; }
+                            if (event.text == Key.RightArrow) { root.hue = clamp(root.hue + 10.0, 0.0, 360.0); root.sync-hex-from-hsb(); return accept; }
+                            if (event.text == Key.Home) { root.hue = 0.0; root.sync-hex-from-hsb(); return accept; }
+                            if (event.text == Key.End) { root.hue = 360.0; root.sync-hex-from-hsb(); return accept; }
+                            return reject;
                         }
-                        moved => {
-                            if (self.pressed) {
-                                root.hue = clamp(self.mouse-x / max(1px, parent.width), 0.0, 1.0) * 360.0;
-                                root.sync-hex-from-hsb();
+                        hue-touch := TouchArea {
+                            enabled: root.enabled;
+                            pointer-event(event) => {
+                                if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                                    hue-focus.focus();
+                                    root.hue = clamp(self.mouse-x / max(1px, parent.width), 0.0, 1.0) * 360.0;
+                                    root.sync-hex-from-hsb();
+                                }
+                            }
+                            moved => {
+                                if (self.pressed) {
+                                    root.hue = clamp(self.mouse-x / max(1px, parent.width), 0.0, 1.0) * 360.0;
+                                    root.sync-hex-from-hsb();
+                                }
                             }
                         }
                     }
                 }
 
-                // Opacity / alpha slider with percentage readout.
-                HorizontalLayout {
+                // Opacity / alpha slider with percentage readout (opt-in via allow-opacity).
+                if root.allow-opacity : HorizontalLayout {
                     spacing: Theme.tokens.space.sm;
                     cross-axis-alignment: center;
 
@@ -648,8 +730,8 @@ export component LoomColorPalette inherits Rectangle {
                         horizontal-stretch: 1;
                         height: 12px;
                         border-radius: Theme.tokens.metrics.radius-small;
-                        border-width: 1px;
-                        border-color: Theme.palette().border-strong;
+                        border-width: alpha-focus.has-focus ? 2px : 1px;
+                        border-color: alpha-focus.has-focus ? Theme.palette().focus : Theme.palette().border-strong;
                         clip: true;
                         background: Theme.palette().paper;
                         accessible-role: slider;
@@ -657,6 +739,16 @@ export component LoomColorPalette inherits Rectangle {
                         accessible-value: root.color-opacity;
                         accessible-value-minimum: 0.0;
                         accessible-value-maximum: 1.0;
+                        accessible-action-increment => {
+                            root.color-opacity = clamp(root.color-opacity + 0.05, 0.0, 1.0);
+                            root.opacity-changed(root.color-opacity);
+                            root.sync-hex-from-hsb();
+                        }
+                        accessible-action-decrement => {
+                            root.color-opacity = clamp(root.color-opacity - 0.05, 0.0, 1.0);
+                            root.opacity-changed(root.color-opacity);
+                            root.sync-hex-from-hsb();
+                        }
 
                         Rectangle {
                             width: parent.width;
@@ -675,20 +767,54 @@ export component LoomColorPalette inherits Rectangle {
                             background: root.spectrum-rgba;
                         }
 
-                        alpha-touch := TouchArea {
+                        alpha-focus := FocusScope {
+                            width: parent.width;
+                            height: parent.height;
                             enabled: root.enabled;
-                            pointer-event(event) => {
-                                if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
-                                    root.color-opacity = clamp(self.mouse-x / max(1px, parent.width), 0.0, 1.0);
+                            key-pressed(event) => {
+                                if (event.text == Key.Escape) { root.close-requested(); return accept; }
+                                if (event.text == Key.LeftArrow) {
+                                    root.color-opacity = clamp(root.color-opacity - 0.05, 0.0, 1.0);
                                     root.opacity-changed(root.color-opacity);
                                     root.sync-hex-from-hsb();
+                                    return accept;
                                 }
-                            }
-                            moved => {
-                                if (self.pressed) {
-                                    root.color-opacity = clamp(self.mouse-x / max(1px, parent.width), 0.0, 1.0);
+                                if (event.text == Key.RightArrow) {
+                                    root.color-opacity = clamp(root.color-opacity + 0.05, 0.0, 1.0);
                                     root.opacity-changed(root.color-opacity);
                                     root.sync-hex-from-hsb();
+                                    return accept;
+                                }
+                                if (event.text == Key.Home) {
+                                    root.color-opacity = 0.0;
+                                    root.opacity-changed(root.color-opacity);
+                                    root.sync-hex-from-hsb();
+                                    return accept;
+                                }
+                                if (event.text == Key.End) {
+                                    root.color-opacity = 1.0;
+                                    root.opacity-changed(root.color-opacity);
+                                    root.sync-hex-from-hsb();
+                                    return accept;
+                                }
+                                return reject;
+                            }
+                            alpha-touch := TouchArea {
+                                enabled: root.enabled;
+                                pointer-event(event) => {
+                                    if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                                        alpha-focus.focus();
+                                        root.color-opacity = clamp(self.mouse-x / max(1px, parent.width), 0.0, 1.0);
+                                        root.opacity-changed(root.color-opacity);
+                                        root.sync-hex-from-hsb();
+                                    }
+                                }
+                                moved => {
+                                    if (self.pressed) {
+                                        root.color-opacity = clamp(self.mouse-x / max(1px, parent.width), 0.0, 1.0);
+                                        root.opacity-changed(root.color-opacity);
+                                        root.sync-hex-from-hsb();
+                                    }
                                 }
                             }
                         }

@@ -27,7 +27,7 @@ export component GpuiPrimitivesProbeWindow inherits Window {
     in-out property <string> selected-font: "Inter";
     in-out property <bool> font-open: false;
     out property <length> perf-hud-width: perf-hud.width;
-    out property <length> search-clear-width: 28px;
+    out property <length> search-clear-width: search-field.clear-button-width;
 
     VerticalLayout {
         padding: 12px;
@@ -50,7 +50,7 @@ export component GpuiPrimitivesProbeWindow inherits Window {
             LoomKbd { keys: "Cmd+K"; }
         }
 
-        LoomSearchField {
+        search-field := LoomSearchField {
             value <=> root.search-value;
             label: "Probe search";
         }

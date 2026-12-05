@@ -57,6 +57,14 @@ export component LoomNumericField inherits VerticalLayout {
             padding-right: Theme.tokens.space.md;
             spacing: Theme.tokens.space.sm;
             cross-axis-alignment: center;
+            if Theme.rtl && root.unit != "" : Text {
+                text: root.unit;
+                font-size: Theme.type.caption;
+                font-weight: 600;
+                color: root.enabled ? Theme.palette().ink-secondary : Theme.palette().ink-disabled;
+                vertical-alignment: center;
+                accessible-role: none;
+            }
             input := TextInput {
                 text <=> root.value;
                 horizontal-stretch: 1;
@@ -80,7 +88,7 @@ export component LoomNumericField inherits VerticalLayout {
                     return reject;
                 }
             }
-            if root.unit != "" : Text {
+            if !Theme.rtl && root.unit != "" : Text {
                 text: root.unit;
                 font-size: Theme.type.caption;
                 font-weight: 600;

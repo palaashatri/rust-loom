@@ -370,6 +370,7 @@ export component LoomSearchField inherits VerticalLayout {
     in property <string> placeholder: "Search";
     in-out property <string> value: "";
     in property <bool> enabled: true;
+    out property <length> clear-button-width: clear-btn.width;
     callback edited(string);
 
     spacing: Theme.tokens.space.xs;
@@ -438,11 +439,12 @@ export component LoomSearchField inherits VerticalLayout {
                 return reject;
             }
         }
-        if root.enabled && root.value != "" : Rectangle {
+        clear-btn := Rectangle {
             x: Theme.rtl ? 0px : parent.width - self.width;
             y: (parent.height - self.height) / 2;
-            width: 28px;
+            width: root.enabled && root.value != "" ? 28px : 0px;
             height: 28px;
+            visible: root.enabled && root.value != "";
             background: transparent;
             accessible-role: button;
             accessible-label: "Clear search";

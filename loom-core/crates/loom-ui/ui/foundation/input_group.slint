@@ -14,8 +14,6 @@ export component LoomInputGroup inherits VerticalLayout {
     callback accepted(string);
     callback cancelled();
 
-    prefix-measure := Text { visible: false; text: root.prefix; font-size: Theme.type.caption; font-weight: 500; }
-    suffix-measure := Text { visible: false; text: root.suffix; font-size: Theme.type.caption; font-weight: 500; }
     private property <length> prefix-total-w: root.prefix != "" ? prefix-measure.preferred-width + Theme.tokens.space.md * 2 + 1px : 0px;
     private property <length> suffix-total-w: root.suffix != "" ? suffix-measure.preferred-width + Theme.tokens.space.md * 2 + 1px : 0px;
 
@@ -43,6 +41,9 @@ export component LoomInputGroup inherits VerticalLayout {
             : Theme.palette().border-strong;
         background: root.enabled ? Theme.palette().surface : Theme.palette().surface-sunken;
         clip: true;
+
+        prefix-measure := Text { visible: false; text: root.prefix; font-size: Theme.type.caption; font-weight: 500; }
+        suffix-measure := Text { visible: false; text: root.suffix; font-size: Theme.type.caption; font-weight: 500; }
 
         HorizontalLayout {
             spacing: 0px;
