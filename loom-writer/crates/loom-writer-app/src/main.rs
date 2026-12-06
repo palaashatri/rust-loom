@@ -1086,15 +1086,7 @@ enum PendingReplacement {
 }
 
 fn document_content_equal(left: &WriterDocument, right: &WriterDocument) -> bool {
-    left.id == right.id
-        && left.title == right.title
-        && left.page == right.page
-        && left.header_footer == right.header_footer
-        && left.comments == right.comments
-        && left.footnotes == right.footnotes
-        && left.tracked_changes == right.tracked_changes
-        && left.hyperlinks == right.hyperlinks
-        && left.blocks == right.blocks
+    left.same_content_as(right)
 }
 
 fn document_is_dirty(state: &GuiState) -> bool {
@@ -1554,6 +1546,7 @@ fn project_selection_event(
     app.set_selection_anchor(selection.anchor.min(i32::MAX as usize) as i32);
     app.set_selection_focus(selection.focus.min(i32::MAX as usize) as i32);
     formatting_actions::project_document_controls(app, document);
+    typography_actions::sync_from_document(app, document);
     let announcement = selection_announcement(document, &selection);
     app.set_selection_announcement(SharedString::from(announcement.clone()));
     app.set_status_right(SharedString::from(announcement));

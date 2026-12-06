@@ -92,14 +92,14 @@ export component SheetObjectSelectionHandles inherits Rectangle {
     // Rotation stem & knob centered above top edge
     Rectangle {
         x: parent.width / 2 - 1px;
-        y: -18px;
+        y: -24px;
         width: 2px;
-        height: 18px;
+        height: 24px;
         background: Theme.is-high-contrast ? Theme.palette().paper-ink : Theme.palette().accent;
     }
     ObjectHandleKnob {
         cx: parent.width / 2;
-        cy: -20px;
+        cy: -24px;
         is-rotate: true;
         drag-started => { SheetObjectHandleBridge.rotation-started(root.selected-index); }
         dragged(dx, _dy) => { SheetObjectHandleBridge.rotation-moved(root.selected-index, dx); }

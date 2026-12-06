@@ -66,7 +66,10 @@ impl XlsxChartType {
     }
 
     fn is_supported(self) -> bool {
-        matches!(self, Self::Bar | Self::Line | Self::Pie | Self::Scatter)
+        matches!(
+            self,
+            Self::Bar | Self::Doughnut | Self::Line | Self::Pie | Self::Scatter
+        )
     }
 
     fn unsupported_label(self) -> &'static str {

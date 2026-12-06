@@ -208,7 +208,7 @@ pub(crate) fn eval_sparkline_function(
     } else {
         SparklineKind::Line
     };
-    Some(Value::Text(encode_sparkline(kind, &values)))
+    Some(Value::Sparkline(kind, values))
 }
 
 #[cfg(test)]
@@ -225,15 +225,18 @@ mod tests {
         sheet.set_str("D1", "=SPARKLINE(A1:C1, \"bar\")");
         let vals = evaluate(&sheet);
         let d1 = vals.get(&CellRef::parse("D1").unwrap()).unwrap();
-        let Value::Text(encoded) = d1 else {
-            panic!("expected text marker, got {d1:?}");
+        let Value::Sparkline(kind, series) = d1 else {
+            panic!("expected sparkline value, got {d1:?}");
         };
-        let (kind, series) = decode_sparkline(encoded).expect("decode sparkline");
-        assert_eq!(kind, SparklineKind::Bar);
-        assert_eq!(series, vec![10.0, 30.0, 20.0]);
-        assert_eq!(normalize_sparkline(&series), vec![0.0, 1.0, 0.5]);
-        assert!(sparkline_svg_path(&series, 64.0, 20.0).starts_with("M "));
-        assert!(sparkline_path_commands(SparklineKind::Bar, &series, 64.0, 20.0).contains("L "));
+        assert_eq!(*kind, SparklineKind::Bar);
+        assert_eq!(*series, vec![10.0, 30.0, 20.0]);
+        let encoded = encode_sparkline(*kind, series);
+        let (decoded_kind, decoded_series) = decode_sparkline(&encoded).expect("decode sparkline");
+        assert_eq!(decoded_kind, SparklineKind::Bar);
+        assert_eq!(decoded_series, *series);
+        assert_eq!(normalize_sparkline(series), vec![0.0, 1.0, 0.5]);
+        assert!(sparkline_svg_path(series, 64.0, 20.0).starts_with("M "));
+        assert!(sparkline_path_commands(SparklineKind::Bar, series, 64.0, 20.0).contains("L "));
         assert!(
             sparkline_path_commands(SparklineKind::WinLoss, &[1.0, -2.0, 0.0], 64.0, 20.0)
                 .contains("M ")

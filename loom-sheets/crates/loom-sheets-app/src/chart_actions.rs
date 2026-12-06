@@ -249,54 +249,14 @@ pub(crate) fn sync_chart_to_app(app: &SheetsApp, sheet: &Sheet) {
     cfg.set_y_axis_label(SharedString::from(chart.y_axis_label.as_str()));
     cfg.set_series_name(SharedString::from(series));
     cfg.set_source_range(SharedString::from(source.as_str()));
-    if let Some([bx, by, bw, bh]) = chart.bounds {
-        cfg.set_chart_x(bx);
-        cfg.set_chart_y(by);
-        cfg.set_chart_w(bw);
-        cfg.set_chart_h(bh);
-    } else {
-        cfg.set_chart_x(120.0);
-        cfg.set_chart_y(180.0);
-        cfg.set_chart_w(430.0);
-        cfg.set_chart_h(320.0);
-    }
-    let sec_norm: Vec<f32> =
-        if matches!(chart.kind, ChartKind::StackedBar | ChartKind::StackedColumn) {
-            if let Some(&extra_col) = chart.extra_val_cols.first() {
-                let primary_pts = chart_points(sheet, &chart);
-                let extra_chart = SheetChart {
-                    val_col: extra_col,
-                    ..chart.clone()
-                };
-                let extra_pts = chart_points(sheet, &extra_chart);
-                let max_stack = primary_pts
-                    .iter()
-                    .zip(extra_pts.iter())
-                    .map(|((_, a, _), (_, b, _))| {
-                        (a.max(0.0) + b.max(0.0)).max(a.abs()).max(b.abs())
-                    })
-                    .fold(0.0_f64, f64::max);
-                if max_stack > 0.0 {
-                    let prim_norm: Vec<f32> = primary_pts
-                        .iter()
-                        .map(|(_, a, _)| (*a / max_stack) as f32)
-                        .collect();
-                    app.set_chart_normalized(Rc::new(VecModel::<f32>::from(prim_norm)).into());
-                    extra_pts
-                        .iter()
-                        .map(|(_, b, _)| (b.max(0.0) / max_stack) as f32)
-                        .collect()
-                } else {
-                    Vec::new()
-                }
-            } else {
-                Vec::new()
-            }
-        } else {
-            Vec::new()
-        };
-    cfg.set_secondary_normalized(Rc::new(VecModel::<f32>::from(sec_norm)).into());
+    const DEFAULT_CHART_BOUNDS: [f32; 4] = [120.0, 180.0, 430.0, 320.0];
+    let bounds = chart.bounds.unwrap_or(DEFAULT_CHART_BOUNDS);
+    cfg.set_chart_x(bounds[0]);
+    cfg.set_chart_y(bounds[1]);
+    cfg.set_chart_w(bounds[2]);
+    cfg.set_chart_h(bounds[3]);
     if !app.get_chart_visible() {
+        cfg.set_secondary_normalized(Rc::new(VecModel::<f32>::default()).into());
         return;
     }
     let unit = column_header
@@ -362,8 +322,37 @@ pub(crate) fn sync_chart_to_app(app: &SheetsApp, sheet: &Sheet) {
     let geom = cached_chart_geometry(&chart, &categories, &values, &scatter_x, &points);
     app.set_chart_categories(Rc::new(VecModel::from(categories)).into());
     app.set_chart_values_display(Rc::new(VecModel::from(display_values)).into());
-    app.set_chart_normalized(Rc::new(VecModel::from(geom.norm)).into());
-    app.set_chart_bar_baseline_fraction(geom.bar_baseline);
+    let mut final_norm = geom.norm;
+    let mut final_baseline = geom.bar_baseline;
+    let mut sec_norm: Vec<f32> = Vec::new();
+    if matches!(chart.kind, ChartKind::StackedBar | ChartKind::StackedColumn) {
+        if let Some(&extra_col) = chart.extra_val_cols.first() {
+            let pairs = crate::analysis::stacked_chart_points(sheet, &chart, extra_col);
+            let max_pos = pairs
+                .iter()
+                .map(|(_, a, _, b)| a.max(0.0) + b.max(0.0))
+                .fold(0.0_f64, f64::max);
+            let max_neg = pairs
+                .iter()
+                .map(|(_, a, _, _)| (-a).max(0.0))
+                .fold(0.0_f64, f64::max);
+            let span = max_pos + max_neg;
+            if span > 0.0 {
+                final_norm = pairs
+                    .iter()
+                    .map(|(_, a, _, _)| (*a / span) as f32)
+                    .collect();
+                sec_norm = pairs
+                    .iter()
+                    .map(|(_, _, _, b)| (b.max(0.0) / span) as f32)
+                    .collect();
+                final_baseline = (max_pos / span) as f32;
+            }
+        }
+    }
+    app.set_chart_normalized(Rc::new(VecModel::from(final_norm)).into());
+    app.set_chart_bar_baseline_fraction(final_baseline);
+    cfg.set_secondary_normalized(Rc::new(VecModel::<f32>::from(sec_norm)).into());
     app.set_chart_line_commands(geom.line_commands);
     app.set_chart_pie_commands(Rc::new(VecModel::from(geom.pie_wedges)).into());
     app.set_chart_pie_opacities(Rc::new(VecModel::from(geom.pie_opacities)).into());
@@ -599,6 +588,18 @@ pub(crate) fn register_chart_inspector_actions(
                     return;
                 };
                 if crate::mutation_guard::refused(&app, &state) {
+                    let stored = state
+                        .current
+                        .borrow()
+                        .chart
+                        .as_ref()
+                        .and_then(|c| c.bounds)
+                        .unwrap_or([120.0, 180.0, 430.0, 320.0]);
+                    let cfg = app.global::<SheetChartConfig>();
+                    cfg.set_chart_x(stored[0]);
+                    cfg.set_chart_y(stored[1]);
+                    cfg.set_chart_w(stored[2]);
+                    cfg.set_chart_h(stored[3]);
                     return;
                 }
                 let next = [x, y, w, h];
@@ -608,7 +609,8 @@ pub(crate) fn register_chart_inspector_actions(
                     &menu_service,
                     "Updated chart bounds",
                     |c| {
-                        if c.bounds == Some(next) {
+                        let current = c.bounds.unwrap_or([120.0, 180.0, 430.0, 320.0]);
+                        if (0..4).all(|i| (current[i] - next[i]).abs() < 0.01) {
                             return false;
                         }
                         c.bounds = Some(next);

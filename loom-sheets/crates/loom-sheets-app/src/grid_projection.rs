@@ -30,6 +30,7 @@ pub(crate) struct ProjectedSheetGrid {
     pub(crate) cell_text_colors: Vec<i32>,
     pub(crate) cell_font_families: Vec<String>,
     pub(crate) cell_wraps: Vec<bool>,
+    pub(crate) cell_occupied: Vec<bool>,
     /// `-1` = not boolean, `0` = FALSE, `1` = TRUE.
     pub(crate) cell_bool_states: Vec<i32>,
     pub(crate) cell_has_list_validation: Vec<bool>,
@@ -137,6 +138,7 @@ pub(crate) fn project_sheet_grid_with_visuals(
     let mut cell_text_colors = Vec::with_capacity(cap);
     let mut cell_font_families = Vec::with_capacity(cap);
     let mut cell_wraps = Vec::with_capacity(cap);
+    let mut cell_occupied = Vec::with_capacity(cap);
     let has_data_bars = !sheet.annotations.data_bars.is_empty();
     let has_color_scales = !sheet.annotations.color_scales.is_empty();
     let has_validations = !sheet.validations.is_empty();
@@ -161,8 +163,9 @@ pub(crate) fn project_sheet_grid_with_visuals(
                 CellAlignment::Center => 1,
                 CellAlignment::Right => 2,
             };
+            let show_formulas = crate::parity_actions::show_formulas_enabled();
             let formatted_val = style.format_value(&raw_val);
-            let display_val = if crate::parity_actions::show_formulas_enabled() {
+            let display_val = if show_formulas {
                 if let Some(raw) = sheet.raw(cell).filter(|r| r.starts_with('=')) {
                     raw.to_string()
                 } else {
@@ -179,13 +182,16 @@ pub(crate) fn project_sheet_grid_with_visuals(
                     formatting::effective_font_size(&style) as f32,
                 )
             };
-            let is_sparkline = raw_val.starts_with(loom_sheets_core::sparkline::SPARKLINE_PREFIX);
+            let is_sparkline =
+                !show_formulas && matches!(values.get(&cell), Some(Value::Sparkline(..)));
             let effective = sheet.effective_style(cell, &formatted_val);
             if is_sparkline {
                 cell_labels.push(format!("{}, sparkline", cell.to_a1()));
                 cells.push(String::new());
+                cell_occupied.push(true);
             } else {
                 cell_labels.push(accessible_cell_label(cell, sheet.raw(cell), &raw_val));
+                cell_occupied.push(!display_val.is_empty());
                 cells.push(display_val);
             }
             cell_alignments.push(align_code);
@@ -240,6 +246,7 @@ pub(crate) fn project_sheet_grid_with_visuals(
         cell_text_colors,
         cell_font_families,
         cell_wraps,
+        cell_occupied,
         cell_bool_states,
         cell_has_list_validation,
         cell_data_bars,

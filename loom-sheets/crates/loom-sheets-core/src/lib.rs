@@ -344,6 +344,8 @@ pub enum Value {
     /// dimensions. Displays as its top-left element; neighbors show spilled
     /// elements, and array input outside aggregations is `#VALUE!`.
     Array(Vec<Value>, usize, usize),
+    /// Inline cell sparkline produced by `=SPARKLINE(...)`.
+    Sparkline(SparklineKind, Vec<f64>),
 }
 
 impl Value {
@@ -353,7 +355,7 @@ impl Value {
             Self::Number(n) => number_text::general_text(*n),
             Self::Text(s) => s.clone(),
             Self::Bool(b) => if *b { "TRUE" } else { "FALSE" }.to_string(),
-            Self::Empty => String::new(),
+            Self::Empty | Self::Sparkline(_, _) => String::new(),
             Self::Error(e) => format!("#{}", e.code()),
             Self::Array(values, _, _) => values
                 .first()
@@ -2019,7 +2021,7 @@ fn eval_function(name: &str, args: &[Expr], lookup: &dyn Fn(CellRef) -> Value) -
                     Value::Text(t) => s.push_str(t),
                     Value::Number(n) => s.push_str(&Value::Number(*n).display()),
                     Value::Bool(_) => s.push_str(&v.display()),
-                    Value::Empty => {}
+                    Value::Empty | Value::Sparkline(_, _) => {}
                     // Arguments flatten above, so arrays never arrive here.
                     Value::Array(_, _, _) => return Value::Error(CalcError::Value),
                     Value::Error(_) => return v.clone(),

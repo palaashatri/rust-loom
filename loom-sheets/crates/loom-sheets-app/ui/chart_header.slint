@@ -10,6 +10,7 @@ export component SheetChartHeader inherits HorizontalLayout {
     callback drag-started();
     callback drag-delta(length, length);
     callback drag-ended();
+    callback drag-cancelled();
 
     spacing: Theme.tokens.space.sm;
     cross-axis-alignment: center;
@@ -30,19 +31,33 @@ export component SheetChartHeader inherits HorizontalLayout {
         }
 
         TouchArea {
+            property <bool> dragging: false;
+            property <length> press-abs-x: 0px;
+            property <length> press-abs-y: 0px;
             mouse-cursor: self.pressed ? MouseCursor.grabbing : MouseCursor.grab;
             pointer-event(event) => {
                 if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
+                    self.dragging = true;
+                    self.press-abs-x = self.absolute-position.x + self.mouse-x;
+                    self.press-abs-y = self.absolute-position.y + self.mouse-y;
                     root.select-chart();
                     root.drag-started();
                 }
-                if (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) {
+                if (event.kind == PointerEventKind.up && self.dragging) {
+                    self.dragging = false;
                     root.drag-ended();
+                }
+                if (event.kind == PointerEventKind.cancel && self.dragging) {
+                    self.dragging = false;
+                    root.drag-cancelled();
                 }
             }
             moved => {
-                if (self.pressed) {
-                    root.drag-delta(self.mouse-x - self.pressed-x, self.mouse-y - self.pressed-y);
+                if (self.dragging) {
+                    root.drag-delta(
+                        (self.absolute-position.x + self.mouse-x) - self.press-abs-x,
+                        (self.absolute-position.y + self.mouse-y) - self.press-abs-y,
+                    );
                 }
             }
         }
@@ -112,12 +127,23 @@ export component SheetChartHeader inherits HorizontalLayout {
                 min-width: 24px;
                 min-height: 24px;
                 border-radius: Theme.tokens.metrics.radius-small;
+                border-width: close-focus.has-focus ? 2px : 0px;
+                border-color: Theme.palette().accent;
                 background: close-touch.pressed ? Theme.palette().border
                     : close-touch.has-hover ? Theme.palette().surface-sunken
                     : Theme.palette().surface;
                 accessible-role: button;
                 accessible-label: "Close chart";
                 accessible-action-default => { root.close-chart(); }
+                close-focus := FocusScope {
+                    key-pressed(event) => {
+                        if (event.text == Key.Space || event.text == Key.Return) {
+                            root.close-chart();
+                            return accept;
+                        }
+                        return reject;
+                    }
+                }
                 Text {
                     text: "×";
                     font-size: Theme.tokens.typography.body * max(1.0, root.text-scale);
@@ -128,7 +154,10 @@ export component SheetChartHeader inherits HorizontalLayout {
                     accessible-role: none;
                 }
                 close-touch := TouchArea {
-                    clicked => { root.close-chart(); }
+                    clicked => {
+                        close-focus.focus();
+                        root.close-chart();
+                    }
                 }
             }
         }

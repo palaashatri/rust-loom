@@ -203,6 +203,12 @@ fn block_record_bytes(block: &RichBlock) -> usize {
     sum_bytes([
         block.kind.capacity(),
         vec_bytes(&block.runs),
+        vec_bytes(&block.tab_stops),
+        optional_string_bytes(block.equation.as_ref()),
+        block
+            .image_border
+            .as_ref()
+            .map_or(0, |border| border.color.capacity()),
         sum_bytes(block.runs.iter().map(|run| {
             sum_bytes([
                 run.style.font_family.capacity(),

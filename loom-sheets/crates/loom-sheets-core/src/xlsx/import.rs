@@ -636,20 +636,54 @@ fn parse_chart(path: &str, xml: &str) -> Result<Option<SheetChart>, String> {
         .as_deref()
         .and_then(formula_column)
         .unwrap_or(cat_col.saturating_add(1));
-    let rows = category_formula.as_deref().and_then(|formula| {
-        let range = formula.rsplit('!').next()?.replace('$', "");
-        let (first, last) = range.split_once(':')?;
-        Some((CellRef::parse(first)?.row, CellRef::parse(last)?.row))
-    });
+    let primary_cat = category_formula.as_deref().and_then(parse_series_col_ref);
+    let primary_val = value_formula.as_deref().and_then(parse_series_col_ref);
+    let rows = primary_cat.map(|(_, _, r0, r1)| (r0, r1));
     let extra_val_cols: Vec<u32> = elements(group_body, "ser")
         .skip(1)
         .filter_map(|ser| {
-            elements(ser.body, value_tag)
+            let val_formula = elements(ser.body, value_tag)
                 .next()
                 .and_then(|value| elements(value.body, "f").next())
+                .map(|formula| xml_unescape(formula.body.trim()))?;
+            let (val_sheet, val_col, val_r0, val_r1) = parse_series_col_ref(&val_formula)?;
+            if let Some((prim_sheet, _, prim_r0, prim_r1)) = primary_val {
+                if (val_r0, val_r1) != (prim_r0, prim_r1) {
+                    return None;
+                }
+                if let (Some(ps), Some(vs)) = (prim_sheet, val_sheet) {
+                    if ps != vs {
+                        return None;
+                    }
+                }
+            } else if let Some((cat_sheet, _, cat_r0, cat_r1)) = primary_cat {
+                if (val_r0, val_r1) != (cat_r0, cat_r1) {
+                    return None;
+                }
+                if let (Some(cs), Some(vs)) = (cat_sheet, val_sheet) {
+                    if cs != vs {
+                        return None;
+                    }
+                }
+            }
+            if let Some(cat_formula) = elements(ser.body, category_tag)
+                .next()
+                .and_then(|cat| elements(cat.body, "f").next())
                 .map(|formula| xml_unescape(formula.body.trim()))
-                .as_deref()
-                .and_then(formula_column)
+            {
+                let (cat_sheet, cat_col, cat_r0, cat_r1) = parse_series_col_ref(&cat_formula)?;
+                if let Some((prim_sheet, prim_col, prim_r0, prim_r1)) = primary_cat {
+                    if (cat_col, cat_r0, cat_r1) != (prim_col, prim_r0, prim_r1) {
+                        return None;
+                    }
+                    if let (Some(ps), Some(cs)) = (prim_sheet, cat_sheet) {
+                        if ps != cs {
+                            return None;
+                        }
+                    }
+                }
+            }
+            Some(val_col)
         })
         .collect();
     Ok(Some(SheetChart {
@@ -675,4 +709,19 @@ fn formula_column(formula: &str) -> Option<u32> {
         return None;
     }
     Some(column_index(&letters))
+}
+
+fn parse_series_col_ref(formula: &str) -> Option<(Option<&str>, u32, u32, u32)> {
+    let (sheet_name, range_raw) = match formula.rsplit_once('!') {
+        Some((sheet, range)) => (Some(sheet.trim().trim_matches('\'')), range),
+        None => (None, formula),
+    };
+    let clean = range_raw.replace('$', "");
+    let (first, last) = clean.split_once(':')?;
+    let start = CellRef::parse(first.trim())?;
+    let end = CellRef::parse(last.trim())?;
+    if start.col != end.col || start.row > end.row {
+        return None;
+    }
+    Some((sheet_name, start.col, start.row, end.row))
 }

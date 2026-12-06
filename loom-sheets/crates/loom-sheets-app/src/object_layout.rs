@@ -80,11 +80,17 @@ pub(crate) fn project_sheet_objects(
         let y = absolute_y + scroll_y;
         let rendered_width = rendered_object_extent(width, zoom, MIN_RENDERED_OBJECT_WIDTH);
         let rendered_height = rendered_object_extent(height, zoom, MIN_RENDERED_OBJECT_HEIGHT);
+        let (w, h) = (rendered_width as f32, rendered_height as f32);
+        let (sin, cos) = (rotation_deg as f32).to_radians().sin_cos();
+        let bb_w = w * cos.abs() + h * sin.abs();
+        let bb_h = w * sin.abs() + h * cos.abs();
+        let bb_x = x + (w - bb_w) * 0.5;
+        let bb_y = y + (h - bb_h) * 0.5;
         let visible = intersects_object_viewport(
-            x,
-            y,
-            rendered_width as f32,
-            rendered_height as f32,
+            bb_x,
+            bb_y,
+            bb_w,
+            bb_h,
             geometry.visible_width,
             geometry.visible_height,
         );

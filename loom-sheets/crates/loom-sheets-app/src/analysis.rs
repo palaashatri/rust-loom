@@ -295,6 +295,42 @@ pub(crate) fn chart_points(sheet: &Sheet, chart: &SheetChart) -> Vec<(String, f6
     out
 }
 
+/// Collect row-aligned (category, primary_val, display, secondary_val) tuples for stacked charts.
+/// Rows without a finite primary value are skipped; rows with a finite primary value but
+/// blank/non-numeric secondary value use `0.0` for the secondary segment.
+pub(crate) fn stacked_chart_points(
+    sheet: &Sheet,
+    chart: &SheetChart,
+    extra_col: u32,
+) -> Vec<(String, f64, String, f64)> {
+    let vals = evaluate(sheet);
+    let dims = sheet.dimensions();
+    let mut out = Vec::new();
+    for row in chart.start_row
+        ..=chart
+            .end_row
+            .unwrap_or(dims.rows.saturating_sub(1))
+            .min(dims.rows.saturating_sub(1))
+    {
+        let cat = cell_value(sheet, &vals, row, chart.cat_col);
+        let raw = cell_value(sheet, &vals, row, chart.val_col);
+        let clean = raw.trim().trim_start_matches('$').trim_end_matches('%');
+        if let Ok(num) = clean.parse::<f64>() {
+            if num.is_finite() {
+                let sec_raw = cell_value(sheet, &vals, row, extra_col);
+                let sec_clean = sec_raw.trim().trim_start_matches('$').trim_end_matches('%');
+                let sec_num = sec_clean
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|v| v.is_finite())
+                    .unwrap_or(0.0);
+                out.push((cat, num, raw, sec_num));
+            }
+        }
+    }
+    out
+}
+
 /// SVG path for a line series in a 100x60 plot space.
 pub(crate) fn line_path_commands(normalized: &[f32]) -> String {
     if normalized.is_empty() {

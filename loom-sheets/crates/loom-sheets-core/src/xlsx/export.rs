@@ -392,7 +392,7 @@ fn render_chart_xml(sheet: &Sheet, chart: &SheetChart, exported_sheet_name: &str
                 ));
             }
             format!(
-                "<c:barChart><c:barDir val=\"{bar_dir}\"/><c:grouping val=\"stacked\"/><c:varyColors val=\"0\"/>{series_xml}<c:axId val=\"-2128941756\"/><c:axId val=\"-2128941755\"/></c:barChart>"
+                "<c:barChart><c:barDir val=\"{bar_dir}\"/><c:grouping val=\"stacked\"/><c:varyColors val=\"0\"/>{series_xml}<c:overlap val=\"100\"/><c:axId val=\"-2128941756\"/><c:axId val=\"-2128941755\"/></c:barChart>"
             )
         }
     };

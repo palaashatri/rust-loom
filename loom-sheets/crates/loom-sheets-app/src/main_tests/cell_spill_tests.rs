@@ -21,6 +21,7 @@ fn face<'a>(
         fills: &[],
         font_families: &[],
         wraps: &[],
+        occupied: &[],
     }
 }
 
@@ -123,4 +124,45 @@ fn rendered_text_crosses_empty_cells_but_is_clipped_at_a_filled_one() {
 /// column headers (inspected in a captured image).
 fn row_band(_app: &SheetsApp) -> (u32, u32) {
     (180, 196)
+}
+
+#[test]
+fn spill_stops_at_occupied_sparkline_or_incompatible_fill() {
+    let cells = vec![LONG.to_string(), String::new(), String::new()];
+    let occupied_face = CellFace {
+        cells: &cells,
+        aligns: &[0, 0, 0],
+        bolds: &[false; 3],
+        italics: &[false; 3],
+        sizes: &[14; 3],
+        inks: &[-1; 3],
+        fills: &[-1; 3],
+        font_families: &[],
+        wraps: &[false; 3],
+        occupied: &[false, true, false],
+    };
+    assert!(compute(&occupied_face, 3, &[80.0; 3], &[24.0], 1.0)
+        .items
+        .is_empty());
+
+    let filled_face = CellFace {
+        fills: &[-1, 0, -1],
+        occupied: &[],
+        ..occupied_face
+    };
+    assert!(compute(&filled_face, 3, &[80.0; 3], &[24.0], 1.0)
+        .items
+        .is_empty());
+
+    let unfilled_face = CellFace {
+        fills: &[-1, -1, -1],
+        occupied: &[],
+        ..occupied_face
+    };
+    assert_eq!(
+        compute(&unfilled_face, 3, &[80.0; 3], &[24.0], 1.0)
+            .items
+            .len(),
+        1
+    );
 }

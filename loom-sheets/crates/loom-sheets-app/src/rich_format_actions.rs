@@ -73,10 +73,10 @@ pub(crate) fn publish_viewport(
                 font_families[slot_idx * mat_cols.len() + col_off] =
                     SharedString::from(fam.as_str());
             }
-            if let Some(Value::Text(s)) = values.get(&cell) {
-                if let Some((kind, vals)) = loom_sheets_core::sparkline::decode_sparkline(s) {
+            if !crate::parity_actions::show_formulas_enabled() {
+                if let Some(Value::Sparkline(kind, vals)) = values.get(&cell) {
                     let cmd = loom_sheets_core::sparkline::sparkline_path_commands(
-                        kind, &vals, 100.0, 24.0,
+                        *kind, vals, 100.0, 24.0,
                     );
                     if !cmd.is_empty() {
                         if !has_any_spark {
@@ -199,16 +199,30 @@ fn build_merged_views(
         let raw_val = cell_value(sheet, values, anchor.row, anchor.col);
         let base_style = sheet.cell_style(anchor);
         let formatted_val = base_style.format_value(&raw_val);
-        let display_val = match sheet
-            .raw(anchor)
-            .filter(|r| crate::parity_actions::show_formulas_enabled() && r.starts_with('='))
-        {
-            Some(raw) => raw.to_string(),
-            None => base_style.format_value_fit(
-                &raw_val,
-                width / zoom.max(0.1),
-                formatting::effective_font_size(&base_style) as f32,
-            ),
+        let show_formulas = crate::parity_actions::show_formulas_enabled();
+        let sparkline_cmd = if !show_formulas {
+            if let Some(Value::Sparkline(kind, vals)) = values.get(&anchor) {
+                loom_sheets_core::sparkline::sparkline_path_commands(*kind, vals, 100.0, 24.0)
+            } else {
+                String::new()
+            }
+        } else {
+            String::new()
+        };
+        let display_val = if !sparkline_cmd.is_empty() {
+            String::new()
+        } else {
+            match sheet
+                .raw(anchor)
+                .filter(|r| show_formulas && r.starts_with('='))
+            {
+                Some(raw) => raw.to_string(),
+                None => base_style.format_value_fit(
+                    &raw_val,
+                    width / zoom.max(0.1),
+                    formatting::effective_font_size(&base_style) as f32,
+                ),
+            }
         };
         let effective = sheet.effective_style(anchor, &formatted_val);
         let numeric = matches!(values.get(&anchor), Some(Value::Number(_)))
@@ -234,6 +248,7 @@ fn build_merged_views(
             strikethrough: effective.strikethrough,
             font_px: formatting::effective_font_size(&effective) as i32,
             font_family: SharedString::from(effective.font_family.as_deref().unwrap_or("Inter")),
+            sparkline: SharedString::from(sparkline_cmd),
             ink: effective
                 .text_color
                 .map_or(-1, |rgb| (rgb & 0x00FF_FFFF) as i32),

@@ -146,7 +146,11 @@ def sheets_shape_label_errors(source: str, palettes: dict, minimum: float) -> li
         for index, color in enumerate(expected_fills)
     )
     expected_mapping += ":Theme.palette().surface-raised):Theme.palette().surface"
-    if "".join(background_expression.split()) != expected_mapping:
+    normalized_bg = "".join(background_expression.split())
+    if normalized_bg not in (
+        expected_mapping,
+        f"self.is-path-shape?transparent:({expected_mapping})",
+    ):
         result.append("Sheets shape background must preserve its approved fill mapping and fallbacks")
     if not valid_fill_counts or fill_indices != list(range(7)):
         return result

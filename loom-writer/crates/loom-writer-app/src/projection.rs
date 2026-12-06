@@ -130,6 +130,7 @@ fn fragment_block(block: &RichBlock, start: usize, end: usize) -> RichBlock {
     let end = floor_char_boundary(text, end).max(start);
     let mut fragment = RichBlock::new(block.id, block.kind.as_str(), &text[start..end]);
     fragment.style = block.style.clone();
+    fragment.equation = block.equation.clone();
     fragment.runs = block
         .runs
         .iter()

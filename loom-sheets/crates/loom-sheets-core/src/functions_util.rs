@@ -16,6 +16,7 @@ pub(crate) fn to_number(value: Value) -> Result<f64, CalcError> {
             Some(first) => to_number(first),
             None => Err(CalcError::Value),
         },
+        Value::Sparkline(_, _) => Err(CalcError::Value),
     }
 }
 
@@ -32,6 +33,7 @@ pub(crate) fn to_text(value: Value) -> Result<String, CalcError> {
             Some(first) => to_text(first),
             None => Ok(String::new()),
         },
+        Value::Sparkline(_, _) => Ok(String::new()),
     }
 }
 
@@ -52,6 +54,7 @@ pub(crate) fn to_bool(value: Value) -> Result<bool, CalcError> {
             Some(first) => to_bool(first),
             None => Err(CalcError::Value),
         },
+        Value::Sparkline(_, _) => Err(CalcError::Value),
     }
 }
 

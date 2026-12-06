@@ -121,7 +121,7 @@ fn display_cell(sheet: &Sheet, vals: &HashMap<CellRef, Value>, row: u32, col: u3
     let cell = CellRef { row, col };
     if let Some(val) = vals.get(&cell) {
         match val {
-            Value::Empty => String::new(),
+            Value::Empty | Value::Sparkline(_, _) => String::new(),
             Value::Number(n) => format_pivot_number(*n),
             Value::Text(s) => s.clone(),
             Value::Bool(b) => if *b { "TRUE" } else { "FALSE" }.to_string(),

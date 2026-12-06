@@ -35,12 +35,36 @@ export component MergedCellLayer inherits Rectangle {
         border-width: m.is-active ? 2px : 1px;
         border-color: m.is-active ? Theme.palette().accent : root.grid-line;
 
+        if m.in-selection && !m.is-active && self.dark-explicit-ink : Rectangle {
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            height: parent.height;
+            background: Theme.palette().accent.transparentize(0.84);
+            border-width: 1px;
+            border-color: Theme.palette().accent;
+        }
         if m.border-top : Rectangle { x: 0px; y: 0px; width: parent.width; height: 2px; background: Theme.palette().ink; }
         if m.border-bottom : Rectangle { x: 0px; y: parent.height - 2px; width: parent.width; height: 2px; background: Theme.palette().ink; }
         if m.border-left : Rectangle { x: 0px; y: 0px; width: 2px; height: parent.height; background: Theme.palette().ink; }
         if m.border-right : Rectangle { x: parent.width - 2px; y: 0px; width: 2px; height: parent.height; background: Theme.palette().ink; }
 
+        if m.sparkline != "" && !(m.is-active && root.editing) : Path {
+            x: 4px;
+            y: 4px;
+            width: parent.width - 8px;
+            height: parent.height - 8px;
+            viewbox-x: 0;
+            viewbox-y: 0;
+            viewbox-width: 100;
+            viewbox-height: 24;
+            stroke: Theme.palette().accent;
+            stroke-width: 1.5px;
+            fill: transparent;
+            commands: m.sparkline;
+        }
         Text {
+            visible: m.sparkline == "" || (m.is-active && root.editing);
             x: 8px;
             width: parent.width - 16px;
             height: parent.height;

@@ -183,9 +183,9 @@ export component SheetChartPlotArea inherits Rectangle {
                 border-radius: 3px;
                 property <float> signed-val: idx < root.normalized.length ? root.normalized[idx] : 0.0;
                 property <float> sec-val: idx < SheetChartConfig.secondary-normalized.length ? SheetChartConfig.secondary-normalized[idx] : 0.0;
-                property <length> zero-x: parent.width * (1.0 - root.bar-baseline-fraction);
-                property <length> bar-w: parent.width * abs(self.signed-val);
-                property <length> sec-w: self.sec-val > 0.0 ? parent.width * self.sec-val : 0px;
+                property <length> zero-x: self.width * (1.0 - root.bar-baseline-fraction);
+                property <length> bar-w: self.width * abs(self.signed-val);
+                property <length> sec-w: self.sec-val > 0.0 ? self.width * self.sec-val : 0px;
                 Rectangle {
                     x: parent.zero-x;
                     y: 0px;
@@ -269,16 +269,16 @@ export component SheetChartPlotArea inherits Rectangle {
                 border-width: idx == root.selected-point ? 2px : 0px;
                 border-color: Theme.palette().ink;
                 border-radius: 4px;
-                property <float> sec-h: idx < SheetChartConfig.secondary-normalized.length ? SheetChartConfig.secondary-normalized[idx] : 0.0;
-                if root.kind == "stacked-column" && self.sec-h > 0.0 : Rectangle {
-                    x: 0px;
-                    y: 0px;
-                    width: parent.width;
-                    height: min(parent.height, bar-column.bar-area-height * parent.sec-h);
-                    border-radius: 4px;
-                    background: Theme.palette().accent-hover;
-                    opacity: 0.72;
-                }
+            }
+            if root.kind == "stacked-column" && idx < SheetChartConfig.secondary-normalized.length && SheetChartConfig.secondary-normalized[idx] > 0.0 && bar-column.signed-bar-height >= 0.0 : Rectangle {
+                property <length> sec-px: bar-column.bar-area-height * SheetChartConfig.secondary-normalized[idx];
+                x: parent.width * 0.18;
+                width: parent.width * 0.64;
+                y: max(bar-column.bar-origin-y, bar-column.bar-shape-y - self.sec-px);
+                height: min(bar-column.bar-shape-y - bar-column.bar-origin-y, self.sec-px);
+                border-radius: 4px;
+                background: Theme.palette().accent-hover;
+                opacity: 0.72;
             }
 
             Rectangle {
