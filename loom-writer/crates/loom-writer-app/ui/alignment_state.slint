@@ -66,4 +66,47 @@ export global WriterFormatState {
     in-out property <length> margin-right-px: 72px;
     in-out property <string> watermark-text: "";
     callback set-watermark-text(string);
+
+    // Text Highlight (CharacterStyle.background)
+    in-out property <string> highlight-color: "";
+    in-out property <bool> highlight-color-mixed: false;
+    in-out property <bool> highlight-palette-open: false;
+    in-out property <string> highlight-color-value: "";
+    in-out property <color> highlight-color-swatch: #FEF08A;
+    in-out property <string> highlight-color-label: "None";
+    in-out property <string> highlight-input: "";
+    in-out property <string> highlight-error: "";
+    callback select-highlight-color(string);
+    callback reset-highlight-color();
+    callback apply-highlight-color();
+    callback cancel-highlight-color();
+    callback clear-highlight-color-error();
+
+    // Paragraph Spacing, Pagination & Named Styles
+    in-out property <string> space-before-value: "0";
+    in-out property <string> space-after-value: "8";
+    in-out property <string> line-spacing-custom-value: "1.15";
+    in-out property <bool> keep-with-next: false;
+    in-out property <bool> page-break-before: false;
+    callback apply-space-before(string) -> bool;
+    callback apply-space-after(string) -> bool;
+    callback apply-custom-line-spacing(string) -> bool;
+    callback toggle-keep-with-next();
+    callback toggle-page-break-before();
+
+    // 0 Title, 1 Subtitle, 2 H1, 3 H2, 4 H3, 5 Body, 6 Caption, 7 Footnote
+    in-out property <int> paragraph-style-index: 5;
+    in-out property <bool> paragraph-style-modified: false;
+    callback select-paragraph-style(int);
+    callback update-paragraph-style(int);
+
+    // Multi-column, Page-Layout Mode, Two-Up Facing Pages, TOC Update & Equations
+    in-out property <int> column-count-index: 0;
+    in-out property <bool> page-layout-mode: false;
+    in-out property <bool> two-up-pages: false;
+    callback select-column-count(int);
+    callback set-page-layout-mode(bool);
+    callback toggle-two-up-pages();
+    callback update-toc();
+    callback insert-equation(string);
 }

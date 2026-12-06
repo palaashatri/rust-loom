@@ -199,6 +199,7 @@ pub(super) fn render_row(
         has_color: false,
         color: slint::Color::from_argb_encoded(0),
         table_cell: false,
+        equation: block.equation.is_some(),
     }
 }
 

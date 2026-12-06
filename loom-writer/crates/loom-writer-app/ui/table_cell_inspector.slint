@@ -1,0 +1,65 @@
+import { LoomSectionHeader, LoomButton, LoomSegmentedControl } from "foundation.slint";
+import { Theme } from "theme.slint";
+
+export component TableCellInspector inherits VerticalLayout {
+    in property <int> cell-vertical-align: 0; // 0 Top, 1 Middle, 2 Bottom
+    callback table-action(string);
+
+    spacing: Theme.tokens.space.md;
+
+    LoomSectionHeader { title: "Cell Fill"; }
+
+    VerticalLayout {
+        padding-left: Theme.tokens.space.xl;
+        padding-right: Theme.tokens.space.xl;
+        spacing: Theme.tokens.space.xs;
+
+        HorizontalLayout {
+            spacing: Theme.tokens.space.xs;
+            for swatch in [
+                { id: "cell-fill:#FFFFFF", c: #FFFFFF, name: "White" },
+                { id: "cell-fill:#F1F5F9", c: #F1F5F9, name: "Slate" },
+                { id: "cell-fill:#EDE9FE", c: #EDE9FE, name: "Lavender" },
+                { id: "cell-fill:#DBEAFE", c: #DBEAFE, name: "Sky" },
+                { id: "cell-fill:#DCFCE7", c: #DCFCE7, name: "Mint" },
+                { id: "cell-fill:#FEF3C7", c: #FEF3C7, name: "Amber" },
+            ] : Rectangle {
+                horizontal-stretch: 1;
+                height: 24px;
+                border-radius: Theme.tokens.metrics.radius-small;
+                background: swatch.c;
+                border-width: 1px;
+                border-color: Theme.palette().border-strong;
+                accessible-role: button;
+                accessible-label: "Cell fill " + swatch.name;
+                accessible-action-default => { root.table-action(swatch.id); }
+                TouchArea { clicked => { root.table-action(swatch.id); } }
+            }
+        }
+
+        LoomButton {
+            horizontal-stretch: 1;
+            height: Theme.scaled-control-height;
+            label: "Clear Cell Fill";
+            variant: "secondary";
+            clicked => { root.table-action("cell-fill:clear"); }
+        }
+    }
+
+    LoomSectionHeader { title: "Cell Alignment"; }
+
+    VerticalLayout {
+        padding-left: Theme.tokens.space.xl;
+        padding-right: Theme.tokens.space.xl;
+        spacing: Theme.tokens.space.xs;
+
+        LoomSegmentedControl {
+            items: ["Top", "Middle", "Bottom"];
+            current: root.cell-vertical-align;
+            label: "Cell Vertical Alignment";
+            selected(idx) => {
+                root.table-action(idx == 1 ? "cell-valign:middle" : idx == 2 ? "cell-valign:bottom" : "cell-valign:top");
+            }
+        }
+    }
+}

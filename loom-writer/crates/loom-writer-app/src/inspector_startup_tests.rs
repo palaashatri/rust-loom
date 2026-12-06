@@ -341,8 +341,8 @@ fn common_formatting_and_page_setup_stay_separate_from_many_comments() {
     }
 }
 
-/// Whether the keyboard focus sits inside the inspector's Format/Document tab
-/// strip, judged by window geometry (the focused item's centre inside the strip).
+/// Whether the keyboard focus sits inside the inspector header / close stop,
+/// judged by window geometry.
 fn focus_is_on_inspector_tabs(app: &WriterApp) -> bool {
     use slint::private_unstable_api::re_exports::WindowInner;
     let Some(item) = WindowInner::from_pub(app.window())
@@ -358,10 +358,10 @@ fn focus_is_on_inspector_tabs(app: &WriterApp) -> bool {
         origin.x + geometry.size.width / 2.0,
         origin.y + geometry.size.height / 2.0,
     );
-    let tabs = ElementHandle::find_by_accessible_label(app, "Inspector tab")
+    let close_btn = ElementHandle::find_by_accessible_label(app, "Close inspector")
         .next()
-        .expect("the inspector tab strip exists");
-    let (p, s) = (tabs.absolute_position(), tabs.size());
+        .expect("the inspector close button exists");
+    let (p, s) = (close_btn.absolute_position(), close_btn.size());
     cx >= p.x && cx <= p.x + s.width && cy >= p.y && cy <= p.y + s.height
 }
 

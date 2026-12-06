@@ -18,7 +18,14 @@ use crate::{
 const TOP_MARGIN: f32 = 28.0;
 
 type Row = (String, i32, bool);
-type ThumbKey = (i32, i32, u32, Vec<String>);
+type ThumbKey = (
+    i32,
+    i32,
+    u32,
+    bool,
+    Vec<String>,
+    Vec<Vec<(u32, u32, u32, u32, &'static str)>>,
+);
 
 std::thread_local! {
     /// What the pane currently shows, so unchanged text does not rebuild it.
@@ -59,55 +66,109 @@ fn current_heading(entries: &[OutlineEntry], doc: &WriterDocument) -> Option<usi
 fn publish_page_thumbnails(app: &WriterApp, doc: &WriterDocument) {
     let thumbs = app.global::<crate::PageThumbnailsState>();
     let page_style = doc.page.page_style();
+    let page_w = page_style.width_pt.max(1.0);
     let page_h = page_style.height_pt.max(1.0);
-    let aspect_ratio = (page_h / page_style.width_pt.max(1.0)).clamp(0.4, 2.5);
+    let page_gap_pt = app.get_page_gap_pt().max(0.0);
+    let pitch = (page_h + page_gap_pt).max(1.0);
+    let aspect_ratio = (page_h / page_w).clamp(0.4, 2.5);
+    let zoom = app.get_page_zoom().max(0.25);
     let pages = doc.paginate(&page_style).ok();
     let page_count = pages
         .as_ref()
         .map(|p| p.len().max(1) as i32)
         .unwrap_or_else(|| app.get_page_count().max(1));
-    let current_page = ((app.get_scroll_y() / page_h).floor() as i32 + 1).clamp(1, page_count);
-    let previews: Vec<String> = if let Some(pages) = pages {
-        pages
-            .iter()
-            .map(|page| {
-                let mut text = String::new();
-                for frag in &page.fragments {
-                    let t = frag.text.trim();
-                    if !t.is_empty() {
-                        if !text.is_empty() {
-                            text.push(' ');
-                        }
-                        text.push_str(t);
-                        if text.chars().count() >= 120 {
-                            break;
-                        }
+    // Scroll offsets are in zoomed px with a 24px top inset (`PAGE_TOP_INSET`).
+    let scroll_pt = ((app.get_scroll_y() / zoom) - PAGE_TOP_INSET).max(0.0);
+    let current_page = ((scroll_pt / pitch).floor() as i32 + 1).clamp(1, page_count);
+    let dark_paper = app.get_page_appearance() == "black";
+
+    let mut previews = Vec::with_capacity(page_count as usize);
+    let mut page_blocks: Vec<Vec<(u32, u32, u32, u32, &'static str)>> =
+        Vec::with_capacity(page_count as usize);
+    if let Some(pages) = pages {
+        for page in &pages {
+            let mut text = String::new();
+            let mut blocks = Vec::new();
+            for (frag_idx, frag) in page.fragments.iter().enumerate() {
+                let t = frag.text.trim();
+                if !t.is_empty() && text.chars().count() < 120 {
+                    if !text.is_empty() {
+                        text.push(' ');
                     }
+                    text.push_str(t);
                 }
-                text.chars().take(120).collect()
-            })
-            .collect()
+                if blocks.len() < 18 {
+                    let block = doc.blocks.iter().find(|b| b.id == frag.block_id);
+                    let kind = if block.is_some_and(|b| b.kind.starts_with("heading")) {
+                        "heading"
+                    } else if block.is_some_and(|b| b.table.is_some()) {
+                        "table"
+                    } else if block.is_some_and(|b| b.image.is_some()) {
+                        "image"
+                    } else if block.is_some_and(|b| b.equation.is_some()) {
+                        "equation"
+                    } else {
+                        "text"
+                    };
+                    let y_frac = (0.08 + (frag_idx as f32) * 0.055).clamp(0.04, 0.90);
+                    let x_frac = 0.08f32;
+                    let w_frac: f32 = if kind == "heading" { 0.62 } else { 0.84 };
+                    let h_frac: f32 = match kind {
+                        "heading" => 0.045,
+                        "table" | "image" => 0.10,
+                        _ => 0.03,
+                    };
+                    let _ = (page_w, page_h);
+                    blocks.push((
+                        x_frac.to_bits(),
+                        y_frac.to_bits(),
+                        w_frac.to_bits(),
+                        h_frac.to_bits(),
+                        kind,
+                    ));
+                }
+            }
+            previews.push(text.chars().take(120).collect());
+            page_blocks.push(blocks);
+        }
     } else {
-        vec![String::new(); page_count as usize]
-    };
+        previews = vec![String::new(); page_count as usize];
+        page_blocks = vec![Vec::new(); page_count as usize];
+    }
+
     let key: ThumbKey = (
         page_count,
         current_page,
         aspect_ratio.to_bits(),
+        dark_paper,
         previews.clone(),
+        page_blocks.clone(),
     );
     if PUBLISHED_THUMBS.with(|cell| cell.borrow().as_ref() == Some(&key)) {
         return;
     }
     let model: Vec<crate::WriterPageThumbnail> = previews
         .iter()
+        .zip(page_blocks.iter())
         .enumerate()
-        .map(|(i, preview)| {
+        .map(|(i, (preview, blocks))| {
             let page_number = i as i32 + 1;
+            let thumb_blocks: Vec<crate::WriterThumbnailBlock> = blocks
+                .iter()
+                .map(|&(x, y, w, h, kind)| crate::WriterThumbnailBlock {
+                    x_frac: f32::from_bits(x),
+                    y_frac: f32::from_bits(y),
+                    w_frac: f32::from_bits(w),
+                    h_frac: f32::from_bits(h),
+                    kind: kind.into(),
+                })
+                .collect();
             crate::WriterPageThumbnail {
                 page_number,
                 preview: preview.as_str().into(),
                 active: page_number == current_page,
+                dark_paper,
+                blocks: Rc::new(VecModel::from(thumb_blocks)).into(),
             }
         })
         .collect();
@@ -214,8 +275,16 @@ pub(crate) fn jump_to_page(app: &WriterApp, state: &GuiState, page: usize) {
     let page_count = app.get_page_count().max(1) as usize;
     let target = page.clamp(1, page_count);
     let page_h = snapshot.page.page_style().height_pt.max(1.0);
+    let page_gap_pt = app.get_page_gap_pt().max(0.0);
+    let zoom = app.get_page_zoom().max(0.25);
     let mut viewport = *state.viewport.borrow();
-    viewport.scroll_y = normalize_page_scroll((target - 1) as f32 * page_h);
+    let target_pt = (target - 1) as f32 * (page_h + page_gap_pt);
+    let raw_y = if target == 1 {
+        0.0
+    } else {
+        (PAGE_TOP_INSET + target_pt) * zoom
+    };
+    viewport.scroll_y = normalize_page_scroll(raw_y);
     *state.viewport.borrow_mut() = viewport;
     app.set_scroll_y(viewport.scroll_y);
     app.global::<crate::PageThumbnailsState>()
@@ -224,25 +293,95 @@ pub(crate) fn jump_to_page(app: &WriterApp, state: &GuiState, page: usize) {
     app.invoke_focus_page();
 }
 
-/// Inserts a formatted Table of Contents at the current selection with undo history.
+const TOC_HEADER: &str = "Table of Contents";
+
+fn format_toc_text(doc: &WriterDocument) -> Option<(String, usize)> {
+    let entries = doc.generate_toc();
+    if entries.is_empty() {
+        return None;
+    }
+    let page_style = doc.page.page_style();
+    let pages = doc.paginate(&page_style).ok();
+    let mut lines = vec![TOC_HEADER.to_string()];
+    for entry in &entries {
+        if entry.title.trim() == TOC_HEADER {
+            continue;
+        }
+        let page_num = pages
+            .as_ref()
+            .and_then(|p| {
+                p.iter()
+                    .position(|page| page.fragments.iter().any(|f| f.block_id == entry.block_id))
+                    .map(|idx| idx + 1)
+            })
+            .unwrap_or(1);
+        let indent = "  ".repeat(entry.level.saturating_sub(1) as usize);
+        let leader_count = 36usize
+            .saturating_sub(indent.len() + entry.title.chars().count())
+            .max(3);
+        let dots = ".".repeat(leader_count);
+        lines.push(format!("{indent}{} {dots} {page_num}", entry.title));
+    }
+    Some((lines.join("\n") + "\n", entries.len()))
+}
+
+/// Inserts a formatted Table of Contents with page numbers and leader dots.
 pub(crate) fn insert_toc(app: &WriterApp, state: &Rc<GuiState>) {
     let mut next = state.current.borrow().clone();
-    let entries = next.generate_toc();
-    if entries.is_empty() {
+    let Some((toc_text, count)) = format_toc_text(&next) else {
         app.set_status_left("No headings found for Table of Contents".into());
         return;
-    }
-    let mut lines = vec!["Table of Contents".to_string()];
-    for entry in &entries {
-        let indent = "  ".repeat(entry.level.saturating_sub(1) as usize);
-        lines.push(format!("{indent}{}", entry.title));
-    }
-    let toc_text = lines.join("\n") + "\n";
+    };
     if next.replace_selection_text(&toc_text).is_ok() {
         let _ = crate::apply_with_history(app, state, next, crate::HistoryKind::DocumentAction);
-        app.set_status_left(
-            format!("Inserted Table of Contents ({} headings)", entries.len()).into(),
-        );
+        app.set_status_left(format!("Inserted Table of Contents ({count} headings)").into());
+    }
+}
+
+/// Rebuilds an existing Table of Contents block range in place, or inserts one.
+pub(crate) fn update_toc(app: &WriterApp, state: &Rc<GuiState>) {
+    let mut next = state.current.borrow().clone();
+    let Some((toc_text, count)) = format_toc_text(&next) else {
+        app.set_status_left("No headings found for Table of Contents".into());
+        return;
+    };
+    if let Some(start_idx) = next
+        .blocks
+        .iter()
+        .position(|b| b.text.as_str().trim() == TOC_HEADER)
+    {
+        let mut end_idx = start_idx + 1;
+        while end_idx < next.blocks.len() {
+            let line = next.blocks[end_idx].text.as_str();
+            if line.contains("...")
+                && line
+                    .trim_end()
+                    .chars()
+                    .last()
+                    .is_some_and(|c| c.is_ascii_digit())
+            {
+                end_idx += 1;
+            } else {
+                break;
+            }
+        }
+        let base_id = next.blocks.iter().map(|x| x.id).max().unwrap_or(0);
+        let mut new_blocks: Vec<loom_writer_core::RichBlock> = toc_text
+            .lines()
+            .enumerate()
+            .map(|(i, line)| {
+                let kind = if i == 0 { "heading2" } else { "paragraph" };
+                loom_writer_core::RichBlock::new(base_id + 1 + i as u64, kind, line)
+            })
+            .collect();
+        let tail = next.blocks.split_off(end_idx);
+        next.blocks.truncate(start_idx);
+        next.blocks.append(&mut new_blocks);
+        next.blocks.extend(tail);
+        let _ = crate::apply_with_history(app, state, next, crate::HistoryKind::DocumentAction);
+        app.set_status_left(format!("Updated Table of Contents ({count} headings)").into());
+    } else {
+        insert_toc(app, state);
     }
 }
 

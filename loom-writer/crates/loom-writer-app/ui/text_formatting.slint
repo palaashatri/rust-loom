@@ -12,6 +12,8 @@ import { ParagraphOptionsSection } from "paragraph_options.slint";
 import { WriterFontField } from "font_picker.slint";
 import { WriterFormatState } from "alignment_state.slint";
 import { WriterTableInspector } from "table_inspector.slint";
+import { ParagraphStylesDrawer } from "paragraph_styles_drawer.slint";
+import { TableCellInspector } from "table_cell_inspector.slint";
 
 component InspectorDivider inherits Rectangle {
     height: 1px;
@@ -24,6 +26,11 @@ export component WriterFormatTab inherits VerticalLayout {
     in-out property <bool> table-header-row: true;
     in-out property <bool> table-banded-rows: true;
     in-out property <bool> table-first-column: false;
+    in-out property <bool> table-total-row: false;
+    in-out property <bool> table-banded-columns: false;
+    in property <int> table-row-count: 3;
+    in property <int> table-col-count: 3;
+    in property <int> table-cell-valign: 0;
     in-out property <int> heading-level: 0;
     in-out property <int> font-size-pt: 11;
     in-out property <string> font-size-value: "11";
@@ -54,6 +61,18 @@ export component WriterFormatTab inherits VerticalLayout {
 
     property <string> font-size-draft: "11";
     property <bool> font-size-invalid: false;
+    property <string> space-before-draft: WriterFormatState.space-before-value;
+    property <bool> space-before-invalid: false;
+    property <string> space-after-draft: WriterFormatState.space-after-value;
+    property <bool> space-after-invalid: false;
+    property <string> line-spacing-draft: WriterFormatState.line-spacing-custom-value;
+    property <bool> line-spacing-invalid: false;
+    property <string> synced-space-before: WriterFormatState.space-before-value;
+    property <string> synced-space-after: WriterFormatState.space-after-value;
+    property <string> synced-line-spacing: WriterFormatState.line-spacing-custom-value;
+    changed synced-space-before => { root.space-before-draft = root.synced-space-before; root.space-before-invalid = false; }
+    changed synced-space-after => { root.space-after-draft = root.synced-space-after; root.space-after-invalid = false; }
+    changed synced-line-spacing => { root.line-spacing-draft = root.synced-line-spacing; root.line-spacing-invalid = false; }
     property <bool> paragraph-options-expanded: false;
     property <bool> baseline-options-expanded: false;
     property <int> table-subtab: 1;
@@ -74,7 +93,7 @@ export component WriterFormatTab inherits VerticalLayout {
                 padding-left: Theme.tokens.space.xl;
                 padding-right: Theme.tokens.space.xl;
                 LoomSegmentedControl {
-                    items: ["Text", "Table"];
+                    items: ["Text", "Table", "Cell"];
                     current <=> root.table-subtab;
                     label: "Format Scope";
                 }
@@ -84,8 +103,16 @@ export component WriterFormatTab inherits VerticalLayout {
                 header-row <=> root.table-header-row;
                 banded-rows <=> root.table-banded-rows;
                 first-column <=> root.table-first-column;
+                total-row <=> root.table-total-row;
+                banded-columns <=> root.table-banded-columns;
+                row-count: root.table-row-count;
+                col-count: root.table-col-count;
                 set-table-style(id) => { root.set-table-style(id); }
                 toggle-table-option(opt) => { root.toggle-table-option(opt); }
+                table-action(act) => { root.table-action(act); }
+            }
+            if root.is-table-selected && root.table-subtab == 2 : TableCellInspector {
+                cell-vertical-align: root.table-cell-valign;
                 table-action(act) => { root.table-action(act); }
             }
 
@@ -93,6 +120,8 @@ export component WriterFormatTab inherits VerticalLayout {
             spacing: Theme.tokens.space.sm;
 
         LoomSectionHeader { title: "Text Style"; }
+
+        ParagraphStylesDrawer { }
 
         VerticalLayout {
             padding-left: Theme.tokens.space.xl;
@@ -303,6 +332,48 @@ export component WriterFormatTab inherits VerticalLayout {
                 }
                 close-requested => { WriterFormatState.cancel-foreground-color(); }
             }
+
+            LoomColorWell {
+                label: "Text Highlight";
+                accessible-name: "Text Highlight";
+                description: WriterFormatState.highlight-color-mixed
+                    ? "Highlight color is mixed across the selection"
+                    : WriterFormatState.highlight-color != ""
+                        ? "Highlight color " + WriterFormatState.highlight-color
+                        : "Highlight color None";
+                current-color: WriterFormatState.highlight-color-swatch;
+                is-automatic: WriterFormatState.highlight-color-value == "" && !WriterFormatState.highlight-color-mixed;
+                is-mixed: WriterFormatState.highlight-color-mixed;
+                color-label: WriterFormatState.highlight-color-label;
+                open: WriterFormatState.highlight-palette-open;
+                enabled: WriterFormatState.inline-formatting-available;
+                toggled => {
+                    if (!WriterFormatState.highlight-palette-open) {
+                        WriterFormatState.highlight-input = WriterFormatState.highlight-color-value;
+                        WriterFormatState.clear-highlight-color-error();
+                    }
+                    WriterFormatState.highlight-palette-open = !WriterFormatState.highlight-palette-open;
+                }
+            }
+
+            if WriterFormatState.highlight-palette-open : LoomColorPalette {
+                swatches: WriterFormatState.color-swatches;
+                selected-hex: WriterFormatState.highlight-color-value;
+                is-automatic: WriterFormatState.highlight-color-value == "" && !WriterFormatState.highlight-color-mixed;
+                is-mixed: WriterFormatState.highlight-color-mixed;
+                kind-label: "Highlight color";
+                hex-input <=> WriterFormatState.highlight-input;
+                hex-error: WriterFormatState.highlight-error;
+                enabled: WriterFormatState.inline-formatting-available;
+                select-color(hex) => { WriterFormatState.select-highlight-color(hex); }
+                select-automatic => { WriterFormatState.reset-highlight-color(); }
+                hex-edited(_) => { WriterFormatState.clear-highlight-color-error(); }
+                hex-submitted(hex) => {
+                    WriterFormatState.highlight-input = hex;
+                    WriterFormatState.apply-highlight-color();
+                }
+                close-requested => { WriterFormatState.cancel-highlight-color(); }
+            }
         }
 
         InspectorDivider { }
@@ -394,6 +465,103 @@ export component WriterFormatTab inherits VerticalLayout {
                 current <=> root.line-spacing-index;
                 label: "Line Spacing";
                 selected(idx) => { root.select-line-spacing(idx); }
+            }
+        }
+
+        if !Theme.rtl : HorizontalLayout {
+            spacing: Theme.tokens.space.xs;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 2px;
+                Text { text: "Line"; font-size: Theme.type.micro; color: Theme.palette().ink-secondary; horizontal-alignment: left; }
+                LoomNumericField {
+                    label: "Custom line spacing";
+                    unit: "x";
+                    field-min-width: 58px;
+                    value <=> root.line-spacing-draft;
+                    invalid: root.line-spacing-invalid;
+                    edited(_) => { root.line-spacing-invalid = false; }
+                    accepted(v) => { root.line-spacing-invalid = !WriterFormatState.apply-custom-line-spacing(v); }
+                    cancelled => { root.line-spacing-draft = WriterFormatState.line-spacing-custom-value; root.line-spacing-invalid = false; }
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 2px;
+                Text { text: "Before"; font-size: Theme.type.micro; color: Theme.palette().ink-secondary; horizontal-alignment: left; }
+                LoomNumericField {
+                    label: "Space before paragraph";
+                    unit: "pt";
+                    field-min-width: 58px;
+                    value <=> root.space-before-draft;
+                    invalid: root.space-before-invalid;
+                    edited(_) => { root.space-before-invalid = false; }
+                    accepted(v) => { root.space-before-invalid = !WriterFormatState.apply-space-before(v); }
+                    cancelled => { root.space-before-draft = WriterFormatState.space-before-value; root.space-before-invalid = false; }
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 2px;
+                Text { text: "After"; font-size: Theme.type.micro; color: Theme.palette().ink-secondary; horizontal-alignment: left; }
+                LoomNumericField {
+                    label: "Space after paragraph";
+                    unit: "pt";
+                    field-min-width: 58px;
+                    value <=> root.space-after-draft;
+                    invalid: root.space-after-invalid;
+                    edited(_) => { root.space-after-invalid = false; }
+                    accepted(v) => { root.space-after-invalid = !WriterFormatState.apply-space-after(v); }
+                    cancelled => { root.space-after-draft = WriterFormatState.space-after-value; root.space-after-invalid = false; }
+                }
+            }
+        }
+        if Theme.rtl : HorizontalLayout {
+            spacing: Theme.tokens.space.xs;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 2px;
+                Text { text: "After"; font-size: Theme.type.micro; color: Theme.palette().ink-secondary; horizontal-alignment: right; }
+                LoomNumericField {
+                    label: "Space after paragraph";
+                    unit: "pt";
+                    field-min-width: 58px;
+                    value <=> root.space-after-draft;
+                    invalid: root.space-after-invalid;
+                    edited(_) => { root.space-after-invalid = false; }
+                    accepted(v) => { root.space-after-invalid = !WriterFormatState.apply-space-after(v); }
+                    cancelled => { root.space-after-draft = WriterFormatState.space-after-value; root.space-after-invalid = false; }
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 2px;
+                Text { text: "Before"; font-size: Theme.type.micro; color: Theme.palette().ink-secondary; horizontal-alignment: right; }
+                LoomNumericField {
+                    label: "Space before paragraph";
+                    unit: "pt";
+                    field-min-width: 58px;
+                    value <=> root.space-before-draft;
+                    invalid: root.space-before-invalid;
+                    edited(_) => { root.space-before-invalid = false; }
+                    accepted(v) => { root.space-before-invalid = !WriterFormatState.apply-space-before(v); }
+                    cancelled => { root.space-before-draft = WriterFormatState.space-before-value; root.space-before-invalid = false; }
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 2px;
+                Text { text: "Line"; font-size: Theme.type.micro; color: Theme.palette().ink-secondary; horizontal-alignment: right; }
+                LoomNumericField {
+                    label: "Custom line spacing";
+                    unit: "x";
+                    field-min-width: 58px;
+                    value <=> root.line-spacing-draft;
+                    invalid: root.line-spacing-invalid;
+                    edited(_) => { root.line-spacing-invalid = false; }
+                    accepted(v) => { root.line-spacing-invalid = !WriterFormatState.apply-custom-line-spacing(v); }
+                    cancelled => { root.line-spacing-draft = WriterFormatState.line-spacing-custom-value; root.line-spacing-invalid = false; }
+                }
             }
         }
         }

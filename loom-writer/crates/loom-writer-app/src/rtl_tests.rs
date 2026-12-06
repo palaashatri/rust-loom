@@ -22,7 +22,7 @@ const SURFACES: [&str; 17] = [
     "inspector",
     "inspector-document",
     "navigator",
-    "menu-View",
+    "menu-View options",
     "menu-Zoom 100%",
     "menu-Insert",
     "menu-Export",

@@ -25,14 +25,11 @@ pub(crate) fn sync(app: &crate::WriterApp, state: &crate::GuiState) {
     loom_desktop::macos_window::set_represented_path(&handle, save_path.as_deref());
 }
 
-/// The window title: the document's name, starred while it has unsaved
-/// changes, then the application name.
+/// The window title formatted via [`loom_desktop::macos_window::format_window_title`]
+/// so macOS omits `"*"` and `" — Loom Writer"` while native dirty-dot and proxy
+/// icons represent document state.
 pub(crate) fn window_title(name: &str, dirty: bool) -> String {
-    if dirty {
-        format!("{name} * - Loom Writer")
-    } else {
-        format!("{name} - Loom Writer")
-    }
+    loom_desktop::macos_window::format_window_title(name, dirty, "Loom Writer")
 }
 
 #[cfg(test)]
@@ -58,12 +55,15 @@ mod tests {
         let (app, state) = test_state(text_document("hello"), dialogs);
         crate::wire_writer_shared_callbacks(&app, &state, None);
         crate::apply_state(&app, &state);
-        assert_eq!(app.get_window_title().as_str(), "Test - Loom Writer");
+        assert_eq!(app.get_window_title().as_str(), window_title("Test", false));
         state.current.borrow_mut().replace_paragraphs("changed");
         crate::apply_state(&app, &state);
-        assert_eq!(app.get_window_title().as_str(), "Test * - Loom Writer");
+        assert_eq!(app.get_window_title().as_str(), window_title("Test", true));
         app.invoke_save_doc();
-        assert_eq!(app.get_window_title().as_str(), "Report - Loom Writer");
+        assert_eq!(
+            app.get_window_title().as_str(),
+            window_title("Report", false)
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 

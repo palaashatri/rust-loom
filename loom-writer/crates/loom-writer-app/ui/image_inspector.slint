@@ -1,4 +1,4 @@
-import { LoomSectionHeader, LoomButton } from "foundation.slint";
+import { LoomSectionHeader, LoomButton, LoomIconButton, LoomNumericField, LoomSegmentedControl } from "foundation.slint";
 import { Theme } from "theme.slint";
 
 export component ImageWrapInspector inherits Rectangle {
@@ -10,6 +10,8 @@ export component ImageWrapInspector inherits Rectangle {
     in property <string> y-offset-label: "0 pt";
     in property <string> margin-left-label: "9 pt";
     in property <string> margin-right-label: "9 pt";
+    in property <int> border-width-index: 0;
+    in property <string> image-border-color: "#1E293BFF";
 
     callback set-wrap-mode(int);
     callback set-wrap-side(int);
@@ -17,161 +19,252 @@ export component ImageWrapInspector inherits Rectangle {
     callback step-x-offset(float);
     callback step-y-offset(float);
     callback step-wrap-margin(string, float);
+    callback set-image-border(int, string);
 
     visible: root.has-image;
     height: root.has-image ? layout.preferred-height : 0px;
 
     layout := VerticalLayout {
-        spacing: 6px;
+        spacing: Theme.tokens.space.sm;
 
         LoomSectionHeader {
-            title: "Image Wrap";
+            title: "Image Wrap & Style";
         }
 
-        HorizontalLayout {
-            spacing: 4px;
-            LoomButton {
-                label: "Inline";
-                variant: root.wrap-mode-index == 0 ? "primary" : "secondary";
-                accessible-label: "Wrap mode: Inline";
-                clicked => { root.set-wrap-mode(0); }
-            }
-            LoomButton {
-                label: "Square";
-                variant: root.wrap-mode-index == 1 ? "primary" : "secondary";
-                accessible-label: "Wrap mode: Square";
-                clicked => { root.set-wrap-mode(1); }
-            }
-            LoomButton {
-                label: "Tight";
-                variant: root.wrap-mode-index == 2 ? "primary" : "secondary";
-                accessible-label: "Wrap mode: Tight";
-                clicked => { root.set-wrap-mode(2); }
-            }
-        }
+        VerticalLayout {
+            padding-left: Theme.tokens.space.xl;
+            padding-right: Theme.tokens.space.xl;
+            spacing: Theme.tokens.space.xs;
 
-        HorizontalLayout {
-            spacing: 4px;
-            LoomButton {
-                label: "Top/Bot";
-                variant: root.wrap-mode-index == 3 ? "primary" : "secondary";
-                accessible-label: "Wrap mode: Top and Bottom";
-                clicked => { root.set-wrap-mode(3); }
+            HorizontalLayout {
+                spacing: 4px;
+                LoomButton {
+                    horizontal-stretch: 1; min-width: 0px; height: Theme.scaled-control-height;
+                    label: "Inline";
+                    variant: root.wrap-mode-index == 0 ? "primary" : "secondary";
+                    accessible-label: "Wrap mode: Inline";
+                    clicked => { root.set-wrap-mode(0); }
+                }
+                LoomButton {
+                    horizontal-stretch: 1; min-width: 0px; height: Theme.scaled-control-height;
+                    label: "Square";
+                    variant: root.wrap-mode-index == 1 ? "primary" : "secondary";
+                    accessible-label: "Wrap mode: Square";
+                    clicked => { root.set-wrap-mode(1); }
+                }
+                LoomButton {
+                    horizontal-stretch: 1; min-width: 0px; height: Theme.scaled-control-height;
+                    label: "Tight";
+                    variant: root.wrap-mode-index == 2 ? "primary" : "secondary";
+                    accessible-label: "Wrap mode: Tight";
+                    clicked => { root.set-wrap-mode(2); }
+                }
             }
-            LoomButton {
-                label: "Behind";
-                variant: root.wrap-mode-index == 4 ? "primary" : "secondary";
-                accessible-label: "Wrap mode: Behind Text";
-                clicked => { root.set-wrap-mode(4); }
-            }
-            LoomButton {
-                label: "In Front";
-                variant: root.wrap-mode-index == 5 ? "primary" : "secondary";
-                accessible-label: "Wrap mode: In Front of Text";
-                clicked => { root.set-wrap-mode(5); }
-            }
-        }
 
-        if root.wrap-mode-index == 1 || root.wrap-mode-index == 2 : HorizontalLayout {
-            spacing: 4px;
-            LoomButton {
-                label: "Both";
-                variant: root.wrap-side-index == 0 ? "primary" : "secondary";
-                accessible-label: "Wrap side: Both";
-                clicked => { root.set-wrap-side(0); }
+            HorizontalLayout {
+                spacing: 4px;
+                LoomButton {
+                    horizontal-stretch: 1; min-width: 0px; height: Theme.scaled-control-height;
+                    label: "Top/Bot";
+                    variant: root.wrap-mode-index == 3 ? "primary" : "secondary";
+                    accessible-label: "Wrap mode: Top and Bottom";
+                    clicked => { root.set-wrap-mode(3); }
+                }
+                LoomButton {
+                    horizontal-stretch: 1; min-width: 0px; height: Theme.scaled-control-height;
+                    label: "Behind";
+                    variant: root.wrap-mode-index == 4 ? "primary" : "secondary";
+                    accessible-label: "Wrap mode: Behind Text";
+                    clicked => { root.set-wrap-mode(4); }
+                }
+                LoomButton {
+                    horizontal-stretch: 1; min-width: 0px; height: Theme.scaled-control-height;
+                    label: "In Front";
+                    variant: root.wrap-mode-index == 5 ? "primary" : "secondary";
+                    accessible-label: "Wrap mode: In Front of Text";
+                    clicked => { root.set-wrap-mode(5); }
+                }
             }
-            LoomButton {
-                label: "Left";
-                variant: root.wrap-side-index == 1 ? "primary" : "secondary";
-                accessible-label: "Wrap side: Left Only";
-                clicked => { root.set-wrap-side(1); }
-            }
-            LoomButton {
-                label: "Right";
-                variant: root.wrap-side-index == 2 ? "primary" : "secondary";
-                accessible-label: "Wrap side: Right Only";
-                clicked => { root.set-wrap-side(2); }
-            }
-            LoomButton {
-                label: "Largest";
-                variant: root.wrap-side-index == 3 ? "primary" : "secondary";
-                accessible-label: "Wrap side: Largest";
-                clicked => { root.set-wrap-side(3); }
-            }
-        }
 
-        if root.wrap-mode-index != 0 : HorizontalLayout {
-            spacing: 4px;
-            LoomButton {
-                label: "Left";
-                variant: root.wrap-align-index == 0 ? "primary" : "secondary";
-                accessible-label: "Horizontal align: Left";
-                clicked => { root.set-wrap-align(0); }
+            if root.wrap-mode-index == 1 || root.wrap-mode-index == 2 : HorizontalLayout {
+                spacing: 4px;
+                LoomButton {
+                    horizontal-stretch: 1; min-width: 0px; height: Theme.scaled-control-height;
+                    label: "Both";
+                    variant: root.wrap-side-index == 0 ? "primary" : "secondary";
+                    accessible-label: "Wrap side: Both";
+                    clicked => { root.set-wrap-side(0); }
+                }
+                LoomButton {
+                    horizontal-stretch: 1; min-width: 0px; height: Theme.scaled-control-height;
+                    label: "Left";
+                    variant: root.wrap-side-index == 1 ? "primary" : "secondary";
+                    accessible-label: "Wrap side: Left Only";
+                    clicked => { root.set-wrap-side(1); }
+                }
+                LoomButton {
+                    horizontal-stretch: 1; min-width: 0px; height: Theme.scaled-control-height;
+                    label: "Right";
+                    variant: root.wrap-side-index == 2 ? "primary" : "secondary";
+                    accessible-label: "Wrap side: Right Only";
+                    clicked => { root.set-wrap-side(2); }
+                }
+                LoomButton {
+                    horizontal-stretch: 1; min-width: 0px; height: Theme.scaled-control-height;
+                    label: "Largest";
+                    variant: root.wrap-side-index == 3 ? "primary" : "secondary";
+                    accessible-label: "Wrap side: Largest";
+                    clicked => { root.set-wrap-side(3); }
+                }
             }
-            LoomButton {
-                label: "Center";
-                variant: root.wrap-align-index == 1 ? "primary" : "secondary";
-                accessible-label: "Horizontal align: Center";
-                clicked => { root.set-wrap-align(1); }
-            }
-            LoomButton {
-                label: "Right";
-                variant: root.wrap-align-index == 2 ? "primary" : "secondary";
-                accessible-label: "Horizontal align: Right";
-                clicked => { root.set-wrap-align(2); }
-            }
-        }
 
-        if root.wrap-mode-index != 0 : HorizontalLayout {
-            spacing: 4px;
+            if root.wrap-mode-index != 0 : HorizontalLayout {
+                spacing: 4px;
+                LoomButton {
+                    horizontal-stretch: 1; min-width: 0px; height: Theme.scaled-control-height;
+                    label: "Left";
+                    variant: root.wrap-align-index == 0 ? "primary" : "secondary";
+                    accessible-label: "Horizontal align: Left";
+                    clicked => { root.set-wrap-align(0); }
+                }
+                LoomButton {
+                    horizontal-stretch: 1; min-width: 0px; height: Theme.scaled-control-height;
+                    label: "Center";
+                    variant: root.wrap-align-index == 1 ? "primary" : "secondary";
+                    accessible-label: "Horizontal align: Center";
+                    clicked => { root.set-wrap-align(1); }
+                }
+                LoomButton {
+                    horizontal-stretch: 1; min-width: 0px; height: Theme.scaled-control-height;
+                    label: "Right";
+                    variant: root.wrap-align-index == 2 ? "primary" : "secondary";
+                    accessible-label: "Horizontal align: Right";
+                    clicked => { root.set-wrap-align(2); }
+                }
+            }
+
+            if root.wrap-mode-index != 0 : HorizontalLayout {
+                spacing: Theme.tokens.space.xs;
+                cross-axis-alignment: center;
+                LoomNumericField {
+                    horizontal-stretch: 1;
+                    label: "X offset";
+                    unit: "pt";
+                    field-min-width: 72px;
+                    value: root.x-offset-label;
+                    enabled: false;
+                }
+                LoomIconButton {
+                    text-scale: Theme.text-scale; icon: "minus"; label: "Decrease X offset";
+                    clicked => { root.step-x-offset(-6.0); }
+                }
+                LoomIconButton {
+                    text-scale: Theme.text-scale; icon: "plus"; label: "Increase X offset";
+                    clicked => { root.step-x-offset(6.0); }
+                }
+            }
+
+            if root.wrap-mode-index != 0 : HorizontalLayout {
+                spacing: Theme.tokens.space.xs;
+                cross-axis-alignment: center;
+                LoomNumericField {
+                    horizontal-stretch: 1;
+                    label: "Y offset";
+                    unit: "pt";
+                    field-min-width: 72px;
+                    value: root.y-offset-label;
+                    enabled: false;
+                }
+                LoomIconButton {
+                    text-scale: Theme.text-scale; icon: "minus"; label: "Decrease Y offset";
+                    clicked => { root.step-y-offset(-6.0); }
+                }
+                LoomIconButton {
+                    text-scale: Theme.text-scale; icon: "plus"; label: "Increase Y offset";
+                    clicked => { root.step-y-offset(6.0); }
+                }
+            }
+
+            if root.wrap-mode-index == 1 || root.wrap-mode-index == 2 || root.wrap-mode-index == 3 : HorizontalLayout {
+                spacing: Theme.tokens.space.xs;
+                cross-axis-alignment: center;
+                Text {
+                    text: "Margin L";
+                    font-size: Theme.type.caption;
+                    color: Theme.palette().ink-secondary;
+                    vertical-alignment: center;
+                }
+                LoomNumericField {
+                    horizontal-stretch: 1; label: "Left wrap margin"; unit: "pt"; field-min-width: 60px;
+                    value: root.margin-left-label; enabled: false;
+                }
+                LoomIconButton {
+                    text-scale: Theme.text-scale; icon: "minus"; label: "Decrease left margin";
+                    clicked => { root.step-wrap-margin("left", -2.0); }
+                }
+                LoomIconButton {
+                    text-scale: Theme.text-scale; icon: "plus"; label: "Increase left margin";
+                    clicked => { root.step-wrap-margin("left", 2.0); }
+                }
+            }
+
+            if root.wrap-mode-index == 1 || root.wrap-mode-index == 2 || root.wrap-mode-index == 3 : HorizontalLayout {
+                spacing: Theme.tokens.space.xs;
+                cross-axis-alignment: center;
+                Text {
+                    text: "Margin R";
+                    font-size: Theme.type.caption;
+                    color: Theme.palette().ink-secondary;
+                    vertical-alignment: center;
+                }
+                LoomNumericField {
+                    horizontal-stretch: 1; label: "Right wrap margin"; unit: "pt"; field-min-width: 60px;
+                    value: root.margin-right-label; enabled: false;
+                }
+                LoomIconButton {
+                    text-scale: Theme.text-scale; icon: "minus"; label: "Decrease right margin";
+                    clicked => { root.step-wrap-margin("right", -2.0); }
+                }
+                LoomIconButton {
+                    text-scale: Theme.text-scale; icon: "plus"; label: "Increase right margin";
+                    clicked => { root.step-wrap-margin("right", 2.0); }
+                }
+            }
+
             Text {
-                text: "X: " + root.x-offset-label;
-                font-size: 11px;
-                color: Theme.palette().ink;
-                vertical-alignment: center;
-                horizontal-stretch: 1;
+                text: "Border";
+                font-size: Theme.type.caption;
+                font-weight: 500;
+                color: Theme.palette().ink-secondary;
+                horizontal-alignment: Theme.rtl ? right : left;
             }
-            LoomButton { label: "-"; accessible-label: "Decrease X offset"; clicked => { root.step-x-offset(-6.0); } }
-            LoomButton { label: "+"; accessible-label: "Increase X offset"; clicked => { root.step-x-offset(6.0); } }
-        }
-
-        if root.wrap-mode-index != 0 : HorizontalLayout {
-            spacing: 4px;
-            Text {
-                text: "Y: " + root.y-offset-label;
-                font-size: 11px;
-                color: Theme.palette().ink;
-                vertical-alignment: center;
-                horizontal-stretch: 1;
+            LoomSegmentedControl {
+                items: ["None", "1 pt", "2 pt", "4 pt"];
+                current: root.border-width-index;
+                label: "Image Border Width";
+                selected(idx) => { root.set-image-border(idx, root.image-border-color); }
             }
-            LoomButton { label: "-"; accessible-label: "Decrease Y offset"; clicked => { root.step-y-offset(-6.0); } }
-            LoomButton { label: "+"; accessible-label: "Increase Y offset"; clicked => { root.step-y-offset(6.0); } }
-        }
-
-        if root.wrap-mode-index == 1 || root.wrap-mode-index == 2 || root.wrap-mode-index == 3 : HorizontalLayout {
-            spacing: 4px;
-            Text {
-                text: "Margin L: " + root.margin-left-label;
-                font-size: 11px;
-                color: Theme.palette().ink;
-                vertical-alignment: center;
-                horizontal-stretch: 1;
+            if root.border-width-index > 0 : HorizontalLayout {
+                spacing: Theme.tokens.space.xs;
+                for swatch in [
+                    { hex: "#1E293BFF", c: #1E293B, name: "Slate" },
+                    { hex: "#6241ADFF", c: #6241AD, name: "Purple" },
+                    { hex: "#2563EBFF", c: #2563EB, name: "Blue" },
+                    { hex: "#16A34AFF", c: #16A34A, name: "Green" },
+                    { hex: "#DC2626FF", c: #DC2626, name: "Red" },
+                ] : Rectangle {
+                    horizontal-stretch: 1;
+                    height: 22px;
+                    border-radius: Theme.tokens.metrics.radius-small;
+                    background: swatch.c;
+                    border-width: root.image-border-color == swatch.hex ? 2px : 1px;
+                    border-color: root.image-border-color == swatch.hex ? Theme.palette().focus : Theme.palette().border;
+                    accessible-role: button;
+                    accessible-label: "Border color " + swatch.name;
+                    accessible-action-default => { root.set-image-border(root.border-width-index, swatch.hex); }
+                    TouchArea { clicked => { root.set-image-border(root.border-width-index, swatch.hex); } }
+                }
             }
-            LoomButton { label: "-"; accessible-label: "Decrease left margin"; clicked => { root.step-wrap-margin("left", -2.0); } }
-            LoomButton { label: "+"; accessible-label: "Increase left margin"; clicked => { root.step-wrap-margin("left", 2.0); } }
-        }
-
-        if root.wrap-mode-index == 1 || root.wrap-mode-index == 2 || root.wrap-mode-index == 3 : HorizontalLayout {
-            spacing: 4px;
-            Text {
-                text: "Margin R: " + root.margin-right-label;
-                font-size: 11px;
-                color: Theme.palette().ink;
-                vertical-alignment: center;
-                horizontal-stretch: 1;
-            }
-            LoomButton { label: "-"; accessible-label: "Decrease right margin"; clicked => { root.step-wrap-margin("right", -2.0); } }
-            LoomButton { label: "+"; accessible-label: "Increase right margin"; clicked => { root.step-wrap-margin("right", 2.0); } }
         }
     }
 }

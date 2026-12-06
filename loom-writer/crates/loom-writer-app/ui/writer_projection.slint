@@ -60,6 +60,8 @@ export struct WriterRenderBlock {
     /// True for generated table-cell text, whose High Contrast ink is forced
     /// to black over the High Contrast-only white cell surface.
     table-cell: bool,
+    /// True for inline/display equation blocks rendered with math styling.
+    equation: bool,
 }
 
 /// A selection highlight or collapsed caret rectangle projected from the
@@ -134,6 +136,9 @@ export struct WriterPageImage {
     selected: bool,
     /// 0 = BehindText, 1 = Inline/Wrapped, 2 = InFrontOfText.
     z-order: int,
+    has-border: bool,
+    border-width: length,
+    border-color: color,
 }
 
 /// The pictures the page shows; set from Rust with the rest of the projection.
@@ -147,6 +152,8 @@ export global PageImages {
     in-out property <string> wrap-y-offset-label: "0 pt";
     in-out property <string> wrap-margin-left-label: "9 pt";
     in-out property <string> wrap-margin-right-label: "9 pt";
+    in-out property <int> border-width-index: 0;
+    in-out property <string> border-color: "#1E293BFF";
 
     callback set-wrap-mode(int);
     callback set-wrap-side(int);
@@ -154,4 +161,5 @@ export global PageImages {
     callback step-x-offset(float);
     callback step-y-offset(float);
     callback step-wrap-margin(string, float);
+    callback set-image-border(int, string);
 }

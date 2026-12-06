@@ -65,6 +65,16 @@ component PageImageView inherits Rectangle {
         y: 0px;
         width: parent.width;
         height: parent.height;
+        border-width: max(1px, pic.border-width * root.page-zoom);
+        border-color: pic.border-color;
+        visible: pic.has-border;
+        accessible-role: none;
+    }
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
         border-width: 2px;
         border-color: Theme.is-high-contrast ? Theme.palette().paper-ink : Theme.palette().selection;
         visible: pic.selected;
@@ -304,6 +314,10 @@ export component WriterDocumentEditor inherits Rectangle {
             y: block.y * root.page-zoom;
             width: max(1px, block.width * root.page-zoom);
             height: block.height * root.page-zoom;
+            border-radius: block.equation ? 4px : 0px;
+            border-width: block.equation ? 1px : 0px;
+            border-color: block.equation ? Theme.palette().border : transparent;
+            background: block.equation ? Theme.palette().surface-sunken : transparent;
             accessible-role: none;
             property <color> ink: Theme.is-high-contrast && block.table-cell
                 ? Theme.palette().paper-ink

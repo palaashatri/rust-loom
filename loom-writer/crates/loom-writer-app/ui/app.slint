@@ -5,7 +5,8 @@ import {WriterShortcutScope} from "shortcut_scope.slint";
 import {WriterFormatState} from "alignment_state.slint";
 import {Theme,ResponsivePolicy} from "theme.slint";
 import { WriterActionToolbar, WriterToolbarMenu, WriterPageCanvas, WriterStatusBar, WriterRenderBlock, WriterSelectionRect, WriterCommentRect, WriterTableCellRect, WriterOutlinePane, WriterOutlineEntry } from "writer_components.slint";
-import { WriterInspector, WriterCommentEntry, WriterPageGeometry } from "inspector.slint";
+import { WriterCommentEntry, WriterPageGeometry } from "inspector.slint";
+import { WriterInspectorHost } from "inspector_host.slint";
 import { WriterOverlays } from "writer_overlays.slint";
 export {Theme,ResponsivePolicy}from"theme.slint";
 export {LocalMenu,LocalMenuEntry,LoomToasts,LoomToastItem,LoomPerfHudState,LoomPanelLayout}from"foundation.slint";
@@ -17,7 +18,7 @@ export {
     FindBar,FindRect,WriterTemplateCatalog,WriterTableCellRect,WriterPageImage,PageImages,
     PictureAlt,WriterPageGeometry,WelcomeGuideState,StartHubState,StartHubRecentItem,
     PrintPreviewState,PrintPreviewTextLine,PrintPreviewBoxRect,WordCountState,
-    WriterRulerState,PageThumbnailsState,WriterPageThumbnail,
+    WriterRulerState,WriterTabStop,PageThumbnailsState,WriterPageThumbnail,WriterThumbnailBlock,
 } from "writer_overlays.slint";
 
 export component WriterApp inherits Window {
@@ -54,7 +55,7 @@ export component WriterApp inherits Window {
     in property <bool> icon-only-toolbar: false;
     in property <bool> labeled-toolbar: false;
     in property <bool> labeled-export: false;
-    in property <bool> overflow-toolbar: false;
+    in property <bool> overflow-toolbar: true;
     in property <bool> rtl: false;
     in-out property <bool> toolbar-overflow-open: false;
     /// 0 none, 1 View, 2 Zoom, 3 Insert, 4 Text, 5 Style, 6 List, 7 Export.
@@ -78,8 +79,9 @@ export component WriterApp inherits Window {
     property <bool> inspector-visible: root.show-inspector && root.inspector-available;
     property <bool> docked-inspector-visible: root.inspector-visible && !root.compact-inspector-layout;
     property <bool> compact-inspector-visible: root.inspector-visible && root.compact-inspector-layout;
+    property <length> docked-inspector-width: root.docked-inspector-visible ? 320px * (1.0 + 0.7 * (max(1.0, Theme.text-scale) - 1.0)) : 0px;
     /// Open inspector width at the reading end; zero while closed.
-    property <length> inspector-width: root.compact-inspector-visible ? compact-inspector.width : docked-inspector.width;
+    property <length> inspector-width: root.inspector-visible ? inspector.width : 0px;
     callback window-resized(length);
     changed rtl => {
         Theme.rtl = root.rtl;
@@ -122,6 +124,11 @@ export component WriterApp inherits Window {
     in-out property <bool> table-header-row: true;
     in-out property <bool> table-banded-rows: true;
     in-out property <bool> table-first-column: false;
+    in-out property <bool> table-total-row: false;
+    in-out property <bool> table-banded-columns: false;
+    in property <int> table-row-count: 3;
+    in property <int> table-col-count: 3;
+    in property <int> table-cell-valign: 0;
     in property <string> status-left: "";
     in property <string> status-right: "";
     in property <string> selection-announcement: "No text selected";
@@ -271,11 +278,7 @@ export component WriterApp inherits Window {
     }
 
     public function focus-inspector() {
-        if (root.compact-inspector-layout) {
-            compact-inspector.focus-first-control();
-        } else {
-            docked-inspector.focus-first-control();
-        }
+        inspector.focus-first-control();
     }
 
     /// Restore the inspector tab focus after its close action.
@@ -397,7 +400,7 @@ export component WriterApp inherits Window {
                 toggle-maximize => { root.maximized = !root.maximized; }
                 minimize => { root.minimized = true; }
                 close => { root.window-close(); }
-                LocalMenuLabels {
+                if root.local-menu-visible : LocalMenuLabels {
                     labels: root.local-menu-labels;
                     open-index <=> root.local-menu-open-index;
                 }
@@ -411,7 +414,12 @@ export component WriterApp inherits Window {
                 inspector-visible: root.inspector-visible;
                 inspector-tab: root.inspector-tab;
                 page-zoom: root.page-zoom;
+                icon-only-toolbar: root.icon-only-toolbar;
+                overflow-toolbar: root.overflow-toolbar;
+                can-undo: root.can-undo;
+                can-redo: root.can-redo;
                 menu-kind: root.toolbar-menu-kind;
+                command(id) => { root.toolbar-command(id); }
                 toggle-menu(kind, x) => {
                     root.toolbar-menu-x = x;
                     if (kind == 8) {
@@ -447,7 +455,7 @@ export component WriterApp inherits Window {
                     width: parent.width;
                     height: parent.height;
                     spacing: 0px;
-                    Rectangle { width: root.rtl ? docked-inspector.width : root.outline-width; }
+                    Rectangle { width: root.rtl ? root.docked-inspector-width : root.outline-width; }
                     page-canvas := WriterPageCanvas {
                         horizontal-stretch: 1;
                         doc-title: root.doc-title;
@@ -472,6 +480,8 @@ export component WriterApp inherits Window {
                         page-width-pt: root.page-width-pt;
                         page-height-pt: root.page-height-pt;
                         page-appearance: root.page-appearance;
+                        overlay-start-inset: root.rtl && root.compact-inspector-visible ? inspector.width : 0px;
+                        overlay-end-inset: !root.rtl && root.compact-inspector-visible ? inspector.width : 0px;
                         page-geometry: root.page-geometry;
                         page-zoom-changed(value) => { root.page-zoom-changed(value); }
                         page-scroll-changed(x, y) => { root.page-scroll-changed(x, y); }
@@ -511,72 +521,7 @@ export component WriterApp inherits Window {
                             return reject;
                         }
                     }
-                    Rectangle { width: root.rtl ? root.outline-width : docked-inspector.width; }
-                }
-
-                docked-inspector := WriterInspector {
-                    shortcut-modifier: root.shortcut-modifier;
-                    x: root.rtl ? 0px : parent.width - self.width;
-                    y: 0px;
-                    width: root.docked-inspector-visible ? 320px * (1.0 + 0.7 * (max(1.0, Theme.text-scale) - 1.0)) : 0px;
-                    height: parent.height;
-                    visible: root.docked-inspector-visible;
-                    active: root.docked-inspector-visible;
-                    inspector-tab <=> root.inspector-tab;
-                    document-tab <=> root.document-tab;
-                    comment-focus-pending <=> root.comment-focus-pending;
-                    comment-draft <=> root.comment-draft;
-                    quiet-open <=> root.inspector-quiet-open;
-                    close-requested => { root.toggle-inspector(); }
-                    f6-pressed(backwards) => { root.leave-inspector(backwards); }
-                    is-bold <=> root.is-bold;
-                    is-italic <=> root.is-italic;
-                    is-underline <=> root.is-underline;
-                    is-strikethrough <=> root.is-strikethrough;
-                    heading-level <=> root.heading-level;
-                    font-size-pt <=> root.font-size-pt;
-                    font-size-value <=> root.font-size-value;
-                    line-spacing-index <=> root.line-spacing-index;
-                    page-paper-index <=> root.page-paper-index;
-                    page-orientation-index <=> root.page-orientation-index;
-                    page-margins-index <=> root.page-margins-index;
-                    page-geometry: root.page-geometry;
-                    list-style-index <=> root.list-style-index;
-                    comment-entries: root.comment-entries;
-                    add-comment(body) => { root.add-comment(body); }
-                    navigate-comment(id) => { root.navigate-comment(id); }
-                    set-comment-resolved(id, resolved) => { root.set-comment-resolved(id, resolved); }
-                    delete-comment(id) => { root.delete-comment(id); }
-                    status-left: root.status-left;
-                    word-count: root.word-count;
-                    char-count: root.char-count;
-                    page-count: root.page-count;
-                    reading-time-mins: root.reading-time-mins;
-                    toggle-bold => { root.toggle-bold(); }
-                    toggle-italic => { root.toggle-italic(); }
-                    toggle-underline => { root.toggle-underline(); }
-                    toggle-strikethrough => { root.toggle-strikethrough(); }
-                    select-heading(idx) => { root.select-heading(idx); }
-                    increase-font-size => { root.increase-font-size(); }
-                    decrease-font-size => { root.decrease-font-size(); }
-                    apply-font-size(value) => { return root.apply-font-size(value); }
-                    select-alignment(idx) => { root.select-alignment(idx); }
-                    indent-text => { root.indent-text(); }
-                    outdent-text => { root.outdent-text(); }
-                    select-line-spacing(idx) => { root.select-line-spacing(idx); }
-                    select-paper-size(idx) => { root.select-paper-size(idx); }
-                    select-orientation(idx) => { root.select-orientation(idx); }
-                    select-margins(idx) => { root.select-margins(idx); }
-            edit-page-geometry(field, value) => { return root.edit-page-geometry(field, value); }
-                    select-list-style(idx) => { root.select-list-style(idx); }
-                    is-table-selected <=> root.is-table-selected;
-                    table-style-id <=> root.table-style-id;
-                    table-header-row <=> root.table-header-row;
-                    table-banded-rows <=> root.table-banded-rows;
-                    table-first-column <=> root.table-first-column;
-                    set-table-style(id) => { root.set-table-style(id); }
-                    toggle-table-option(opt) => { root.toggle-table-option(opt); }
-                    table-action(act) => { root.table-action(act); }
+                    Rectangle { width: root.rtl ? root.outline-width : root.docked-inspector-width; }
                 }
             }
 
@@ -587,84 +532,85 @@ export component WriterApp inherits Window {
         }
     }
 
-    Rectangle {
-        visible: root.compact-inspector-visible;
+    if root.compact-inspector-visible : Rectangle {
         x: 0px;
         y: action-toolbar.bottom-y;
         width: root.width;
         height: root.height - action-toolbar.bottom-y - status-bar.height;
         background: transparent;
+        TouchArea { clicked => { root.toggle-inspector(); } }
+    }
 
-        Rectangle {
-            width: parent.width;
-            height: parent.height;
-            TouchArea { clicked => { root.toggle-inspector(); } }
-        }
-
-        compact-inspector := WriterInspector {
-            shortcut-modifier: root.shortcut-modifier;
-            x: root.rtl ? 0px : parent.width - self.width;
-            y: 0px;
-            width: min(360px * (1.0 + 0.7 * (max(1.0, Theme.text-scale) - 1.0)), parent.width);
-            height: parent.height;
-            active: root.compact-inspector-visible;
-            inspector-tab <=> root.inspector-tab;
-            document-tab <=> root.document-tab;
-            comment-focus-pending <=> root.comment-focus-pending;
-            comment-draft <=> root.comment-draft;
-            quiet-open <=> root.inspector-quiet-open;
-            close-requested => { root.toggle-inspector(); }
-            f6-pressed(backwards) => { root.leave-inspector(backwards); }
-            is-bold <=> root.is-bold;
-            is-italic <=> root.is-italic;
-            is-underline <=> root.is-underline;
-            is-strikethrough <=> root.is-strikethrough;
-            heading-level <=> root.heading-level;
-            font-size-pt <=> root.font-size-pt;
-            font-size-value <=> root.font-size-value;
-            line-spacing-index <=> root.line-spacing-index;
-            page-paper-index <=> root.page-paper-index;
-            page-orientation-index <=> root.page-orientation-index;
-            page-margins-index <=> root.page-margins-index;
-            page-geometry: root.page-geometry;
-            list-style-index <=> root.list-style-index;
-            comment-entries: root.comment-entries;
-            add-comment(body) => { root.add-comment(body); }
-            navigate-comment(id) => { root.navigate-comment(id); }
-            set-comment-resolved(id, resolved) => { root.set-comment-resolved(id, resolved); }
-            delete-comment(id) => { root.delete-comment(id); }
-            status-left: root.status-left;
-            word-count: root.word-count;
-            char-count: root.char-count;
-            page-count: root.page-count;
-            reading-time-mins: root.reading-time-mins;
-            toggle-bold => { root.toggle-bold(); }
-            toggle-italic => { root.toggle-italic(); }
-            toggle-underline => { root.toggle-underline(); }
-            toggle-strikethrough => { root.toggle-strikethrough(); }
-            select-heading(idx) => { root.select-heading(idx); }
-            increase-font-size => { root.increase-font-size(); }
-            decrease-font-size => { root.decrease-font-size(); }
-            apply-font-size(value) => { return root.apply-font-size(value); }
-            select-alignment(idx) => { root.select-alignment(idx); }
-            indent-text => { root.indent-text(); }
-            outdent-text => { root.outdent-text(); }
-            select-line-spacing(idx) => { root.select-line-spacing(idx); }
-            select-paper-size(idx) => { root.select-paper-size(idx); }
-            select-orientation(idx) => { root.select-orientation(idx); }
-            select-margins(idx) => { root.select-margins(idx); }
-            edit-page-geometry(field, value) => { return root.edit-page-geometry(field, value); }
-            select-list-style(idx) => { root.select-list-style(idx); }
-            is-table-selected <=> root.is-table-selected;
-            table-style-id <=> root.table-style-id;
-            table-header-row <=> root.table-header-row;
-            table-banded-rows <=> root.table-banded-rows;
-            table-first-column <=> root.table-first-column;
-            set-table-style(id) => { root.set-table-style(id); }
-            toggle-table-option(opt) => { root.toggle-table-option(opt); }
-            table-action(act) => { root.table-action(act); }
-        }
-
+    inspector := WriterInspectorHost {
+        shortcut-modifier: root.shortcut-modifier;
+        x: root.rtl ? 0px : root.width - self.width;
+        y: action-toolbar.bottom-y;
+        width: root.compact-inspector-layout
+            ? min(360px * (1.0 + 0.7 * (max(1.0, Theme.text-scale) - 1.0)), root.width)
+            : (root.docked-inspector-visible ? 320px * (1.0 + 0.7 * (max(1.0, Theme.text-scale) - 1.0)) : 0px);
+        height: root.height - action-toolbar.bottom-y - status-bar.height;
+        visible: root.inspector-visible;
+        active: root.inspector-visible;
+        inspector-tab <=> root.inspector-tab;
+        document-tab <=> root.document-tab;
+        comment-focus-pending <=> root.comment-focus-pending;
+        comment-draft <=> root.comment-draft;
+        quiet-open <=> root.inspector-quiet-open;
+        close-requested => { root.toggle-inspector(); }
+        f6-pressed(backwards) => { root.leave-inspector(backwards); }
+        is-bold <=> root.is-bold;
+        is-italic <=> root.is-italic;
+        is-underline <=> root.is-underline;
+        is-strikethrough <=> root.is-strikethrough;
+        heading-level <=> root.heading-level;
+        font-size-pt <=> root.font-size-pt;
+        font-size-value <=> root.font-size-value;
+        line-spacing-index <=> root.line-spacing-index;
+        page-paper-index <=> root.page-paper-index;
+        page-orientation-index <=> root.page-orientation-index;
+        page-margins-index <=> root.page-margins-index;
+        page-geometry: root.page-geometry;
+        list-style-index <=> root.list-style-index;
+        comment-entries: root.comment-entries;
+        add-comment(body) => { root.add-comment(body); }
+        navigate-comment(id) => { root.navigate-comment(id); }
+        set-comment-resolved(id, resolved) => { root.set-comment-resolved(id, resolved); }
+        delete-comment(id) => { root.delete-comment(id); }
+        status-left: root.status-left;
+        word-count: root.word-count;
+        char-count: root.char-count;
+        page-count: root.page-count;
+        reading-time-mins: root.reading-time-mins;
+        toggle-bold => { root.toggle-bold(); }
+        toggle-italic => { root.toggle-italic(); }
+        toggle-underline => { root.toggle-underline(); }
+        toggle-strikethrough => { root.toggle-strikethrough(); }
+        select-heading(idx) => { root.select-heading(idx); }
+        increase-font-size => { root.increase-font-size(); }
+        decrease-font-size => { root.decrease-font-size(); }
+        apply-font-size(value) => { return root.apply-font-size(value); }
+        select-alignment(idx) => { root.select-alignment(idx); }
+        indent-text => { root.indent-text(); }
+        outdent-text => { root.outdent-text(); }
+        select-line-spacing(idx) => { root.select-line-spacing(idx); }
+        select-paper-size(idx) => { root.select-paper-size(idx); }
+        select-orientation(idx) => { root.select-orientation(idx); }
+        select-margins(idx) => { root.select-margins(idx); }
+        edit-page-geometry(field, value) => { return root.edit-page-geometry(field, value); }
+        select-list-style(idx) => { root.select-list-style(idx); }
+        is-table-selected <=> root.is-table-selected;
+        table-style-id <=> root.table-style-id;
+        table-header-row <=> root.table-header-row;
+        table-banded-rows <=> root.table-banded-rows;
+        table-first-column <=> root.table-first-column;
+        table-total-row <=> root.table-total-row;
+        table-banded-columns <=> root.table-banded-columns;
+        table-row-count: root.table-row-count;
+        table-col-count: root.table-col-count;
+        table-cell-valign: root.table-cell-valign;
+        set-table-style(id) => { root.set-table-style(id); }
+        toggle-table-option(opt) => { root.toggle-table-option(opt); }
+        table-action(act) => { root.table-action(act); }
     }
 
     toolbar-menu-popup := WriterToolbarMenu {

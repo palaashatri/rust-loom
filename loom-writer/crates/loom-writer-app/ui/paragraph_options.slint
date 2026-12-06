@@ -155,4 +155,65 @@ export component ParagraphOptionsSection inherits VerticalLayout {
                     }
                 }
             }
+            VerticalLayout {
+                padding-left: Theme.tokens.space.lg;
+                padding-right: Theme.tokens.space.lg;
+                spacing: Theme.tokens.space.xs;
+                Text {
+                    text: "Pagination";
+                    font-size: Theme.type.body;
+                    color: Theme.palette().ink;
+                    horizontal-alignment: Theme.rtl ? right : left;
+                }
+                if !Theme.rtl : HorizontalLayout {
+                    spacing: Theme.tokens.space.xs;
+                    LoomButton {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        label: "Keep with next";
+                        variant: WriterFormatState.keep-with-next ? "secondary" : "ghost";
+                        selected: WriterFormatState.keep-with-next;
+                        enabled: WriterFormatState.paragraph-formatting-available;
+                        accessible-checkable: true;
+                        accessible-checked: WriterFormatState.keep-with-next;
+                        clicked => { WriterFormatState.toggle-keep-with-next(); }
+                    }
+                    LoomButton {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        label: "Page break before";
+                        variant: WriterFormatState.page-break-before ? "secondary" : "ghost";
+                        selected: WriterFormatState.page-break-before;
+                        enabled: WriterFormatState.paragraph-formatting-available;
+                        accessible-checkable: true;
+                        accessible-checked: WriterFormatState.page-break-before;
+                        clicked => { WriterFormatState.toggle-page-break-before(); }
+                    }
+                }
+                if Theme.rtl : HorizontalLayout {
+                    spacing: Theme.tokens.space.xs;
+                    LoomButton {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        label: "Page break before";
+                        variant: WriterFormatState.page-break-before ? "secondary" : "ghost";
+                        selected: WriterFormatState.page-break-before;
+                        enabled: WriterFormatState.paragraph-formatting-available;
+                        accessible-checkable: true;
+                        accessible-checked: WriterFormatState.page-break-before;
+                        clicked => { WriterFormatState.toggle-page-break-before(); }
+                    }
+                    LoomButton {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        label: "Keep with next";
+                        variant: WriterFormatState.keep-with-next ? "secondary" : "ghost";
+                        selected: WriterFormatState.keep-with-next;
+                        enabled: WriterFormatState.paragraph-formatting-available;
+                        accessible-checkable: true;
+                        accessible-checked: WriterFormatState.keep-with-next;
+                        clicked => { WriterFormatState.toggle-keep-with-next(); }
+                    }
+                }
+            }
 }

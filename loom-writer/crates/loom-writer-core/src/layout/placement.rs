@@ -17,6 +17,9 @@ pub(super) struct Placer {
     pub(super) used: f32,
     usable: f32,
     usable_width: f32,
+    col_count: usize,
+    col_gap: f32,
+    column: usize,
     first_line: usize,
     page: usize,
     break_pending: bool,
@@ -41,16 +44,36 @@ pub(super) struct Segment<'a> {
 
 impl Placer {
     pub(super) fn new(usable_width: f32, usable: f32) -> Self {
+        Self::with_columns(usable_width, usable, 1, 0.0)
+    }
+
+    pub(super) fn with_columns(
+        usable_width: f32,
+        usable: f32,
+        col_count: usize,
+        col_gap: f32,
+    ) -> Self {
         Self {
             lines: Vec::new(),
             page_lines: Vec::new(),
             used: 0.0,
             usable,
             usable_width,
+            col_count: col_count.max(1),
+            col_gap: col_gap.max(0.0),
+            column: 0,
             first_line: 0,
             page: 0,
             break_pending: false,
             exclusions: Vec::new(),
+        }
+    }
+
+    fn column_x_offset(&self) -> f32 {
+        if self.col_count <= 1 || self.column == 0 {
+            0.0
+        } else {
+            self.column as f32 * (self.usable_width + self.col_gap)
         }
     }
 
@@ -88,10 +111,21 @@ impl Placer {
         self.lines.len() > self.first_line
     }
 
+    pub(super) fn next_column_or_page(&mut self) {
+        if self.column + 1 < self.col_count {
+            self.column += 1;
+            self.used = 0.0;
+            self.exclusions.clear();
+        } else {
+            self.next_page();
+        }
+    }
+
     pub(super) fn next_page(&mut self) {
         self.page_lines.push(self.first_line..self.lines.len());
         self.first_line = self.lines.len();
         self.page += 1;
+        self.column = 0;
         self.used = 0.0;
         self.exclusions.clear();
     }
@@ -152,7 +186,7 @@ impl Placer {
             }
             if take == 0 {
                 if self.has_content() {
-                    self.next_page();
+                    self.next_column_or_page();
                     continue;
                 }
                 take = 1;
@@ -182,7 +216,7 @@ impl Placer {
                     height,
                     self.usable_width,
                 );
-                let x_off = excl_x + line.x_offset_pt;
+                let x_off = self.column_x_offset() + excl_x + line.x_offset_pt;
                 self.lines.push(FlowLine {
                     block_index: segment.block_index,
                     start: line.start,
@@ -202,7 +236,7 @@ impl Placer {
             }
             done += take;
             if done < total {
-                self.next_page();
+                self.next_column_or_page();
             }
         }
         if segment.break_after {

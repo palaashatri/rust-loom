@@ -41,6 +41,15 @@ component CommentMarker inherits Rectangle {
         icon: "comment";
         tint: Theme.palette().paper-ink;
     }
+    Rectangle {
+        x: root.width - 7px;
+        y: 3px;
+        width: 4px;
+        height: 4px;
+        border-radius: 2px;
+        background: #F59E0B;
+        accessible-role: none;
+    }
 
     focus := FocusScope {
         key-pressed(event) => {
@@ -85,6 +94,8 @@ export component WriterPageCanvas inherits Rectangle {
     in property <float> page-width-pt: 595.0;
     in property <float> page-height-pt: 842.0;
     in property <string> page-appearance: "white";
+    in property <length> overlay-start-inset: 0px;
+    in property <length> overlay-end-inset: 0px;
     in property <WriterPageGeometry> page-geometry: {
         width_mm: 210.0, height_mm: 297.0,
         top_mm: 25.4, bottom_mm: 25.4, left_mm: 25.4, right_mm: 25.4,
@@ -130,6 +141,7 @@ export component WriterPageCanvas inherits Rectangle {
         margin-right: root.page-geometry.margin_right_pt * 1px;
         zoom: root.page-zoom;
         scroll-x: root.page-scroll-x;
+        page-x-override: page.x;
     }
 
     page-scroll := Flickable {
@@ -137,7 +149,7 @@ export component WriterPageCanvas inherits Rectangle {
         y: WriterFormatState.show-ruler ? 24px : 0px;
         width: parent.width;
         height: max(0px, parent.height - (WriterFormatState.show-ruler ? 24px : 0px));
-        viewport-width: max(self.width, page.width + 48px);
+        viewport-width: max(self.width, page.width + 48px + root.overlay-start-inset + root.overlay-end-inset);
         viewport-height: max(self.height, page.y + page.height + max(24px, page.gap));
         viewport-x <=> root.native-x;
         viewport-y <=> root.native-y;
@@ -152,20 +164,31 @@ export component WriterPageCanvas inherits Rectangle {
             private property <length> bottom-padding: root.page-geometry.margin_bottom_pt * 1px * root.page-zoom;
             private property <length> left-padding: root.page-geometry.margin_left_pt * 1px * root.page-zoom;
             private property <length> right-padding: root.page-geometry.margin_right_pt * 1px * root.page-zoom;
+            private property <length> available-width: max(0px, page-scroll.width - root.overlay-start-inset - root.overlay-end-inset);
+            private property <bool> spread-active: WriterFormatState.two-up-pages && root.page-count > 1;
             property <length> gap: root.page-gap-pt * 1px * root.page-zoom;
 
-            x: max(24px, (page-scroll.width - self.width) / 2);
+            x: root.overlay-start-inset + max(24px, (self.available-width - self.width) / 2);
             y: 24px;
-            width: self.raw-width * root.page-zoom;
-            height: root.page-count > 1
-                ? root.page-stack-height * root.page-zoom
-                : self.raw-height * root.page-zoom;
+            width: self.spread-active
+                ? (self.raw-width * 2 + root.page-gap-pt * 1px) * root.page-zoom
+                : self.raw-width * root.page-zoom;
+            height: self.spread-active
+                ? (Math.ceil(root.page-count / 2) * (self.raw-height + root.page-gap-pt * 1px) - root.page-gap-pt * 1px) * root.page-zoom
+                : root.page-count > 1
+                    ? root.page-stack-height * root.page-zoom
+                    : self.raw-height * root.page-zoom;
             background: transparent;
 
             for offset in root.visible-page-count : Rectangle {
-                x: 0px;
-                y: (root.visible-page-first + offset) * (page.raw-height * root.page-zoom + page.gap);
-                width: page.width;
+                private property <int> sheet-idx: root.visible-page-first + offset;
+                x: page.spread-active && mod(self.sheet-idx, 2) == 1
+                    ? (page.raw-width * root.page-zoom + page.gap)
+                    : 0px;
+                y: page.spread-active
+                    ? Math.floor(self.sheet-idx / 2) * (page.raw-height * root.page-zoom + page.gap)
+                    : self.sheet-idx * (page.raw-height * root.page-zoom + page.gap);
+                width: page.raw-width * root.page-zoom;
                 height: page.raw-height * root.page-zoom;
                 border-radius: Theme.tokens.metrics.radius-small;
                 border-width: 1px;

@@ -152,7 +152,10 @@ fn revision_view_switch_and_export_pdf_produce_valid_pdf_bytes() {
     let lines_review: Vec<String> = (0..preview.get_lines().row_count())
         .filter_map(|i| preview.get_lines().row_data(i).map(|l| l.text.to_string()))
         .collect();
-    assert!(lines_review.iter().any(|t| t.contains("PDF view: Review")));
+    assert!(lines_review
+        .iter()
+        .any(|t| t.contains("Unresolved tracked changes")));
+    assert!(!lines_review.iter().any(|t| t.contains("PDF view:")));
 
     let exported_review = export_pdf(&app, &state).expect("review pdf export");
     assert_eq!(exported_review.as_ref(), Some(&out_review));

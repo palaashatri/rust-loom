@@ -87,8 +87,22 @@ impl DecodedCache {
     }
 }
 
-/// Where a picture was drawn last time: position, size and which bytes.
-type Placed = (u32, u32, u32, u32, usize, u8);
+/// Where a picture was drawn last time: position, size, identity, and border.
+type Placed = (u32, u32, u32, u32, usize, u8, Option<(u32, String)>);
+
+fn parse_border_color(hex: &str) -> slint::Color {
+    let raw = hex.trim().trim_start_matches('#');
+    if raw.len() >= 6 {
+        if let (Ok(r), Ok(g), Ok(b)) = (
+            u8::from_str_radix(&raw[0..2], 16),
+            u8::from_str_radix(&raw[2..4], 16),
+            u8::from_str_radix(&raw[4..6], 16),
+        ) {
+            return slint::Color::from_rgb_u8(r, g, b);
+        }
+    }
+    slint::Color::from_rgb_u8(30, 41, 59)
+}
 
 thread_local! {
     static DECODED: RefCell<DecodedCache> =
@@ -197,6 +211,9 @@ pub(crate) fn publish(app: &WriterApp, parts: &[PageImagePart], selected: Option
                 p.height.to_bits(),
                 key(p),
                 p.z_order.rank(),
+                p.border
+                    .as_ref()
+                    .map(|b| (b.width_pt.to_bits(), b.color.clone())),
             )
         })
         .collect();
@@ -217,6 +234,12 @@ pub(crate) fn publish(app: &WriterApp, parts: &[PageImagePart], selected: Option
                         }
                         None => p.label.clone(),
                     };
+                    let (has_border, border_width, border_color) = match p.border.as_ref() {
+                        Some(b) if b.width_pt > 0.0 => {
+                            (true, b.width_pt, parse_border_color(&b.color))
+                        }
+                        _ => (false, 0.0, slint::Color::from_rgb_u8(30, 41, 59)),
+                    };
                     WriterPageImage {
                         x: p.x,
                         y: p.y,
@@ -226,6 +249,9 @@ pub(crate) fn publish(app: &WriterApp, parts: &[PageImagePart], selected: Option
                         label: label.into(),
                         selected: false,
                         z_order: p.z_order.rank() as i32,
+                        has_border,
+                        border_width,
+                        border_color,
                     }
                 })
                 .collect();

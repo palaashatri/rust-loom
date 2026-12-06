@@ -1,4 +1,5 @@
 use super::*;
+use crate::templates::parse_template_id;
 
 pub(super) fn text_document(text: &str) -> WriterDocument {
     let mut document = WriterDocument::new("test", "Test");

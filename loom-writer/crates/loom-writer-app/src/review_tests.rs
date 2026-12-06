@@ -1109,7 +1109,10 @@ fn first_launch_opens_a_blank_untitled_document_with_a_hint_outside_it() {
     apply_startup_hint(&app, &state.current.borrow(), false);
     assert_eq!(app.get_doc_title().as_str(), "Untitled");
     assert!(!app.get_doc_content().as_str().contains("Welcome"));
-    assert!(app.get_status_left().as_str().contains("Ctrl+K"));
+    assert!(app
+        .get_status_left()
+        .as_str()
+        .contains(crate::command_dispatch::shortcut_for_id("app.palette")));
     assert!(!document_is_dirty(&state), "a fresh blank is not unsaved");
 
     // A recovered draft keeps its own status and still reads as unsaved.

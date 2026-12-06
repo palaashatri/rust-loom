@@ -193,6 +193,7 @@ pub(crate) fn dispatch_command(app: &WriterApp, id: &str) -> bool {
         }
         "insert.header_footer" => app.global::<WriterHeaderFooterState>().invoke_open_editor(),
         "insert.toc" => app.global::<crate::WriterFormatState>().invoke_insert_toc(),
+        "insert.update_toc" => app.global::<crate::WriterFormatState>().invoke_update_toc(),
         "view.ruler" => {
             let fmt = app.global::<crate::WriterFormatState>();
             fmt.set_show_ruler(!fmt.get_show_ruler());

@@ -197,6 +197,7 @@ fn formatting_headings_alignment_lists_zoom_and_dialogs_respond_to_shortcuts() {
     let insp_before = app.get_show_inspector();
     send_chord(&app, &[m, Key::Alt], "i");
     assert_ne!(app.get_show_inspector(), insp_before);
+    app.invoke_focus_page();
 
     // Header/Footer & Footnotes Primary+Alt+H / F
     send_chord(&app, &[m, Key::Alt], "h");
@@ -383,12 +384,14 @@ fn new_modals_stay_in_bounds_and_readable_across_scales_and_rtl() {
         StartHubRecentItem {
             name: "Annual Report".into(),
             path: "/tmp/annual-report.docx".into(),
+            display_path: "/tmp/annual-report.docx".into(),
             subtitle: "Modified 5m ago".into(),
             kind: "DOCX".into(),
         },
         StartHubRecentItem {
             name: "Design Spec".into(),
             path: "/tmp/design-spec.loomdoc".into(),
+            display_path: "/tmp/design-spec.loomdoc".into(),
             subtitle: "Modified 2h ago".into(),
             kind: "LOOM".into(),
         },

@@ -100,6 +100,25 @@ fn sync_perf_hud(app: &WriterApp) {
     });
 }
 
+pub(crate) fn enable_perf_hud(app: &WriterApp) {
+    use slint::ComponentHandle;
+    WRITER_PERF_ENABLED.store(true, std::sync::atomic::Ordering::Relaxed);
+    app.global::<crate::LoomPerfHudState>().set_enabled(true);
+    sync_perf_hud(app);
+    let weak = app.as_weak();
+    WRITER_PERF_TIMER.with(|timer| {
+        timer.start(
+            slint::TimerMode::Repeated,
+            std::time::Duration::from_millis(500),
+            move || {
+                if let Some(app) = weak.upgrade() {
+                    sync_perf_hud(&app);
+                }
+            },
+        );
+    });
+}
+
 pub(crate) fn wire_desktop_polish(app: &WriterApp) {
     use slint::ComponentHandle;
     let layout = app.global::<crate::LoomPanelLayout>();
@@ -145,21 +164,7 @@ pub(crate) fn wire_desktop_polish(app: &WriterApp) {
     });
 
     if loom_desktop::perf_hud::PerfHudSampler::is_enabled() {
-        WRITER_PERF_ENABLED.store(true, std::sync::atomic::Ordering::Relaxed);
-        app.global::<crate::LoomPerfHudState>().set_enabled(true);
-        sync_perf_hud(app);
-        let weak = app.as_weak();
-        WRITER_PERF_TIMER.with(|timer| {
-            timer.start(
-                slint::TimerMode::Repeated,
-                std::time::Duration::from_millis(500),
-                move || {
-                    if let Some(app) = weak.upgrade() {
-                        sync_perf_hud(&app);
-                    }
-                },
-            );
-        });
+        enable_perf_hud(app);
     }
 }
 

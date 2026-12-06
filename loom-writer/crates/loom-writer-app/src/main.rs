@@ -10,6 +10,7 @@
 mod appearance;
 mod caret_keys;
 mod caret_scroll;
+mod cli;
 mod clipboard_actions;
 mod cocoa_keys;
 mod command_dispatch;
@@ -30,6 +31,7 @@ mod header_footer_actions;
 mod history;
 mod image_projection;
 mod inline_formatting;
+mod journey;
 mod launch_position;
 mod list_keys;
 mod list_level_actions;
@@ -56,6 +58,8 @@ mod revision_actions;
 mod ruler_actions;
 mod save_flow;
 mod start_hub;
+mod two_up;
+mod typography_actions;
 use command_dispatch::dispatch_command;
 use palette_catalog::{dispatch_palette_action, master_palette, ranked_matches};
 #[cfg(target_os = "macos")]
@@ -84,12 +88,15 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 #[cfg(test)]
 use templates::blank_document;
-use templates::{parse_template_id, template_document, TemplateId};
+use templates::{template_document, TemplateId};
 
 use toolbar_commands::apply_layout_breakpoints;
 #[cfg(test)]
 use toolbar_commands::{layout_breakpoints, ResponsiveToolbarState};
 
+#[cfg(test)]
+use cli::parse_args_from;
+use cli::{parse_args, Args};
 use document_formatting::{
     formatting_state_for_selection, indent_selection, selection_text_spans,
     set_selection_alignment, set_selection_bold, set_selection_font_family, set_selection_heading,
@@ -109,180 +116,15 @@ use loom_desktop::{
     NativeMenuBar, SaveFileRequest,
 };
 use loom_test_support::capture::{set_platform, snapshot_component};
-use loom_test_support::journey::{record_keyboard_palette_journey, PaletteProbe};
 use loom_writer_core::{
-    floor_grapheme_boundary, grapheme_count, PageStyle, PageViewport, RichBlock, TextSelection,
-    WriterDocument,
+    grapheme_count, PageStyle, PageViewport, RichBlock, TextSelection, WriterDocument,
 };
 #[cfg(test)]
 use slint::VecModel;
 use slint::{ComponentHandle, Model, PhysicalPosition, PhysicalSize, SharedString};
 
 slint::include_modules!();
-const DEFAULT_SIZE: (u32, u32) = (1280, 800);
 const EXPORT_FILENAME: &str = "loom-writer-export.pdf";
-
-#[derive(Debug)]
-struct Args {
-    screenshot: Option<String>,
-    smoke: bool,
-    palette: bool,
-    journey: Option<String>,
-    size: (u32, u32),
-    position: Option<(i32, i32)>,
-    theme: String,
-    /// True when `--theme` was given: it overrides the saved appearance.
-    theme_explicit: bool,
-    rtl: bool,
-    text_scale: f32,
-    /// Real device scale factor (pixel density), independent of `text_scale`.
-    scale_factor: f32,
-    open: Option<String>,
-    template: Option<TemplateId>,
-    template_chooser: bool,
-    inspector: bool,
-    /// Capture with the Document tab showing in the inspector.
-    document_tab: bool,
-    /// Capture with the outline navigator showing.
-    navigator: bool,
-    comment: Option<String>,
-    table: bool,
-    /// Capture the Quick Start sample instead of a blank document.
-    sample: bool,
-    welcome_guide: bool,
-    start_hub: bool,
-    print_preview: bool,
-    word_count: bool,
-}
-
-fn parse_args() -> Result<Args, String> {
-    parse_args_from(std::env::args().skip(1))
-}
-
-fn parse_args_from<I, S>(raw_args: I) -> Result<Args, String>
-where
-    I: IntoIterator<Item = S>,
-    S: Into<String>,
-{
-    let mut args = Args {
-        screenshot: None,
-        smoke: false,
-        palette: false,
-        journey: None,
-        size: DEFAULT_SIZE,
-        position: None,
-        theme: "light".to_string(),
-        theme_explicit: false,
-        rtl: false,
-        text_scale: 1.0,
-        scale_factor: 1.0,
-        open: None,
-        template: None,
-        template_chooser: false,
-        inspector: false,
-        document_tab: false,
-        navigator: false,
-        comment: None,
-        table: false,
-        sample: false,
-        welcome_guide: false,
-        start_hub: false,
-        print_preview: false,
-        word_count: false,
-    };
-    let mut it = raw_args.into_iter().map(Into::into);
-    while let Some(a) = it.next() {
-        match a.as_str() {
-            "--screenshot" => {
-                args.screenshot = Some(it.next().ok_or("--screenshot needs a path")?);
-            }
-            "--smoke" => {
-                args.smoke = true;
-            }
-            "--palette" => args.palette = true,
-            "--journey" => {
-                args.journey = Some(it.next().ok_or("--journey needs an output directory")?);
-            }
-            "--size" => {
-                let v = it.next().ok_or("--size needs WxH")?;
-                let (w, h) = v.split_once('x').ok_or("--size must be WxH")?;
-                args.size = (
-                    w.parse().map_err(|_| "bad --size width")?,
-                    h.parse().map_err(|_| "bad --size height")?,
-                );
-            }
-            "--position" => {
-                let value = it.next().ok_or("--position needs X,Y")?;
-                args.position = Some(launch_position::parse(&value)?);
-            }
-            "--theme" => {
-                let t = it.next().ok_or("--theme needs a name")?;
-                if loom_desktop::Appearance::from_id(&t).is_none() {
-                    return Err(format!("unknown theme: {t}"));
-                }
-                args.theme = t;
-                args.theme_explicit = true;
-            }
-            "--rtl" => args.rtl = true,
-            "--text-scale" => {
-                let scale: f32 = it
-                    .next()
-                    .ok_or("--text-scale needs a factor")?
-                    .parse()
-                    .map_err(|_| "bad --text-scale factor")?;
-                if !(1.0..=2.0).contains(&scale) {
-                    return Err("--text-scale must be between 1.0 and 2.0".to_string());
-                }
-                args.text_scale = scale;
-            }
-            "--scale-factor" => {
-                let factor: f32 = it
-                    .next()
-                    .ok_or("--scale-factor needs a factor")?
-                    .parse()
-                    .map_err(|_| "bad --scale-factor factor")?;
-                if !(1.0..=4.0).contains(&factor) {
-                    return Err("--scale-factor must be between 1.0 and 4.0".to_string());
-                }
-                args.scale_factor = factor;
-            }
-            "--open" => {
-                args.open = Some(it.next().ok_or("--open needs a path")?);
-            }
-            "--template" => {
-                let value = it.next().ok_or("--template needs an id")?;
-                args.template = Some(parse_template_id(&value).ok_or_else(|| {
-                    format!("unknown template: {value} (expected blank, report, letter, cv, or newsletter)")
-                })?);
-            }
-            "--template-chooser" => {
-                args.template_chooser = true;
-            }
-            "--inspector" => {
-                args.inspector = true;
-            }
-            "--document-tab" => args.document_tab = true,
-            "--navigator" => args.navigator = true,
-            "--comment" => {
-                let body = it.next().ok_or("--comment needs a body")?;
-                args.comment = Some(body);
-            }
-            "--table" => args.table = true,
-            "--sample" => args.sample = true,
-            "--welcome-guide" => args.welcome_guide = true,
-            "--start-hub" => args.start_hub = true,
-            "--print-preview" => args.print_preview = true,
-            "--word-count" => args.word_count = true,
-            "--perf-hud" => {}
-            other if !other.starts_with('-') && args.open.is_none() => {
-                args.open = Some(other.to_string());
-            }
-
-            other => return Err(format!("unknown argument: {other}")),
-        }
-    }
-    Ok(args)
-}
 
 /// What a first launch opens: an empty, untitled document the user owns.
 fn blank_startup_document() -> WriterDocument {
@@ -290,6 +132,9 @@ fn blank_startup_document() -> WriterDocument {
 }
 
 /// Hint shown in the status bar (not in the document) on a fresh blank start.
+#[cfg(target_os = "macos")]
+const START_HINT: &str = "Start typing, or press Cmd+K for commands";
+#[cfg(not(target_os = "macos"))]
 const START_HINT: &str = "Start typing, or press Ctrl+K for commands";
 
 fn apply_startup_hint(app: &WriterApp, document: &WriterDocument, restored_or_requested: bool) {
@@ -343,7 +188,10 @@ fn sample_document() -> WriterDocument {
     d.push(RichBlock::new(
         d.next_id(),
         "paragraph",
-        "Use the File menu to create, open, and save documents. Press Ctrl+K to search every command.",
+        &format!(
+            "Use the File menu to create, open, and save documents. Press {} to search every command.",
+            command_dispatch::shortcut_for_id("app.palette")
+        ),
     ));
     d
 }
@@ -1254,7 +1102,7 @@ fn document_is_dirty(state: &GuiState) -> bool {
 }
 
 const MIN_PAGE_ZOOM: f32 = 0.5;
-const MAX_PAGE_ZOOM: f32 = 2.0;
+const MAX_PAGE_ZOOM: f32 = 4.0;
 
 fn normalize_page_zoom(value: f32, fallback: f32) -> f32 {
     if value.is_finite() {
@@ -1327,6 +1175,7 @@ fn apply_document_with_viewport(app: &WriterApp, doc: &WriterDocument, viewport:
     app.set_selection_anchor(selection.anchor.min(i32::MAX as usize) as i32);
     app.set_selection_focus(selection.focus.min(i32::MAX as usize) as i32);
     formatting_actions::project_document_controls(app, doc);
+    typography_actions::sync_from_document(app, doc);
     refresh_writer_render_projection(app, doc, viewport);
     outline::publish(app, doc);
     page_setup_actions::project(app, doc);
@@ -1433,15 +1282,17 @@ fn compute_render_projection(
     viewport: PageViewport,
 ) -> ComputedProjection {
     let hc = Theme::get(app).get_is_high_contrast();
+    let mut projection = projection::project_with_viewport_scale_and_theme(
+        doc,
+        viewport,
+        app.get_view_width(),
+        Some(app.get_page_view_height()),
+        app.window().scale_factor(),
+        hc,
+    );
+    two_up::adjust_projection(app, doc, &mut projection);
     ComputedProjection {
-        projection: projection::project_with_viewport_scale_and_theme(
-            doc,
-            viewport,
-            app.get_view_width(),
-            Some(app.get_page_view_height()),
-            app.window().scale_factor(),
-            hc,
-        ),
+        projection,
         page_style: doc.page.page_style(),
         match_rects: find_bar::match_rects(app, doc),
         picture_selected: picture_actions::picture_key(doc),
@@ -2236,11 +2087,16 @@ fn render_headless(args: &Args, out: &str) -> Result<(), String> {
     set_platform();
     let app = WriterApp::new().map_err(|e| e.to_string())?;
     window_chrome::install(&app);
+    if args.perf_hud {
+        window_chrome::enable_perf_hud(&app);
+    }
     configure_direction(&app, args.rtl);
     templates::install_catalog(&app);
     apply_theme(&app, &args.theme);
     apply_shortcut_labels(&app);
     sync_headless_local_menu(&app);
+    #[cfg(target_os = "macos")]
+    app.set_local_menu_visible(false);
     Theme::get(&app).set_text_scale(args.text_scale);
     appearance::apply_ui_font(&app, true);
     let mut doc = match &args.open {
@@ -2255,6 +2111,7 @@ fn render_headless(args: &Args, out: &str) -> Result<(), String> {
     app.set_template_chooser_open(args.template_chooser);
     toolbar_commands::start_with_inspector_open(&app, args.size.0);
     if args.inspector || args.document_tab || args.table {
+        app.set_inspector_quiet_open(true);
         app.set_show_inspector(true);
     }
     if args.document_tab {
@@ -2281,6 +2138,15 @@ fn render_headless(args: &Args, out: &str) -> Result<(), String> {
     }
     if args.word_count {
         word_count_dialog::open_document(&app, &doc);
+    }
+    let modal_active = args.template_chooser
+        || args.palette
+        || args.welcome_guide
+        || args.start_hub
+        || args.print_preview
+        || args.word_count;
+    if !modal_active {
+        focus_page_at_launch(&app);
     }
     let (w, h) = args.size;
     apply_layout_breakpoints(&app, w);
@@ -2567,6 +2433,7 @@ fn wire_writer_shared_callbacks(
     view_state::wire(app, state, menu_service.clone());
     table_actions::wire(app, state);
     formatting_actions::wire(app, state);
+    typography_actions::wire(app, state);
     font_size_actions::wire(app, state);
     clipboard_actions::wire(app, state);
     docx_actions::wire(app, state, &menu_service);
@@ -3981,7 +3848,11 @@ fn run_gui_with_dialogs(args: &Args, dialogs: Rc<dyn FileDialogService>) -> Resu
         app.set_template_chooser_open(true);
     }
     toolbar_commands::start_with_inspector_open(&app, args.size.0);
+    if args.perf_hud {
+        window_chrome::enable_perf_hud(&app);
+    }
     if args.inspector {
+        app.set_inspector_quiet_open(true);
         app.set_show_inspector(true);
     }
     if args.palette {
@@ -4073,6 +3944,14 @@ fn run_gui_with_dialogs(args: &Args, dialogs: Rc<dyn FileDialogService>) -> Resu
 
 fn main() -> Result<(), String> {
     let args = parse_args()?;
+    if args.help {
+        print!("{}", cli::help_text());
+        return Ok(());
+    }
+    if args.version {
+        println!("{}", cli::version_text());
+        return Ok(());
+    }
     if let Some(out) = &args.screenshot {
         return render_headless(&args, out);
     }
@@ -4083,582 +3962,9 @@ fn main() -> Result<(), String> {
         return render_headless(&args, &out);
     }
     if let Some(out_dir) = &args.journey {
-        return run_journey(&args, out_dir);
+        return journey::run_journey(&args, out_dir);
     }
     run_gui(&args)
-}
-
-fn capture_writer_journey_step(
-    app: &WriterApp,
-    args: &Args,
-    out_dir: &Path,
-    name: &str,
-) -> Result<String, String> {
-    let image = snapshot_component(
-        app,
-        args.size.0 as f32,
-        args.size.1 as f32,
-        args.scale_factor,
-    )
-    .map_err(|error| format!("capture {name}: {error}"))?;
-    let file_name = format!("writer-selection-{name}.png");
-    let path = out_dir.join(&file_name);
-    loom_test_support::png::save_png(&path, &image)
-        .map_err(|error| format!("save {file_name}: {error}"))?;
-    let decoded = loom_test_support::png::load_png(&path)
-        .map_err(|error| format!("validate {file_name}: {error}"))?;
-    if decoded.dimensions() != (args.size.0, args.size.1) {
-        return Err(format!(
-            "invalid {file_name} dimensions: {:?}",
-            decoded.dimensions()
-        ));
-    }
-    Ok(file_name)
-}
-
-/// Wire the subset of controller callbacks exercised by the deterministic
-/// Writer workflow journey. The GUI registers the same callback logic in
-/// `run_gui_with_dialogs`; keeping this adapter explicit makes the journey
-/// exercise state transitions rather than only probing rendered labels.
-fn wire_writer_journey_callbacks(app: &WriterApp, state: &Rc<GuiState>) {
-    wire_writer_shared_callbacks(app, state, None);
-}
-
-/// Record the controller-backed Writer editing journey with per-step
-/// screenshots and serialized/reopened/exported artifacts.
-fn run_journey(args: &Args, out_dir: &str) -> Result<(), String> {
-    set_platform();
-    let out_dir = Path::new(out_dir);
-    std::fs::create_dir_all(out_dir)
-        .map_err(|error| format!("create journey output '{}': {error}", out_dir.display()))?;
-    let app = WriterApp::new().map_err(|e| e.to_string())?;
-    appearance::apply_ui_font(&app, true);
-    window_chrome::install(&app);
-    configure_direction(&app, args.rtl);
-    apply_theme(&app, &args.theme);
-    apply_shortcut_labels(&app);
-    sync_headless_local_menu(&app);
-    Theme::get(&app).set_text_scale(args.text_scale);
-    app.window()
-        .set_size(PhysicalSize::new(args.size.0, args.size.1));
-    apply_layout_breakpoints(&app, args.size.0);
-
-    let mut initial_document = match &args.open {
-        Some(path) => load_file(Path::new(path))?,
-        None => args
-            .template
-            .map(template_document)
-            .unwrap_or_else(|| headless_default(args)),
-    };
-    if initial_document.is_empty() {
-        initial_document.push(RichBlock::new(1, "paragraph", "Draft"));
-    }
-    initial_document.set_selection(TextSelection::caret(0));
-
-    let save_path = out_dir.join("writer-selection.loomdoc");
-    let export_path = out_dir.join("writer-selection.pdf");
-    let dialogs: Rc<dyn FileDialogService> = Rc::new(loom_desktop::ScriptedFileDialogs::new(
-        [Some(save_path.clone()), None],
-        [
-            Some(save_path.clone()),
-            Some(export_path.clone()),
-            None,
-            Some(PathBuf::new()),
-        ],
-    ));
-    let mut initial_registry = build_writer_registry();
-    let initial_history = EditorHistory::new();
-    sync_writer_registry_enablement(&mut initial_registry, &initial_document, &initial_history);
-    let state = Rc::new(GuiState {
-        current: RefCell::new(initial_document.clone()),
-        last_saved: RefCell::new(initial_document.clone()),
-        viewport: RefCell::new(PageViewport::default()),
-        pointer_anchor: Cell::new(None),
-        pointer_active: Cell::new(false),
-        save_path: RefCell::new(None),
-        compatibility_save: Cell::new(false),
-        history: RefCell::new(initial_history),
-        history_clock: Cell::new(Instant::now()),
-        syncing_editor: Cell::new(false),
-        pending_replacement: Cell::new(None),
-        dialogs,
-        document_filter: FileFilter::new("Writer", ["loomdoc"])
-            .map_err(|error| error.to_string())?,
-        pdf_filter: FileFilter::new("PDF", ["pdf"]).map_err(|error| error.to_string())?,
-        registry: Arc::new(Mutex::new(initial_registry)),
-        menu_service: RefCell::new(None),
-        last_projected_view_width: Cell::new(0.0),
-    });
-
-    wire_writer_journey_callbacks(&app, &state);
-    wire_palette(&app);
-    rebuild_palette(&app, "");
-    apply_state(&app, &state);
-    let mut screenshots = Vec::new();
-    screenshots.push(capture_writer_journey_step(&app, args, out_dir, "initial")?);
-
-    let before_edit = state.current.borrow().clone();
-    let typed_text = format!("{} — typed", before_edit.editor_text());
-    app.invoke_document_edited(
-        SharedString::from(typed_text.as_str()),
-        0,
-        typed_text.len().min(i32::MAX as usize) as i32,
-    );
-    if state.current.borrow().editor_text() != typed_text {
-        return Err("journey typing did not update the document".into());
-    }
-    screenshots.push(capture_writer_journey_step(&app, args, out_dir, "typed")?);
-
-    let selection_end = floor_grapheme_boundary(&typed_text, typed_text.len().min(5));
-    app.invoke_selection_changed(0, selection_end.min(i32::MAX as usize) as i32);
-    if state.current.borrow().selected_text() != typed_text[..selection_end] {
-        return Err("journey selection did not update the document".into());
-    }
-    if app.get_selection_announcement()
-        != format!(
-            "Selected {} characters",
-            grapheme_count(&typed_text[..selection_end])
-        )
-    {
-        return Err("journey selection announcement is not grapheme-aware".into());
-    }
-    screenshots.push(capture_writer_journey_step(
-        &app, args, out_dir, "selected",
-    )?);
-
-    app.invoke_toggle_bold();
-    app.invoke_toggle_italic();
-    app.invoke_select_heading(1);
-    let formatted_document = state.current.borrow().clone();
-    if formatted_document
-        .blocks
-        .first()
-        .map(|block| block.kind.as_str())
-        != Some("heading1")
-    {
-        return Err("journey heading command did not update the selected paragraph".into());
-    }
-    if !formatted_document.blocks[0]
-        .runs
-        .iter()
-        .any(|run| run.start == 0 && run.end >= selection_end)
-    {
-        return Err("journey character formatting did not cover the selection".into());
-    }
-    let formatting = formatting_state_for_selection(
-        &formatted_document,
-        DocumentSelection::range(0, selection_end),
-    );
-    if !formatting.bold || !formatting.italic {
-        return Err(format!(
-            "journey character formatting did not apply bold and italic (bold={}, italic={})",
-            formatting.bold, formatting.italic
-        ));
-    }
-    if !app.get_is_bold() || !app.get_is_italic() {
-        return Err(format!(
-            "journey toolbar formatting state is stale (bold={}, italic={})",
-            app.get_is_bold(),
-            app.get_is_italic()
-        ));
-    }
-    let render_rows = app.get_render_blocks();
-    // A long block may wrap into multiple authoritative layout fragments, so
-    // the rich preview intentionally has one row per fragment rather than one
-    // row per model block. It must still retain at least one projected row for
-    // every block in the document.
-    if render_rows.row_count() < formatted_document.blocks.len() {
-        return Err(format!(
-            "journey rich preview is missing block rows (rows={}, blocks={})",
-            render_rows.row_count(),
-            formatted_document.blocks.len()
-        ));
-    }
-    let first_row = render_rows
-        .row_data(0)
-        .ok_or("journey rich preview has no first row")?;
-    if !first_row
-        .segments
-        .iter()
-        .any(|segment| segment.weight >= 700 && segment.italic)
-    {
-        return Err("journey rich preview did not project bold and italic text".into());
-    }
-    screenshots.push(capture_writer_journey_step(
-        &app,
-        args,
-        out_dir,
-        "formatted",
-    )?);
-
-    // Undo each named operation, including typing, and verify both content and
-    // persisted selection state return to the pre-edit snapshot.
-    for _ in 0..4 {
-        app.invoke_undo();
-    }
-    if *state.current.borrow() != before_edit {
-        return Err("journey undo did not restore content and selection".into());
-    }
-    screenshots.push(capture_writer_journey_step(&app, args, out_dir, "undo")?);
-
-    for _ in 0..4 {
-        app.invoke_redo();
-    }
-    if *state.current.borrow() != formatted_document {
-        return Err("journey redo did not restore content and selection".into());
-    }
-    screenshots.push(capture_writer_journey_step(&app, args, out_dir, "redo")?);
-
-    // Page zoom and scroll are controller-owned state, not status-only
-    // controls. Capture the changed geometry and require a visible projection.
-    let baseline_layout = state
-        .current
-        .borrow()
-        .layout(&PageStyle::default(), PageViewport::default())
-        .map_err(|error| format!("baseline page layout: {error}"))?;
-    // Invoke the same callback surface used by toolbar/flickable changes. A
-    // direct property write does not synchronously evaluate Slint's `changed`
-    // handlers in the headless component harness, so it would leave the
-    // controller viewport at its previous values and make the journey miss a
-    // real zoom/scroll transition.
-    app.invoke_page_zoom_changed(1.5);
-    app.invoke_page_scroll_changed(0.0, 48.0);
-    let zoomed_layout = state
-        .current
-        .borrow()
-        .layout(&PageStyle::default(), *state.viewport.borrow())
-        .map_err(|error| format!("zoomed page layout: {error}"))?;
-    let baseline_width = baseline_layout
-        .page_bounds
-        .first()
-        .map(|bounds| bounds.width);
-    let zoomed_width = zoomed_layout.page_bounds.first().map(|bounds| bounds.width);
-    if zoomed_width <= baseline_width {
-        return Err(format!(
-            "journey page zoom did not change rendered geometry (baseline={baseline_width:?}, zoomed={zoomed_width:?}, controller={:?})",
-            state.viewport.borrow().zoom
-        ));
-    }
-    if (state.viewport.borrow().scroll_y - 48.0).abs() > f32::EPSILON {
-        return Err("journey page scroll did not reach controller state".into());
-    }
-    screenshots.push(capture_writer_journey_step(
-        &app,
-        args,
-        out_dir,
-        "zoom-scroll",
-    )?);
-
-    // Lists are real block-kind edits: applying one must change the projected
-    // marker column and the kind that persists into the package.
-    {
-        let mut next = state.current.borrow().clone();
-        let sel = next.selection();
-        set_selection_list_style(
-            &mut next,
-            DocumentSelection::range(sel.anchor, sel.focus),
-            1,
-        );
-        next.set_selection(sel);
-        apply_with_history(&app, &state, next, HistoryKind::DocumentAction);
-    }
-    {
-        let current = state.current.borrow();
-        if !current
-            .blocks
-            .iter()
-            .any(|block| block.kind == "list-bulleted")
-        {
-            return Err("journey list style did not reach document kinds".into());
-        }
-        let projection = writer_render_projection(&current, *state.viewport.borrow());
-        if !projection
-            .0
-            .iter()
-            .any(|row| row.marker.as_str() == "\u{2022}")
-        {
-            return Err("journey bulleted list did not project markers".into());
-        }
-    }
-    screenshots.push(capture_writer_journey_step(&app, args, out_dir, "lists")?);
-    {
-        let mut next = state.current.borrow().clone();
-        let sel = next.selection();
-        set_selection_list_style(
-            &mut next,
-            DocumentSelection::range(sel.anchor, sel.focus),
-            0,
-        );
-        next.set_selection(sel);
-        apply_with_history(&app, &state, next, HistoryKind::DocumentAction);
-    }
-
-    // Comments are anchored document data: adding one must surface it in the
-    // inspector model and survive the package round-trip below.
-    app.invoke_add_comment(SharedString::from("Review this opening"));
-    {
-        let current = state.current.borrow();
-        if current.comments.len() != 1 || current.comments[0].body != "Review this opening" {
-            return Err("journey comment was not added".into());
-        }
-    }
-    if app.get_comment_entries().iter().count() != 1 {
-        return Err("journey comment entry missing from the UI model".into());
-    }
-    screenshots.push(capture_writer_journey_step(
-        &app, args, out_dir, "comments",
-    )?);
-
-    // Tables are markdown-native blocks: inserting one must create a real
-    // table block, project its rows, and survive the package round-trip.
-    app.invoke_insert_table();
-    {
-        let current = state.current.borrow();
-        let Some(table_block) = current
-            .blocks
-            .iter()
-            .find(|block| block.kind == loom_writer_core::TABLE_BLOCK_KIND)
-        else {
-            return Err("journey table block was not inserted".into());
-        };
-        let table = current
-            .table_from_block(table_block.id)
-            .ok_or("journey table markdown did not parse")?;
-        if table.rows.len() != loom_writer_core::INSERT_ROWS {
-            return Err("journey table row count mismatch".into());
-        }
-    }
-    screenshots.push(capture_writer_journey_step(&app, args, out_dir, "table")?);
-
-    // Page setup is a real document edit: switching to landscape Letter must
-    // relayout the projection, update the pushed page geometry, and survive
-    // the package round-trip below.
-    let portrait_style = state.current.borrow().page.page_style();
-    app.invoke_select_orientation(1);
-    app.invoke_select_paper_size(1);
-    let landscape_style = state.current.borrow().page.page_style();
-    if (landscape_style.width_pt, landscape_style.height_pt) != (792.0, 612.0) {
-        return Err(format!(
-            "journey page setup did not switch to landscape Letter ({:?})",
-            (landscape_style.width_pt, landscape_style.height_pt)
-        ));
-    }
-    if app.get_page_width_pt() != 792.0 || app.get_page_height_pt() != 612.0 {
-        return Err(format!(
-            "journey page geometry was not pushed to the UI ({:?})",
-            (app.get_page_width_pt(), app.get_page_height_pt())
-        ));
-    }
-    let _ = portrait_style;
-    screenshots.push(capture_writer_journey_step(
-        &app,
-        args,
-        out_dir,
-        "page-setup",
-    )?);
-
-    app.invoke_save_doc();
-    if !save_path.is_file() {
-        return Err(format!(
-            "journey save did not create {}",
-            save_path.display()
-        ));
-    }
-    let saved_document = state.current.borrow().clone();
-    let saved_bytes = std::fs::read(&save_path)
-        .map_err(|error| format!("read journey document '{}': {error}", save_path.display()))?;
-    let reopened_from_bytes = loom_writer_core::load_document(&saved_bytes)
-        .map_err(|error| format!("load journey document '{}': {error}", save_path.display()))?;
-    if reopened_from_bytes != saved_document {
-        return Err("journey package did not preserve content and selection".into());
-    }
-    screenshots.push(capture_writer_journey_step(&app, args, out_dir, "save")?);
-
-    app.invoke_open_doc();
-    if *state.current.borrow() != saved_document {
-        return Err("journey save/reopen did not preserve content and selection".into());
-    }
-    screenshots.push(capture_writer_journey_step(&app, args, out_dir, "reopen")?);
-
-    let before_open_cancel = state.current.borrow().clone();
-    app.invoke_open_doc();
-    if *state.current.borrow() != before_open_cancel {
-        return Err("journey open cancellation mutated the document".into());
-    }
-    if app.get_status_left() != "Open cancelled" {
-        return Err(format!(
-            "journey open cancellation status was '{}'",
-            app.get_status_left()
-        ));
-    }
-    screenshots.push(capture_writer_journey_step(
-        &app,
-        args,
-        out_dir,
-        "open-cancelled",
-    )?);
-
-    app.invoke_export_pdf();
-    {
-        let review = app.global::<WriterReviewState>();
-        if !review.get_pdf_export_open() {
-            return Err("journey PDF export did not open its view dialog".into());
-        }
-        review.invoke_export_pdf_view(0);
-    }
-    if !export_path.is_file() {
-        return Err(format!(
-            "journey export did not create {}",
-            export_path.display()
-        ));
-    }
-    let pdf_bytes = std::fs::read(&export_path)
-        .map_err(|error| format!("read journey PDF '{}': {error}", export_path.display()))?;
-    if !pdf_bytes.starts_with(b"%PDF") {
-        return Err("journey export did not produce a PDF payload".into());
-    }
-    screenshots.push(capture_writer_journey_step(&app, args, out_dir, "export")?);
-
-    // A cancelled native save panel must not mutate either the document or
-    // operation history. The scripted dialog returns `None` for this step,
-    // matching the FileDialogService cancellation contract.
-    let before_cancel_document = state.current.borrow().clone();
-    let before_cancel_history = {
-        let history = state.history.borrow();
-        (history.undo.len(), history.redo.len(), history.total_bytes)
-    };
-    app.invoke_export_pdf();
-    app.global::<WriterReviewState>().invoke_export_pdf_view(0);
-    if *state.current.borrow() != before_cancel_document {
-        return Err("journey export cancellation mutated the document".into());
-    }
-    let after_cancel_history = {
-        let history = state.history.borrow();
-        (history.undo.len(), history.redo.len(), history.total_bytes)
-    };
-    if after_cancel_history != before_cancel_history {
-        return Err("journey export cancellation mutated history".into());
-    }
-    if app.get_status_left() != "Export cancelled" {
-        return Err(format!(
-            "journey export cancellation status was '{}'",
-            app.get_status_left()
-        ));
-    }
-    screenshots.push(capture_writer_journey_step(
-        &app,
-        args,
-        out_dir,
-        "export-cancelled",
-    )?);
-
-    // An empty picker destination is invalid. Export must report a real
-    // failure and leave content/history untouched rather than recording a
-    // phantom operation or replacing the saved document.
-    let before_failure_document = state.current.borrow().clone();
-    let before_failure_history = {
-        let history = state.history.borrow();
-        (history.undo.len(), history.redo.len(), history.total_bytes)
-    };
-    app.invoke_export_pdf();
-    app.global::<WriterReviewState>().invoke_export_pdf_view(0);
-    if *state.current.borrow() != before_failure_document {
-        return Err("journey failed export mutated the document".into());
-    }
-    let after_failure_history = {
-        let history = state.history.borrow();
-        (history.undo.len(), history.redo.len(), history.total_bytes)
-    };
-    if after_failure_history != before_failure_history {
-        return Err("journey failed export mutated history".into());
-    }
-    if !app.get_status_left().starts_with("Export failed:") {
-        return Err(format!(
-            "journey failed export status was '{}'",
-            app.get_status_left()
-        ));
-    }
-    screenshots.push(capture_writer_journey_step(
-        &app,
-        args,
-        out_dir,
-        "export-failed",
-    )?);
-
-    // Preserve the existing keyboard palette probe as a supplemental check,
-    // while the workflow above remains the primary acceptance journey.
-    let palette_report = record_keyboard_palette_journey(&app, "writer", out_dir, "ex")
-        .map_err(|error| format!("palette journey failed: {error}"))?;
-    if !palette_report.passed {
-        return Err("keyboard palette journey invariants failed".into());
-    }
-
-    for entry in std::fs::read_dir(out_dir)
-        .map_err(|error| format!("read journey output '{}': {error}", out_dir.display()))?
-    {
-        let path = entry
-            .map_err(|error| format!("read journey output entry: {error}"))?
-            .path();
-        if path.extension().and_then(|extension| extension.to_str()) == Some("png") {
-            let image = loom_test_support::png::load_png(&path)
-                .map_err(|error| format!("validate journey PNG '{}': {error}", path.display()))?;
-            if image.dimensions() != args.size {
-                return Err(format!(
-                    "journey PNG '{}' has dimensions {:?}, expected {:?}",
-                    path.display(),
-                    image.dimensions(),
-                    args.size
-                ));
-            }
-        }
-    }
-
-    let step_json = screenshots
-        .iter()
-        .map(|screenshot| format!("{{\"screenshot\":\"{screenshot}\"}}"))
-        .collect::<Vec<_>>()
-        .join(",");
-    let transcript = format!(
-        "{{\n  \"app\": \"writer\",\n  \"journey\": \"type-select-bold-italic-heading-undo-redo-zoom-save-reopen-export\",\n  \"passed\": true,\n  \"size\": [ {}, {} ],\n  \"selection_announcement\": \"{}\",\n  \"saved_package\": \"{}\",\n  \"exported_pdf\": \"{}\",\n  \"steps\": [ {} ]\n}}\n",
-        args.size.0,
-        args.size.1,
-        app.get_selection_announcement(),
-        save_path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("writer-selection.loomdoc"),
-        export_path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("writer-selection.pdf"),
-        step_json
-    );
-    std::fs::write(out_dir.join("writer.json"), transcript)
-        .map_err(|error| format!("write journey transcript: {error}"))?;
-    println!("writer workflow journey: PASS ({})", out_dir.display());
-    Ok(())
-}
-
-impl PaletteProbe for WriterApp {
-    fn palette_open(&self) -> bool {
-        self.get_palette_open()
-    }
-
-    fn palette_commands(&self) -> usize {
-        self.get_palette_commands().row_count()
-    }
-
-    fn palette_selected(&self) -> i32 {
-        self.get_palette_selected()
-    }
-
-    fn palette_query(&self) -> String {
-        self.get_palette_query().to_string()
-    }
-
-    fn open_palette(&self) {
-        self.invoke_open_palette();
-    }
 }
 
 /// Connect the command-palette callbacks. Invocation dispatches through the

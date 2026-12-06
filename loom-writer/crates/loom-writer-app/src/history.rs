@@ -151,6 +151,7 @@ pub(crate) fn retained_bytes(before: &WriterDocument, after: &WriterDocument) ->
             title,
             page: _,
             header_footer,
+            layout_settings: _,
             comments,
             footnotes,
             tracked_changes,

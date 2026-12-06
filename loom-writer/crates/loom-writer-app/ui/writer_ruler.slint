@@ -1,14 +1,26 @@
 import { Theme } from "theme.slint";
 
+/// One custom paragraph tab stop shown on the horizontal ruler.
+export struct WriterTabStop {
+    position-pt: float,
+    /// 0 = Left, 1 = Center, 2 = Right, 3 = Decimal.
+    align: int,
+}
+
 /// Shared state and callbacks for the live horizontal ruler.
 export global WriterRulerState {
     in-out property <length> left-indent-px: 0px;
     in-out property <length> first-line-indent-px: 0px;
     in-out property <bool> metric-cm: false;
+    in-out property <[WriterTabStop]> tab-stops: [];
+    in-out property <int> active-tab-kind: 0;
     callback set-left-margin(float);
     callback set-right-margin(float);
     callback set-left-indent(float);
     callback set-first-line-indent(float);
+    callback add-tab-stop(float, int);
+    callback remove-tab-stop(int);
+    callback move-tab-stop(int, float);
 }
 
 /// Pages-style horizontal ruler aligned 1:1 with the centered zoomed page.
@@ -18,6 +30,7 @@ export component WriterRuler inherits Rectangle {
     in property <length> margin-right: 72px;
     in property <float> zoom: 1.0;
     in property <length> scroll-x: 0px;
+    in property <length> page-x-override: -1px;
 
     height: 24px;
     background: Theme.palette().surface;
@@ -25,11 +38,10 @@ export component WriterRuler inherits Rectangle {
     accessible-role: none;
 
     property <length> page-w: max(1px, root.page-width * root.zoom);
-    property <length> page-x: max(24px, (root.width - root.page-w) / 2) - root.scroll-x;
+    property <length> page-x: (root.page-x-override >= 0px ? root.page-x-override : max(24px, (root.width - root.page-w) / 2)) - root.scroll-x;
     property <length> step-px: (WriterRulerState.metric-cm ? 28.3465px : 72px) * root.zoom;
     property <int> tick-count: max(1, min(32, Math.floor(root.page-w / max(1px, root.step-px))));
 
-    // Live preview offsets while dragging (committed on pointer release).
     property <length> live-left-m: clamp(
         (root.margin-left + left-margin-touch.drag-pt * 1px) * root.zoom,
         0px,
@@ -50,6 +62,7 @@ export component WriterRuler inherits Rectangle {
         0px,
         max(0px, root.page-w - root.live-left-m - root.live-right-m)
     );
+    property <length> start-margin: Theme.rtl ? root.live-right-m : root.live-left-m;
 
     // Bottom hairline separating ruler from canvas.
     Rectangle {
@@ -60,7 +73,7 @@ export component WriterRuler inherits Rectangle {
         background: Theme.palette().border;
     }
 
-    // Page-aligned ruler bar (1:1 with WriterPageCanvas centered zoomed page).
+    // Page-aligned ruler bar (1:1 with WriterPageCanvas page).
     page-track := Rectangle {
         x: root.page-x;
         y: 0px;
@@ -69,43 +82,36 @@ export component WriterRuler inherits Rectangle {
         background: Theme.palette().paper;
         clip: true;
 
+        // Click on the active ruler track to insert a tab stop at that position.
+        track-click := TouchArea {
+            clicked => {
+                let rel-pt = (self.mouse-x - root.live-left-m) / max(0.1, root.zoom) / 1px;
+                let max-pt = max(0.0, (root.page-width - root.margin-left - root.margin-right) / 1px);
+                if (rel-pt >= 8.0 && rel-pt <= max-pt - 8.0) {
+                    WriterRulerState.add-tab-stop(rel-pt, WriterRulerState.active-tab-kind);
+                }
+            }
+        }
+
         // Left shaded margin zone
         Rectangle {
-            x: 0px;
-            y: 0px;
-            width: root.live-left-m;
-            height: parent.height;
+            x: 0px; y: 0px; width: root.live-left-m; height: parent.height;
             background: Theme.palette().surface-sunken;
         }
         // Right shaded margin zone
         Rectangle {
-            x: max(0px, parent.width - root.live-right-m);
-            y: 0px;
-            width: root.live-right-m;
-            height: parent.height;
+            x: max(0px, parent.width - root.live-right-m); y: 0px; width: root.live-right-m; height: parent.height;
             background: Theme.palette().surface-sunken;
         }
 
         // Left and right page edge hairlines
-        Rectangle {
-            x: 0px;
-            y: 0px;
-            width: 1px;
-            height: parent.height;
-            background: Theme.palette().border;
-        }
-        Rectangle {
-            x: parent.width - 1px;
-            y: 0px;
-            width: 1px;
-            height: parent.height;
-            background: Theme.palette().border;
-        }
+        Rectangle { x: 0px; y: 0px; width: 1px; height: parent.height; background: Theme.palette().border; }
+        Rectangle { x: parent.width - 1px; y: 0px; width: 1px; height: parent.height; background: Theme.palette().border; }
 
-        // Unit ticks (inches: 1/4, 1/2, 3/4, full; cm: 1/2, full)
+        // Unit ticks (mirrored cleanly in RTL from reading-start edge)
         for i in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30] : Rectangle {
             visible: i <= root.tick-count && (i * root.step-px) <= parent.width;
-            x: i * root.step-px;
+            x: Theme.rtl ? parent.width - (i + 1) * root.step-px : i * root.step-px;
             y: 0px;
             width: root.step-px;
             height: parent.height;
@@ -113,7 +119,7 @@ export component WriterRuler inherits Rectangle {
 
             // Major tick
             Rectangle {
-                x: 0px;
+                x: Theme.rtl ? parent.width - 1px : 0px;
                 y: parent.height - 9px;
                 width: 1px;
                 height: 9px;
@@ -121,7 +127,7 @@ export component WriterRuler inherits Rectangle {
                 opacity: 0.7;
             }
             if i > 0 : Text {
-                x: 3px;
+                x: Theme.rtl ? parent.width - self.preferred-width - 3px : 3px;
                 y: 2px;
                 text: i;
                 font-size: Theme.type.micro;
@@ -138,7 +144,7 @@ export component WriterRuler inherits Rectangle {
             }
             // Quarter-unit ticks in inch mode
             if !WriterRulerState.metric-cm && (i * root.step-px + root.step-px * 0.25) < parent.width : Rectangle {
-                x: root.step-px * 0.25;
+                x: Theme.rtl ? root.step-px * 0.75 : root.step-px * 0.25;
                 y: parent.height - 4px;
                 width: 1px;
                 height: 4px;
@@ -146,7 +152,7 @@ export component WriterRuler inherits Rectangle {
                 opacity: 0.35;
             }
             if !WriterRulerState.metric-cm && (i * root.step-px + root.step-px * 0.75) < parent.width : Rectangle {
-                x: root.step-px * 0.75;
+                x: Theme.rtl ? root.step-px * 0.25 : root.step-px * 0.75;
                 y: parent.height - 4px;
                 width: 1px;
                 height: 4px;
@@ -155,36 +161,68 @@ export component WriterRuler inherits Rectangle {
             }
         }
 
-        // Draggable Left Margin Handle (20px hit target, keyboard-adjustable)
+        // Tab-stop markers (drag to move, double-click to remove)
+        for stop[idx] in WriterRulerState.tab-stops : Rectangle {
+            property <length> stop-px: (Theme.rtl
+                ? root.page-w - root.live-right-m - (stop.position-pt * 1px + stop-touch.drag-pt * 1px) * root.zoom
+                : root.live-left-m + (stop.position-pt * 1px + stop-touch.drag-pt * 1px) * root.zoom);
+            x: clamp(stop-px - 7px, 0px, max(0px, parent.width - 14px));
+            y: 8px;
+            width: 14px;
+            height: 15px;
+            border-radius: 2px;
+            background: stop-touch.has-hover || stop-touch.pressed ? Theme.palette().selection-soft : transparent;
+            accessible-role: slider;
+            accessible-label: (stop.align == 1 ? "Center" : stop.align == 2 ? "Right" : stop.align == 3 ? "Decimal" : "Left") + " tab stop";
+
+            Text {
+                text: stop.align == 1 ? "\u{22A5}" : stop.align == 2 ? "\u{22A3}" : stop.align == 3 ? "\u{22A5}\u{00B7}" : "\u{22A2}";
+                font-size: 10px;
+                font-weight: 700;
+                color: Theme.palette().ink;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+
+            stop-touch := TouchArea {
+                mouse-cursor: ew-resize;
+                out property <float> drag-pt: 0.0;
+                double-clicked => { WriterRulerState.remove-tab-stop(idx); }
+                pointer-event(ev) => {
+                    if (ev.kind == PointerEventKind.down) {
+                        self.drag-pt = 0.0;
+                    } else if (ev.kind == PointerEventKind.move && self.pressed) {
+                        let raw = (self.mouse-x - self.pressed-x) / max(0.1, root.zoom) / 1px;
+                        self.drag-pt = Theme.rtl ? -raw : raw;
+                    } else if (ev.kind == PointerEventKind.up) {
+                        if (Math.abs(self.drag-pt) >= 1.0) {
+                            let max-pt = max(0.0, (root.page-width - root.margin-left - root.margin-right) / 1px);
+                            let next-pt = clamp(stop.position-pt + self.drag-pt, 4.0, max(4.0, max-pt - 4.0));
+                            WriterRulerState.move-tab-stop(idx, next-pt);
+                        }
+                        self.drag-pt = 0.0;
+                    } else if (ev.kind == PointerEventKind.cancel) {
+                        self.drag-pt = 0.0;
+                    }
+                }
+            }
+        }
+
+        // Draggable Left Margin Handle
         Rectangle {
             x: clamp(root.live-left-m - 10px, 0px, max(0px, parent.width - 20px));
-            y: 0px;
-            width: 20px;
-            height: parent.height;
-            border-width: lm-focus.has-focus ? 1px : 0px;
-            border-color: Theme.palette().focus;
-            background: left-margin-touch.has-hover || left-margin-touch.pressed
-                ? Theme.palette().selection-soft : transparent;
-            accessible-role: slider;
-            accessible-label: "Left page margin";
+            y: 0px; width: 20px; height: parent.height;
+            border-width: lm-focus.has-focus ? 1px : 0px; border-color: Theme.palette().focus;
+            background: left-margin-touch.has-hover || left-margin-touch.pressed ? Theme.palette().selection-soft : transparent;
+            accessible-role: slider; accessible-label: "Left page margin";
 
-            Rectangle {
-                x: 9px;
-                y: 0px;
-                width: 2px;
-                height: parent.height;
-                background: Theme.palette().accent;
-            }
+            Rectangle { x: 9px; y: 0px; width: 2px; height: parent.height; background: Theme.palette().accent; }
             lm-focus := FocusScope {
                 key-pressed(ev) => {
                     let step = ev.modifiers.shift ? 1.0 : 6.0;
                     if (ev.text == Key.LeftArrow || ev.text == Key.RightArrow) {
                         let delta = ev.text == Key.RightArrow ? step : -step;
-                        let next = clamp(
-                            root.margin-left / 1px + delta,
-                            0.0,
-                            max(0.0, (root.page-width - root.margin-right - 36px) / 1px)
-                        );
+                        let next = clamp(root.margin-left / 1px + delta, 0.0, max(0.0, (root.page-width - root.margin-right - 36px) / 1px));
                         WriterRulerState.set-left-margin(next);
                         return accept;
                     }
@@ -192,59 +230,33 @@ export component WriterRuler inherits Rectangle {
                 }
             }
             left-margin-touch := TouchArea {
-                mouse-cursor: ew-resize;
-                out property <float> drag-pt: 0.0;
+                mouse-cursor: ew-resize; out property <float> drag-pt: 0.0;
                 pointer-event(ev) => {
-                    if (ev.kind == PointerEventKind.down) {
-                        lm-focus.focus();
-                        self.drag-pt = 0.0;
-                    } else if (ev.kind == PointerEventKind.move && self.pressed) {
-                        self.drag-pt = (self.mouse-x - self.pressed-x) / max(0.1, root.zoom) / 1px;
-                    } else if (ev.kind == PointerEventKind.up) {
-                        let next = clamp(
-                            root.margin-left / 1px + self.drag-pt,
-                            0.0,
-                            max(0.0, (root.page-width - root.margin-right - 36px) / 1px)
-                        );
-                        self.drag-pt = 0.0;
-                        WriterRulerState.set-left-margin(next);
-                    } else if (ev.kind == PointerEventKind.cancel) {
-                        self.drag-pt = 0.0;
-                    }
+                    if (ev.kind == PointerEventKind.down) { lm-focus.focus(); self.drag-pt = 0.0; }
+                    else if (ev.kind == PointerEventKind.move && self.pressed) { self.drag-pt = (self.mouse-x - self.pressed-x) / max(0.1, root.zoom) / 1px; }
+                    else if (ev.kind == PointerEventKind.up) {
+                        let next = clamp(root.margin-left / 1px + self.drag-pt, 0.0, max(0.0, (root.page-width - root.margin-right - 36px) / 1px));
+                        self.drag-pt = 0.0; WriterRulerState.set-left-margin(next);
+                    } else if (ev.kind == PointerEventKind.cancel) { self.drag-pt = 0.0; }
                 }
             }
         }
 
-        // Draggable Right Margin Handle (20px hit target, keyboard-adjustable)
+        // Draggable Right Margin Handle
         Rectangle {
             x: clamp(parent.width - root.live-right-m - 10px, 0px, max(0px, parent.width - 20px));
-            y: 0px;
-            width: 20px;
-            height: parent.height;
-            border-width: rm-focus.has-focus ? 1px : 0px;
-            border-color: Theme.palette().focus;
-            background: right-margin-touch.has-hover || right-margin-touch.pressed
-                ? Theme.palette().selection-soft : transparent;
-            accessible-role: slider;
-            accessible-label: "Right page margin";
+            y: 0px; width: 20px; height: parent.height;
+            border-width: rm-focus.has-focus ? 1px : 0px; border-color: Theme.palette().focus;
+            background: right-margin-touch.has-hover || right-margin-touch.pressed ? Theme.palette().selection-soft : transparent;
+            accessible-role: slider; accessible-label: "Right page margin";
 
-            Rectangle {
-                x: 9px;
-                y: 0px;
-                width: 2px;
-                height: parent.height;
-                background: Theme.palette().accent;
-            }
+            Rectangle { x: 9px; y: 0px; width: 2px; height: parent.height; background: Theme.palette().accent; }
             rm-focus := FocusScope {
                 key-pressed(ev) => {
                     let step = ev.modifiers.shift ? 1.0 : 6.0;
                     if (ev.text == Key.LeftArrow || ev.text == Key.RightArrow) {
                         let delta = ev.text == Key.LeftArrow ? step : -step;
-                        let next = clamp(
-                            root.margin-right / 1px + delta,
-                            0.0,
-                            max(0.0, (root.page-width - root.margin-left - 36px) / 1px)
-                        );
+                        let next = clamp(root.margin-right / 1px + delta, 0.0, max(0.0, (root.page-width - root.margin-left - 36px) / 1px));
                         WriterRulerState.set-right-margin(next);
                         return accept;
                     }
@@ -252,59 +264,36 @@ export component WriterRuler inherits Rectangle {
                 }
             }
             right-margin-touch := TouchArea {
-                mouse-cursor: ew-resize;
-                out property <float> drag-pt: 0.0;
+                mouse-cursor: ew-resize; out property <float> drag-pt: 0.0;
                 pointer-event(ev) => {
-                    if (ev.kind == PointerEventKind.down) {
-                        rm-focus.focus();
-                        self.drag-pt = 0.0;
-                    } else if (ev.kind == PointerEventKind.move && self.pressed) {
-                        self.drag-pt = -(self.mouse-x - self.pressed-x) / max(0.1, root.zoom) / 1px;
-                    } else if (ev.kind == PointerEventKind.up) {
-                        let next = clamp(
-                            root.margin-right / 1px + self.drag-pt,
-                            0.0,
-                            max(0.0, (root.page-width - root.margin-left - 36px) / 1px)
-                        );
-                        self.drag-pt = 0.0;
-                        WriterRulerState.set-right-margin(next);
-                    } else if (ev.kind == PointerEventKind.cancel) {
-                        self.drag-pt = 0.0;
-                    }
+                    if (ev.kind == PointerEventKind.down) { rm-focus.focus(); self.drag-pt = 0.0; }
+                    else if (ev.kind == PointerEventKind.move && self.pressed) { self.drag-pt = -(self.mouse-x - self.pressed-x) / max(0.1, root.zoom) / 1px; }
+                    else if (ev.kind == PointerEventKind.up) {
+                        let next = clamp(root.margin-right / 1px + self.drag-pt, 0.0, max(0.0, (root.page-width - root.margin-left - 36px) / 1px));
+                        self.drag-pt = 0.0; WriterRulerState.set-right-margin(next);
+                    } else if (ev.kind == PointerEventKind.cancel) { self.drag-pt = 0.0; }
                 }
             }
         }
 
-        // Draggable First-Line Indent Marker (20x12 hit target, keyboard-adjustable)
+        // Draggable First-Line Indent Marker
         Rectangle {
-            x: clamp(root.live-left-m + root.live-first-line - 10px, 0px, max(0px, parent.width - 20px));
-            y: 0px;
-            width: 20px;
-            height: 12px;
-            border-width: fli-focus.has-focus ? 1px : 0px;
-            border-color: Theme.palette().focus;
+            x: clamp((Theme.rtl ? parent.width - root.start-margin - root.live-first-line : root.start-margin + root.live-first-line) - 10px, 0px, max(0px, parent.width - 20px));
+            y: 0px; width: 20px; height: 12px;
+            border-width: fli-focus.has-focus ? 1px : 0px; border-color: Theme.palette().focus;
             background: transparent;
-            accessible-role: slider;
-            accessible-label: "First-line indent";
+            accessible-role: slider; accessible-label: "First-line indent";
             Rectangle {
-                x: 5px;
-                y: 2px;
-                width: 10px;
-                height: 6px;
-                border-radius: 2px;
-                background: fli-touch.has-hover || fli-touch.pressed
-                    ? Theme.palette().accent-hover : Theme.palette().accent;
+                x: 5px; y: 2px; width: 10px; height: 6px; border-radius: 2px;
+                background: fli-touch.has-hover || fli-touch.pressed ? Theme.palette().accent-hover : Theme.palette().accent;
             }
             fli-focus := FocusScope {
                 key-pressed(ev) => {
                     let step = ev.modifiers.shift ? 1.0 : 6.0;
                     if (ev.text == Key.LeftArrow || ev.text == Key.RightArrow) {
-                        let delta = ev.text == Key.RightArrow ? step : -step;
-                        let next = clamp(
-                            WriterRulerState.first-line-indent-px / 1px + delta,
-                            -(WriterRulerState.left-indent-px / 1px),
-                            144.0
-                        );
+                        let raw-delta = ev.text == Key.RightArrow ? step : -step;
+                        let delta = Theme.rtl ? -raw-delta : raw-delta;
+                        let next = clamp(WriterRulerState.first-line-indent-px / 1px + delta, -(WriterRulerState.left-indent-px / 1px), 144.0);
                         WriterRulerState.set-first-line-indent(next);
                         return accept;
                     }
@@ -312,59 +301,38 @@ export component WriterRuler inherits Rectangle {
                 }
             }
             fli-touch := TouchArea {
-                mouse-cursor: ew-resize;
-                out property <float> drag-pt: 0.0;
+                mouse-cursor: ew-resize; out property <float> drag-pt: 0.0;
                 pointer-event(ev) => {
-                    if (ev.kind == PointerEventKind.down) {
-                        fli-focus.focus();
-                        self.drag-pt = 0.0;
-                    } else if (ev.kind == PointerEventKind.move && self.pressed) {
-                        self.drag-pt = (self.mouse-x - self.pressed-x) / max(0.1, root.zoom) / 1px;
+                    if (ev.kind == PointerEventKind.down) { fli-focus.focus(); self.drag-pt = 0.0; }
+                    else if (ev.kind == PointerEventKind.move && self.pressed) {
+                        let raw = (self.mouse-x - self.pressed-x) / max(0.1, root.zoom) / 1px;
+                        self.drag-pt = Theme.rtl ? -raw : raw;
                     } else if (ev.kind == PointerEventKind.up) {
-                        let next = clamp(
-                            WriterRulerState.first-line-indent-px / 1px + self.drag-pt,
-                            -(WriterRulerState.left-indent-px / 1px),
-                            144.0
-                        );
-                        self.drag-pt = 0.0;
-                        WriterRulerState.set-first-line-indent(next);
-                    } else if (ev.kind == PointerEventKind.cancel) {
-                        self.drag-pt = 0.0;
-                    }
+                        let next = clamp(WriterRulerState.first-line-indent-px / 1px + self.drag-pt, -(WriterRulerState.left-indent-px / 1px), 144.0);
+                        self.drag-pt = 0.0; WriterRulerState.set-first-line-indent(next);
+                    } else if (ev.kind == PointerEventKind.cancel) { self.drag-pt = 0.0; }
                 }
             }
         }
 
-        // Draggable Left Indent Marker (20x12 hit target, keyboard-adjustable)
+        // Draggable Left Indent Marker
         Rectangle {
-            x: clamp(root.live-left-m + root.live-left-indent - 10px, 0px, max(0px, parent.width - 20px));
-            y: parent.height - 12px;
-            width: 20px;
-            height: 12px;
-            border-width: li-focus.has-focus ? 1px : 0px;
-            border-color: Theme.palette().focus;
+            x: clamp((Theme.rtl ? parent.width - root.start-margin - root.live-left-indent : root.start-margin + root.live-left-indent) - 10px, 0px, max(0px, parent.width - 20px));
+            y: parent.height - 12px; width: 20px; height: 12px;
+            border-width: li-focus.has-focus ? 1px : 0px; border-color: Theme.palette().focus;
             background: transparent;
-            accessible-role: slider;
-            accessible-label: "Left paragraph indent";
+            accessible-role: slider; accessible-label: "Left paragraph indent";
             Rectangle {
-                x: 5px;
-                y: 3px;
-                width: 10px;
-                height: 8px;
-                border-radius: 2px;
-                background: li-touch.has-hover || li-touch.pressed
-                    ? Theme.palette().accent-hover : Theme.palette().accent;
+                x: 5px; y: 3px; width: 10px; height: 8px; border-radius: 2px;
+                background: li-touch.has-hover || li-touch.pressed ? Theme.palette().accent-hover : Theme.palette().accent;
             }
             li-focus := FocusScope {
                 key-pressed(ev) => {
                     let step = ev.modifiers.shift ? 1.0 : 6.0;
                     if (ev.text == Key.LeftArrow || ev.text == Key.RightArrow) {
-                        let delta = ev.text == Key.RightArrow ? step : -step;
-                        let next = clamp(
-                            WriterRulerState.left-indent-px / 1px + delta,
-                            0.0,
-                            144.0
-                        );
+                        let raw-delta = ev.text == Key.RightArrow ? step : -step;
+                        let delta = Theme.rtl ? -raw-delta : raw-delta;
+                        let next = clamp(WriterRulerState.left-indent-px / 1px + delta, 0.0, 144.0);
                         WriterRulerState.set-left-indent(next);
                         return accept;
                     }
@@ -372,53 +340,62 @@ export component WriterRuler inherits Rectangle {
                 }
             }
             li-touch := TouchArea {
-                mouse-cursor: ew-resize;
-                out property <float> drag-pt: 0.0;
+                mouse-cursor: ew-resize; out property <float> drag-pt: 0.0;
                 pointer-event(ev) => {
-                    if (ev.kind == PointerEventKind.down) {
-                        li-focus.focus();
-                        self.drag-pt = 0.0;
-                    } else if (ev.kind == PointerEventKind.move && self.pressed) {
-                        self.drag-pt = (self.mouse-x - self.pressed-x) / max(0.1, root.zoom) / 1px;
+                    if (ev.kind == PointerEventKind.down) { li-focus.focus(); self.drag-pt = 0.0; }
+                    else if (ev.kind == PointerEventKind.move && self.pressed) {
+                        let raw = (self.mouse-x - self.pressed-x) / max(0.1, root.zoom) / 1px;
+                        self.drag-pt = Theme.rtl ? -raw : raw;
                     } else if (ev.kind == PointerEventKind.up) {
-                        let next = clamp(
-                            WriterRulerState.left-indent-px / 1px + self.drag-pt,
-                            0.0,
-                            144.0
-                        );
-                        self.drag-pt = 0.0;
-                        WriterRulerState.set-left-indent(next);
-                    } else if (ev.kind == PointerEventKind.cancel) {
-                        self.drag-pt = 0.0;
-                    }
+                        let next = clamp(WriterRulerState.left-indent-px / 1px + self.drag-pt, 0.0, 144.0);
+                        self.drag-pt = 0.0; WriterRulerState.set-left-indent(next);
+                    } else if (ev.kind == PointerEventKind.cancel) { self.drag-pt = 0.0; }
                 }
             }
         }
     }
 
-    // Subtle unit toggle pill ("in" / "cm") anchored on the leading edge of the ruler trough.
-    Rectangle {
+    // Unit toggle ("in" / "cm") and active tab-stop type ("L" / "C" / "R" / ".") in leading gutter when room exists.
+    if root.page-x >= 54px || (Theme.rtl && root.width - (root.page-x + root.page-w) >= 54px) : HorizontalLayout {
         x: Theme.rtl ? parent.width - self.width - 4px : 4px;
         y: 3px;
-        width: 24px;
         height: 17px;
-        border-radius: Theme.tokens.metrics.radius-small;
-        background: unit-touch.has-hover ? Theme.palette().surface-raised : Theme.palette().surface-sunken;
-        border-width: 1px;
-        border-color: Theme.palette().border;
-        accessible-role: button;
-        accessible-label: WriterRulerState.metric-cm ? "Ruler units: centimeters" : "Ruler units: inches";
-        accessible-action-default => { WriterRulerState.metric-cm = !WriterRulerState.metric-cm; }
-        Text {
-            text: WriterRulerState.metric-cm ? "cm" : "in";
-            font-size: Theme.type.micro;
-            font-weight: 600;
-            color: Theme.palette().ink-secondary;
-            horizontal-alignment: center;
-            vertical-alignment: center;
+        spacing: 2px;
+
+        Rectangle {
+            width: 24px;
+            height: 17px;
+            border-radius: Theme.tokens.metrics.radius-small;
+            background: unit-touch.has-hover ? Theme.palette().surface-raised : Theme.palette().surface-sunken;
+            border-width: 1px;
+            border-color: Theme.palette().border;
+            accessible-role: button;
+            accessible-label: WriterRulerState.metric-cm ? "Ruler units: centimeters" : "Ruler units: inches";
+            accessible-action-default => { WriterRulerState.metric-cm = !WriterRulerState.metric-cm; }
+            Text {
+                text: WriterRulerState.metric-cm ? "cm" : "in";
+                font-size: Theme.type.micro; font-weight: 600; color: Theme.palette().ink-secondary;
+                horizontal-alignment: center; vertical-alignment: center;
+            }
+            unit-touch := TouchArea { clicked => { WriterRulerState.metric-cm = !WriterRulerState.metric-cm; } }
         }
-        unit-touch := TouchArea {
-            clicked => { WriterRulerState.metric-cm = !WriterRulerState.metric-cm; }
+
+        Rectangle {
+            width: 20px;
+            height: 17px;
+            border-radius: Theme.tokens.metrics.radius-small;
+            background: tab-kind-touch.has-hover ? Theme.palette().surface-raised : Theme.palette().surface-sunken;
+            border-width: 1px;
+            border-color: Theme.palette().border;
+            accessible-role: button;
+            accessible-label: "Tab stop type: " + (WriterRulerState.active-tab-kind == 1 ? "Center" : WriterRulerState.active-tab-kind == 2 ? "Right" : WriterRulerState.active-tab-kind == 3 ? "Decimal" : "Left");
+            accessible-action-default => { WriterRulerState.active-tab-kind = Math.mod(WriterRulerState.active-tab-kind + 1, 4); }
+            Text {
+                text: WriterRulerState.active-tab-kind == 1 ? "\u{22A5}" : WriterRulerState.active-tab-kind == 2 ? "\u{22A3}" : WriterRulerState.active-tab-kind == 3 ? "\u{22A5}\u{00B7}" : "\u{22A2}";
+                font-size: Theme.type.micro; font-weight: 700; color: Theme.palette().ink-secondary;
+                horizontal-alignment: center; vertical-alignment: center;
+            }
+            tab-kind-touch := TouchArea { clicked => { WriterRulerState.active-tab-kind = Math.mod(WriterRulerState.active-tab-kind + 1, 4); } }
         }
     }
 }

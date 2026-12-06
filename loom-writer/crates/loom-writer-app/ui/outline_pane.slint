@@ -1,5 +1,6 @@
-import { LoomIconButton, LoomTabStrip, LoomSplitHandle, LoomPanelLayout } from "foundation.slint";
+import { LoomIconButton, LoomButton, LoomTabStrip, LoomSplitHandle, LoomPanelLayout } from "foundation.slint";
 import { Theme } from "theme.slint";
+import { WriterFormatState } from "alignment_state.slint";
 import { PageThumbnailsPane } from "page_thumbnails.slint";
 
 /// One heading in the document outline. `level` is 1 for the largest heading;
@@ -192,6 +193,20 @@ export component WriterOutlinePane inherits Rectangle {
                     }
                     touch := TouchArea { clicked => { root.jump(idx); } }
                 }
+            }
+        }
+
+        if root.mode == 0 && root.entries.length > 0 : HorizontalLayout {
+            padding-left: Theme.tokens.space.md;
+            padding-right: Theme.tokens.space.md;
+            padding-bottom: Theme.tokens.space.sm;
+            LoomButton {
+                horizontal-stretch: 1;
+                height: Theme.scaled-control-height;
+                label: "Update TOC";
+                variant: "secondary";
+                accessible-name: "Update Table of Contents";
+                clicked => { WriterFormatState.update-toc(); }
             }
         }
     }

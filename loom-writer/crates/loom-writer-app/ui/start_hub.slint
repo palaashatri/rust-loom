@@ -6,6 +6,7 @@ import { StartHubTemplateThumb } from "template_previews.slint";
 export struct StartHubRecentItem {
     name: string,
     path: string,
+    display-path: string,
     subtitle: string,
     kind: string,
 }
@@ -21,6 +22,7 @@ export global StartHubState {
     callback open-recent(string);
     callback open-file();
     callback blank-document();
+    callback create-template(string);
     callback new-document();
     callback close-hub();
     callback search-edited(string);
@@ -168,7 +170,9 @@ component StartHubRecentRow inherits Rectangle {
 
     open-btn := LoomButton {
         label: "Open"; accessible-name: "Open " + root.item.name;
-        variant: root.selected ? "primary" : "secondary"; width: self.preferred-width;
+        variant: root.selected ? "primary" : "secondary";
+        width: self.preferred-width;
+        height: Theme.scaled-control-height;
         x: Theme.rtl ? Theme.tokens.space.md : parent.width - Theme.tokens.space.md - self.width;
         y: (parent.height - self.height) / 2;
         clicked => { root.activate-row(); }
@@ -191,7 +195,8 @@ component StartHubRecentRow inherits Rectangle {
             horizontal-alignment: Theme.rtl ? right : left; overflow: elide;
         }
         Text {
-            text: root.item.path; font-size: Theme.type.caption; color: Theme.palette().ink-secondary;
+            text: root.item.display-path != "" ? root.item.display-path : root.item.path;
+            font-size: Theme.type.caption; color: Theme.palette().ink-secondary;
             horizontal-alignment: Theme.rtl ? right : left; overflow: elide;
         }
     }
@@ -381,7 +386,13 @@ export component StartHubModal inherits Rectangle {
                                 : self.card-i == 2 ? "Business Letter" : "Curriculum Vitae";
                             preview-kind: self.card-i == 0 ? "blank" : self.card-i == 1 ? "report"
                                 : self.card-i == 2 ? "letter" : "cv";
-                            clicked => { if (self.card-i == 0) { StartHubState.blank-document(); } else { StartHubState.new-document(); } }
+                            clicked => {
+                                if (self.card-i == 0) {
+                                    StartHubState.blank-document();
+                                } else {
+                                    StartHubState.create-template(self.preview-kind);
+                                }
+                            }
                         }
                     }
                 }
@@ -411,9 +422,15 @@ export component StartHubModal inherits Rectangle {
                         Rectangle {
                             width: 40px; height: 40px; border-radius: 20px;
                             background: Theme.palette().surface-raised; border-width: 1px; border-color: Theme.palette().border;
-                            Icon {
+                            if StartHubState.search-query == "" : Image {
                                 x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
-                                size: 18px; icon: StartHubState.search-query == "" ? "document" : "search"; tint: Theme.palette().accent;
+                                width: 24px; height: 24px;
+                                source: @image-url("../../../../loom-core/crates/loom-ui/ui/app-icons/loom-writer.512.png");
+                                image-fit: contain;
+                            }
+                            if StartHubState.search-query != "" : Icon {
+                                x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+                                size: 18px; icon: "search"; tint: Theme.palette().accent;
                             }
                         }
                         Text {
@@ -446,18 +463,21 @@ export component StartHubModal inherits Rectangle {
                 Rectangle {
                     height: max(Theme.scaled-control-height, blank-button.preferred-height) + 4px;
                     blank-button := LoomButton {
-                        label: "Blank Document"; variant: "secondary"; width: self.preferred-width;
+                        label: "Blank Document"; variant: "secondary";
+                        width: self.preferred-width; height: Theme.scaled-control-height;
                         x: Theme.rtl ? parent.width - self.width : 0px; y: (parent.height - self.height) / 2;
                         clicked => { StartHubState.blank-document(); }
                     }
                     open-file-button := LoomButton {
-                        label: "Open File\u{2026}"; variant: "secondary"; width: self.preferred-width;
+                        label: "Open File\u{2026}"; variant: "secondary";
+                        width: self.preferred-width; height: Theme.scaled-control-height;
                         x: Theme.rtl ? blank-button.x - Theme.tokens.space.sm - self.width : blank-button.x + blank-button.width + Theme.tokens.space.sm;
                         y: (parent.height - self.height) / 2;
                         clicked => { StartHubState.open-file(); }
                     }
                     new-template-button := LoomButton {
-                        label: "New from Template"; variant: "primary"; width: self.preferred-width;
+                        label: "New from Template"; variant: "primary";
+                        width: self.preferred-width; height: Theme.scaled-control-height;
                         x: Theme.rtl ? 0px : parent.width - self.width; y: (parent.height - self.height) / 2;
                         clicked => { StartHubState.new-document(); }
                     }

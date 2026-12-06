@@ -84,6 +84,14 @@ pub(crate) fn publish(app: &WriterApp, doc: &WriterDocument) {
     g.set_wrap_y_offset_label(format!("{:.0} pt", img.wrap_y_offset_pt).into());
     g.set_wrap_margin_left_label(format!("{:.0} pt", wrap.margins.left_pt).into());
     g.set_wrap_margin_right_label(format!("{:.0} pt", wrap.margins.right_pt).into());
+    let (bw_idx, bcol) = match block.image_border.as_ref() {
+        Some(b) if b.width_pt >= 3.5 => (3, b.color.as_str()),
+        Some(b) if b.width_pt >= 1.5 => (2, b.color.as_str()),
+        Some(b) if b.width_pt > 0.0 => (1, b.color.as_str()),
+        _ => (0, "#1E293BFF"),
+    };
+    g.set_border_width_index(bw_idx);
+    g.set_border_color(bcol.into());
 }
 
 fn mutate_selected_wrap(
@@ -197,6 +205,34 @@ pub(crate) fn wire(app: &WriterApp, state: &Rc<GuiState>) {
                         m.right_pt = (m.right_pt + delta).clamp(0.0, 72.0);
                     }
                     doc.set_image_wrap_margins(id, m)
+                });
+            }
+        });
+    }
+    {
+        let app_ref = app.as_weak();
+        let state = state.clone();
+        g.on_set_image_border(move |width_idx, hex| {
+            if let Some(app) = app_ref.upgrade() {
+                mutate_selected_wrap(&app, &state, |doc, id| {
+                    let Some(block) = doc.blocks.iter_mut().find(|b| b.id == id) else {
+                        return false;
+                    };
+                    let width_pt = match width_idx {
+                        1 => 1.0,
+                        2 => 2.0,
+                        3 => 4.0,
+                        _ => 0.0,
+                    };
+                    block.image_border = if width_pt > 0.0 {
+                        Some(loom_writer_core::ImageBorder {
+                            color: hex.to_string(),
+                            width_pt,
+                        })
+                    } else {
+                        None
+                    };
+                    true
                 });
             }
         });

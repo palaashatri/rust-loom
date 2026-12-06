@@ -81,6 +81,7 @@ fn render_block_eq(a: &WriterRenderBlock, b: &WriterRenderBlock) -> bool {
         && a.has_color == b.has_color
         && a.color == b.color
         && a.table_cell == b.table_cell
+        && a.equation == b.equation
         && model_eq(&a.segments, &b.segments, |x, y| x == y)
         && model_eq(&a.rules, &b.rules, |x, y| x == y)
         && model_eq(&a.glyph_tiles, &b.glyph_tiles, glyph_tile_eq)
