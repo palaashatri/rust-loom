@@ -120,21 +120,8 @@ pub(crate) fn map_vertical_span(
     (top + dy, bottom + dy)
 }
 
-/// Inverse of `spread_offset`: maps `(x_pt, y_pt)` from Two-Up spread coordinates back to single-column page coordinates.
-#[allow(dead_code)]
-pub(crate) fn unmap_pointer(
-    app: &WriterApp,
-    doc: &WriterDocument,
-    x_pt: f32,
-    y_pt: f32,
-) -> (f32, f32) {
-    if !app.global::<WriterFormatState>().get_two_up_pages() || app.get_page_count() <= 1 {
-        return (x_pt, y_pt);
-    }
-    let style = doc.page.page_style();
-    let page_w = style.width_pt.max(1.0);
-    let page_h = style.height_pt.max(1.0);
-    let gap = loom_writer_core::PAGE_GAP_PT;
+/// Pure inverse of `spread_offset` in page-point coordinates.
+fn unmap_spread_point(x_pt: f32, y_pt: f32, page_w: f32, page_h: f32, gap: f32) -> (f32, f32) {
     let pitch = (page_h + gap).max(1.0);
     let row = (y_pt.max(0.0) / pitch).floor() as usize;
     let local_y = y_pt - row as f32 * pitch;
@@ -149,16 +136,44 @@ pub(crate) fn unmap_pointer(
     (orig_x, orig_y)
 }
 
+/// Inverse of `spread_offset`: maps `(x_pt, y_pt)` from Two-Up spread coordinates back to single-column page coordinates.
+pub(crate) fn unmap_pointer(
+    app: &WriterApp,
+    doc: &WriterDocument,
+    x_pt: f32,
+    y_pt: f32,
+) -> (f32, f32) {
+    if !app.global::<WriterFormatState>().get_two_up_pages() || app.get_page_count() <= 1 {
+        return (x_pt, y_pt);
+    }
+    let style = doc.page.page_style();
+    let page_w = style.width_pt.max(1.0);
+    let page_h = style.height_pt.max(1.0);
+    let gap = loom_writer_core::PAGE_GAP_PT;
+    unmap_spread_point(x_pt, y_pt, page_w, page_h, gap)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::spread_offset;
+    use super::{spread_offset, unmap_spread_point};
 
     #[test]
     fn spread_offset_shifts_odd_pages_right_and_aligns_rows() {
         let (dx0, dy0) = spread_offset(100.0, 595.0, 842.0, 24.0);
         assert_eq!(dx0, 0.0);
         assert_eq!(dy0, 0.0);
-
+        let pitch = 842.0 + 24.0;
+        for (page, x, y) in [
+            (0, 40.0, 100.0),
+            (1, 120.0, pitch + 200.0),
+            (2, 75.0, 2.0 * pitch + 50.0),
+            (3, 300.0, 3.0 * pitch + 400.0),
+        ] {
+            let (dx, dy) = spread_offset(y, 595.0, 842.0, 24.0);
+            let (ux, uy) = unmap_spread_point(x + dx, y + dy, 595.0, 842.0, 24.0);
+            assert!((ux - x).abs() < 0.01, "page {page} x mismatch: {ux} vs {x}");
+            assert!((uy - y).abs() < 0.01, "page {page} y mismatch: {uy} vs {y}");
+        }
         let (dx1, dy1) = spread_offset(842.0 + 24.0 + 100.0, 595.0, 842.0, 24.0);
         assert_eq!(dx1, 595.0 + 24.0);
         assert!((dy1 + (842.0 + 24.0)).abs() < 0.001);

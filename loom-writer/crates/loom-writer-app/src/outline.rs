@@ -337,6 +337,23 @@ pub(crate) fn insert_toc(app: &WriterApp, state: &Rc<GuiState>) {
         return;
     };
     if next.replace_selection_text(&toc_text).is_ok() {
+        // Tag the newly inserted TOC blocks so pass 2 and `update_toc` can find them.
+        if let Some(start_idx) = next
+            .blocks
+            .iter()
+            .rposition(|b| b.text.as_str() == TOC_HEADER)
+        {
+            let line_count = toc_text.lines().count();
+            for offset in 0..line_count {
+                if let Some(b) = next.blocks.get_mut(start_idx + offset) {
+                    b.kind = if offset == 0 {
+                        "toc_heading".to_string()
+                    } else {
+                        "toc_entry".to_string()
+                    };
+                }
+            }
+        }
         // 2nd pass: recompute page numbers after insertion shifted headings.
         if let Some((updated_toc, _)) = format_toc_text(&next) {
             if let Some(start_idx) = next.blocks.iter().position(|b| b.kind == "toc_heading") {
@@ -416,5 +433,46 @@ mod tests {
             2
         );
         assert!(app.get_scroll_y() > 0.0);
+    }
+
+    #[test]
+    fn insert_toc_tags_blocks_and_updates_in_place() {
+        let mut doc = text_document("Intro");
+        doc.blocks.push(loom_writer_core::RichBlock::new(
+            2,
+            "heading1",
+            "Chapter One",
+        ));
+        doc.blocks
+            .push(loom_writer_core::RichBlock::new(3, "heading2", "Section A"));
+        let (app, state) = test_state(doc, Rc::new(ScriptedFileDialogs::new([], [])));
+        insert_toc(&app, &state);
+        let after_insert = state.current.borrow().clone();
+        assert_eq!(
+            after_insert
+                .blocks
+                .iter()
+                .filter(|b| b.kind == "toc_heading")
+                .count(),
+            1
+        );
+        assert_eq!(
+            after_insert
+                .blocks
+                .iter()
+                .filter(|b| b.kind == "toc_entry")
+                .count(),
+            2
+        );
+        update_toc(&app, &state);
+        let after_update = state.current.borrow().clone();
+        assert_eq!(
+            after_update
+                .blocks
+                .iter()
+                .filter(|b| b.kind == "toc_heading")
+                .count(),
+            1
+        );
     }
 }

@@ -1452,11 +1452,15 @@ fn writer_pointer_offset_with_app(
     x: f32,
     y: f32,
 ) -> Option<usize> {
-    pointer_hit_test::writer_pointer_offset_with_model(
+    let zoom = normalize_page_zoom(viewport.zoom, 1.0);
+    let (ux, uy) = two_up::unmap_pointer(app, doc, x / zoom, y / zoom);
+    pointer_hit_test::writer_pointer_offset_with_model_and_text_xy(
         doc,
         viewport,
         x,
         y,
+        ux * zoom,
+        uy * zoom,
         &app.get_table_cell_rects(),
     )
 }
