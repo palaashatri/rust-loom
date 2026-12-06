@@ -544,8 +544,12 @@ export component SheetChartOverlay inherits Rectangle {
             let nh = clamp(sheet-chart.height + dh, sheet-chart.min-box-h, sheet-chart.max-box-h);
             let nx = clamp(sheet-chart.x + dx, 12px, max(12px, parent.width - nw - 12px));
             let ny = clamp(sheet-chart.y + dy, 12px, max(12px, parent.height - nh - 12px));
-            root.chart-w = nw;
-            root.chart-h = nh / max(1.0, root.text-scale);
+            if (dw != 0px) {
+                root.chart-w = nw;
+            }
+            if (dh != 0px) {
+                root.chart-h = nh / max(1.0, root.text-scale);
+            }
             root.chart-x = nx;
             root.chart-y = ny;
             SheetChartActions.set-chart-bounds(root.chart-x / 1px, root.chart-y / 1px, root.chart-w / 1px, root.chart-h / 1px);

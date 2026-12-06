@@ -58,7 +58,10 @@ export component MergedCellLayer inherits Rectangle {
             viewbox-y: 0;
             viewbox-width: 100;
             viewbox-height: 24;
-            stroke: Theme.palette().accent;
+            fit: ImageFit.fill;
+            stroke: (m.fill-idx >= 0 && m.fill-idx <= 6) || parent.dark-explicit-ink
+                ? Theme.palette().paper-ink
+                : (Theme.is-high-contrast ? Theme.palette().ink : Theme.palette().accent);
             stroke-width: 1.5px;
             fill: transparent;
             commands: m.sparkline;

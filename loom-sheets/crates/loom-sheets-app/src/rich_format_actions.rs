@@ -74,9 +74,11 @@ pub(crate) fn publish_viewport(
                     SharedString::from(fam.as_str());
             }
             if !crate::parity_actions::show_formulas_enabled() {
-                if let Some(Value::Sparkline(kind, vals)) = values.get(&cell) {
+                if let Some((kind, vals)) =
+                    crate::grid_projection::displayed_sparkline(values.get(&cell))
+                {
                     let cmd = loom_sheets_core::sparkline::sparkline_path_commands(
-                        *kind, vals, 100.0, 24.0,
+                        kind, vals, 100.0, 24.0,
                     );
                     if !cmd.is_empty() {
                         if !has_any_spark {
@@ -201,8 +203,10 @@ fn build_merged_views(
         let formatted_val = base_style.format_value(&raw_val);
         let show_formulas = crate::parity_actions::show_formulas_enabled();
         let sparkline_cmd = if !show_formulas {
-            if let Some(Value::Sparkline(kind, vals)) = values.get(&anchor) {
-                loom_sheets_core::sparkline::sparkline_path_commands(*kind, vals, 100.0, 24.0)
+            if let Some((kind, vals)) =
+                crate::grid_projection::displayed_sparkline(values.get(&anchor))
+            {
+                loom_sheets_core::sparkline::sparkline_path_commands(kind, vals, 100.0, 24.0)
             } else {
                 String::new()
             }

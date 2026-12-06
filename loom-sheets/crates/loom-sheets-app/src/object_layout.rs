@@ -86,7 +86,9 @@ pub(crate) fn project_sheet_objects(
         let bb_h = w * sin.abs() + h * cos.abs();
         let bb_x = x + (w - bb_w) * 0.5;
         let bb_y = y + (h - bb_h) * 0.5;
-        let visible = intersects_object_viewport(
+        let unrotated_visible =
+            intersects_object_viewport(x, y, w, h, geometry.visible_width, geometry.visible_height);
+        let rotated_visible = intersects_object_viewport(
             bb_x,
             bb_y,
             bb_w,
@@ -94,9 +96,39 @@ pub(crate) fn project_sheet_objects(
             geometry.visible_width,
             geometry.visible_height,
         );
+        let body_visible = unrotated_visible || rotated_visible;
+        // Include rotated selection controls (rotation knob at cy = -24px above top edge).
+        let (cx, cy) = (w * 0.5, h * 0.5);
+        let ctrl_corners = [
+            (0.0 - cx, -24.0 - cy),
+            (w - cx, -24.0 - cy),
+            (w - cx, h - cy),
+            (0.0 - cx, h - cy),
+        ];
+        let mut cmin_x = f32::INFINITY;
+        let mut cmax_x = f32::NEG_INFINITY;
+        let mut cmin_y = f32::INFINITY;
+        let mut cmax_y = f32::NEG_INFINITY;
+        for (px, py) in ctrl_corners {
+            let rx = x + cx + px * cos - py * sin;
+            let ry = y + cy + px * sin + py * cos;
+            cmin_x = cmin_x.min(rx);
+            cmax_x = cmax_x.max(rx);
+            cmin_y = cmin_y.min(ry);
+            cmax_y = cmax_y.max(ry);
+        }
+        let controls_visible = intersects_object_viewport(
+            cmin_x,
+            cmin_y,
+            (cmax_x - cmin_x).max(0.0),
+            (cmax_y - cmin_y).max(0.0),
+            geometry.visible_width,
+            geometry.visible_height,
+        );
+        let visible = body_visible || controls_visible;
         // Culling happens before any image work: an object outside the
         // viewport must not decode or copy its pixels.
-        let image = if visible {
+        let image = if body_visible {
             image_for(index, object)
         } else {
             Image::default()

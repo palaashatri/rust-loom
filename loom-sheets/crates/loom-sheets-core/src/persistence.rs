@@ -874,6 +874,11 @@ fn decode_sheet(raw: PersistedSheet) -> Result<Sheet, String> {
     sheet.sort_rules = raw.sort_rules;
     sheet.filter_conditions = raw.filter_conditions;
     sheet.pivots = raw.pivots;
+    for pivot in &mut sheet.pivots {
+        if pivot.last_output_range.is_some() && pivot.last_output_sheet.is_none() {
+            pivot.last_output_sheet = Some(sheet.name.clone());
+        }
+    }
     sheet.slicers = raw.slicers;
     for (k, v) in raw.annotations.hyperlinks {
         if let Some(cell) = CellRef::parse(&k) {

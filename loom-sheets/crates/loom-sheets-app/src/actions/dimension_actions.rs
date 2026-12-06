@@ -403,8 +403,27 @@ pub(crate) fn delete_row(sheet: &Sheet, target_row: u32) -> Option<Sheet> {
     new_sheet.freeze_cols = sheet.freeze_cols;
     new_sheet.tab_color = sheet.tab_color.clone();
     new_sheet.hidden_cols = sheet.hidden_cols.clone();
-    new_sheet.hidden_rows = sheet
-        .hidden_rows
+    let mut base_hidden_rows = sheet.hidden_rows.clone();
+    if sheet.auto_filter.enabled {
+        if target_row == sheet.auto_filter.header_row {
+            let mut af_probe = sheet.clone();
+            loom_sheets_core::data_tools::recompute_hidden_rows(
+                &mut af_probe,
+                &loom_sheets_core::evaluate(sheet),
+            );
+            for r in &af_probe.hidden_rows {
+                if !sheet.category_hidden_rows.contains(r) {
+                    base_hidden_rows.remove(r);
+                }
+            }
+        } else {
+            new_sheet.auto_filter = sheet.auto_filter.clone();
+            if target_row < new_sheet.auto_filter.header_row {
+                new_sheet.auto_filter.header_row -= 1;
+            }
+        }
+    }
+    new_sheet.hidden_rows = base_hidden_rows
         .iter()
         .filter_map(|&r| shift_index_on_delete(r, target_row))
         .collect();
@@ -473,15 +492,21 @@ pub(crate) fn delete_row(sheet: &Sheet, target_row: u32) -> Option<Sheet> {
         .iter()
         .filter_map(|p| {
             let source_range = shift_range_on_row_delete(p.source_range, target_row)?;
-            let dest_row = shift_index_on_delete(p.destination_cell.row, target_row)?;
+            let output_on_this_sheet = p
+                .last_output_sheet
+                .as_deref()
+                .map_or(true, |s| s == sheet.name);
             let mut next = p.clone();
             next.source_range = source_range;
-            next.destination_cell.row = dest_row;
-            next.last_output_range = p
-                .last_output_range
-                .and_then(|r| shift_range_on_row_delete(r, target_row));
-            if next.last_output_range.is_none() {
-                next.last_output_sheet = None;
+            if output_on_this_sheet {
+                next.destination_cell.row =
+                    shift_index_on_delete(p.destination_cell.row, target_row)?;
+                next.last_output_range = p
+                    .last_output_range
+                    .and_then(|r| shift_range_on_row_delete(r, target_row));
+                if next.last_output_range.is_none() {
+                    next.last_output_sheet = None;
+                }
             }
             Some(next)
         })
@@ -528,6 +553,23 @@ pub(crate) fn delete_col(sheet: &Sheet, target_col: u32) -> Option<Sheet> {
             .summary_col
             .and_then(|c| shift_index_on_delete(c, target_col));
         new_sheet.categories = cats;
+    } else {
+        for r in &sheet.category_hidden_rows {
+            new_sheet.hidden_rows.remove(r);
+        }
+        new_sheet.category_hidden_rows.clear();
+    }
+    if sheet.auto_filter.enabled {
+        new_sheet.auto_filter.enabled = true;
+        new_sheet.auto_filter.header_row = sheet.auto_filter.header_row;
+        for (&col, vals) in &sheet.auto_filter.column_filters {
+            if let Some(nc) = shift_index_on_delete(col, target_col) {
+                new_sheet
+                    .auto_filter
+                    .column_filters
+                    .insert(nc, vals.clone());
+            }
+        }
     }
     new_sheet.sort_rules = sheet
         .sort_rules
@@ -606,26 +648,49 @@ pub(crate) fn delete_col(sheet: &Sheet, target_col: u32) -> Option<Sheet> {
         .iter()
         .filter_map(|p| {
             let source_range = shift_range_on_col_delete(p.source_range, target_col)?;
-            let dest_col = shift_index_on_delete(p.destination_cell.col, target_col)?;
             let row_field = shift_index_on_delete(p.row_field, target_col)?;
             let value_field = shift_index_on_delete(p.value_field, target_col)?;
+            let output_on_this_sheet = p
+                .last_output_sheet
+                .as_deref()
+                .map_or(true, |s| s == sheet.name);
             let mut next = p.clone();
             next.source_range = source_range;
-            next.destination_cell.col = dest_col;
             next.row_field = row_field;
             next.value_field = value_field;
             next.col_field = p
                 .col_field
                 .and_then(|c| shift_index_on_delete(c, target_col));
-            next.last_output_range = p
-                .last_output_range
-                .and_then(|r| shift_range_on_col_delete(r, target_col));
-            if next.last_output_range.is_none() {
-                next.last_output_sheet = None;
+            if output_on_this_sheet {
+                next.destination_cell.col =
+                    shift_index_on_delete(p.destination_cell.col, target_col)?;
+                next.last_output_range = p
+                    .last_output_range
+                    .and_then(|r| shift_range_on_col_delete(r, target_col));
+                if next.last_output_range.is_none() {
+                    next.last_output_sheet = None;
+                }
             }
             Some(next)
         })
         .collect();
+    if sheet.auto_filter.enabled && sheet.auto_filter.column_filters.contains_key(&target_col) {
+        let mut old_af = sheet.clone();
+        loom_sheets_core::data_tools::recompute_hidden_rows(
+            &mut old_af,
+            &loom_sheets_core::evaluate(sheet),
+        );
+        let mut new_af = new_sheet.clone();
+        loom_sheets_core::data_tools::recompute_hidden_rows(
+            &mut new_af,
+            &loom_sheets_core::evaluate(&new_sheet),
+        );
+        for r in &old_af.hidden_rows {
+            if !new_af.hidden_rows.contains(r) && !new_sheet.category_hidden_rows.contains(r) {
+                new_sheet.hidden_rows.remove(r);
+            }
+        }
+    }
     new_sheet.slicers = sheet
         .slicers
         .iter()

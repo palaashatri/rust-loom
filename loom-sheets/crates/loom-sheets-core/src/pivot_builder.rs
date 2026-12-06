@@ -486,7 +486,14 @@ fn compute_pivot_table_with_qualifier(
         let mut nums = Vec::new();
         let mut non_empty = 0usize;
         for &r in rows_in_bucket {
-            if !display_cell(sheet, &vals, r, abs_col).trim().is_empty() {
+            let is_sparkline = matches!(
+                vals.get(&CellRef {
+                    row: r,
+                    col: abs_col
+                }),
+                Some(Value::Sparkline(..))
+            );
+            if is_sparkline || !display_cell(sheet, &vals, r, abs_col).trim().is_empty() {
                 non_empty += 1;
             }
             if let Some(n) = parse_numeric(sheet, &vals, r, abs_col) {

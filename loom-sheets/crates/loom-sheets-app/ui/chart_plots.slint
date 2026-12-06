@@ -270,12 +270,13 @@ export component SheetChartPlotArea inherits Rectangle {
                 border-color: Theme.palette().ink;
                 border-radius: 4px;
             }
-            if root.kind == "stacked-column" && idx < SheetChartConfig.secondary-normalized.length && SheetChartConfig.secondary-normalized[idx] > 0.0 && bar-column.signed-bar-height >= 0.0 : Rectangle {
+            if root.kind == "stacked-column" && idx < SheetChartConfig.secondary-normalized.length && SheetChartConfig.secondary-normalized[idx] > 0.0 : Rectangle {
                 property <length> sec-px: bar-column.bar-area-height * SheetChartConfig.secondary-normalized[idx];
+                property <length> sec-base-y: bar-column.signed-bar-height >= 0.0 ? bar-column.bar-shape-y : bar-column.zero-axis-y;
                 x: parent.width * 0.18;
                 width: parent.width * 0.64;
-                y: max(bar-column.bar-origin-y, bar-column.bar-shape-y - self.sec-px);
-                height: min(bar-column.bar-shape-y - bar-column.bar-origin-y, self.sec-px);
+                y: max(bar-column.bar-origin-y, self.sec-base-y - self.sec-px);
+                height: max(0px, min(self.sec-base-y - bar-column.bar-origin-y, self.sec-px));
                 border-radius: 4px;
                 background: Theme.palette().accent-hover;
                 opacity: 0.72;

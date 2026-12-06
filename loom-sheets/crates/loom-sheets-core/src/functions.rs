@@ -673,6 +673,9 @@ pub(crate) fn criteria_matches(value: &Value, criteria: &str) -> bool {
     {
         return false;
     }
+    if matches!(value, Value::Sparkline(..)) {
+        return op == "<>";
+    }
     let cell_num = match value {
         Value::Number(n) => Some(*n),
         _ => None,

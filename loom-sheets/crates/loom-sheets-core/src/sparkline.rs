@@ -250,4 +250,27 @@ mod tests {
         let (_, decoded) = decode_sparkline(&encoded).expect("decode small sparkline");
         assert_eq!(normalize_sparkline(&decoded), vec![0.0, 0.5, 1.0]);
     }
+
+    #[test]
+    fn sparkline_scalar_comparison_concat_and_countifs() {
+        let mut sheet = Sheet::new("SparkOps");
+        sheet.set_str("A1", "10");
+        sheet.set_str("D1", "=SPARKLINE(A1:A1)");
+        sheet.set_str("E1", "=D1=42");
+        sheet.set_str("F1", "=D1&\"x\"");
+        sheet.set_str("G1", "=COUNTIFS(D1:D1,\"<>\")");
+        let vals = evaluate(&sheet);
+        assert_eq!(
+            vals.get(&CellRef::parse("E1").unwrap()),
+            Some(&Value::Bool(false))
+        );
+        assert_eq!(
+            vals.get(&CellRef::parse("F1").unwrap()),
+            Some(&Value::Text("x".to_string()))
+        );
+        assert_eq!(
+            vals.get(&CellRef::parse("G1").unwrap()),
+            Some(&Value::Number(1.0))
+        );
+    }
 }

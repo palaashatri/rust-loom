@@ -270,7 +270,8 @@ pub(crate) fn sync_chart_to_app(app: &SheetsApp, sheet: &Sheet) {
     app.set_chart_unit_label(unit.into());
     app.set_chart_title(SharedString::from(chart.title.as_str()));
     app.set_chart_kind(SharedString::from(chart.kind.as_str()));
-    let mut points = chart_points(sheet, &chart);
+    let eval_vals = loom_sheets_core::evaluate(sheet);
+    let mut points = crate::analysis::chart_points_with_values(sheet, &eval_vals, &chart);
     let mut scatter_x = Vec::new();
     if chart.kind == ChartKind::Scatter {
         let mut valid_points = Vec::with_capacity(points.len());
@@ -327,7 +328,9 @@ pub(crate) fn sync_chart_to_app(app: &SheetsApp, sheet: &Sheet) {
     let mut sec_norm: Vec<f32> = Vec::new();
     if matches!(chart.kind, ChartKind::StackedBar | ChartKind::StackedColumn) {
         if let Some(&extra_col) = chart.extra_val_cols.first() {
-            let pairs = crate::analysis::stacked_chart_points(sheet, &chart, extra_col);
+            let pairs = crate::analysis::stacked_chart_points_with_values(
+                sheet, &eval_vals, &chart, extra_col,
+            );
             let max_pos = pairs
                 .iter()
                 .map(|(_, a, _, b)| a.max(0.0) + b.max(0.0))

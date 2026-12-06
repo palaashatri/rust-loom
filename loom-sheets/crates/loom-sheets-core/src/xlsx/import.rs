@@ -717,7 +717,10 @@ fn parse_series_col_ref(formula: &str) -> Option<(Option<&str>, u32, u32, u32)> 
         None => (None, formula),
     };
     let clean = range_raw.replace('$', "");
-    let (first, last) = clean.split_once(':')?;
+    let (first, last) = match clean.split_once(':') {
+        Some((a, b)) => (a, b),
+        None => (clean.as_str(), clean.as_str()),
+    };
     let start = CellRef::parse(first.trim())?;
     let end = CellRef::parse(last.trim())?;
     if start.col != end.col || start.row > end.row {

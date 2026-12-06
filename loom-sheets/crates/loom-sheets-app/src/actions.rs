@@ -842,6 +842,11 @@ pub(crate) fn register_sheet_actions(
                             );
                         }
                     });
+                    for pivot in &mut sheet.pivots {
+                        if pivot.last_output_sheet.as_deref() == Some(old_name.as_str()) {
+                            pivot.last_output_sheet = Some(trimmed.clone());
+                        }
+                    }
                 }
                 commit_workbook_transaction(&state, after_sheets, active_idx, None);
                 apply_sheet(&app, &state);

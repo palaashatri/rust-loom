@@ -37,7 +37,7 @@ pub fn to_csv_with_values(
 }
 
 fn csv_escape_values(s: &str) -> String {
-    if s.contains(',') || s.contains('"') || s.contains('\n') {
+    if s.contains(',') || s.contains('"') || s.contains('\n') || s.contains('\r') {
         format!("\"{}\"", s.replace('"', "\"\""))
     } else {
         s.to_string()
@@ -372,8 +372,8 @@ mod tests {
         let mut sheet = Sheet::new("Spark");
         sheet.set_str("A1", "10");
         sheet.set_str("B1", "=SPARKLINE(A1:A1)");
-        sheet.set_str("C1", "__sparkline__:hello");
+        sheet.set_str("C1", "__sparkline__:hello\rworld");
         let csv = to_csv(&sheet);
-        assert_eq!(csv.trim(), "10,,__sparkline__:hello");
+        assert_eq!(csv.trim(), "10,,\"__sparkline__:hello\rworld\"");
     }
 }

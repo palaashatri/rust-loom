@@ -1693,11 +1693,20 @@ impl Workbook {
 
     /// Rename a sheet by index.
     pub fn rename_sheet(&mut self, index: usize, new_name: &str) -> Result<(), String> {
-        let sheet = self
+        let old_name = self
             .sheets
-            .get_mut(index)
-            .ok_or_else(|| format!("sheet index {index} out of bounds"))?;
-        sheet.name = new_name.to_string();
+            .get(index)
+            .ok_or_else(|| format!("sheet index {index} out of bounds"))?
+            .name
+            .clone();
+        self.sheets[index].name = new_name.to_string();
+        for sheet in &mut self.sheets {
+            for pivot in &mut sheet.pivots {
+                if pivot.last_output_sheet.as_deref() == Some(old_name.as_str()) {
+                    pivot.last_output_sheet = Some(new_name.to_string());
+                }
+            }
+        }
         Ok(())
     }
 }
@@ -1864,7 +1873,7 @@ fn concat_text(v: &Value) -> Option<String> {
             Some(Value::Number(rounded).display())
         }
         Value::Bool(b) => Some(if *b { "TRUE" } else { "FALSE" }.to_string()),
-        Value::Empty => Some(String::new()),
+        Value::Empty | Value::Sparkline(_, _) => Some(String::new()),
         _ => None,
     }
 }
@@ -1877,6 +1886,7 @@ fn compare_scalars(l: &Value, r: &Value) -> Option<std::cmp::Ordering> {
         match v {
             Value::Text(_) => 1,
             Value::Bool(_) => 2,
+            Value::Sparkline(..) => 3,
             _ => 0,
         }
     }
@@ -1888,6 +1898,17 @@ fn compare_scalars(l: &Value, r: &Value) -> Option<std::cmp::Ordering> {
         }
         (Value::Text(a), Value::Text(b)) => Some(a.to_lowercase().cmp(&b.to_lowercase())),
         (Value::Bool(a), Value::Bool(b)) => Some(a.cmp(b)),
+        (Value::Sparkline(k1, v1), Value::Sparkline(k2, v2)) => {
+            Some(k1.as_str().cmp(k2.as_str()).then_with(|| {
+                v1.iter()
+                    .zip(v2.iter())
+                    .find_map(|(a, b)| {
+                        let ord = a.total_cmp(b);
+                        (ord != Ordering::Equal).then_some(ord)
+                    })
+                    .unwrap_or_else(|| v1.len().cmp(&v2.len()))
+            }))
+        }
         (Value::Empty, Value::Empty) => Some(Ordering::Equal),
         (Value::Empty, other) => compare_scalars(&blank_like(other), other),
         (other, Value::Empty) => compare_scalars(other, &blank_like(other)),
@@ -2555,7 +2576,8 @@ impl ValidationRule {
                 options.iter().any(|option| option == &value.display())
             }
             ValidationRule::Required => {
-                !matches!(value, Value::Empty) && !value.display().is_empty()
+                matches!(value, Value::Sparkline(..))
+                    || (!matches!(value, Value::Empty) && !value.display().is_empty())
             }
         }
     }

@@ -182,8 +182,7 @@ pub(crate) fn project_sheet_grid_with_visuals(
                     formatting::effective_font_size(&style) as f32,
                 )
             };
-            let is_sparkline =
-                !show_formulas && matches!(values.get(&cell), Some(Value::Sparkline(..)));
+            let is_sparkline = !show_formulas && displayed_sparkline(values.get(&cell)).is_some();
             let effective = sheet.effective_style(cell, &formatted_val);
             if is_sparkline {
                 cell_labels.push(format!("{}, sparkline", cell.to_a1()));
@@ -253,6 +252,16 @@ pub(crate) fn project_sheet_grid_with_visuals(
         cell_data_bar_colors,
         cell_color_scale_bgs,
         cell_color_scale_fgs,
+    }
+}
+
+pub(crate) fn displayed_sparkline(
+    value: Option<&Value>,
+) -> Option<(loom_sheets_core::SparklineKind, &[f64])> {
+    match value? {
+        Value::Sparkline(kind, vals) => Some((*kind, vals.as_slice())),
+        Value::Array(items, _, _) => displayed_sparkline(items.first()),
+        _ => None,
     }
 }
 
