@@ -50,7 +50,7 @@ impl SheetsFormatPainter {
             for col in target.start.col..=target.end.col {
                 let coord = CellRef { row, col };
                 previous.push((coord, sheet.cell_style(coord), sheet.cell_alignment(coord)));
-                sheet.set_cell_style(coord, style);
+                sheet.set_cell_style(coord, style.clone());
                 sheet.set_cell_alignment(coord, align);
             }
         }

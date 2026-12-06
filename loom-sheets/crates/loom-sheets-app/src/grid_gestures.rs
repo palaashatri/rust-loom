@@ -45,7 +45,7 @@ pub(crate) fn fit_width(sheet: &Sheet, values: &HashMap<CellRef, Value>, col: u3
         if text.is_empty() {
             continue;
         }
-        let size = crate::formatting::effective_font_size(style) as f32;
+        let size = crate::formatting::effective_font_size(&style) as f32;
         let bold = if style.bold { BOLD_FACTOR } else { 1.0 };
         widest = widest.max(text.chars().count() as f32 * size * GLYPH_EM * bold);
     }

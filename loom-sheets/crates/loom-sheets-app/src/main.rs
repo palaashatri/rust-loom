@@ -774,7 +774,7 @@ impl SheetTransaction {
             }
             SheetTransaction::Style { after, .. } => {
                 for (cell, style) in after {
-                    sheet.set_cell_style(*cell, *style);
+                    sheet.set_cell_style(*cell, style.clone());
                 }
             }
             SheetTransaction::Snapshot { after, .. } => {
@@ -802,7 +802,7 @@ impl SheetTransaction {
             }
             SheetTransaction::Style { before, .. } => {
                 for (cell, style) in before {
-                    sheet.set_cell_style(*cell, *style);
+                    sheet.set_cell_style(*cell, style.clone());
                 }
             }
             SheetTransaction::Snapshot { before, .. } => {

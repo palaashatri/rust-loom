@@ -107,6 +107,13 @@ pub(crate) fn project_sheet_objects(
             anchor_row: (anchor.row + 1).to_string().into(),
             width_label: width.to_string().into(),
             height_label: height.to_string().into(),
+            shape_variant: object.shape_variant.index(),
+            rotation_deg: i32::from(object.rotation_deg),
+            rotation_label: object.rotation_deg.to_string().into(),
+            stroke_width: i32::from(object.stroke_width),
+            stroke_label: object.stroke_width.to_string().into(),
+            opacity: i32::from(object.opacity),
+            opacity_label: object.opacity.to_string().into(),
         });
     }
     projected

@@ -109,6 +109,9 @@ fn expected_chart_types(kind: ChartKind) -> &'static [i64] {
         ChartKind::Line => &[4, 65],
         ChartKind::Pie => &[5],
         ChartKind::Scatter => &[-4169, 74],
+        ChartKind::Donut => &[-4120],
+        ChartKind::StackedBar => &[58],
+        ChartKind::StackedColumn => &[52],
     }
 }
 
@@ -168,7 +171,7 @@ fn compare_sheet(
             }
         }
         let key = XfKey::from_sheet(sheet, cell);
-        let style = key.style;
+        let style = &key.style;
         let flag = |field: &str| excel[field].as_bool().unwrap_or(false);
         if flag("bold") != style.bold {
             out.push(format!(

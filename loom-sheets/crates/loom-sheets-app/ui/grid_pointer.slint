@@ -62,6 +62,8 @@ export global CellInk {
     in-out property <bool> selected-mixed: false;
     in-out property <string> hex-input: "";
     in-out property <string> hex-error: "";
+    in-out property <string> selected-font-family: "Inter";
+    callback set-font-family(string);
     callback color-requested(int);
     callback color-hex-requested(string);
     callback automatic-requested();

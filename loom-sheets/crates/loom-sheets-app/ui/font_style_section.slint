@@ -1,0 +1,174 @@
+import { LoomIconButton, LoomToggle, LoomFontPicker } from "foundation.slint";
+import { Theme } from "theme.slint";
+import { SheetStepperRow, SheetTextColorRow, SheetHeading } from "inspector_rows.slint";
+import { CellInk, CellRichFormat } from "grid_pointer.slint";
+
+/// Font Family picker, B/I/U/S buttons, pt size stepper, text colour, and wrap toggle.
+export component SheetFontStyleSection inherits VerticalLayout {
+    in property <bool> cell-bold: false;
+    in property <bool> cell-italic: false;
+    in property <bool> cell-underline: false;
+    in property <string> cell-font-label: "11";
+    in-out property <string> font-size-draft: "11";
+    in-out property <bool> font-size-invalid: false;
+    callback toggle-bold();
+    callback toggle-italic();
+    callback toggle-underline();
+    callback set-font-size(string) -> bool;
+    callback adjust-font(int);
+
+    property <string> font-search-query: "";
+    property <[string]> all-fonts: [
+        "Inter",
+        "SF Pro Text",
+        "SF Pro Display",
+        "Helvetica Neue",
+        "Georgia",
+        "Menlo",
+        "SF Mono",
+        "JetBrains Mono",
+    ];
+
+    spacing: Theme.tokens.space.md;
+
+    SheetHeading { title: "Font Style"; }
+
+    LoomFontPicker {
+        label: "Font family";
+        fonts: root.all-fonts;
+        selected-font: CellInk.selected-font-family == "" ? "Inter" : CellInk.selected-font-family;
+        search-query <=> root.font-search-query;
+        font-selected(font) => { CellInk.set-font-family(font); }
+    }
+
+    if !Theme.rtl : Rectangle {
+        background: Theme.palette().surface-sunken;
+        border-radius: Theme.tokens.metrics.radius-medium;
+        border-width: 1px;
+        border-color: Theme.palette().border;
+        HorizontalLayout {
+            padding: 2px;
+            spacing: 2px;
+            alignment: start;
+            LoomIconButton {
+                icon: "bold";
+                label: "Toggle bold formatting (Cell inspector)";
+                tooltip: "Turn bold formatting on or off for selected cells in the Cell inspector.";
+                selected: root.cell-bold;
+                text-scale: Theme.text-scale;
+                clicked => { root.toggle-bold(); }
+            }
+            LoomIconButton {
+                icon: "italic";
+                label: "Toggle italic formatting (Cell inspector)";
+                tooltip: "Turn italic formatting on or off for selected cells in the Cell inspector.";
+                selected: root.cell-italic;
+                text-scale: Theme.text-scale;
+                clicked => { root.toggle-italic(); }
+            }
+            LoomIconButton {
+                icon: "underline";
+                label: "Toggle underline formatting (Cell inspector)";
+                tooltip: "Turn underline formatting on or off for selected cells in the Cell inspector.";
+                selected: root.cell-underline;
+                text-scale: Theme.text-scale;
+                clicked => { root.toggle-underline(); }
+            }
+            LoomIconButton {
+                icon: "strikethrough";
+                label: "Toggle strikethrough formatting";
+                tooltip: "Turn strikethrough formatting on or off for selected cells in the Cell inspector.";
+                selected: CellRichFormat.selected-strikethrough;
+                text-scale: Theme.text-scale;
+                clicked => { CellRichFormat.toggle-strikethrough(); }
+            }
+        }
+    }
+
+    if Theme.rtl : Rectangle {
+        background: Theme.palette().surface-sunken;
+        border-radius: Theme.tokens.metrics.radius-medium;
+        border-width: 1px;
+        border-color: Theme.palette().border;
+        HorizontalLayout {
+            padding: 2px;
+            spacing: 2px;
+            alignment: end;
+            LoomIconButton {
+                icon: "strikethrough";
+                label: "Toggle strikethrough formatting";
+                tooltip: "Turn strikethrough formatting on or off for selected cells in the Cell inspector.";
+                selected: CellRichFormat.selected-strikethrough;
+                text-scale: Theme.text-scale;
+                clicked => { CellRichFormat.toggle-strikethrough(); }
+            }
+            LoomIconButton {
+                icon: "underline";
+                label: "Toggle underline formatting (Cell inspector)";
+                tooltip: "Turn underline formatting on or off for selected cells in the Cell inspector.";
+                selected: root.cell-underline;
+                text-scale: Theme.text-scale;
+                clicked => { root.toggle-underline(); }
+            }
+            LoomIconButton {
+                icon: "italic";
+                label: "Toggle italic formatting (Cell inspector)";
+                tooltip: "Turn italic formatting on or off for selected cells in the Cell inspector.";
+                selected: root.cell-italic;
+                text-scale: Theme.text-scale;
+                clicked => { root.toggle-italic(); }
+            }
+            LoomIconButton {
+                icon: "bold";
+                label: "Toggle bold formatting (Cell inspector)";
+                tooltip: "Turn bold formatting on or off for selected cells in the Cell inspector.";
+                selected: root.cell-bold;
+                text-scale: Theme.text-scale;
+                clicked => { root.toggle-bold(); }
+            }
+        }
+    }
+
+    SheetStepperRow {
+        label: "Font size";
+        field-label: "Font size in points";
+        editable: true;
+        edit-unit: "pt";
+        edit-description: "8–72 pt; enter a whole-point font size.";
+        edit-value <=> root.font-size-draft;
+        invalid <=> root.font-size-invalid;
+        decrease-label: "Decrease selected cell font size";
+        decrease-tip: "Reduce the font size of selected cells by 1 pt.";
+        increase-label: "Increase selected cell font size";
+        increase-tip: "Increase the font size of selected cells by 1 pt.";
+        edited(_) => { root.font-size-invalid = false; }
+        accepted(value) => { return root.set-font-size(value); }
+        cancelled => {
+            root.font-size-draft = root.cell-font-label;
+            root.font-size-invalid = false;
+        }
+        decrease => { root.adjust-font(-1); }
+        increase => { root.adjust-font(1); }
+    }
+
+    Text {
+        text: "Text color";
+        font-size: Theme.type.caption;
+        color: Theme.palette().ink-secondary;
+        horizontal-alignment: Theme.rtl ? right : left;
+        accessible-role: AccessibleRole.text;
+        accessible-label: "Text color";
+    }
+    SheetTextColorRow { }
+
+    HorizontalLayout {
+        alignment: Theme.rtl ? end : start;
+        LoomToggle {
+            label: "Wrap text";
+            checked <=> CellInk.selected-wrap;
+            accessible-checkable: true;
+            accessible-checked: CellInk.selected-wrap;
+            toggled => { CellInk.wrap-toggled(); }
+        }
+    }
+}

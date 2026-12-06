@@ -7,7 +7,7 @@ use slint::ComponentHandle;
 use crate::command_dispatch::dispatch_command;
 use crate::SheetsApp;
 
-/// The Format tab's index in the inspector tab strip (Organize is 0).
+/// The Format tab's index in the inspector tab strip (Organize is 1).
 pub(crate) const FORMAT_TAB: i32 = 1;
 
 /// Routes toolbar and menu commands to the shared dispatcher.

@@ -1,30 +1,48 @@
-import { Icon } from "icons.slint";
 import { Theme } from "theme.slint";
-import { Doc } from "doc_palette.slint";
 
 export component SheetChartHeader inherits HorizontalLayout {
     in property <string> title: "Chart";
     in property <string> kind-label: "Bar";
     in property <float> text-scale: 1.0;
     callback cycle-kind();
-    callback close-chart();
+    callback select-chart();
+    callback drag-delta(length, length);
 
     spacing: Theme.tokens.space.sm;
     cross-axis-alignment: center;
 
-    Text {
-        text: root.title;
-        font-size: Theme.tokens.typography.body-large * root.text-scale;
-        font-weight: 700;
-        color: Theme.palette().paper-ink;
+    title-drag := Rectangle {
         horizontal-stretch: 1;
-        overflow: elide;
+        min-width: 0px;
+        background: transparent;
+        height: title-text.preferred-height;
+
+        title-text := Text {
+            width: parent.width;
+            text: root.title;
+            font-size: Theme.tokens.typography.body-large * root.text-scale;
+            font-weight: 700;
+            color: Theme.palette().ink;
+            overflow: elide;
+        }
+
+        TouchArea {
+            mouse-cursor: self.pressed ? MouseCursor.grabbing : MouseCursor.grab;
+            pointer-event(event) => {
+                if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
+                    root.select-chart();
+                }
+            }
+            moved => {
+                if (self.pressed) {
+                    root.drag-delta(self.mouse-x - self.pressed-x, self.mouse-y - self.pressed-y);
+                }
+            }
+        }
     }
 
-    // Chart header controls sit on the paper chart card, so they stay on the
-    // paper-surface palette across Light, Dark, and High Contrast themes.
     header-actions := Rectangle {
-        background: Theme.palette().paper;
+        background: Theme.palette().surface;
         border-radius: Theme.tokens.metrics.radius-small;
         border-width: 0px;
 
@@ -41,10 +59,10 @@ export component SheetChartHeader inherits HorizontalLayout {
                 );
                 border-radius: Theme.tokens.metrics.radius-small;
                 border-width: kind-focus.has-focus ? 2px : 0px;
-                border-color: Doc.ring;
-                background: kind-touch.pressed ? Theme.palette().paper-line
-                    : kind-touch.has-hover ? Doc.well
-                    : Theme.palette().paper;
+                border-color: Theme.palette().accent;
+                background: kind-touch.pressed ? Theme.palette().border
+                    : kind-touch.has-hover ? Theme.palette().surface-sunken
+                    : Theme.palette().surface;
                 accessible-role: button;
                 accessible-label: root.kind-label;
                 accessible-description: "Switch chart type from " + root.kind-label;
@@ -54,7 +72,7 @@ export component SheetChartHeader inherits HorizontalLayout {
                     text: root.kind-label;
                     font-size: Theme.tokens.typography.caption * max(1.0, root.text-scale);
                     font-weight: 600;
-                    color: Theme.palette().paper-ink;
+                    color: Theme.palette().ink;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                     accessible-role: none;
@@ -74,53 +92,8 @@ export component SheetChartHeader inherits HorizontalLayout {
                 kind-touch := TouchArea {
                     clicked => {
                         kind-focus.focus();
+                        root.select-chart();
                         root.cycle-kind();
-                    }
-                }
-            }
-
-            Rectangle {
-                width: 1px;
-                height: Theme.tokens.metrics.icon-size * max(1.0, root.text-scale);
-                background: Theme.palette().paper-line;
-            }
-
-            close-button := Rectangle {
-                width: Theme.tokens.metrics.compact-control-height * max(1.0, root.text-scale);
-                height: Theme.tokens.metrics.compact-control-height * max(1.0, root.text-scale);
-                border-radius: Theme.tokens.metrics.radius-small;
-                border-width: close-focus.has-focus ? 2px : 0px;
-                border-color: Doc.ring;
-                background: close-touch.pressed ? Theme.palette().paper-line
-                    : close-touch.has-hover ? Doc.well
-                    : Theme.palette().paper;
-                accessible-role: button;
-                accessible-label: "Hide chart panel";
-                accessible-description: "Hide the chart preview and keep the chart in the worksheet.";
-                accessible-action-default => { root.close-chart(); }
-
-                Icon {
-                    x: (parent.width - self.size) / 2;
-                    y: (parent.height - self.size) / 2;
-                    size: Theme.tokens.metrics.icon-small * max(1.0, root.text-scale);
-                    icon: "close";
-                    tint: Theme.palette().paper-ink;
-                }
-
-                close-focus := FocusScope {
-                    key-pressed(event) => {
-                        if (event.text == Key.Space || event.text == Key.Return) {
-                            root.close-chart();
-                            return accept;
-                        }
-                        return reject;
-                    }
-                }
-
-                close-touch := TouchArea {
-                    clicked => {
-                        close-focus.focus();
-                        root.close-chart();
                     }
                 }
             }

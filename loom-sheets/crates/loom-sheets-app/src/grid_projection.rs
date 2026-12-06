@@ -167,14 +167,14 @@ pub(crate) fn project_sheet_grid_with_visuals(
                     style.format_value_fit(
                         &raw_val,
                         sheet.col_width(col),
-                        formatting::effective_font_size(style) as f32,
+                        formatting::effective_font_size(&style) as f32,
                     )
                 }
             } else {
                 style.format_value_fit(
                     &raw_val,
                     sheet.col_width(col),
-                    formatting::effective_font_size(style) as f32,
+                    formatting::effective_font_size(&style) as f32,
                 )
             };
             let effective = sheet.effective_style(cell, &formatted_val);
@@ -186,7 +186,7 @@ pub(crate) fn project_sheet_grid_with_visuals(
             cell_underlines.push(effective.underline);
             cell_borders.push(effective.borders.any());
             cell_fills.push(effective.fill.swatch_index());
-            cell_font_sizes.push(formatting::effective_font_size(effective) as i32);
+            cell_font_sizes.push(formatting::effective_font_size(&effective) as i32);
             cell_text_colors.push(
                 effective
                     .text_color

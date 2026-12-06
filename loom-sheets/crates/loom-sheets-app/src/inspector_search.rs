@@ -7,7 +7,19 @@ pub(crate) fn inspector_section_visibility(query: &str) -> (bool, bool) {
         query.is_empty() || labels.iter().any(|label| label.contains(query.as_str()))
     };
     (
-        matches(&["worksheet", "worksheet name", "name", "rows", "columns"]),
+        matches(&[
+            "worksheet",
+            "worksheet name",
+            "name",
+            "rows",
+            "columns",
+            "table",
+            "sort",
+            "filter",
+            "categories",
+            "pivot",
+            "slicer",
+        ]),
         matches(&[
             "cell",
             "selection",
@@ -17,12 +29,15 @@ pub(crate) fn inspector_section_visibility(query: &str) -> (bool, bool) {
             "formula",
             "raw formula",
             "font style",
+            "font family",
+            "font",
             "bold",
             "italic",
             "underline",
             "font size",
-            "font size in pixels",
-            "pixels",
+            "font size in points",
+            "points",
+            "pt",
             "text colour",
             "text color",
             "wrap text",
@@ -48,6 +63,11 @@ pub(crate) fn inspector_section_visibility(query: &str) -> (bool, bool) {
             "selected row height",
             "column width",
             "selected column width",
+            "control",
+            "stepper",
+            "slider",
+            "star rating",
+            "pop-up",
         ]),
     )
 }
@@ -61,12 +81,11 @@ pub(crate) fn wire(app: &SheetsApp) {
                 app.set_inspector_show_table(table);
                 app.set_inspector_show_cell(cell);
                 // Search is also a context switch when only one inspector
-                // section matches. This keeps a query such as "formula"
-                // useful even when the Worksheet tab was previously selected.
-                if table && !cell {
-                    app.set_inspector_tab(0);
-                } else if cell && !table {
+                // section matches.
+                if cell && !table {
                     app.set_inspector_tab(1);
+                } else if table && !cell {
+                    app.set_inspector_tab(0);
                 }
             }
         });

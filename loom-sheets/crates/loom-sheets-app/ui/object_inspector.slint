@@ -4,7 +4,8 @@
 import { LoomButton } from "foundation.slint";
 import { SheetHeading, SheetNumericRow } from "inspector_rows.slint";
 export { SheetChartConfig, SheetChartActions } from "chart_inspector.slint";
-import { SheetObjectView } from "objects.slint";
+import { SheetObjectView, SheetObjectHandleBridge } from "objects.slint";
+export { SheetObjectHandleBridge }
 import { Theme } from "theme.slint";
 
 /// The projected object list and the current object selection. The sheet
@@ -23,6 +24,10 @@ export global SheetInspectorActions {
     callback set-decimals(string) -> bool;
     callback arrange-object(int);
     callback export-pdf();
+    callback set-object-shape(int);
+    callback set-object-rotation(string) -> bool;
+    callback set-object-stroke(string) -> bool;
+    callback set-object-opacity(string) -> bool;
 }
 
 export component SheetObjectGeometryFields inherits VerticalLayout {
@@ -32,6 +37,11 @@ export component SheetObjectGeometryFields inherits VerticalLayout {
     in property <string> row-label: "1";
     in property <string> width-label: "240";
     in property <string> height-label: "112";
+    in property <int> shape-variant-idx: 0;
+    in property <string> rotation-label: "0";
+    in property <string> stroke-label: "1";
+    in property <string> opacity-label: "100";
+    in property <bool> is-shape: true;
     property <string> column-draft: "A";
     property <bool> column-invalid: false;
     property <string> row-draft: "1";
@@ -40,8 +50,14 @@ export component SheetObjectGeometryFields inherits VerticalLayout {
     property <bool> width-invalid: false;
     property <string> height-draft: "112";
     property <bool> height-invalid: false;
+    property <string> rotation-draft: "0";
+    property <bool> rotation-invalid: false;
+    property <string> stroke-draft: "1";
+    property <bool> stroke-invalid: false;
+    property <string> opacity-draft: "100";
+    property <bool> opacity-invalid: false;
 
-    spacing: Theme.tokens.space.md;
+    spacing: Theme.tokens.space.sm;
 
     function restore-drafts() {
         root.column-draft = root.column-label;
@@ -52,6 +68,12 @@ export component SheetObjectGeometryFields inherits VerticalLayout {
         root.width-invalid = false;
         root.height-draft = root.height-label;
         root.height-invalid = false;
+        root.rotation-draft = root.rotation-label;
+        root.rotation-invalid = false;
+        root.stroke-draft = root.stroke-label;
+        root.stroke-invalid = false;
+        root.opacity-draft = root.opacity-label;
+        root.opacity-invalid = false;
     }
 
     init => { root.restore-drafts(); }
@@ -60,10 +82,13 @@ export component SheetObjectGeometryFields inherits VerticalLayout {
     changed row-label => { root.row-draft = root.row-label; root.row-invalid = false; }
     changed width-label => { root.width-draft = root.width-label; root.width-invalid = false; }
     changed height-label => { root.height-draft = root.height-label; root.height-invalid = false; }
+    changed rotation-label => { root.rotation-draft = root.rotation-label; root.rotation-invalid = false; }
+    changed stroke-label => { root.stroke-draft = root.stroke-label; root.stroke-invalid = false; }
+    changed opacity-label => { root.opacity-draft = root.opacity-label; root.opacity-invalid = false; }
 
     SheetHeading { title: root.heading; }
     SheetNumericRow {
-        label: "X";
+        label: "Col";
         field-label: "Object X column";
         description: "Column letter for the object anchor, for example D.";
         value <=> root.column-draft;
@@ -72,7 +97,7 @@ export component SheetObjectGeometryFields inherits VerticalLayout {
         cancelled => { root.column-draft = root.column-label; root.column-invalid = false; }
     }
     SheetNumericRow {
-        label: "Y";
+        label: "Row";
         field-label: "Object Y row";
         description: "Whole row number for the object anchor, from 1.";
         value <=> root.row-draft;
@@ -99,6 +124,36 @@ export component SheetObjectGeometryFields inherits VerticalLayout {
         invalid <=> root.height-invalid;
         accepted(text) => { return SheetInspectorActions.set-object-field(3, text); }
         cancelled => { root.height-draft = root.height-label; root.height-invalid = false; }
+    }
+    SheetNumericRow {
+        label: "Rotate";
+        field-label: "Object rotation in degrees";
+        description: "-360–360°; whole degrees.";
+        unit: "°";
+        value <=> root.rotation-draft;
+        invalid <=> root.rotation-invalid;
+        accepted(text) => { return SheetInspectorActions.set-object-rotation(text); }
+        cancelled => { root.rotation-draft = root.rotation-label; root.rotation-invalid = false; }
+    }
+    if root.is-shape : SheetNumericRow {
+        label: "Stroke";
+        field-label: "Object border width";
+        description: "0–12 px border width.";
+        unit: "px";
+        value <=> root.stroke-draft;
+        invalid <=> root.stroke-invalid;
+        accepted(text) => { return SheetInspectorActions.set-object-stroke(text); }
+        cancelled => { root.stroke-draft = root.stroke-label; root.stroke-invalid = false; }
+    }
+    SheetNumericRow {
+        label: "Opacity";
+        field-label: "Object opacity percentage";
+        description: "10–100% opacity.";
+        unit: "%";
+        value <=> root.opacity-draft;
+        invalid <=> root.opacity-invalid;
+        accepted(text) => { return SheetInspectorActions.set-object-opacity(text); }
+        cancelled => { root.opacity-draft = root.opacity-label; root.opacity-invalid = false; }
     }
     SheetHeading { title: "Arrange"; }
     HorizontalLayout {

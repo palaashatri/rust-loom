@@ -313,7 +313,7 @@ fn object_geometry_fields_are_typed_validated_undoable_and_persistent() {
         "object geometry hides when no object is selected"
     );
     assert_eq!(
-        ElementHandle::find_by_accessible_label(&app, "Font size in pixels")
+        ElementHandle::find_by_accessible_label(&app, "Font size in points")
             .filter(|element| element.accessible_role() == Some(AccessibleRole::TextInput))
             .count(),
         1,

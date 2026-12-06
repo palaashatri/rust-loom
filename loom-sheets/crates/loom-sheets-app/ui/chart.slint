@@ -1,9 +1,10 @@
-import { LoomIconButton, LoomButton } from "foundation.slint";
 import { Theme } from "theme.slint";
 import { Doc } from "doc_palette.slint";
-import { SheetChartConfig } from "chart_inspector.slint";
-import { SheetChartPieLegend, SheetChartLegendBar } from "chart_legend.slint";
+import { SheetChartConfig, SheetChartActions } from "chart_inspector.slint";
+import { SheetChartLegendBar } from "chart_legend.slint";
 import { SheetChartHeader } from "chart_header.slint";
+import { SheetChartPlotArea } from "chart_plots.slint";
+import { SheetChartHandles } from "chart_handles.slint";
 
 export component SheetChart inherits Rectangle {
     in property <string> title: "Chart";
@@ -22,58 +23,51 @@ export component SheetChart inherits Rectangle {
     in property <string> line-commands: "";
     in property <[string]> pie-commands: [];
     in property <[float]> pie-opacities: [];
+    in property <bool> selected: SheetChartConfig.chart-selected;
     in-out property <int> selected-point: 0;
     in-out property <length> category-scroll-y: 0px;
     out property <int> point-count: min(root.categories.length, root.values-display.length);
     private property <bool> data-list-focused: false;
     private property <bool> category-focused: false;
     out property <bool> data-focused: root.data-list-focused || root.category-focused;
-    callback close-chart;
     callback cycle-kind;
     callback focus-changed(bool);
     callback leave-data;
+    callback select-chart();
+    callback drag-delta(length, length);
+    callback resize-bounds(length, length, length, length);
 
     function kind-label() -> string {
-        if (root.kind == "line") {
-            return "Line";
-        }
-        if (root.kind == "pie") {
-            return "Pie";
-        }
-        if (root.kind == "scatter") {
-            return "Scatter";
-        }
+        if (root.kind == "line") { return "Line"; }
+        if (root.kind == "pie") { return "Pie"; }
+        if (root.kind == "scatter") { return "Scatter"; }
+        if (root.kind == "donut") { return "Donut"; }
+        if (root.kind == "stacked-column") { return "Stacked Col"; }
+        if (root.kind == "stacked-bar") { return "Stacked Bar"; }
         return "Bar";
     }
 
     function point-label() -> string {
-        if (root.point-count == 0) {
-            return "";
-        }
+        if (root.point-count == 0) { return ""; }
         let label = root.categories[root.selected-point];
         return label == "" ? "Blank category" : label;
     }
 
     function point-value() -> string {
-        if (root.point-count == 0) {
-            return "";
-        }
+        if (root.point-count == 0) { return ""; }
         return root.values-display[root.selected-point];
     }
 
     function point-detail() -> string {
-        if (root.point-count == 0) {
-            return "No chart data points.";
-        }
+        if (root.point-count == 0) { return "No chart data points."; }
         return "Point " + (root.selected-point + 1) + " of " + root.point-count
-            + (root.kind == "scatter" ? ". X value: " : ". Category: ") + root.point-label() + ". Series: " + root.series-label
+            + (root.kind == "scatter" ? ". X value: " : ". Category: ") + root.point-label()
+            + ". Series: " + root.series-label
             + ". Value: " + root.point-value() + ". Unit: " + root.unit-label + ".";
     }
 
     function pie-summary() -> string {
-        if (root.kind != "pie") {
-            return "";
-        }
+        if (root.kind != "pie" && root.kind != "donut") { return ""; }
         if (root.pie-commands.length == 0) {
             return "No positive values to plot. Zero and negative values are omitted.";
         }
@@ -81,11 +75,14 @@ export component SheetChart inherits Rectangle {
     }
 
     function chart-guidance() -> string {
-        if (root.kind == "pie" && root.pie-commands.length == 0) {
+        if ((root.kind == "pie" || root.kind == "donut") && root.pie-commands.length == 0) {
             return "No positive values to plot. Zero and negative values are omitted.";
         }
-        if (root.kind == "pie") {
-            return "Zero and negative values omitted from pie slices.";
+        if ((root.kind == "pie" || root.kind == "donut") && root.pie-commands.length > 0) {
+            return "Zero and negative values are omitted from pie slices.";
+        }
+        if (root.kind == "pie" || root.kind == "donut") {
+            return "Zero and negative values omitted from slices.";
         }
         return "";
     }
@@ -98,16 +95,13 @@ export component SheetChart inherits Rectangle {
         }
         return root.kind-label() + " chart. Source range " + root.source-range
             + ". Series " + root.series-label + ". Unit " + root.unit-label
-            + (root.kind == "pie" ? ". " + root.pie-summary() : "")
+            + (root.kind == "pie" || root.kind == "donut" ? ". " + root.pie-summary() : "")
             + ". " + root.point-detail()
             + " Use Left and Right to inspect points, Home and End to jump, Tab then Page Up or Page Down to scroll long point details, and F6 or Escape to return to the worksheet.";
     }
 
     function handle-data-key(event: KeyEvent) -> EventResult {
-        if (event.text == Key.Escape || event.text == Key.F6) {
-            root.leave-data();
-            return accept;
-        }
+        if (event.text == Key.Escape || event.text == Key.F6) { root.leave-data(); return accept; }
         if (event.modifiers.alt) {
             if (event.text == "f" || event.text == "F" || event.text == "e" || event.text == "E"
                 || event.text == "v" || event.text == "V" || event.text == "t" || event.text == "T"
@@ -131,14 +125,8 @@ export component SheetChart inherits Rectangle {
             }
             return accept;
         }
-        if (event.text == Key.Home) {
-            if (root.point-count > 0) { root.selected-point = 0; }
-            return accept;
-        }
-        if (event.text == Key.End) {
-            if (root.point-count > 0) { root.selected-point = root.point-count - 1; }
-            return accept;
-        }
+        if (event.text == Key.Home) { if (root.point-count > 0) { root.selected-point = 0; } return accept; }
+        if (event.text == Key.End) { if (root.point-count > 0) { root.selected-point = root.point-count - 1; } return accept; }
         if (event.text == Key.Tab || event.text == Key.Backtab) { return reject; }
         if (event.text == Key.UpArrow || event.text == Key.DownArrow
             || event.text == Key.Delete || event.text == Key.Backspace
@@ -151,8 +139,7 @@ export component SheetChart inherits Rectangle {
     }
 
     function clamp-selected-point() {
-        root.selected-point = root.point-count == 0
-            ? 0 : min(max(0, root.selected-point), root.point-count - 1);
+        root.selected-point = root.point-count == 0 ? 0 : min(max(0, root.selected-point), root.point-count - 1);
     }
 
     changed categories => { root.clamp-selected-point(); root.category-scroll-y = 0px; }
@@ -160,39 +147,35 @@ export component SheetChart inherits Rectangle {
     changed selected-point => { root.category-scroll-y = 0px; }
     changed context-key => { root.selected-point = 0; root.category-scroll-y = 0px; }
     changed focus-request => { root.focus-data(); }
-    public function focus-data() {
-        data-focus.focus();
+    public function focus-data() { data-focus.focus(); }
+
+    background: Theme.palette().surface;
+    border-width: 1px;
+    border-color: Theme.palette().border;
+    border-radius: Theme.tokens.metrics.radius-medium;
+    cache-rendering-hint: true;
+
+    body-select-touch := TouchArea {
+        clicked => { root.select-chart(); }
     }
 
-    width: 430px;
-    height: min(400px * max(1.0, root.text-scale), max(1px, root.available-height - 24px));
-    background: Theme.palette().paper;
-    border-width: 1px;
-    border-color: Theme.palette().paper-line;
-    border-radius: Theme.tokens.metrics.radius-large;
-    cache-rendering-hint: true;
-    drop-shadow-blur: 16px;
-    drop-shadow-offset-y: 4px;
-    drop-shadow-color: Theme.palette().shadow;
-
     VerticalLayout {
-        padding: Theme.tokens.space.lg;
-        // Large text needs the room more than the gaps.
+        padding: Theme.tokens.space.md;
         spacing: root.text-scale > 1.0 ? Theme.tokens.space.xs : Theme.tokens.space.sm;
 
-        // Chart Header
         SheetChartHeader {
             title: root.title;
             kind-label: root.kind-label();
             text-scale: root.text-scale;
             cycle-kind => { root.cycle-kind(); }
-            close-chart => { root.close-chart(); }
+            select-chart => { root.select-chart(); }
+            drag-delta(dx, dy) => { root.drag-delta(dx, dy); }
         }
 
         HorizontalLayout {
             spacing: Theme.tokens.space.xs;
             alignment: start;
-            if root.kind != "pie" : Rectangle {
+            if root.kind != "pie" && root.kind != "donut" : Rectangle {
                 y: (parent.height - self.height) / 2;
                 width: 8px;
                 height: 8px;
@@ -214,269 +197,40 @@ export component SheetChart inherits Rectangle {
                 font-size: Theme.tokens.typography.caption * root.text-scale;
             }
         }
-        chart-guidance-text := Text {
-            visible: root.kind == "pie";
-            height: root.kind == "pie" ? self.preferred-height : 0px;
+
+        if root.kind == "pie" || root.kind == "donut" : chart-guidance-text := Text {
             text: root.chart-guidance();
             accessible-label: root.chart-guidance();
             wrap: word-wrap;
             color: Doc.muted;
             font-size: Theme.tokens.typography.caption * root.text-scale;
         }
+
         if SheetChartConfig.chart-exists && (SheetChartConfig.show-legend || SheetChartConfig.x-axis-label != "" || SheetChartConfig.y-axis-label != "") : SheetChartLegendBar {
             series-label: root.series-label;
             kind: root.kind;
             text-scale: root.text-scale;
         }
 
-        // Plot Area
-        Rectangle {
-            vertical-stretch: 1;
-            background: transparent;
-            border-width: 0px;
-            clip: true;
-            // Reserve enough height for the labels and a scaled bar area before
-            // the percentage cap, so a short panel at a large text scale cannot
-            // collapse the plot onto its own captions.
-            min-height: max(20px + 57px * max(1.0, root.text-scale), min(112px * max(1.0, root.text-scale), root.height * 0.20));
-
-            if root.point-count == 0 : Text {
-                x: Theme.tokens.space.lg;
-                y: Theme.tokens.space.lg;
-                width: max(1px, parent.width - 2 * Theme.tokens.space.lg);
-                text: "No chart data points are available for this source.";
-                wrap: word-wrap;
-                color: Doc.muted;
-                font-size: Theme.tokens.typography.body * root.text-scale;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
-            // Horizontal gridlines (subtle Numbers-style hairlines)
-            Rectangle {
-                x: 0px;
-                y: parent.height * 0.25;
-                width: parent.width;
-                height: 1px;
-                background: Theme.palette().paper-line;
-                opacity: Theme.active-theme == "high-contrast" ? 1.0 : 0.45;
-            }
-            Rectangle {
-                x: 0px;
-                y: parent.height * 0.50;
-                width: parent.width;
-                height: 1px;
-                background: Theme.palette().paper-line;
-                opacity: Theme.active-theme == "high-contrast" ? 1.0 : 0.45;
-            }
-            Rectangle {
-                x: 0px;
-                y: parent.height * 0.75;
-                width: parent.width;
-                height: 1px;
-                background: Theme.palette().paper-line;
-                opacity: Theme.active-theme == "high-contrast" ? 1.0 : 0.45;
-            }
-
-            // Series Data: bars, line, or pie depending on the live kind.
-            if root.kind == "line" || root.kind == "scatter" : line-plot := Rectangle {
-                x: 12px;
-                y: 10px;
-                width: parent.width - 24px;
-                height: parent.height - 20px;
-                clip: true;
-
-                if root.kind == "line" : Path {
-                    x: 6px;
-                    y: 6px;
-                    width: parent.width - 12px;
-                    height: parent.height - 12px;
-                    stroke: Doc.accent;
-                    stroke-width: 2px;
-                    viewbox-x: 0;
-                    viewbox-y: 0;
-                    viewbox-width: 100;
-                    viewbox-height: 60;
-                    fit: fill;
-                    fill: transparent;
-                    commands: root.line-commands;
-                }
-
-                for idx in root.point-count : line-point-marker := Rectangle {
-                    property <float> nx: root.kind == "scatter"
-                        ? (idx * 2 + 1 < root.normalized.length ? root.normalized[idx * 2 + 1] : 0.5)
-                        : (root.categories.length > 1 ? idx / (root.categories.length - 1) : 0.5);
-                    property <float> ny: root.kind == "scatter"
-                        ? (idx * 2 < root.normalized.length ? root.normalized[idx * 2] : 0.0)
-                        : (idx < root.normalized.length ? root.normalized[idx] : 0.0);
-                    width: 11px;
-                    height: 11px;
-                    border-radius: 6px;
-                    background: idx == root.selected-point ? Doc.accent : transparent;
-                    border-width: idx == root.selected-point ? 2px : 0px;
-                    border-color: Theme.palette().paper-ink;
-                    x: 6px + (parent.width - 12px) * self.nx - self.width / 2;
-                    y: 6px + (parent.height - 12px) * ((58 - 54 * self.ny) / 60) - self.height / 2;
-
-                    if idx != root.selected-point : Rectangle {
-                        x: 2px;
-                        y: 2px;
-                        width: 7px;
-                        height: 7px;
-                        border-radius: 4px;
-                        background: Doc.accent;
-                    }
-                }
-            }
-
-            if root.kind == "pie" : HorizontalLayout {
-                x: 12px;
-                y: 10px;
-                width: parent.width - 24px;
-                height: parent.height - 20px;
-                spacing: Theme.tokens.space.md;
-
-                pie-plot := Rectangle {
-                    width: parent.height;
-                    height: parent.height;
-                    clip: true;
-
-                    for idx in root.categories.length : Rectangle {
-                        width: parent.width;
-                        height: parent.height;
-
-                        Path {
-                            width: parent.width;
-                            height: parent.height;
-                            viewbox-x: 0;
-                            viewbox-y: 0;
-                            viewbox-width: 100;
-                            viewbox-height: 100;
-                            fit: fill;
-                            fill: Doc.accent;
-                            opacity: idx < root.pie-opacities.length ? root.pie-opacities[idx] : 1.0;
-                            stroke: Theme.palette().paper;
-                            stroke-width: 1px;
-                            commands: idx < root.pie-commands.length ? root.pie-commands[idx] : "";
-                        }
-
-                        if idx == root.selected-point : Path {
-                            width: parent.width;
-                            height: parent.height;
-                            viewbox-x: 0;
-                            viewbox-y: 0;
-                            viewbox-width: 100;
-                            viewbox-height: 100;
-                            fit: fill;
-                            fill: transparent;
-                            stroke: Theme.palette().paper-ink;
-                            stroke-width: 2px;
-                            commands: idx < root.pie-commands.length ? root.pie-commands[idx] : "";
-                        }
-                    }
-                }
-
-                if SheetChartConfig.show-legend : SheetChartPieLegend {
-                    horizontal-stretch: 1;
-                    height: parent.height;
-                    categories: root.categories;
-                    values-display: root.values-display;
-                    pie-opacities: root.pie-opacities;
-                    text-scale: root.text-scale;
-                }
-            }
-
-            if root.kind == "bar" : HorizontalLayout {
-                x: 12px;
-                y: 10px;
-                width: parent.width - 24px;
-                height: parent.height - 20px;
-                spacing: Theme.tokens.space.md;
-
-                for idx in root.categories.length : bar-column := Rectangle {
-                    horizontal-stretch: 1;
-                    min-width: 0px;
-                    preferred-width: 0px;
-                    height: parent.height;
-                    // Value/category boxes track scaled 10px micro line height.
-                    property <length> value-label-height: 14px * max(1.0, root.text-scale);
-                    property <length> category-label-height: 15px * max(1.0, root.text-scale);
-                    // Keep bar height >= scaled floor so distinct values stay visible.
-                    property <length> min-bar-area-height: 24px * max(1.0, root.text-scale);
-                    property <length> bar-area-height: max(self.min-bar-area-height, parent.height - self.value-label-height - self.category-label-height - 8px * max(1.0, root.text-scale));
-                    property <float> signed-bar-height: idx < root.normalized.length ? root.normalized[idx] : 0.0;
-                    property <float> bar-top-fraction: self.signed-bar-height >= 0.0
-                        ? root.bar-baseline-fraction - self.signed-bar-height : root.bar-baseline-fraction;
-                    property <float> bar-height-fraction: self.signed-bar-height >= 0.0
-                        ? self.signed-bar-height : -self.signed-bar-height;
-                    property <length> bar-origin-y: self.value-label-height + 4px * max(1.0, root.text-scale);
-                    property <length> zero-axis-y: self.bar-origin-y + self.bar-area-height * root.bar-baseline-fraction;
-                    property <length> bar-shape-y: self.bar-origin-y + self.bar-area-height * self.bar-top-fraction;
-                    property <length> bar-shape-height: max(1px, self.bar-area-height * self.bar-height-fraction);
-
-                    Rectangle {
-                        x: 0px;
-                        y: bar-column.zero-axis-y;
-                        width: parent.width;
-                        height: 1px;
-                        background: Doc.line;
-                    }
-
-                    bar-shape := Rectangle {
-                        x: parent.width * 0.18;
-                        width: parent.width * 0.64;
-                        y: bar-column.bar-shape-y;
-                        height: bar-column.bar-shape-height;
-                        background: Doc.accent;
-                        border-width: idx == root.selected-point ? 2px : 0px;
-                        border-color: Theme.palette().ink;
-                        border-radius: 4px;
-                    }
-
-                    Rectangle {
-                        x: (parent.width - self.width) / 2;
-                        width: min(parent.width, bar-value-text.preferred-width + 6px);
-                        height: bar-column.value-label-height;
-                        y: max(0px, bar-column.bar-shape-y - self.height - 2px * max(1.0, root.text-scale));
-                        background: Theme.palette().paper;
-                        border-radius: 2px;
-                        bar-value-text := Text {
-                            x: 0px;
-                            y: 0px;
-                            width: parent.width;
-                            height: parent.height;
-                            text: idx < root.values-display.length ? root.values-display[idx] : "";
-                            font-size: Theme.tokens.typography.micro * root.text-scale;
-                            font-weight: 600;
-                            color: Theme.palette().paper-ink;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
-                            overflow: elide;
-                        }
-                    }
-
-                    bar-category-text := Text {
-                        x: 0px;
-                        width: parent.width;
-                        height: bar-column.category-label-height;
-                        y: parent.height - self.height;
-                        text: root.categories[idx];
-                        font-size: Theme.tokens.typography.micro * root.text-scale;
-                        color: Doc.muted;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                        overflow: elide;
-                    }
-                }
-            }
+        SheetChartPlotArea {
+            kind: root.kind;
+            text-scale: root.text-scale;
+            point-count: root.point-count;
+            selected-point: root.selected-point;
+            categories: root.categories;
+            values-display: root.values-display;
+            normalized: root.normalized;
+            bar-baseline-fraction: root.bar-baseline-fraction;
+            line-commands: root.line-commands;
+            pie-commands: root.pie-commands;
+            pie-opacities: root.pie-opacities;
         }
 
         data-list := Rectangle {
-            // Compact borderless readout at rest; highlights when keyboard
-            // focus enters chart data while preserving UI-36 reading & scroll paths.
             min-height: 10px + (8px + 1.25 * (Theme.tokens.typography.caption + 3 * Theme.tokens.typography.micro)) * max(1.0, root.text-scale);
-            preferred-height: min(108px * max(1.0, root.text-scale), root.height * 0.38);
+            preferred-height: min(72px * max(1.0, root.text-scale), root.height * 0.30);
             vertical-stretch: 0;
-            background: Theme.palette().paper;
+            background: Theme.palette().surface;
             border-width: 0px;
             border-radius: Theme.tokens.space.xs;
             accessible-role: list;
@@ -489,8 +243,8 @@ export component SheetChart inherits Rectangle {
                 y: 0px;
                 width: parent.width;
                 height: 1px;
-                background: Theme.palette().paper-line;
-                opacity: Theme.active-theme == "high-contrast" ? 1.0 : 0.5;
+                background: Theme.palette().border;
+                opacity: Theme.is-high-contrast ? 1.0 : 0.45;
             }
 
             data-focus := FocusScope {
@@ -519,122 +273,97 @@ export component SheetChart inherits Rectangle {
                 accessible-value: root.point-value();
                 accessible-live-region: AccessibleLiveness.polite;
 
-                VerticalLayout {
-                    spacing: 1px * max(1.0, root.text-scale);
-                    padding-left: 8px * max(1.0, root.text-scale);
-                    padding-right: 8px * max(1.0, root.text-scale);
-                    padding-top: 3px * max(1.0, root.text-scale);
-                    padding-bottom: 3px * max(1.0, root.text-scale);
-                    point-heading := Text {
-                        text: "Point " + (root.selected-point + 1) + " of " + root.point-count;
-                        font-size: Theme.tokens.typography.caption * root.text-scale;
-                        font-weight: 600;
-                        color: Theme.palette().paper-ink;
-                        wrap: word-wrap;
-                    }
-                    category-viewport := Rectangle {
-                        height: max(0px, min(
-                            Theme.tokens.typography.body * root.text-scale * 3.0 + 12px * max(1.0, root.text-scale),
-                            parent.height - point-heading.preferred-height
-                                - point-help-text.preferred-height
-                                - 8px * max(1.0, root.text-scale)
-                        ));
-                        clip: true;
+                category-viewport := Rectangle {
+                    x: 4px;
+                    y: 2px;
+                    width: parent.width - 8px;
+                    height: max(0px, parent.height - point-help-text.preferred-height - 6px);
+                    clip: true;
 
-                        category-scroll := Flickable {
-                            // Keep the focus rings outside the scrolling text area so they do
-                            // not strike through long point details when the text is focused.
-                            x: 4px;
-                            y: 4px;
-                            width: parent.width - 8px;
-                            height: parent.height - 8px;
-                            viewport-width: parent.width;
-                            viewport-height: max(parent.height, point-details-content.preferred-height);
-                            viewport-y <=> root.category-scroll-y;
-                            point-details-content := VerticalLayout {
+                    category-scroll := Flickable {
+                        x: 2px;
+                        y: 2px;
+                        width: parent.width - 4px;
+                        height: parent.height - 4px;
+                        viewport-width: parent.width;
+                        viewport-height: max(parent.height, point-details-content.preferred-height);
+                        viewport-y <=> root.category-scroll-y;
+                        point-details-content := VerticalLayout {
+                            width: parent.width;
+                            height: self.preferred-height;
+                            spacing: 2px;
+                            category-text := Text {
+                                text: root.point-label();
                                 width: parent.width;
                                 height: self.preferred-height;
-                                spacing: Theme.tokens.space.xs;
-                                category-text := Text {
-                                    text: root.point-label();
-                                    width: parent.width;
-                                    height: self.preferred-height;
-                                    font-size: Theme.tokens.typography.caption * root.text-scale;
-                                    font-weight: 600;
-                                    color: Theme.palette().paper-ink;
-                                    wrap: word-wrap;
-                                }
-                                point-value-text := Text {
-                                    text: root.series-label + ": " + root.point-value() + " " + root.unit-label;
-                                    width: parent.width;
-                                    height: self.preferred-height;
-                                    font-size: Theme.tokens.typography.caption * root.text-scale;
-                                    color: Theme.palette().paper-ink;
-                                    wrap: word-wrap;
-                                }
+                                font-size: Theme.tokens.typography.caption * root.text-scale;
+                                font-weight: 600;
+                                color: Theme.palette().ink;
+                                wrap: word-wrap;
                             }
-                        }
-                        category-focus := FocusScope {
-                            width: parent.width;
-                            height: parent.height;
-                            focus-on-click: false;
-                            focus-on-tab-navigation: point-details-content.preferred-height > category-scroll.height;
-                            changed has-focus => {
-                                root.category-focused = category-focus.has-focus;
-                                root.focus-changed(root.data-list-focused || root.category-focused);
+                            point-value-text := Text {
+                                text: root.series-label + ": " + root.point-value() + " " + root.unit-label;
+                                width: parent.width;
+                                height: self.preferred-height;
+                                font-size: Theme.tokens.typography.caption * root.text-scale;
+                                color: Theme.palette().ink;
+                                wrap: word-wrap;
                             }
-                            key-pressed(event) => {
-                                if (event.text == Key.PageUp) {
-                                    root.category-scroll-y = min(0px, root.category-scroll-y + category-scroll.height);
-                                    return accept;
-                                }
-                                if (event.text == Key.PageDown) {
-                                    root.category-scroll-y = max(category-scroll.height - category-scroll.viewport-height,
-                                        root.category-scroll-y - category-scroll.height);
-                                    return accept;
-                                }
-                                return root.handle-data-key(event);
-                            }
-                        }
-                        if category-focus.has-focus : Rectangle {
-                            x: 0px;
-                            y: 0px;
-                            width: parent.width;
-                            height: parent.height;
-                            background: transparent;
-                            border-width: 2px;
-                            border-color: Theme.palette().paper-ink;
-                            border-radius: Theme.tokens.space.xs;
-                        }
-                        if category-focus.has-focus : Rectangle {
-                            x: 4px;
-                            y: 4px;
-                            width: parent.width - 8px;
-                            height: parent.height - 8px;
-                            background: transparent;
-                            border-width: 2px;
-                            border-color: Doc.ring;
-                            border-radius: Theme.tokens.space.xs;
                         }
                     }
-                    point-help-text := Text {
-                        text: "Left/Right: points · Home/End: jump · Tab then PgUp/PgDn: scroll details · Escape: grid";
-                        font-size: Theme.tokens.typography.micro * root.text-scale;
-                        color: Doc.muted;
-                        wrap: word-wrap;
+
+                    category-focus := FocusScope {
+                        width: parent.width;
+                        height: parent.height;
+                        focus-on-click: false;
+                        focus-on-tab-navigation: point-details-content.preferred-height > category-scroll.height;
+                        changed has-focus => {
+                            root.category-focused = category-focus.has-focus;
+                            root.focus-changed(root.data-list-focused || root.category-focused);
+                        }
+                        key-pressed(event) => {
+                            if (event.text == Key.PageUp) {
+                                root.category-scroll-y = min(0px, root.category-scroll-y + category-scroll.height);
+                                return accept;
+                            }
+                            if (event.text == Key.PageDown) {
+                                root.category-scroll-y = max(category-scroll.height - category-scroll.viewport-height,
+                                    root.category-scroll-y - category-scroll.height);
+                                return accept;
+                            }
+                            return root.handle-data-key(event);
+                        }
                     }
+
+                    if category-focus.has-focus : Rectangle {
+                        width: parent.width;
+                        height: parent.height;
+                        background: transparent;
+                        border-width: 2px;
+                        border-color: Doc.ring;
+                        border-radius: Theme.tokens.space.xs;
+                    }
+                }
+                point-help-text := Text {
+                    x: 4px;
+                    y: parent.height - self.height - 2px;
+                    width: parent.width - 8px;
+                    text: "Left/Right: points · Home/End: jump · Tab then PgUp/PgDn: scroll details · Escape: grid";
+                    font-size: Theme.tokens.typography.micro * root.text-scale;
+                    color: Doc.muted;
+                    overflow: elide;
                 }
             }
 
             if root.point-count == 0 : Text {
                 x: 12px;
-                y: 8px;
+                y: 4px;
                 width: parent.width - 24px;
-                height: parent.height - 16px;
+                height: parent.height - 8px;
                 text: "No chart data points";
-                font-size: Theme.tokens.typography.body-large * root.text-scale;
-                font-weight: 700;
-                color: Theme.palette().paper-ink;
+                font-size: Theme.tokens.typography.caption * root.text-scale;
+                font-weight: 600;
+                color: Theme.palette().ink;
                 vertical-alignment: center;
             }
 
@@ -643,21 +372,18 @@ export component SheetChart inherits Rectangle {
                 height: parent.height;
                 background: transparent;
                 border-width: 2px;
-                border-color: Theme.palette().paper-ink;
-                border-radius: Theme.tokens.space.xs;
-            }
-            if data-focus.has-focus : Rectangle {
-                x: 4px;
-                y: 4px;
-                width: parent.width - 8px;
-                height: parent.height - 8px;
-                background: transparent;
-                border-width: 2px;
                 border-color: Doc.ring;
                 border-radius: Theme.tokens.space.xs;
             }
-
         }
+    }
+
+    if root.selected : SheetChartHandles {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        resize-bounds(dx, dy, dw, dh) => { root.resize-bounds(dx, dy, dw, dh); }
     }
 }
 
@@ -678,7 +404,10 @@ export component SheetChartOverlay inherits Rectangle {
     in property <string> line-commands: "";
     in property <[string]> pie-commands: [];
     in property <[float]> pie-opacities: [];
-    callback close-chart;
+    in-out property <length> chart-x: 120px;
+    in-out property <length> chart-y: 180px;
+    in-out property <length> chart-w: 430px;
+    in-out property <length> chart-h: 320px;
     callback cycle-kind;
     callback focus-changed(bool);
     callback leave-data;
@@ -686,15 +415,21 @@ export component SheetChartOverlay inherits Rectangle {
     background: transparent;
 
     if root.chart-visible : sheet-chart := SheetChart {
-        x: max(12px, min(parent.width - 442px, 120px));
-        y: max(12px, min(parent.height - sheet-chart.height - 12px, 180px));
+        private property <length> max-box-w: max(180px, parent.width - 24px);
+        private property <length> max-box-h: max(120px, parent.height - 24px);
+        private property <length> box-w: clamp(root.chart-w, min(260px, self.max-box-w), self.max-box-w);
+        private property <length> box-h: clamp(root.chart-h * max(1.0, root.text-scale), min(200px * max(1.0, root.text-scale), self.max-box-h), self.max-box-h);
+        width: self.box-w;
+        height: self.box-h;
+        x: clamp(root.chart-x, 12px, max(12px, parent.width - self.box-w - 12px));
+        y: clamp(root.chart-y, 12px, max(12px, parent.height - self.box-h - 12px));
         title: root.title;
         source-range: root.source-range;
         series-label: root.series-label;
         unit-label: root.unit-label;
         kind: root.kind;
         text-scale: root.text-scale;
-        available-height: parent.height;
+        available-height: self.box-h;
         context-key: root.context-key;
         focus-request: root.focus-request;
         categories: root.categories;
@@ -704,9 +439,19 @@ export component SheetChartOverlay inherits Rectangle {
         line-commands: root.line-commands;
         pie-commands: root.pie-commands;
         pie-opacities: root.pie-opacities;
-        close-chart => { root.chart-visible = false; root.close-chart(); }
         cycle-kind => { root.cycle-kind(); }
         focus-changed(focused) => { root.focus-changed(focused); }
         leave-data => { root.leave-data(); }
+        select-chart => { SheetChartActions.select-chart(true); }
+        drag-delta(dx, dy) => {
+            root.chart-x = clamp(root.chart-x + dx, 12px, max(12px, parent.width - sheet-chart.width - 12px));
+            root.chart-y = clamp(root.chart-y + dy, 12px, max(12px, parent.height - sheet-chart.height - 12px));
+        }
+        resize-bounds(dx, dy, dw, dh) => {
+            root.chart-w = clamp(root.chart-w + dw, 260px, max(260px, parent.width - 24px));
+            root.chart-h = clamp(root.chart-h + dh, 200px, max(200px, parent.height - 24px));
+            root.chart-x = clamp(root.chart-x + dx, 12px, max(12px, parent.width - sheet-chart.width - 12px));
+            root.chart-y = clamp(root.chart-y + dy, 12px, max(12px, parent.height - sheet-chart.height - 12px));
+        }
     }
 }

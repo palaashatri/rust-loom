@@ -15,8 +15,8 @@ use crate::{
     SheetTransaction, SheetsApp,
 };
 
-const FONT_MIN: u8 = 9;
-const FONT_MAX: u8 = 32;
+const FONT_MIN: u8 = crate::formatting::FONT_MIN_PT;
+const FONT_MAX: u8 = crate::formatting::FONT_MAX_PT;
 const ROW_MIN: f32 = 16.0;
 const ROW_MAX: f32 = 160.0;
 const COLUMN_MIN: f32 = 32.0;
@@ -84,12 +84,12 @@ fn register_font_actions(app: &SheetsApp, state: &Rc<GuiState>, menu_service: &A
                 selection.range(),
                 delta,
             ) {
-                let size = crate::formatting::effective_font_size(
-                    state.current.borrow().cell_style(selection.anchor),
+                let size = crate::formatting::effective_font_pt(
+                    &state.current.borrow().cell_style(selection.anchor),
                 );
                 apply_sheet(&app, &state);
                 sync_menu_state(&menu_service, &app, &state);
-                app.set_status_left(SharedString::from(format!("Font size {size} px")));
+                app.set_status_left(SharedString::from(format!("Font size {size} pt")));
             }
         });
     }
@@ -106,7 +106,7 @@ fn register_font_actions(app: &SheetsApp, state: &Rc<GuiState>, menu_service: &A
                 return false;
             }
             let Some(size) = parse_font_size(input.as_str()) else {
-                app.set_status_left("Enter a whole font size from 9 to 32 px".into());
+                app.set_status_left("Enter a whole font size from 8 to 72 pt".into());
                 return false;
             };
             let selection = selection_from_app(&app);
@@ -120,7 +120,7 @@ fn register_font_actions(app: &SheetsApp, state: &Rc<GuiState>, menu_service: &A
                 apply_sheet(&app, &state);
                 sync_menu_state(&menu_service, &app, &state);
             }
-            app.set_status_left(SharedString::from(format!("Font size {size} px")));
+            app.set_status_left(SharedString::from(format!("Font size {size} pt")));
             true
         });
     }

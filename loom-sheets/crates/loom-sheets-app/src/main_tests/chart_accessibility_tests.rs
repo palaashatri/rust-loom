@@ -624,7 +624,7 @@ fn long_chart_categories_do_not_expand_bar_columns() {
     render_chart(&app);
 
     let columns: Vec<_> =
-        ElementHandle::find_by_element_id(&app, "SheetChart::bar-column").collect();
+        ElementHandle::find_by_element_id(&app, "SheetChartPlotArea::bar-column").collect();
     assert_eq!(
         columns.len(),
         categories.len(),
@@ -652,7 +652,8 @@ fn bars_share_the_zero_baseline_and_scale_from_zero() {
     let app = chart_app("bar", &categories, &values);
     render_chart(&app);
 
-    let bars: Vec<_> = ElementHandle::find_by_element_id(&app, "SheetChart::bar-shape").collect();
+    let bars: Vec<_> =
+        ElementHandle::find_by_element_id(&app, "SheetChartPlotArea::bar-shape").collect();
     assert_eq!(bars.len(), values.len());
     let baselines: Vec<_> = bars
         .iter()
@@ -675,7 +676,7 @@ fn bars_share_the_zero_baseline_and_scale_from_zero() {
     let mixed = chart_app("bar", &mixed_categories, &mixed_values);
     render_chart(&mixed);
     let mixed_bars: Vec<_> =
-        ElementHandle::find_by_element_id(&mixed, "SheetChart::bar-shape").collect();
+        ElementHandle::find_by_element_id(&mixed, "SheetChartPlotArea::bar-shape").collect();
     assert_eq!(mixed_bars.len(), 2);
     let negative = mixed_bars[0].absolute_position();
     let positive = mixed_bars[1].absolute_position();
@@ -698,13 +699,13 @@ fn bars_keep_finite_extreme_values_visible_without_overflowing_the_range() {
 fn line_markers_share_the_path_viewbox_geometry() {
     let app = chart_app("line", &sample_categories(), &sample_values());
     render_chart(&app);
-    let plot = ElementHandle::find_by_element_id(&app, "SheetChart::line-plot")
+    let plot = ElementHandle::find_by_element_id(&app, "SheetChartPlotArea::line-plot")
         .next()
         .expect("line plot has measurable bounds");
     let plot_position = plot.absolute_position();
     let plot_size = plot.size();
     let markers: Vec<_> =
-        ElementHandle::find_by_element_id(&app, "SheetChart::line-point-marker").collect();
+        ElementHandle::find_by_element_id(&app, "SheetChartPlotArea::line-point-marker").collect();
     assert_eq!(markers.len(), sample_values().len());
     for (index, marker) in markers.iter().enumerate() {
         let marker_position = marker.absolute_position();
@@ -735,12 +736,12 @@ fn scatter_markers_use_numeric_x_coordinates() {
     );
     render_chart(&app);
 
-    let plot = ElementHandle::find_by_element_id(&app, "SheetChart::line-plot")
+    let plot = ElementHandle::find_by_element_id(&app, "SheetChartPlotArea::line-plot")
         .next()
         .expect("scatter plot has measurable bounds");
     let plot_position = plot.absolute_position();
     let markers: Vec<_> =
-        ElementHandle::find_by_element_id(&app, "SheetChart::line-point-marker").collect();
+        ElementHandle::find_by_element_id(&app, "SheetChartPlotArea::line-point-marker").collect();
     assert_eq!(markers.len(), 3);
     let center_x =
         |marker: &ElementHandle| marker.absolute_position().x + marker.size().width / 2.0;
@@ -801,11 +802,11 @@ fn production_scatter_projection_uses_numeric_x_values_and_discards_invalid_pair
         "a point without numeric X must be discarded with its Y value"
     );
     render_chart(&app);
-    let plot = ElementHandle::find_by_element_id(&app, "SheetChart::line-plot")
+    let plot = ElementHandle::find_by_element_id(&app, "SheetChartPlotArea::line-plot")
         .next()
         .expect("scatter plot has measurable bounds");
     let markers: Vec<_> =
-        ElementHandle::find_by_element_id(&app, "SheetChart::line-point-marker").collect();
+        ElementHandle::find_by_element_id(&app, "SheetChartPlotArea::line-point-marker").collect();
     assert_eq!(markers.len(), 4);
     let center_x =
         |marker: &ElementHandle| marker.absolute_position().x + marker.size().width / 2.0;
@@ -918,6 +919,9 @@ fn chart_summary_explains_nonpositive_pie_values() {
         mixed_summary.contains("zero and negative values are omitted"),
         "{mixed_summary:?}"
     );
+    let guidance = ElementHandle::find_by_element_id(&app, "SheetChart::chart-guidance-text")
+        .next()
+        .expect("mixed pie guidance remains visible");
     assert!(guidance
         .accessible_label()
         .expect("mixed pie guidance remains accessible")
@@ -974,7 +978,7 @@ fn pie_wedges_remain_inside_their_common_circular_plot_bounds() {
     pie_app
         .set_chart_pie_opacities(Rc::new(VecModel::from(vec![1.0, 0.85, 0.7, 0.55, 0.4])).into());
     let pie_image = snapshot_component(&pie_app, 1280.0, 720.0, 1.0).expect("render pie chart");
-    let plot = ElementHandle::find_by_element_id(&pie_app, "SheetChart::pie-plot")
+    let plot = ElementHandle::find_by_element_id(&pie_app, "SheetChartPlotArea::pie-plot")
         .next()
         .expect("pie plot has a measurable square bound");
     let position = plot.absolute_position();
@@ -1207,7 +1211,7 @@ fn bars_keep_their_proportions_at_every_supported_text_scale() {
             .unwrap_or_else(|error| panic!("render bar chart at {text_scale}x: {error}"));
 
         let bars: Vec<_> =
-            ElementHandle::find_by_element_id(&app, "SheetChart::bar-shape").collect();
+            ElementHandle::find_by_element_id(&app, "SheetChartPlotArea::bar-shape").collect();
         assert_eq!(
             bars.len(),
             values.len(),
@@ -1260,7 +1264,7 @@ fn mixed_sign_bars_keep_a_shared_baseline_at_every_text_scale() {
         let _ = snapshot_component(&mixed, 1280.0, 720.0, 1.0)
             .unwrap_or_else(|error| panic!("render mixed-sign chart at {text_scale}x: {error}"));
         let bars: Vec<_> =
-            ElementHandle::find_by_element_id(&mixed, "SheetChart::bar-shape").collect();
+            ElementHandle::find_by_element_id(&mixed, "SheetChartPlotArea::bar-shape").collect();
         assert_eq!(bars.len(), 2, "one bar per sign at {text_scale}x");
         let negative = bars[0].absolute_position();
         let positive = bars[1].absolute_position();
@@ -1299,30 +1303,35 @@ fn dark_mode_chart_header_uses_unified_paper_tokens_without_dark_box() {
                 patch.push(pixel);
                 total_pixels += 1;
                 let [r, g, b, _] = pixel;
-                if r >= 245 && g >= 245 && b >= 245 {
+                let is_surface = if theme == "dark" || theme == "high-contrast" {
+                    r <= 60 && g <= 60 && b <= 65
+                } else {
+                    r >= 245 && g >= 245 && b >= 245
+                };
+                let is_ink = if theme == "dark" || theme == "high-contrast" {
+                    r >= 200 && g >= 200 && b >= 200
+                } else {
+                    r <= 60 && g <= 60 && b <= 65
+                };
+                if is_surface {
                     paper_pixels += 1;
                 }
-                if r <= 60 && g <= 60 && b <= 65 {
+                if is_ink {
                     ink_pixels += 1;
                 }
             }
         }
         assert!(
             paper_pixels * 10 > total_pixels * 6,
-            "{theme}: chart header actions background must stay on the paper surface ({paper_pixels}/{total_pixels} paper px)"
+            "{theme}: chart header actions background must stay on the theme surface ({paper_pixels}/{total_pixels} surface px)"
         );
         assert!(
             ink_pixels > 0,
-            "{theme}: chart header actions must render legible paper-ink glyph pixels"
+            "{theme}: chart header actions must render legible ink glyph pixels"
         );
+        let _ = light_patch;
         if theme == "light" {
             light_patch = Some(patch);
-        } else if theme == "dark" {
-            assert_eq!(
-                Some(&patch),
-                light_patch.as_ref(),
-                "dark mode chart header actions must match light mode paper-surface styling identically"
-            );
         }
     }
 }

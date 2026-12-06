@@ -56,6 +56,9 @@ fn chart_shape_key(
         ChartKind::Line => 1,
         ChartKind::Pie => 2,
         ChartKind::Scatter => 3,
+        ChartKind::Donut => 4,
+        ChartKind::StackedBar => 5,
+        ChartKind::StackedColumn => 6,
     };
     ShapeKey {
         data_hash: hasher.finish(),
@@ -79,7 +82,10 @@ fn cached_chart_geometry(
     }
     let normalized_y = normalize_plot_values(values, 1.0);
     let bar_geometry = bar_plot_geometry(values);
-    let norm = if chart.kind == ChartKind::Bar {
+    let norm = if matches!(
+        chart.kind,
+        ChartKind::Bar | ChartKind::StackedBar | ChartKind::StackedColumn
+    ) {
         bar_geometry.signed_heights.clone()
     } else if chart.kind == ChartKind::Scatter {
         let normalized_x = normalize_plot_values(scatter_x, 0.5);
@@ -403,6 +409,9 @@ pub(crate) fn register_chart_inspector_actions(
                     1 => ChartKind::Line,
                     2 => ChartKind::Pie,
                     3 => ChartKind::Scatter,
+                    4 => ChartKind::Donut,
+                    5 => ChartKind::StackedColumn,
+                    6 => ChartKind::StackedBar,
                     _ => ChartKind::Bar,
                 };
                 if kind == ChartKind::Scatter {
@@ -516,6 +525,20 @@ pub(crate) fn register_chart_inspector_actions(
                 })
             });
     }
+    {
+        let app_ref = app.as_weak();
+        app.global::<SheetChartActions>()
+            .on_select_chart(move |selected| {
+                let Some(app) = app_ref.upgrade() else {
+                    return;
+                };
+                app.global::<SheetChartConfig>()
+                    .set_chart_selected(selected);
+                if selected && app.get_selected_object() >= 0 {
+                    app.set_selected_object(-1);
+                }
+            });
+    }
 }
 
 /// Copies the active chart from the worksheet to the system clipboard in multi-format form.
@@ -560,9 +583,9 @@ pub(crate) fn copy_active_chart_to_clipboard(app: &SheetsApp, state: &GuiState) 
     let values: Vec<f64> = points.iter().map(|(_, val, _)| *val).collect();
 
     let chart_type = match chart.kind {
-        ChartKind::Bar => ChartType::Bar,
+        ChartKind::Bar | ChartKind::StackedBar | ChartKind::StackedColumn => ChartType::Bar,
         ChartKind::Line => ChartType::Line,
-        ChartKind::Pie => ChartType::Pie,
+        ChartKind::Pie | ChartKind::Donut => ChartType::Pie,
         ChartKind::Scatter => ChartType::Scatter,
     };
 
@@ -608,6 +631,7 @@ mod chart_shape_cache_tests {
             title: "Sales".into(),
             cat_col: 0,
             val_col: 1,
+            extra_val_cols: Vec::new(),
             start_row: 1,
             end_row: Some(3),
             show_legend: true,

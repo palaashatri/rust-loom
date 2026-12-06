@@ -3,7 +3,8 @@ import {
     LoomPanel, LoomToggle, LoomButton, LoomIconButton, LoomSplitHandle, LoomPanelLayout,
 } from "foundation.slint";
 import { Theme } from "theme.slint";
-import { SheetFieldRow, SheetStepperRow, SheetFillRow, SheetTextColorRow, SheetChoiceRow, SheetHeading } from "inspector_rows.slint";
+import { SheetFieldRow, SheetStepperRow, SheetFillRow, SheetChoiceRow, SheetHeading } from "inspector_rows.slint";
+import { SheetFontStyleSection } from "font_style_section.slint";
 import { SheetInspectorActions, SheetObjectGeometry, SheetObjectGeometryFields } from "object_inspector.slint";
 import { SheetChartConfig, SheetChartActions, SheetChartInspectorFields } from "chart_inspector.slint";
 export { SheetInspectorActions, SheetObjectGeometry } from "object_inspector.slint";
@@ -23,7 +24,7 @@ export component SheetInspector inherits LoomPanel {
     in property <string> selected-row-height: "24";
     in property <string> selected-col-width: "80";
     in-out property <string> inspector-search: "";
-    in-out property <int> inspector-tab: 0;
+    in-out property <int> inspector-tab: 1;
     in property <bool> inspector-show-table: true;
     in property <bool> inspector-show-cell: true;
     in property <bool> active: false;
@@ -50,6 +51,12 @@ export component SheetInspector inherits LoomPanel {
     // draws, so an object inspector field cannot show stale geometry.
     property <bool> object-selected: SheetObjectGeometry.selected >= 0
         && SheetObjectGeometry.selected < SheetObjectGeometry.views.length;
+    property <bool> chart-selected: !root.object-selected && SheetChartConfig.chart-selected && SheetChartConfig.chart-exists;
+    property <string> header-title: root.object-selected
+        ? SheetObjectGeometry.views[SheetObjectGeometry.selected].display-name
+        : (root.chart-selected
+            ? (SheetChartConfig.title != "" ? SheetChartConfig.title : "Chart")
+            : (root.selection-range + " selection"));
     callback inspector-search-edited(string);
     callback inspector-context-changed(int);
     callback rename-sheet(string);
@@ -128,7 +135,7 @@ export component SheetInspector inherits LoomPanel {
     panel-focus := FocusScope {
         enabled: root.active;
         accessible-role: groupbox;
-        accessible-label: "Inspector, " + root.selection-range + " selection";
+        accessible-label: "Inspector, " + root.header-title;
         accessible-id: "loom-sheets-inspector-focus-root";
         key-pressed(event) => {
             if (event.text == Key.Escape) {
@@ -139,13 +146,13 @@ export component SheetInspector inherits LoomPanel {
         }
 
     VerticalLayout {
-        spacing: Theme.tokens.space.md;
+        spacing: Theme.tokens.space.sm;
         padding: Theme.tokens.space.xl;
 
         if !Theme.rtl : HorizontalLayout {
             cross-axis-alignment: center;
             Text {
-                text: root.selection-range + " selection";
+                text: root.header-title;
                 font-size: Theme.type.title;
                 font-weight: 700;
                 color: Theme.palette().ink;
@@ -154,7 +161,7 @@ export component SheetInspector inherits LoomPanel {
                 wrap: no-wrap;
                 overflow: elide;
                 accessible-role: AccessibleRole.text;
-                accessible-label: root.selection-range + " selection";
+                accessible-label: root.header-title;
             }
             LoomIconButton {
                 icon: "close";
@@ -172,7 +179,7 @@ export component SheetInspector inherits LoomPanel {
                 clicked => { root.close-requested(); }
             }
             Text {
-                text: root.selection-range + " selection";
+                text: root.header-title;
                 font-size: Theme.type.title;
                 font-weight: 700;
                 color: Theme.palette().ink;
@@ -182,7 +189,7 @@ export component SheetInspector inherits LoomPanel {
                 wrap: no-wrap;
                 overflow: elide;
                 accessible-role: AccessibleRole.text;
-                accessible-label: root.selection-range + " selection";
+                accessible-label: root.header-title;
             }
         }
 
@@ -193,27 +200,30 @@ export component SheetInspector inherits LoomPanel {
         }
 
         LoomSegmentedControl {
-            items: ["Organize", "Format"];
-            current <=> root.inspector-tab;
-            selected(idx) => { root.inspector-context-changed(idx); }
+            items: ["Format", "Organize"];
+            current: root.inspector-tab == 0 ? 1 : 0;
+            selected(idx) => {
+                root.inspector-tab = idx == 0 ? 1 : 0;
+                root.inspector-context-changed(root.inspector-tab);
+            }
         }
 
         inspector-scroll := Flickable {
             horizontal-stretch: 1;
             vertical-stretch: 1;
-            viewport-width: parent.width;
+            viewport-width: parent.width - Theme.tokens.space.md;
             // The content keeps its own height. A taller viewport would make the
             // layout absorb the spare height as gaps between rows.
             viewport-height: cell-property-layout.preferred-height;
 
             cell-property-layout := VerticalLayout {
-                x: 0px;
-                width: parent.width;
-                spacing: Theme.tokens.space.lg;
-                padding-bottom: Theme.tokens.space.xl * Theme.text-scale;
+                x: Theme.rtl ? Theme.tokens.space.md : 0px;
+                width: parent.width - Theme.tokens.space.md;
+                spacing: Theme.tokens.space.md;
+                padding-bottom: Theme.tokens.space.lg * Theme.text-scale;
 
                 if root.inspector-tab == 0 && root.inspector-show-table : VerticalLayout {
-                    spacing: Theme.tokens.space.md;
+                    spacing: Theme.tokens.space.sm;
                     SheetHeading { title: "Worksheet"; }
                     SheetFieldRow {
                         label: "Name";
@@ -251,8 +261,7 @@ export component SheetInspector inherits LoomPanel {
                 }
 
                 // Object geometry is shown while an object is selected and the
-                // cell property search is idle. It sits above cell formatting
-                // so exact X/Y/size entry does not require hunting below it.
+                // cell property search is idle; unrelated chart and cell sections stay hidden.
                 if root.inspector-tab == 1 && root.object-selected && root.inspector-search == "" : SheetObjectGeometryFields {
                     selection: SheetObjectGeometry.selected;
                     heading: SheetObjectGeometry.views[SheetObjectGeometry.selected].display-name;
@@ -260,138 +269,29 @@ export component SheetInspector inherits LoomPanel {
                     row-label: SheetObjectGeometry.views[SheetObjectGeometry.selected].anchor-row;
                     width-label: SheetObjectGeometry.views[SheetObjectGeometry.selected].width-label;
                     height-label: SheetObjectGeometry.views[SheetObjectGeometry.selected].height-label;
+                    is-shape: SheetObjectGeometry.views[SheetObjectGeometry.selected].kind == "shape";
+                    shape-variant-idx: SheetObjectGeometry.views[SheetObjectGeometry.selected].shape-variant;
+                    rotation-label: SheetObjectGeometry.views[SheetObjectGeometry.selected].rotation-label;
+                    stroke-label: SheetObjectGeometry.views[SheetObjectGeometry.selected].stroke-label;
+                    opacity-label: SheetObjectGeometry.views[SheetObjectGeometry.selected].opacity-label;
                 }
 
-                if root.inspector-tab == 1 && SheetChartConfig.chart-exists && root.inspector-search == "" : SheetChartInspectorFields {}
+                if root.inspector-tab == 1 && root.chart-selected && root.inspector-search == "" : SheetChartInspectorFields {}
 
-                if root.inspector-tab == 1 && root.inspector-show-cell : VerticalLayout {
-                    spacing: Theme.tokens.space.md;
-                    SheetHeading { title: "Font Style"; }
-                    if !Theme.rtl : Rectangle {
-                        background: Theme.palette().surface-sunken;
-                        border-radius: Theme.tokens.metrics.radius-medium;
-                        border-width: 1px;
-                        border-color: Theme.palette().border;
-                        HorizontalLayout {
-                            padding: 2px;
-                            spacing: 2px;
-                            alignment: start;
-                            LoomIconButton {
-                                icon: "bold";
-                                label: "Toggle bold formatting (Cell inspector)";
-                                tooltip: "Turn bold formatting on or off for selected cells in the Cell inspector.";
-                                selected: root.cell-bold;
-                                text-scale: Theme.text-scale;
-                                clicked => { root.toggle-bold(); }
-                            }
-                            LoomIconButton {
-                                icon: "italic";
-                                label: "Toggle italic formatting (Cell inspector)";
-                                tooltip: "Turn italic formatting on or off for selected cells in the Cell inspector.";
-                                selected: root.cell-italic;
-                                text-scale: Theme.text-scale;
-                                clicked => { root.toggle-italic(); }
-                            }
-                            LoomIconButton {
-                                icon: "underline";
-                                label: "Toggle underline formatting (Cell inspector)";
-                                tooltip: "Turn underline formatting on or off for selected cells in the Cell inspector.";
-                                selected: root.cell-underline;
-                                text-scale: Theme.text-scale;
-                                clicked => { root.toggle-underline(); }
-                            }
-                            LoomIconButton {
-                                icon: "strikethrough";
-                                label: "Toggle strikethrough formatting";
-                                tooltip: "Turn strikethrough formatting on or off for selected cells in the Cell inspector.";
-                                selected: CellRichFormat.selected-strikethrough;
-                                text-scale: Theme.text-scale;
-                                clicked => { CellRichFormat.toggle-strikethrough(); }
-                            }
-                        }
-                    }
-                    if Theme.rtl : Rectangle {
-                        background: Theme.palette().surface-sunken;
-                        border-radius: Theme.tokens.metrics.radius-medium;
-                        border-width: 1px;
-                        border-color: Theme.palette().border;
-                        HorizontalLayout {
-                            padding: 2px;
-                            spacing: 2px;
-                            alignment: end;
-                            LoomIconButton {
-                                icon: "strikethrough";
-                                label: "Toggle strikethrough formatting";
-                                tooltip: "Turn strikethrough formatting on or off for selected cells in the Cell inspector.";
-                                selected: CellRichFormat.selected-strikethrough;
-                                text-scale: Theme.text-scale;
-                                clicked => { CellRichFormat.toggle-strikethrough(); }
-                            }
-                            LoomIconButton {
-                                icon: "underline";
-                                label: "Toggle underline formatting (Cell inspector)";
-                                tooltip: "Turn underline formatting on or off for selected cells in the Cell inspector.";
-                                selected: root.cell-underline;
-                                text-scale: Theme.text-scale;
-                                clicked => { root.toggle-underline(); }
-                            }
-                            LoomIconButton {
-                                icon: "italic";
-                                label: "Toggle italic formatting (Cell inspector)";
-                                tooltip: "Turn italic formatting on or off for selected cells in the Cell inspector.";
-                                selected: root.cell-italic;
-                                text-scale: Theme.text-scale;
-                                clicked => { root.toggle-italic(); }
-                            }
-                            LoomIconButton {
-                                icon: "bold";
-                                label: "Toggle bold formatting (Cell inspector)";
-                                tooltip: "Turn bold formatting on or off for selected cells in the Cell inspector.";
-                                selected: root.cell-bold;
-                                text-scale: Theme.text-scale;
-                                clicked => { root.toggle-bold(); }
-                            }
-                        }
-                    }
-                    SheetStepperRow {
-                        label: "Font size";
-                        field-label: "Font size in pixels";
-                        editable: true;
-                        edit-unit: "px";
-                        edit-description: "9–32 px; enter a whole-pixel font size.";
-                        edit-value <=> root.font-size-draft;
-                        invalid <=> root.font-size-invalid;
-                        decrease-label: "Decrease selected cell font size";
-                        decrease-tip: "Reduce the font size of selected cells by one step.";
-                        increase-label: "Increase selected cell font size";
-                        increase-tip: "Increase the font size of selected cells by one step.";
-                        edited(_) => { root.font-size-invalid = false; }
-                        accepted(value) => { return root.set-font-size(value); }
-                        cancelled => {
-                            root.font-size-draft = root.cell-font-label;
-                            root.font-size-invalid = false;
-                        }
-                        decrease => { root.adjust-font(-1); }
-                        increase => { root.adjust-font(1); }
-                    }
-                    Text {
-                        text: "Text color";
-                        font-size: Theme.type.caption;
-                        color: Theme.palette().ink-secondary;
-                        horizontal-alignment: Theme.rtl ? right : left;
-                        accessible-role: AccessibleRole.text;
-                        accessible-label: "Text color";
-                    }
-                    SheetTextColorRow { }
-                    HorizontalLayout {
-                        alignment: Theme.rtl ? end : start;
-                        LoomToggle {
-                            label: "Wrap text";
-                            checked <=> CellInk.selected-wrap;
-                            accessible-checkable: true;
-                            accessible-checked: CellInk.selected-wrap;
-                            toggled => { CellInk.wrap-toggled(); }
-                        }
+                if root.inspector-tab == 1 && ((!root.object-selected && !root.chart-selected) || root.inspector-search != "") && root.inspector-show-cell : VerticalLayout {
+                    spacing: Theme.tokens.space.sm;
+                    SheetFontStyleSection {
+                        cell-bold: root.cell-bold;
+                        cell-italic: root.cell-italic;
+                        cell-underline: root.cell-underline;
+                        cell-font-label: root.cell-font-label;
+                        font-size-draft <=> root.font-size-draft;
+                        font-size-invalid <=> root.font-size-invalid;
+                        toggle-bold => { root.toggle-bold(); }
+                        toggle-italic => { root.toggle-italic(); }
+                        toggle-underline => { root.toggle-underline(); }
+                        set-font-size(value) => { return root.set-font-size(value); }
+                        adjust-font(delta) => { root.adjust-font(delta); }
                     }
                     Rectangle { height: 1px; background: Theme.palette().border; }
                     SheetHeading { title: "Borders & Fill"; }
@@ -585,7 +485,7 @@ export component SheetInspector inherits LoomPanel {
                 }
 
                 if (root.inspector-tab == 0 && !root.inspector-show-table)
-                    || (root.inspector-tab == 1 && !root.inspector-show-cell) : Rectangle {
+                    || (root.inspector-tab == 1 && !root.inspector-show-cell && !root.object-selected && !root.chart-selected) : Rectangle {
                     height: 72px;
                     Text {
                         text: "No matching properties";
@@ -600,13 +500,10 @@ export component SheetInspector inherits LoomPanel {
         }
     }
     }
-    // Drawn over the body's right padding (the left one in right-to-left), so the
-    // track never covers a control. It is not a Tab stop: focus already scrolls.
     if root.scroll-range > 0px : SheetScrollBar {
         label: "Inspector scroll";
         focusable: false;
-        x: Theme.rtl ? (Theme.tokens.space.xl - Theme.tokens.space.md) / 2
-            : root.width - Theme.tokens.space.xl + (Theme.tokens.space.xl - Theme.tokens.space.md) / 2;
+        x: Theme.rtl ? 2px : root.width - Theme.tokens.space.md - 2px;
         y: inspector-scroll.absolute-position.y - root.absolute-position.y;
         width: Theme.tokens.space.md;
         height: inspector-scroll.height;

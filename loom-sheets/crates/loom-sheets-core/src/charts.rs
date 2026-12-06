@@ -10,6 +10,9 @@ pub enum ChartKind {
     Bar,
     Pie,
     Scatter,
+    Donut,
+    StackedBar,
+    StackedColumn,
 }
 
 impl ChartKind {
@@ -20,6 +23,9 @@ impl ChartKind {
             ChartKind::Line => "line",
             ChartKind::Pie => "pie",
             ChartKind::Scatter => "scatter",
+            ChartKind::Donut => "donut",
+            ChartKind::StackedBar => "stacked-bar",
+            ChartKind::StackedColumn => "stacked-column",
         }
     }
 
@@ -29,16 +35,20 @@ impl ChartKind {
             "line" => ChartKind::Line,
             "pie" => ChartKind::Pie,
             "scatter" => ChartKind::Scatter,
+            "donut" | "doughnut" => ChartKind::Donut,
+            "stacked-bar" | "stacked_bar" => ChartKind::StackedBar,
+            "stacked-column" | "stacked_column" => ChartKind::StackedColumn,
             _ => ChartKind::Bar,
         }
     }
 
-    /// Next kind for the overlay kind control (Bar -> Line -> Pie -> Bar).
-    /// Scatter stays available to the model but out of the GUI cycle.
+    /// Next kind for the overlay kind control (Bar -> Line -> Pie -> Donut -> StackedColumn -> Bar).
     pub fn cycle(self) -> Self {
         match self {
             ChartKind::Bar => ChartKind::Line,
             ChartKind::Line => ChartKind::Pie,
+            ChartKind::Pie => ChartKind::Donut,
+            ChartKind::Donut => ChartKind::StackedColumn,
             _ => ChartKind::Bar,
         }
     }
@@ -56,6 +66,8 @@ pub struct SheetChart {
     pub cat_col: u32,
     /// Zero-based numeric value column.
     pub val_col: u32,
+    /// Additional value columns for multi-series / stacked charts.
+    pub extra_val_cols: Vec<u32>,
     /// First data row, zero-based. The preceding row supplies the series label.
     pub start_row: u32,
     /// Last data row, inclusive. None preserves legacy charts that use all rows.
@@ -77,6 +89,7 @@ impl Default for SheetChart {
             title: String::new(),
             cat_col: 0,
             val_col: 1,
+            extra_val_cols: Vec::new(),
             start_row: 1,
             end_row: None,
             show_legend: true,

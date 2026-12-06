@@ -1401,14 +1401,14 @@ pub(crate) fn delete_row(sheet: &Sheet, target_row: u32) -> Option<Sheet> {
     }
     for (cell, style) in &sheet.styles {
         if cell.row < target_row {
-            new_sheet.styles.insert(*cell, *style);
+            new_sheet.styles.insert(*cell, style.clone());
         } else if cell.row > target_row {
             new_sheet.styles.insert(
                 CellRef {
                     row: cell.row - 1,
                     col: cell.col,
                 },
-                *style,
+                style.clone(),
             );
         }
     }
@@ -1467,14 +1467,14 @@ pub(crate) fn delete_col(sheet: &Sheet, target_col: u32) -> Option<Sheet> {
     }
     for (cell, style) in &sheet.styles {
         if cell.col < target_col {
-            new_sheet.styles.insert(*cell, *style);
+            new_sheet.styles.insert(*cell, style.clone());
         } else if cell.col > target_col {
             new_sheet.styles.insert(
                 CellRef {
                     row: cell.row,
                     col: cell.col - 1,
                 },
-                *style,
+                style.clone(),
             );
         }
     }

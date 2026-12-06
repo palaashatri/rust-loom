@@ -106,7 +106,7 @@ mod tests {
         let mut style = sheet.cell_style(CellRef { row: 0, col: 1 });
         style.bold = true;
         style.fill = FillColor::Yellow;
-        sheet.set_cell_style(CellRef { row: 0, col: 1 }, style);
+        sheet.set_cell_style(CellRef { row: 0, col: 1 }, style.clone());
         sheet.chart = Some(SheetChart {
             kind: ChartKind::Bar,
             title: "Revenue".to_string(),
@@ -1163,9 +1163,10 @@ mod tests {
         let first_xml = chart_group(first, 1);
         let second_xml = chart_group(second, 2);
         let chart_tag = |kind| match kind {
-            ChartKind::Bar => "barChart",
+            ChartKind::Bar | ChartKind::StackedBar | ChartKind::StackedColumn => "barChart",
             ChartKind::Line => "lineChart",
             ChartKind::Pie => "pieChart",
+            ChartKind::Donut => "doughnutChart",
             ChartKind::Scatter => "scatterChart",
         };
         let extract_group = |xml: &str, tag: &str| {

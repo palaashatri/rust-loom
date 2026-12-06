@@ -1,0 +1,53 @@
+import { Theme } from "theme.slint";
+
+component ChartResizeKnob inherits Rectangle {
+    in property <length> cx;
+    in property <length> cy;
+    in property <MouseCursor> cursor-shape: MouseCursor.se-resize;
+    callback dragged(length, length);
+
+    x: root.cx - self.width / 2;
+    y: root.cy - self.height / 2;
+    width: 14px;
+    height: 14px;
+    background: transparent;
+
+    Rectangle {
+        x: 3px;
+        y: 3px;
+        width: 8px;
+        height: 8px;
+        border-radius: 4px;
+        border-width: 2px;
+        border-color: Theme.is-high-contrast ? Theme.palette().ink : Theme.palette().accent;
+        background: Theme.palette().surface;
+    }
+
+    ta := TouchArea {
+        mouse-cursor: root.cursor-shape;
+        moved => {
+            if (self.pressed) {
+                root.dragged(self.mouse-x - self.pressed-x, self.mouse-y - self.pressed-y);
+            }
+        }
+    }
+}
+
+export component SheetChartHandles inherits Rectangle {
+    callback resize-bounds(length, length, length, length);
+
+    background: transparent;
+    border-width: 2px;
+    border-color: Theme.is-high-contrast ? Theme.palette().ink : Theme.palette().accent;
+    border-radius: Theme.tokens.metrics.radius-medium;
+
+    // 8 selection handles around chart bounds (dx, dy, dw, dh)
+    ChartResizeKnob { cx: 0px; cy: 0px; cursor-shape: MouseCursor.nw-resize; dragged(dx, dy) => { root.resize-bounds(dx, dy, -dx, -dy); } }
+    ChartResizeKnob { cx: parent.width / 2; cy: 0px; cursor-shape: MouseCursor.n-resize; dragged(dx, dy) => { root.resize-bounds(0px, dy, 0px, -dy); } }
+    ChartResizeKnob { cx: parent.width; cy: 0px; cursor-shape: MouseCursor.ne-resize; dragged(dx, dy) => { root.resize-bounds(0px, dy, dx, -dy); } }
+    ChartResizeKnob { cx: parent.width; cy: parent.height / 2; cursor-shape: MouseCursor.e-resize; dragged(dx, dy) => { root.resize-bounds(0px, 0px, dx, 0px); } }
+    ChartResizeKnob { cx: parent.width; cy: parent.height; cursor-shape: MouseCursor.se-resize; dragged(dx, dy) => { root.resize-bounds(0px, 0px, dx, dy); } }
+    ChartResizeKnob { cx: parent.width / 2; cy: parent.height; cursor-shape: MouseCursor.s-resize; dragged(dx, dy) => { root.resize-bounds(0px, 0px, 0px, dy); } }
+    ChartResizeKnob { cx: 0px; cy: parent.height; cursor-shape: MouseCursor.sw-resize; dragged(dx, dy) => { root.resize-bounds(dx, 0px, -dx, dy); } }
+    ChartResizeKnob { cx: 0px; cy: parent.height / 2; cursor-shape: MouseCursor.w-resize; dragged(dx, dy) => { root.resize-bounds(dx, 0px, -dx, 0px); } }
+}

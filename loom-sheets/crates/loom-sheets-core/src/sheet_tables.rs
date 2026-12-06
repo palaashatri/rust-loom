@@ -84,6 +84,8 @@ pub struct SheetTable {
     pub header_rows: u32,
     #[serde(default)]
     pub header_cols: u32,
+    #[serde(default)]
+    pub footer_rows: u32,
 }
 
 fn default_true() -> bool {
@@ -116,7 +118,19 @@ impl SheetTable {
             alternating_rows: true,
             header_rows: 1,
             header_cols: 0,
+            footer_rows: 0,
         }
+    }
+
+    /// Inclusive last non-footer data row index of this table.
+    pub fn end_data_row(&self) -> u32 {
+        let footer = self.footer_rows.min(self.rows.saturating_sub(1));
+        self.end_row().saturating_sub(footer)
+    }
+
+    /// True when `row` lies inside this table's footer rows.
+    pub fn is_footer_row(&self, row: u32) -> bool {
+        self.footer_rows > 0 && row > self.end_data_row() && row <= self.end_row()
     }
 
     /// Inclusive last row index of this table.

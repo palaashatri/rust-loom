@@ -7,10 +7,28 @@ use crate::{commit_transaction, SheetTransaction};
 
 /// Default font size in px when stepping from theme-following text.
 const DEFAULT_FONT_SIZE: u8 = 14;
-/// Font size step and bounds in px.
-const FONT_STEP: i32 = 1;
-const FONT_MIN: i32 = 9;
-const FONT_MAX: i32 = 32;
+/// Default font size in points (`pt`) matching `DEFAULT_FONT_SIZE`.
+pub(crate) const DEFAULT_FONT_PT: u8 = 11;
+/// Font size step and bounds in points (`pt`).
+const FONT_STEP_PT: i32 = 1;
+pub(crate) const FONT_MIN_PT: u8 = 8;
+pub(crate) const FONT_MAX_PT: u8 = 72;
+
+/// Convert typographic points (`pt`) to logical pixels (`px`) at 96 DPI.
+pub(crate) fn pt_to_px(pt: u8) -> u8 {
+    if pt == DEFAULT_FONT_PT {
+        return DEFAULT_FONT_SIZE;
+    }
+    ((f32::from(pt) * 4.0 / 3.0).round().clamp(8.0, 96.0)) as u8
+}
+
+/// Convert logical pixels (`px`) to whole typographic points (`pt`).
+pub(crate) fn px_to_pt(px: u8) -> u8 {
+    if px == DEFAULT_FONT_SIZE {
+        return DEFAULT_FONT_PT;
+    }
+    ((f32::from(px) * 0.75).round().clamp(6.0, 72.0)) as u8
+}
 
 /// Toggle bold on the given range. If all cells are bold, clears bold; otherwise sets bold.
 pub(crate) fn toggle_selection_bold(
@@ -30,7 +48,7 @@ pub(crate) fn toggle_selection_bold(
     let mut after = Vec::with_capacity(cells.len());
     for &cell in &cells {
         let prev = sheet.cell_style(cell);
-        before.push((cell, prev));
+        before.push((cell, prev.clone()));
         let mut next = prev;
         next.bold = target;
         after.push((cell, next));
@@ -57,7 +75,7 @@ pub(crate) fn toggle_selection_italic(
     let mut after = Vec::with_capacity(cells.len());
     for &cell in &cells {
         let prev = sheet.cell_style(cell);
-        before.push((cell, prev));
+        before.push((cell, prev.clone()));
         let mut next = prev;
         next.italic = target;
         after.push((cell, next));
@@ -84,7 +102,7 @@ pub(crate) fn toggle_selection_underline(
     let mut after = Vec::with_capacity(cells.len());
     for &cell in &cells {
         let prev = sheet.cell_style(cell);
-        before.push((cell, prev));
+        before.push((cell, prev.clone()));
         let mut next = prev;
         next.underline = target;
         after.push((cell, next));
@@ -113,7 +131,7 @@ pub(crate) fn set_selection_number_format(
         if prev.number_format != format {
             any_change = true;
         }
-        before.push((cell, prev));
+        before.push((cell, prev.clone()));
         let mut next = prev;
         next.number_format = format;
         after.push((cell, next));
@@ -146,7 +164,7 @@ fn set_selection_decimal_places_with(
         if prev.decimal_places != Some(new_decimals) {
             any_change = true;
         }
-        before.push((cell, prev));
+        before.push((cell, prev.clone()));
         let mut next = prev;
         next.decimal_places = Some(new_decimals);
         after.push((cell, next));
@@ -200,7 +218,7 @@ pub(crate) fn toggle_selection_strikethrough(
     let mut after = Vec::with_capacity(cells.len());
     for &cell in &cells {
         let prev = sheet.cell_style(cell);
-        before.push((cell, prev));
+        before.push((cell, prev.clone()));
         let mut next = prev;
         next.strikethrough = target;
         after.push((cell, next));
@@ -231,7 +249,7 @@ pub(crate) fn toggle_selection_borders(
     let mut after = Vec::with_capacity(cells.len());
     for &cell in &cells {
         let prev = sheet.cell_style(cell);
-        before.push((cell, prev));
+        before.push((cell, prev.clone()));
         let mut next = prev;
         next.borders = target;
         after.push((cell, next));
@@ -285,7 +303,7 @@ pub(crate) fn cycle_selection_fill(
     let mut after = Vec::with_capacity(cells.len());
     for &cell in &cells {
         let prev = sheet.cell_style(cell);
-        before.push((cell, prev));
+        before.push((cell, prev.clone()));
         let mut next = prev;
         next.fill = target;
         after.push((cell, next));
@@ -314,7 +332,7 @@ pub(crate) fn set_selection_fill(
         if prev.fill != fill {
             any_change = true;
         }
-        before.push((cell, prev));
+        before.push((cell, prev.clone()));
         let mut next = prev;
         next.fill = fill;
         after.push((cell, next));
@@ -325,7 +343,8 @@ pub(crate) fn set_selection_fill(
     let tx = SheetTransaction::Style { before, after };
     commit_transaction(sheet, undo_stack, redo_stack, tx)
 }
-/// Step the font size across the selection by `delta` px from the theme size.
+
+/// Step the font size across the selection by `delta` points (`pt`) from the theme size.
 pub(crate) fn adjust_selection_font_size(
     sheet: &mut Sheet,
     undo_stack: &mut Vec<SheetTransaction>,
@@ -342,23 +361,26 @@ pub(crate) fn adjust_selection_font_size(
     let mut any_change = false;
     for &cell in &cells {
         let prev = sheet.cell_style(cell);
-        let current = prev.font_size.unwrap_or(DEFAULT_FONT_SIZE) as i32;
-        let stepped = if delta == 0 {
-            DEFAULT_FONT_SIZE
+        let current_pt = effective_font_pt(&prev) as i32;
+        let stepped_pt = if delta == 0 {
+            DEFAULT_FONT_PT
         } else {
-            (current + delta * FONT_STEP).clamp(FONT_MIN, FONT_MAX) as u8
+            (current_pt + delta * FONT_STEP_PT)
+                .clamp(i32::from(FONT_MIN_PT), i32::from(FONT_MAX_PT)) as u8
         };
-        let new_size = if stepped == DEFAULT_FONT_SIZE && prev.font_size.is_some() {
+        let new_size = if stepped_pt == DEFAULT_FONT_PT && prev.font_size.is_some() {
             // Stepping back onto the theme size clears the override so the
             // cell follows future theme changes again.
             None
+        } else if stepped_pt == DEFAULT_FONT_PT && prev.font_size.is_none() {
+            None
         } else {
-            Some(stepped)
+            Some(pt_to_px(stepped_pt))
         };
         if prev.font_size != new_size {
             any_change = true;
         }
-        before.push((cell, prev));
+        before.push((cell, prev.clone()));
         let mut next = prev;
         next.font_size = new_size;
         after.push((cell, next));
@@ -370,23 +392,23 @@ pub(crate) fn adjust_selection_font_size(
     commit_transaction(sheet, undo_stack, redo_stack, tx)
 }
 
-/// Set an exact font size in px across the selection. The theme's 14 px size
-/// clears per-cell overrides so those cells keep following theme changes.
+/// Set an exact font size in points (`pt`) across the selection. The default 11 pt
+/// size clears per-cell overrides so those cells keep following theme changes.
 pub(crate) fn set_selection_font_size(
     sheet: &mut Sheet,
     undo_stack: &mut Vec<SheetTransaction>,
     redo_stack: &mut Vec<SheetTransaction>,
     range: CellRange,
-    size: u8,
+    size_pt: u8,
 ) -> bool {
     let cells = range.cells();
     if cells.is_empty() {
         return false;
     }
-    let target = if size == DEFAULT_FONT_SIZE {
+    let target = if size_pt == DEFAULT_FONT_PT {
         None
     } else {
-        Some(size)
+        Some(pt_to_px(size_pt.clamp(FONT_MIN_PT, FONT_MAX_PT)))
     };
     let mut before = Vec::with_capacity(cells.len());
     let mut after = Vec::with_capacity(cells.len());
@@ -394,7 +416,7 @@ pub(crate) fn set_selection_font_size(
     for cell in cells {
         let previous = sheet.cell_style(cell);
         any_change |= previous.font_size != target;
-        before.push((cell, previous));
+        before.push((cell, previous.clone()));
         let mut next = previous;
         next.font_size = target;
         after.push((cell, next));
@@ -410,7 +432,57 @@ pub(crate) fn set_selection_font_size(
     )
 }
 
+/// Set the font family across the selection (`"Inter"` or empty clears the override).
+pub(crate) fn set_selection_font_family(
+    sheet: &mut Sheet,
+    undo_stack: &mut Vec<SheetTransaction>,
+    redo_stack: &mut Vec<SheetTransaction>,
+    range: CellRange,
+    family: &str,
+) -> bool {
+    let cells = range.cells();
+    if cells.is_empty() {
+        return false;
+    }
+    let trimmed = family.trim();
+    let target = if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("Inter") {
+        None
+    } else {
+        Some(trimmed.to_string())
+    };
+    let mut before = Vec::with_capacity(cells.len());
+    let mut after = Vec::with_capacity(cells.len());
+    let mut any_change = false;
+    for cell in cells {
+        let previous = sheet.cell_style(cell);
+        any_change |= previous.font_family != target;
+        before.push((cell, previous.clone()));
+        let mut next = previous;
+        next.font_family = target.clone();
+        after.push((cell, next));
+    }
+    if !any_change {
+        return false;
+    }
+    commit_transaction(
+        sheet,
+        undo_stack,
+        redo_stack,
+        SheetTransaction::Style { before, after },
+    )
+}
+
 /// Resolve the effective font size in px for display.
-pub(crate) fn effective_font_size(style: loom_sheets_core::style::CellStyle) -> u8 {
+pub(crate) fn effective_font_size(style: &loom_sheets_core::style::CellStyle) -> u8 {
     style.font_size.unwrap_or(DEFAULT_FONT_SIZE)
+}
+
+/// Resolve the effective font size in typographic points (`pt`) for the inspector.
+pub(crate) fn effective_font_pt(style: &loom_sheets_core::style::CellStyle) -> u8 {
+    style.font_size.map(px_to_pt).unwrap_or(DEFAULT_FONT_PT)
+}
+
+/// Resolve the effective font family name for display and the Font Family picker.
+pub(crate) fn effective_font_family(style: &loom_sheets_core::style::CellStyle) -> &str {
+    style.font_family.as_deref().unwrap_or("Inter")
 }

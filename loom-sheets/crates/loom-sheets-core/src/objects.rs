@@ -99,6 +99,80 @@ impl SheetObjectKind {
     }
 }
 
+/// Geometric variant for shape objects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub enum ShapeVariant {
+    #[default]
+    RoundedRect,
+    Rectangle,
+    Ellipse,
+    Triangle,
+    Diamond,
+    ArrowRight,
+    Star,
+    Pill,
+}
+
+impl ShapeVariant {
+    pub const ALL: [Self; 8] = [
+        Self::RoundedRect,
+        Self::Rectangle,
+        Self::Ellipse,
+        Self::Triangle,
+        Self::Diamond,
+        Self::ArrowRight,
+        Self::Star,
+        Self::Pill,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::RoundedRect => "rounded-rect",
+            Self::Rectangle => "rectangle",
+            Self::Ellipse => "ellipse",
+            Self::Triangle => "triangle",
+            Self::Diamond => "diamond",
+            Self::ArrowRight => "arrow-right",
+            Self::Star => "star",
+            Self::Pill => "pill",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::RoundedRect => "Rounded",
+            Self::Rectangle => "Rectangle",
+            Self::Ellipse => "Circle",
+            Self::Triangle => "Triangle",
+            Self::Diamond => "Diamond",
+            Self::ArrowRight => "Arrow",
+            Self::Star => "Star",
+            Self::Pill => "Pill",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "rectangle" | "rect" => Self::Rectangle,
+            "ellipse" | "circle" => Self::Ellipse,
+            "triangle" => Self::Triangle,
+            "diamond" => Self::Diamond,
+            "arrow-right" | "arrow" => Self::ArrowRight,
+            "star" => Self::Star,
+            "pill" => Self::Pill,
+            _ => Self::RoundedRect,
+        }
+    }
+
+    pub fn index(self) -> i32 {
+        Self::ALL.iter().position(|v| *v == self).unwrap_or(0) as i32
+    }
+
+    pub fn from_index(idx: i32) -> Self {
+        Self::ALL.get(idx as usize).copied().unwrap_or_default()
+    }
+}
+
 /// A drawing or image placed over a worksheet at a cell anchor.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SheetObject {
@@ -125,6 +199,16 @@ pub struct SheetObject {
     pub asset: Option<String>,
     /// Shape fill. Images ignore this value.
     pub fill: FillColor,
+    /// Shape geometry variant.
+    pub shape_variant: ShapeVariant,
+    /// Clockwise rotation in whole degrees (`-360..=360`).
+    pub rotation_deg: i16,
+    /// Border/stroke width in px (`0..=12`).
+    pub stroke_width: u8,
+    /// Optional explicit stroke colour `0xRRGGBB`.
+    pub stroke_color: Option<u32>,
+    /// Opacity percentage (`0..=100`).
+    pub opacity: u8,
 }
 
 impl SheetObject {
@@ -140,6 +224,11 @@ impl SheetObject {
             embedded: None,
             asset: None,
             fill: FillColor::Blue,
+            shape_variant: ShapeVariant::RoundedRect,
+            rotation_deg: 0,
+            stroke_width: 1,
+            stroke_color: None,
+            opacity: 100,
         }
     }
 
@@ -165,6 +254,11 @@ impl SheetObject {
             embedded: None,
             asset: None,
             fill: FillColor::None,
+            shape_variant: ShapeVariant::RoundedRect,
+            rotation_deg: 0,
+            stroke_width: 1,
+            stroke_color: None,
+            opacity: 100,
         })
     }
 

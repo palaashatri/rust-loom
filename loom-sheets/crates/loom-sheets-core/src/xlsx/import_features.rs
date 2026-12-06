@@ -367,6 +367,7 @@ pub(super) fn parse_sheet_tables(
             alternating_rows,
             header_rows,
             header_cols: 0,
+            footer_rows: 0,
         });
     }
 }

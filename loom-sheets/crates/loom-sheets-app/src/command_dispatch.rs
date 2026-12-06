@@ -99,7 +99,7 @@ pub(crate) fn dispatch_command(app: &SheetsApp, id: &str) -> bool {
         }
         "data.validation" | "sheets.validation" => {
             app.global::<crate::DataToolsState>().set_val_expanded(true);
-            app.invoke_show_inspector_tab(1);
+            app.invoke_show_inspector_tab(0);
         }
         "app.palette" | "help.shortcuts" => app.invoke_open_palette(),
         "help.welcome" | "sheets.welcome" => crate::welcome_guide::open(app),

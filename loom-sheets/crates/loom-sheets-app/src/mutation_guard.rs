@@ -112,6 +112,13 @@ pub(crate) const MUTATING: &[&str] = &[
     "autofill_series",
     "fill_drag_started",
     "fill_drag_ended",
+    "bounds_drag_ended",
+    "rotation_ended",
+    "set_font_family",
+    "set_object_opacity",
+    "set_object_rotation",
+    "set_object_shape",
+    "set_object_stroke",
     "format_painter_apply",
 ];
 
@@ -119,6 +126,12 @@ pub(crate) const MUTATING: &[&str] = &[
 /// Each group says why.
 #[cfg(test)]
 pub(crate) const ALLOWED: &[&str] = &[
+    "bounds_drag_started",
+    "bounds_drag_moved",
+    "bounds_drag_cancelled",
+    "rotation_started",
+    "rotation_moved",
+    "select_chart",
     // Formula bar editing-assist draft updates (do not mutate the committed workbook).
     "accept_suggestion",
     "caret_moved",

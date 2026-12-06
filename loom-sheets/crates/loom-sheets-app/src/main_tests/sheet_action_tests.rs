@@ -32,8 +32,8 @@ fn inspector_reflects_borders_fill_and_font() {
     update_selection_range(&app, &sheet, &evaluate(&sheet), GridSelection::new(a1, a1));
     assert!(app.get_cell_border());
     assert_eq!(app.get_cell_fill(), 4);
-    assert_eq!(app.get_cell_font_size(), 18);
-    assert_eq!(app.get_cell_font_label().as_str(), "18");
+    assert_eq!(app.get_cell_font_size(), 14);
+    assert_eq!(app.get_cell_font_label().as_str(), "14");
 }
 
 #[test]

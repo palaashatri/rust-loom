@@ -222,7 +222,7 @@ fn fill_sheet(
                 },
             );
         }
-        let xf = styles.xfs.get(cell.style).copied().unwrap_or_default();
+        let xf = styles.xfs.get(cell.style).cloned().unwrap_or_default();
         if !xf.style.is_default() {
             sheet.set_cell_style(cell.at, xf.style);
         }

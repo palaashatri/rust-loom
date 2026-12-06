@@ -7,6 +7,7 @@ import { Theme } from "theme.slint";
 
 export global SheetChartConfig {
     in-out property <bool> chart-exists: false;
+    in-out property <bool> chart-selected: false;
     in-out property <bool> show-legend: true;
     in-out property <string> title: "Chart";
     in-out property <string> kind: "bar";
@@ -23,6 +24,7 @@ export global SheetChartActions {
     callback set-x-axis-label(string) -> bool;
     callback set-y-axis-label(string) -> bool;
     callback set-series-name(string) -> bool;
+    callback select-chart(bool);
 }
 
 export component SheetChartInspectorFields inherits VerticalLayout {
@@ -32,14 +34,22 @@ export component SheetChartInspectorFields inherits VerticalLayout {
         if (SheetChartConfig.kind == "line") { return 1; }
         if (SheetChartConfig.kind == "pie") { return 2; }
         if (SheetChartConfig.kind == "scatter") { return 3; }
+        if (SheetChartConfig.kind == "donut") { return 4; }
+        if (SheetChartConfig.kind == "stacked-column") { return 5; }
+        if (SheetChartConfig.kind == "stacked-bar") { return 6; }
         return 0;
     }
 
     SheetHeading { title: "Chart"; }
     SheetChoiceRow {
         choices: ["Bar", "Line", "Pie", "Scatter"];
-        current: root.kind-index();
+        current: root.kind-index() <= 3 ? root.kind-index() : -1;
         chosen(idx) => { SheetChartActions.set-chart-kind(idx); }
+    }
+    SheetChoiceRow {
+        choices: ["Donut", "Stacked Col", "Stacked Bar"];
+        current: root.kind-index() >= 4 ? root.kind-index() - 4 : -1;
+        chosen(idx) => { SheetChartActions.set-chart-kind(idx + 4); }
     }
     SheetFieldRow {
         label: "Title";

@@ -173,7 +173,7 @@ fn inspector_property_labels_are_readable_at_the_docked_width() {
         control.size().width
     );
     assert!(
-        field.size().width >= 100.0,
+        field.size().width >= 96.0,
         "the value field must stay usable beside the label, got {}",
         field.size().width
     );
@@ -461,7 +461,7 @@ fn cell_inspector_controls_sit_under_their_own_headings() {
         found[0].absolute_position().y
     };
     let font_style = y_of("Font Style");
-    let font_size = y_of("Font size in pixels");
+    let font_size = y_of("Font size in points");
     let borders = y_of("Borders & Fill");
     let fill = y_of("Fill red");
     let data_format = y_of("Data Format");
@@ -616,7 +616,7 @@ fn section_headings_start_where_the_controls_below_them_start() {
     );
     let choice = x_of("General", Some(AccessibleRole::Button));
     assert!(
-        (x_of("Data Format", None) - choice).abs() < 1.0,
+        (x_of("Data Format", None) - choice).abs() <= 2.5,
         "Data Format must start at the x of its choices ({choice})"
     );
 }

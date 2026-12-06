@@ -8,7 +8,7 @@ use crate::{CellRef, Sheet};
 use super::xml::xml_escape_attr;
 use super::MAIN_NS;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct XfKey {
     pub(super) style: CellStyle,
     pub(super) alignment: CellAlignment,
@@ -22,23 +22,32 @@ impl XfKey {
         }
     }
 
-    pub(super) fn is_default(self) -> bool {
+    pub(super) fn is_default(&self) -> bool {
         self.style.is_default() && self.alignment == CellAlignment::General
     }
 }
 
 pub(super) fn render_styles_xml(keys: &[XfKey], dxfs: &[String]) -> String {
-    let mut fonts = Vec::<(bool, bool, bool, bool, Option<u8>, Option<u32>)>::new();
+    let mut fonts = Vec::<(
+        bool,
+        bool,
+        bool,
+        bool,
+        Option<String>,
+        Option<u8>,
+        Option<u32>,
+    )>::new();
     let mut fills = Vec::<FillColor>::new();
     let mut borders = Vec::<CellBorders>::new();
     let mut formats = BTreeMap::<String, u32>::new();
     for key in keys {
-        let style = key.style;
+        let style = &key.style;
         let font = (
             style.bold,
             style.italic,
             style.underline,
             style.strikethrough,
+            style.font_family.clone(),
             style.font_size,
             style.text_color,
         );
@@ -61,7 +70,7 @@ pub(super) fn render_styles_xml(keys: &[XfKey], dxfs: &[String]) -> String {
     }
     let font_xml = fonts
         .iter()
-        .map(|(bold, italic, underline, strikethrough, size, color)| {
+        .map(|(bold, italic, underline, strikethrough, family, size, color)| {
             let mut flags = String::new();
             if *bold {
                 flags.push_str("<b/>");
@@ -80,8 +89,10 @@ pub(super) fn render_styles_xml(keys: &[XfKey], dxfs: &[String]) -> String {
                 Some(rgb) => format!("<color rgb=\"FF{:06X}\"/>", rgb & 0x00FF_FFFF),
                 None => "<color theme=\"1\"/>".to_string(),
             };
+            let font_name = family.as_deref().unwrap_or("Calibri");
             format!(
-                "<font>{flags}<sz val=\"{points:.2}\"/>{color}<name val=\"Calibri\"/><family val=\"2\"/></font>"
+                "<font>{flags}<sz val=\"{points:.2}\"/>{color}<name val=\"{}\"/><family val=\"2\"/></font>",
+                xml_escape_attr(font_name)
             )
         })
         .collect::<String>();
@@ -140,6 +151,7 @@ pub(super) fn render_styles_xml(keys: &[XfKey], dxfs: &[String]) -> String {
                             key.style.italic,
                             key.style.underline,
                             key.style.strikethrough,
+                            key.style.font_family.clone(),
                             key.style.font_size,
                             key.style.text_color,
                         )
@@ -153,7 +165,7 @@ pub(super) fn render_styles_xml(keys: &[XfKey], dxfs: &[String]) -> String {
                 .iter()
                 .position(|border| *border == key.style.borders)
                 .unwrap_or(0);
-            let code = number_format_code(key.style);
+            let code = number_format_code(&key.style);
             let num_fmt_id = if code == "General" {
                 0
             } else if code == "@" {
@@ -226,7 +238,7 @@ pub(super) fn render_styles_xml(keys: &[XfKey], dxfs: &[String]) -> String {
     )
 }
 
-pub(super) fn number_format_code(style: CellStyle) -> String {
+pub(super) fn number_format_code(style: &CellStyle) -> String {
     let decimals = style.decimal_places.unwrap_or(match style.number_format {
         crate::NumberFormat::Currency => 2,
         crate::NumberFormat::Percentage => 1,
