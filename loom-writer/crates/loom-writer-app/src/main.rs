@@ -1293,10 +1293,12 @@ fn compute_render_projection(
         hc,
     );
     two_up::adjust_projection(app, doc, &mut projection);
+    let mut match_rects = find_bar::match_rects(app, doc);
+    two_up::adjust_find_rects(app, doc, &mut match_rects);
     ComputedProjection {
         projection,
         page_style: doc.page.page_style(),
-        match_rects: find_bar::match_rects(app, doc),
+        match_rects,
         picture_selected: picture_actions::picture_key(doc),
     }
 }
@@ -1589,10 +1591,11 @@ fn reveal_caret(app: &WriterApp, state: &GuiState) {
                 (rect.rect.y, rect.rect.y + rect.rect.height)
             }
         };
-        (
+        let (top, bottom) = (
             span.0 + caret_scroll::PAGE_TOP_INSET,
             span.1 + caret_scroll::PAGE_TOP_INSET,
-        )
+        );
+        two_up::map_vertical_span(app, &current, top, bottom)
     };
     let scroll = state.viewport.borrow().scroll_y;
     let next = caret_scroll::scroll_to_reveal(scroll, top, bottom, view_height);

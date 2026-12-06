@@ -804,11 +804,16 @@ impl WriterDocument {
                 .filter(|_| placer.used > 0.0)
             {
                 let next_size = style.font_size_for_kind(next.kind.as_str());
+                let next_col_w = if col_count > 1 {
+                    (column_usable_width - next.text_start_pt(style)).max(1.0)
+                } else {
+                    next.text_column_width(style)
+                };
                 let next_info = wrapped_document_block(
                     self,
                     next,
                     next_size,
-                    next.text_column_width(style),
+                    next_col_w,
                     next.first_line_indent_pt(style),
                 );
                 let next_height = next
@@ -923,6 +928,8 @@ impl WriterDocument {
             });
             let content_x = page_x + style.margin_left_pt * zoom;
             let mut line_y = page_y + style.margin_top_pt * zoom;
+            let mut prev_placed_y = 0.0f32;
+            let mut prev_x_off = 0.0f32;
             for at in range.clone() {
                 let block = &self.blocks[lines[at].block_index];
                 let line = &lines[at];
@@ -983,9 +990,15 @@ impl WriterDocument {
                 }
                 if lines[at].bounds.y > 0.0 {
                     let line_top = page_y + (style.margin_top_pt + lines[at].bounds.y) * zoom;
-                    if line_top > line_y {
+                    if (self.layout_settings.columns.count().max(1) > 1
+                        && (lines[at].bounds.y < prev_placed_y
+                            || line.x_offset_pt > prev_x_off + 1.0))
+                        || line_top > line_y
+                    {
                         line_y = line_top;
                     }
+                    prev_placed_y = lines[at].bounds.y;
+                    prev_x_off = line.x_offset_pt;
                 }
                 lines[at].bounds = PageRect {
                     x: content_x + (block.text_start_pt(style) + line.x_offset_pt) * zoom,

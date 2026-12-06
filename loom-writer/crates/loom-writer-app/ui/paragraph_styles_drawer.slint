@@ -67,8 +67,10 @@ export component ParagraphStylesDrawer inherits VerticalLayout {
                 { idx: 6, name: "Caption", size: 10px, weight: 400, italic: true, muted: true },
                 { idx: 7, name: "Footnote", size: 9.5px, weight: 400, italic: false, muted: true },
             ] : Rectangle {
-                height: max(26px, item.size + 12px);
+                height: max(26px * Theme.text-scale, item.size * Theme.text-scale + 12px);
                 border-radius: Theme.tokens.metrics.radius-small;
+                border-width: style-row-focus.has-focus ? 2px : 0px;
+                border-color: Theme.palette().focus;
                 background: WriterFormatState.paragraph-style-index == item.idx
                     ? Theme.palette().selection-soft
                     : row-touch.has-hover ? Theme.palette().panel : transparent;
@@ -79,6 +81,16 @@ export component ParagraphStylesDrawer inherits VerticalLayout {
                     WriterFormatState.select-paragraph-style(item.idx);
                     root.open = false;
                 }
+                style-row-focus := FocusScope {
+                    key-pressed(event) => {
+                        if (event.text == Key.Return || event.text == " ") {
+                            WriterFormatState.select-paragraph-style(item.idx);
+                            root.open = false;
+                            return accept;
+                        }
+                        return reject;
+                    }
+                }
                 HorizontalLayout {
                     padding-left: Theme.tokens.space.sm;
                     padding-right: Theme.tokens.space.sm;
@@ -88,7 +100,7 @@ export component ParagraphStylesDrawer inherits VerticalLayout {
                         horizontal-stretch: 1;
                         text: item.name;
                         font-family: Theme.document-font-family;
-                        font-size: item.size;
+                        font-size: item.size * Theme.text-scale;
                         font-weight: item.weight;
                         font-italic: item.italic;
                         color: WriterFormatState.paragraph-style-index == item.idx

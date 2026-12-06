@@ -167,8 +167,23 @@ pub(crate) fn run_journey(args: &Args, out_dir: &str) -> Result<(), String> {
         &app, args, out_dir, "selected",
     )?);
 
-    app.invoke_toggle_bold();
-    app.invoke_toggle_italic();
+    let was_bold = state.current.borrow().blocks.first().is_some_and(|b| {
+        b.runs
+            .iter()
+            .any(|r| r.style.weight == loom_text::FontWeight::Bold)
+    });
+    let was_italic = state
+        .current
+        .borrow()
+        .blocks
+        .first()
+        .is_some_and(|b| b.runs.iter().any(|r| r.style.italic));
+    if !was_bold {
+        app.invoke_toggle_bold();
+    }
+    if !was_italic {
+        app.invoke_toggle_italic();
+    }
     app.invoke_select_heading(1);
     let formatted_document = state.current.borrow().clone();
     if formatted_document
@@ -319,14 +334,21 @@ pub(crate) fn run_journey(args: &Args, out_dir: &str) -> Result<(), String> {
         apply_with_history(&app, &state, next, HistoryKind::DocumentAction);
     }
 
+    let before_comments = state.current.borrow().comments.len();
+    let before_ui_comments = app.get_comment_entries().iter().count();
     app.invoke_add_comment(SharedString::from("Review this opening"));
     {
         let current = state.current.borrow();
-        if current.comments.len() != 1 || current.comments[0].body != "Review this opening" {
+        if current.comments.len() != before_comments + 1
+            || current
+                .comments
+                .last()
+                .map_or(true, |c| c.body != "Review this opening")
+        {
             return Err("journey comment was not added".into());
         }
     }
-    if app.get_comment_entries().iter().count() != 1 {
+    if app.get_comment_entries().iter().count() != before_ui_comments + 1 {
         return Err("journey comment entry missing from the UI model".into());
     }
     screenshots.push(capture_writer_journey_step(

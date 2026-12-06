@@ -85,6 +85,8 @@ fn publish_page_thumbnails(app: &WriterApp, doc: &WriterDocument) {
     let mut previews = Vec::with_capacity(page_count as usize);
     type PageBlockSpec = (u32, u32, u32, u32, &'static str);
     let mut page_blocks: Vec<Vec<PageBlockSpec>> = Vec::with_capacity(page_count as usize);
+    let block_map: std::collections::HashMap<u64, &loom_writer_core::RichBlock> =
+        doc.blocks.iter().map(|b| (b.id, b)).collect();
     if let Some(pages) = pages {
         for page in &pages {
             let mut text = String::new();
@@ -98,7 +100,7 @@ fn publish_page_thumbnails(app: &WriterApp, doc: &WriterDocument) {
                     text.push_str(t);
                 }
                 if blocks.len() < 18 {
-                    let block = doc.blocks.iter().find(|b| b.id == frag.block_id);
+                    let block = block_map.get(&frag.block_id).copied();
                     let kind = if block.is_some_and(|b| b.kind.starts_with("heading")) {
                         "heading"
                     } else if block.is_some_and(|b| b.table.is_some()) {
@@ -278,7 +280,9 @@ pub(crate) fn jump_to_page(app: &WriterApp, state: &GuiState, page: usize) {
     let page_gap_pt = app.get_page_gap_pt().max(0.0);
     let zoom = app.get_page_zoom().max(0.25);
     let mut viewport = *state.viewport.borrow();
-    let target_pt = (target - 1) as f32 * (page_h + page_gap_pt);
+    let two_up = app.global::<crate::WriterFormatState>().get_two_up_pages() && page_count > 1;
+    let row_idx = if two_up { (target - 1) / 2 } else { target - 1 };
+    let target_pt = row_idx as f32 * (page_h + page_gap_pt);
     let raw_y = if target == 1 {
         0.0
     } else {
@@ -333,6 +337,28 @@ pub(crate) fn insert_toc(app: &WriterApp, state: &Rc<GuiState>) {
         return;
     };
     if next.replace_selection_text(&toc_text).is_ok() {
+        // 2nd pass: recompute page numbers after insertion shifted headings.
+        if let Some((updated_toc, _)) = format_toc_text(&next) {
+            if let Some(start_idx) = next.blocks.iter().position(|b| b.kind == "toc_heading") {
+                let mut end_idx = start_idx + 1;
+                while end_idx < next.blocks.len() && next.blocks[end_idx].kind == "toc_entry" {
+                    end_idx += 1;
+                }
+                let base_id = next.blocks.iter().map(|x| x.id).max().unwrap_or(0);
+                let mut new_blocks: Vec<loom_writer_core::RichBlock> = updated_toc
+                    .lines()
+                    .enumerate()
+                    .map(|(i, line)| {
+                        let kind = if i == 0 { "toc_heading" } else { "toc_entry" };
+                        loom_writer_core::RichBlock::new(base_id + 1 + i as u64, kind, line)
+                    })
+                    .collect();
+                let tail = next.blocks.split_off(end_idx);
+                next.blocks.truncate(start_idx);
+                next.blocks.append(&mut new_blocks);
+                next.blocks.extend(tail);
+            }
+        }
         let _ = crate::apply_with_history(app, state, next, crate::HistoryKind::DocumentAction);
         app.set_status_left(format!("Inserted Table of Contents ({count} headings)").into());
     }
@@ -345,32 +371,17 @@ pub(crate) fn update_toc(app: &WriterApp, state: &Rc<GuiState>) {
         app.set_status_left("No headings found for Table of Contents".into());
         return;
     };
-    if let Some(start_idx) = next
-        .blocks
-        .iter()
-        .position(|b| b.text.as_str().trim() == TOC_HEADER)
-    {
+    if let Some(start_idx) = next.blocks.iter().position(|b| b.kind == "toc_heading") {
         let mut end_idx = start_idx + 1;
-        while end_idx < next.blocks.len() {
-            let line = next.blocks[end_idx].text.as_str();
-            if line.contains("...")
-                && line
-                    .trim_end()
-                    .chars()
-                    .last()
-                    .is_some_and(|c| c.is_ascii_digit())
-            {
-                end_idx += 1;
-            } else {
-                break;
-            }
+        while end_idx < next.blocks.len() && next.blocks[end_idx].kind == "toc_entry" {
+            end_idx += 1;
         }
         let base_id = next.blocks.iter().map(|x| x.id).max().unwrap_or(0);
         let mut new_blocks: Vec<loom_writer_core::RichBlock> = toc_text
             .lines()
             .enumerate()
             .map(|(i, line)| {
-                let kind = if i == 0 { "heading2" } else { "paragraph" };
+                let kind = if i == 0 { "toc_heading" } else { "toc_entry" };
                 loom_writer_core::RichBlock::new(base_id + 1 + i as u64, kind, line)
             })
             .collect();

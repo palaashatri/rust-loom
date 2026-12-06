@@ -85,7 +85,10 @@ export component WriterRuler inherits Rectangle {
         // Click on the active ruler track to insert a tab stop at that position.
         track-click := TouchArea {
             clicked => {
-                let rel-pt = (self.mouse-x - root.live-left-m) / max(0.1, root.zoom) / 1px;
+                let raw-px = Theme.rtl
+                    ? (parent.width - root.live-right-m - self.mouse-x)
+                    : (self.mouse-x - root.live-left-m);
+                let rel-pt = raw-px / max(0.1, root.zoom) / 1px;
                 let max-pt = max(0.0, (root.page-width - root.margin-left - root.margin-right) / 1px);
                 if (rel-pt >= 8.0 && rel-pt <= max-pt - 8.0) {
                     WriterRulerState.add-tab-stop(rel-pt, WriterRulerState.active-tab-kind);
@@ -184,6 +187,23 @@ export component WriterRuler inherits Rectangle {
                 vertical-alignment: center;
             }
 
+            stop-focus := FocusScope {
+                key-pressed(ev) => {
+                    let step = ev.modifiers.shift ? 1.0 : 6.0;
+                    let max-pt = max(8.0, (root.page-width - root.margin-left - root.margin-right) / 1px - 4.0);
+                    if (ev.text == Key.LeftArrow || ev.text == Key.RightArrow) {
+                        let raw-delta = ev.text == Key.RightArrow ? step : -step;
+                        let delta = Theme.rtl ? -raw-delta : raw-delta;
+                        WriterRulerState.move-tab-stop(idx, clamp(stop.position-pt + delta, 4.0, max-pt));
+                        return accept;
+                    }
+                    if (ev.text == Key.Delete || ev.text == Key.Backspace) {
+                        WriterRulerState.remove-tab-stop(idx);
+                        return accept;
+                    }
+                    return reject;
+                }
+            }
             stop-touch := TouchArea {
                 mouse-cursor: ew-resize;
                 out property <float> drag-pt: 0.0;

@@ -257,12 +257,21 @@ export component ImageWrapInspector inherits Rectangle {
                     height: 22px;
                     border-radius: Theme.tokens.metrics.radius-small;
                     background: swatch.c;
-                    border-width: root.image-border-color == swatch.hex ? 2px : 1px;
-                    border-color: root.image-border-color == swatch.hex ? Theme.palette().focus : Theme.palette().border;
+                    border-width: (border-swatch-focus.has-focus || root.image-border-color == swatch.hex) ? 2px : 1px;
+                    border-color: (border-swatch-focus.has-focus || root.image-border-color == swatch.hex) ? Theme.palette().focus : Theme.palette().border;
                     accessible-role: button;
                     accessible-label: "Border color " + swatch.name;
                     accessible-action-default => { root.set-image-border(root.border-width-index, swatch.hex); }
-                    TouchArea { clicked => { root.set-image-border(root.border-width-index, swatch.hex); } }
+                    border-swatch-focus := FocusScope {
+                        key-pressed(event) => {
+                            if (event.text == Key.Return || event.text == " ") {
+                                root.set-image-border(root.border-width-index, swatch.hex);
+                                return accept;
+                            }
+                            return reject;
+                        }
+                    }
+                    TouchArea { clicked => { border-swatch-focus.focus(); root.set-image-border(root.border-width-index, swatch.hex); } }
                 }
             }
         }

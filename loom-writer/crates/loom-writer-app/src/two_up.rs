@@ -82,6 +82,73 @@ pub(crate) fn adjust_projection(
     proj.pages = 0..(proj.page_count as usize);
 }
 
+/// Remaps Find highlights into two-column facing page spreads when Two-Up mode is active.
+pub(crate) fn adjust_find_rects(
+    app: &WriterApp,
+    doc: &WriterDocument,
+    rects: &mut [crate::FindRect],
+) {
+    if !app.global::<WriterFormatState>().get_two_up_pages() || app.get_page_count() <= 1 {
+        return;
+    }
+    let style = doc.page.page_style();
+    let page_w = style.width_pt.max(1.0);
+    let page_h = style.height_pt.max(1.0);
+    let gap = loom_writer_core::PAGE_GAP_PT;
+    for r in rects {
+        let (dx, dy) = spread_offset(r.y, page_w, page_h, gap);
+        r.x += dx;
+        r.y += dy;
+    }
+}
+
+/// Maps a vertical `(top, bottom)` span from single-column page coordinates into Two-Up spread coordinates.
+pub(crate) fn map_vertical_span(
+    app: &WriterApp,
+    doc: &WriterDocument,
+    top: f32,
+    bottom: f32,
+) -> (f32, f32) {
+    if !app.global::<WriterFormatState>().get_two_up_pages() || app.get_page_count() <= 1 {
+        return (top, bottom);
+    }
+    let style = doc.page.page_style();
+    let page_w = style.width_pt.max(1.0);
+    let page_h = style.height_pt.max(1.0);
+    let gap = loom_writer_core::PAGE_GAP_PT;
+    let (_, dy) = spread_offset(top, page_w, page_h, gap);
+    (top + dy, bottom + dy)
+}
+
+/// Inverse of `spread_offset`: maps `(x_pt, y_pt)` from Two-Up spread coordinates back to single-column page coordinates.
+#[allow(dead_code)]
+pub(crate) fn unmap_pointer(
+    app: &WriterApp,
+    doc: &WriterDocument,
+    x_pt: f32,
+    y_pt: f32,
+) -> (f32, f32) {
+    if !app.global::<WriterFormatState>().get_two_up_pages() || app.get_page_count() <= 1 {
+        return (x_pt, y_pt);
+    }
+    let style = doc.page.page_style();
+    let page_w = style.width_pt.max(1.0);
+    let page_h = style.height_pt.max(1.0);
+    let gap = loom_writer_core::PAGE_GAP_PT;
+    let pitch = (page_h + gap).max(1.0);
+    let row = (y_pt.max(0.0) / pitch).floor() as usize;
+    let local_y = y_pt - row as f32 * pitch;
+    let is_right = x_pt >= page_w + gap * 0.5;
+    let page_idx = row * 2 + usize::from(is_right);
+    let orig_x = if is_right {
+        x_pt - (page_w + gap)
+    } else {
+        x_pt
+    };
+    let orig_y = page_idx as f32 * pitch + local_y;
+    (orig_x, orig_y)
+}
+
 #[cfg(test)]
 mod tests {
     use super::spread_offset;

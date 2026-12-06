@@ -534,6 +534,8 @@ pub(crate) fn wire(app: &WriterApp, state: &Rc<GuiState>) {
             let g = app.global::<WriterFormatState>();
             g.set_paragraph_style_index(idx.clamp(0, 7));
             g.set_paragraph_style_modified(false);
+            app.set_is_bold(preset.bold);
+            app.set_is_italic(preset.italic);
             let _ = table_actions::get_table_cell_selection_range();
         });
     }
@@ -605,19 +607,6 @@ pub(crate) fn wire(app: &WriterApp, state: &Rc<GuiState>) {
                 }
                 .into(),
             );
-        });
-    }
-    {
-        let weak = app.as_weak();
-        let state = Rc::clone(state);
-        fmt.on_set_watermark_text(move |text| {
-            let Some(app) = weak.upgrade() else { return };
-            let trimmed = text.to_string();
-            let mut next = state.current.borrow().clone();
-            if next.header_footer.watermark_text != trimmed {
-                next.header_footer.watermark_text = trimmed;
-                let _ = apply_with_history(&app, &state, next, HistoryKind::DocumentAction);
-            }
         });
     }
     {

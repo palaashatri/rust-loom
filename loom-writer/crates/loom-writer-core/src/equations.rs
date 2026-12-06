@@ -103,18 +103,37 @@ pub fn render_latex_math(latex: &str) -> String {
         s = s.replace(cmd, sym);
     }
 
+    fn find_matching_brace(s: &str) -> Option<usize> {
+        let mut depth = 1usize;
+        for (i, ch) in s.char_indices() {
+            match ch {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(i);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
     // Handle \frac{a}{b} -> (a)/(b) or clean simple a/b
     while let Some(pos) = s.find("\\frac{") {
         let rest = &s[pos + 6..];
-        if let Some(end_num) = rest.find("}{") {
+        if let Some(end_num) = find_matching_brace(rest) {
             let num = &rest[..end_num];
-            let after_mid = &rest[end_num + 2..];
-            if let Some(end_den) = after_mid.find('}') {
-                let den = &after_mid[..end_den];
-                let formatted = format!("({num})/({den})");
-                let tail_start = pos + 6 + end_num + 2 + end_den + 1;
-                s = format!("{}{}{}", &s[..pos], formatted, &s[tail_start..]);
-                continue;
+            let after_num = &rest[end_num + 1..];
+            if let Some(after_mid) = after_num.strip_prefix('{') {
+                if let Some(end_den) = find_matching_brace(after_mid) {
+                    let den = &after_mid[..end_den];
+                    let formatted = format!("({num})/({den})");
+                    let tail_start = pos + 6 + end_num + 2 + end_den + 1;
+                    s = format!("{}{}{}", &s[..pos], formatted, &s[tail_start..]);
+                    continue;
+                }
             }
         }
         break;
@@ -135,11 +154,23 @@ pub fn render_latex_math(latex: &str) -> String {
                     }
                     inner.push(c);
                 }
-                for c in inner.chars() {
-                    out.push(map_script(c, table).unwrap_or(c));
+                if inner.chars().all(|c| map_script(c, table).is_some()) {
+                    for c in inner.chars() {
+                        out.push(map_script(c, table).unwrap_or(c));
+                    }
+                } else {
+                    out.push(ch);
+                    out.push('{');
+                    out.push_str(&inner);
+                    out.push('}');
                 }
             } else if let Some(next_ch) = chars.next() {
-                out.push(map_script(next_ch, table).unwrap_or(next_ch));
+                if let Some(mapped) = map_script(next_ch, table) {
+                    out.push(mapped);
+                } else {
+                    out.push(ch);
+                    out.push(next_ch);
+                }
             }
         } else if ch != '{' && ch != '}' {
             out.push(ch);

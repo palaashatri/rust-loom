@@ -26,10 +26,11 @@ export component WriterOutlinePane inherits Rectangle {
         if (root.entries.length <= 0) { return; }
         let clamped = clamp(i, 0, root.entries.length - 1);
         let row_y = clamped * root.row-stride;
+        let visible_h = max(60px, root.height - 96px);
         if (row_y < -root.outline-scroll-y) {
             root.outline-scroll-y = -row_y;
-        } else if (row_y + root.row-stride > -root.outline-scroll-y + 320px) {
-            root.outline-scroll-y = min(0px, 320px - (row_y + root.row-stride));
+        } else if (row_y + root.row-stride > -root.outline-scroll-y + visible_h) {
+            root.outline-scroll-y = min(0px, visible_h - (row_y + root.row-stride));
         }
         root.focused-index = clamped;
     }

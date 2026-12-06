@@ -252,7 +252,7 @@ export component WriterPageCanvas inherits Rectangle {
             }
             for comment in root.comment-rects : CommentMarker {
                 visible: comment.marker;
-                x: page.width - page.right-padding / 2 - self.width / 2;
+                x: (page.spread-active && comment.x < page.raw-width ? page.raw-width * root.page-zoom : page.width) - page.right-padding / 2 - self.width / 2;
                 y: page.top-padding + comment.y * root.page-zoom - self.height / 2;
                 label: comment.label;
                 clicked => { root.activate-comment(comment.comment-id); }

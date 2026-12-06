@@ -472,7 +472,7 @@ pub(crate) fn parse_tab_stops(raw: &str) -> Result<Vec<TabStop>, WriterError> {
                 _ => {}
             }
         }
-        if pos.is_finite() && pos > 0.0 {
+        if pos.is_finite() && pos >= 0.0 {
             out.push(TabStop::new(pos, align));
         }
     }

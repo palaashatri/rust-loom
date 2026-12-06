@@ -55,8 +55,13 @@ pub(crate) fn wire(app: &WriterApp, state: &Rc<GuiState>) {
         let state = Rc::clone(state);
         ruler.on_add_tab_stop(move |pos_pt, align_idx| {
             if let Some(app) = weak.upgrade() {
+                let max_pt = {
+                    let doc = state.current.borrow();
+                    let style = doc.page.page_style();
+                    (style.width_pt - style.margin_left_pt - style.margin_right_pt - 4.0).max(16.0)
+                };
                 mutate_tab_stops(&app, &state, |stops| {
-                    let clamped = pos_pt.clamp(8.0, 540.0);
+                    let clamped = pos_pt.clamp(8.0, max_pt);
                     if !stops.iter().any(|t| (t.position_pt - clamped).abs() < 4.0) {
                         stops.push(TabStop::new(clamped, TabStopAlign::from_index(align_idx)));
                         stops.sort_by(|a, b| a.position_pt.total_cmp(&b.position_pt));
@@ -85,10 +90,15 @@ pub(crate) fn wire(app: &WriterApp, state: &Rc<GuiState>) {
         let state = Rc::clone(state);
         ruler.on_move_tab_stop(move |idx, pos_pt| {
             if let Some(app) = weak.upgrade() {
+                let max_pt = {
+                    let doc = state.current.borrow();
+                    let style = doc.page.page_style();
+                    (style.width_pt - style.margin_left_pt - style.margin_right_pt - 4.0).max(16.0)
+                };
                 mutate_tab_stops(&app, &state, |stops| {
                     if let Ok(i) = usize::try_from(idx) {
                         if let Some(stop) = stops.get_mut(i) {
-                            stop.position_pt = pos_pt.clamp(8.0, 540.0);
+                            stop.position_pt = pos_pt.clamp(8.0, max_pt);
                         }
                         stops.sort_by(|a, b| a.position_pt.total_cmp(&b.position_pt));
                     }

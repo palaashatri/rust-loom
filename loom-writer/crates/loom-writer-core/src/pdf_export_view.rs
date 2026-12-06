@@ -221,9 +221,7 @@ fn describe_style_runs(runs: &[loom_text::StyleRun]) -> String {
                 attrs.push("subscript".to_string());
             }
             if let Some(color) = &s.color {
-                if !color.eq_ignore_ascii_case("#000000FF") {
-                    attrs.push(format!("color {color}"));
-                }
+                attrs.push(format!("color {color}"));
             }
             if let Some(bg) = &s.background {
                 attrs.push(format!("highlight {bg}"));

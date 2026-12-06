@@ -165,6 +165,23 @@ pub(crate) fn table_action(app: &WriterApp, state: &GuiState, action: &str) {
             }
         }
         "split-cell" => next.split_cell_at_offset(caret).map(|_| caret),
+        "cell-fill:clear" => next
+            .set_table_cell_fill_at_offset(caret, None)
+            .map(|_| caret),
+        _ if action.starts_with("cell-fill:") => {
+            let hex = &action["cell-fill:".len()..];
+            next.set_table_cell_fill_at_offset(caret, Some(hex))
+                .map(|_| caret)
+        }
+        _ if action.starts_with("cell-valign:") => {
+            let align = match &action["cell-valign:".len()..] {
+                "middle" => loom_objects::VerticalAlign::Middle,
+                "bottom" => loom_objects::VerticalAlign::Bottom,
+                _ => loom_objects::VerticalAlign::Top,
+            };
+            next.set_table_cell_vertical_align_at_offset(caret, align)
+                .map(|_| caret)
+        }
         _ => return,
     };
     match result {
@@ -201,6 +218,9 @@ fn table_action_status(action: &str) -> &'static str {
         "delete-table" => "Deleted the table",
         "merge-cells" => "Merged the selected cells",
         "split-cell" => "Split the cell",
+        "cell-fill:clear" => "Cleared cell fill",
+        _ if action.starts_with("cell-fill:") => "Updated cell fill",
+        _ if action.starts_with("cell-valign:") => "Updated cell vertical alignment",
         _ => "Table updated",
     }
 }
@@ -209,7 +229,9 @@ fn table_action_status(action: &str) -> &'static str {
 fn table_option_label(option: &str) -> &'static str {
     match option {
         "header_row" => "Header row",
+        "total_row" | "footer_row" => "Footer row",
         "banded_rows" => "Banded rows",
+        "banded_columns" => "Banded columns",
         "first_column" => "First column",
         _ => "Table option",
     }
@@ -291,6 +313,18 @@ pub(crate) fn update_table_selection_properties(
             app.set_table_header_row(loom_table.header_row);
             app.set_table_banded_rows(loom_table.banded_rows);
             app.set_table_first_column(loom_table.first_column);
+            app.set_table_banded_columns(loom_table.banded_columns);
+            app.set_table_total_row(loom_table.total_row);
+            let valign_idx = loom_table
+                .cell(loc.row, loc.col)
+                .and_then(|c| c.style_override.as_ref())
+                .and_then(|s| s.vertical_align)
+                .map_or(0, |v| match v {
+                    loom_objects::VerticalAlign::Top => 0,
+                    loom_objects::VerticalAlign::Middle => 1,
+                    loom_objects::VerticalAlign::Bottom => 2,
+                });
+            app.set_table_cell_valign(valign_idx);
             let cell_text = table.get(loc.row, loc.col).unwrap_or("").trim();
             let col_letter = (b'A' + (loc.col as u8 % 26)) as char;
             let row_num = loc.row + 1;
@@ -336,6 +370,9 @@ pub(crate) fn update_table_selection_properties(
         }
     } else {
         app.set_is_table_selected(false);
+        app.set_table_banded_columns(false);
+        app.set_table_total_row(false);
+        app.set_table_cell_valign(0);
         app.set_document_accessible_label(SharedString::from("Document body"));
     }
 }

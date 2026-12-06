@@ -92,7 +92,7 @@ type Placed = (u32, u32, u32, u32, usize, u8, Option<(u32, String)>);
 
 fn parse_border_color(hex: &str) -> slint::Color {
     let raw = hex.trim().trim_start_matches('#');
-    if raw.len() >= 6 {
+    if raw.is_ascii() && raw.len() >= 6 {
         if let (Ok(r), Ok(g), Ok(b)) = (
             u8::from_str_radix(&raw[0..2], 16),
             u8::from_str_radix(&raw[2..4], 16),

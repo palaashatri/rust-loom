@@ -28,12 +28,21 @@ export component TableCellInspector inherits VerticalLayout {
                 height: 24px;
                 border-radius: Theme.tokens.metrics.radius-small;
                 background: swatch.c;
-                border-width: 1px;
-                border-color: Theme.palette().border-strong;
+                border-width: cell-fill-focus.has-focus ? 2px : 1px;
+                border-color: cell-fill-focus.has-focus ? Theme.palette().focus : Theme.palette().border-strong;
                 accessible-role: button;
                 accessible-label: "Cell fill " + swatch.name;
                 accessible-action-default => { root.table-action(swatch.id); }
-                TouchArea { clicked => { root.table-action(swatch.id); } }
+                cell-fill-focus := FocusScope {
+                    key-pressed(event) => {
+                        if (event.text == Key.Return || event.text == " ") {
+                            root.table-action(swatch.id);
+                            return accept;
+                        }
+                        return reject;
+                    }
+                }
+                TouchArea { clicked => { cell-fill-focus.focus(); root.table-action(swatch.id); } }
             }
         }
 
