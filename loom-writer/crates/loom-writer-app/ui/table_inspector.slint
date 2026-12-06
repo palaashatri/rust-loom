@@ -1,5 +1,58 @@
-import { LoomSectionHeader, LoomButton } from "foundation.slint";
+import { LoomSectionHeader, LoomButton, LoomIconButton } from "foundation.slint";
+import { Icon } from "icons.slint";
 import { Theme } from "theme.slint";
+
+component TableOptionPill inherits Rectangle {
+    in property <string> label;
+    in property <bool> checked: false;
+    callback clicked();
+
+    horizontal-stretch: 1;
+    min-width: 0px;
+    height: Theme.scaled-control-height;
+    border-radius: Theme.tokens.metrics.radius-medium;
+    border-width: pill-focus.has-focus || root.checked ? 1.5px : 1px;
+    border-color: pill-focus.has-focus ? Theme.palette().focus
+        : root.checked ? Theme.palette().accent
+        : Theme.palette().border;
+    background: root.checked ? Theme.palette().selection-soft
+        : pill-touch.has-hover ? Theme.palette().panel
+        : Theme.palette().surface-raised;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-action-default => { root.clicked(); }
+
+    HorizontalLayout {
+        padding-left: Theme.tokens.space.xs;
+        padding-right: Theme.tokens.space.xs;
+        spacing: 4px;
+        alignment: center;
+        cross-axis-alignment: center;
+        if root.checked : Icon {
+            size: 12px;
+            icon: "check";
+            tint: Theme.palette().accent;
+        }
+        Text {
+            text: root.label;
+            font-size: Theme.type.caption;
+            font-weight: root.checked ? 600 : 500;
+            color: root.checked ? Theme.palette().accent : Theme.palette().ink;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    pill-focus := FocusScope {
+        key-pressed(ev) => {
+            if (ev.text == Key.Return || ev.text == Key.Space) { root.clicked(); return accept; }
+            return reject;
+        }
+    }
+    pill-touch := TouchArea { clicked => { pill-focus.focus(); root.clicked(); } }
+}
 
 component TableStyleTile inherits Rectangle {
     in property <string> label;
@@ -97,6 +150,10 @@ export component WriterTableInspector inherits VerticalLayout {
     in-out property <bool> header-row: true;
     in-out property <bool> banded-rows: true;
     in-out property <bool> first-column: false;
+    in-out property <bool> total-row: false;
+    in-out property <bool> banded-columns: false;
+    in property <int> row-count: 3;
+    in property <int> col-count: 3;
 
     callback set-table-style(string);
     callback toggle-table-option(string);
@@ -237,42 +294,40 @@ export component WriterTableInspector inherits VerticalLayout {
 
     LoomSectionHeader { title: "Table Options"; }
 
-    HorizontalLayout {
+    VerticalLayout {
         padding-left: Theme.tokens.space.xl;
         padding-right: Theme.tokens.space.xl;
         spacing: Theme.tokens.space.xs;
-        LoomButton {
-            horizontal-stretch: 1;
-            min-width: 0px;
-            height: Theme.scaled-control-height;
-            label: "Header";
-            variant: "secondary";
-            selected: root.header-row;
-            accessible-checkable: true;
-            accessible-checked: root.header-row;
-            clicked => { root.toggle-table-option("header_row"); }
+        HorizontalLayout {
+            spacing: Theme.tokens.space.xs;
+            TableOptionPill {
+                label: "Header";
+                checked: root.header-row;
+                clicked => { root.toggle-table-option("header_row"); }
+            }
+            TableOptionPill {
+                label: "Banded";
+                checked: root.banded-rows;
+                clicked => { root.toggle-table-option("banded_rows"); }
+            }
+            TableOptionPill {
+                label: "1st Col";
+                checked: root.first-column;
+                clicked => { root.toggle-table-option("first_column"); }
+            }
         }
-        LoomButton {
-            horizontal-stretch: 1;
-            min-width: 0px;
-            height: Theme.scaled-control-height;
-            label: "Banded";
-            variant: "secondary";
-            selected: root.banded-rows;
-            accessible-checkable: true;
-            accessible-checked: root.banded-rows;
-            clicked => { root.toggle-table-option("banded_rows"); }
-        }
-        LoomButton {
-            horizontal-stretch: 1;
-            min-width: 0px;
-            height: Theme.scaled-control-height;
-            label: "1st Col";
-            variant: "secondary";
-            selected: root.first-column;
-            accessible-checkable: true;
-            accessible-checked: root.first-column;
-            clicked => { root.toggle-table-option("first_column"); }
+        HorizontalLayout {
+            spacing: Theme.tokens.space.xs;
+            TableOptionPill {
+                label: "Footer Row";
+                checked: root.total-row;
+                clicked => { root.toggle-table-option("total_row"); }
+            }
+            TableOptionPill {
+                label: "Banded Cols";
+                checked: root.banded-columns;
+                clicked => { root.toggle-table-option("banded_columns"); }
+            }
         }
     }
 
@@ -282,6 +337,48 @@ export component WriterTableInspector inherits VerticalLayout {
         padding-left: Theme.tokens.space.xl;
         padding-right: Theme.tokens.space.xl;
         spacing: Theme.tokens.space.xs;
+        HorizontalLayout {
+            spacing: Theme.tokens.space.xs;
+            cross-axis-alignment: center;
+            Text {
+                text: "Rows: " + root.row-count;
+                font-size: Theme.type.caption;
+                font-weight: 600;
+                color: Theme.palette().ink;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+            }
+            LoomIconButton {
+                text-scale: Theme.text-scale; icon: "minus"; label: "Remove row";
+                enabled: root.row-count > 1;
+                clicked => { root.table-action("delete-row"); }
+            }
+            LoomIconButton {
+                text-scale: Theme.text-scale; icon: "plus"; label: "Add row";
+                clicked => { root.table-action("insert-row-below"); }
+            }
+        }
+        HorizontalLayout {
+            spacing: Theme.tokens.space.xs;
+            cross-axis-alignment: center;
+            Text {
+                text: "Columns: " + root.col-count;
+                font-size: Theme.type.caption;
+                font-weight: 600;
+                color: Theme.palette().ink;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+            }
+            LoomIconButton {
+                text-scale: Theme.text-scale; icon: "minus"; label: "Remove column";
+                enabled: root.col-count > 1;
+                clicked => { root.table-action("delete-col"); }
+            }
+            LoomIconButton {
+                text-scale: Theme.text-scale; icon: "plus"; label: "Add column";
+                clicked => { root.table-action("insert-col-right"); }
+            }
+        }
         HorizontalLayout {
             spacing: Theme.tokens.space.xs;
             LoomButton {

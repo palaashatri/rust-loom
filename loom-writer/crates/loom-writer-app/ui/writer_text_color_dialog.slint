@@ -74,6 +74,7 @@ export component WriterTextColorDialog inherits FocusScope {
                 }
 
                 palette := LoomColorPalette {
+                    preview-kind: "text";
                     swatches: WriterFormatState.color-swatches;
                     selected-hex: WriterFormatState.foreground-color-value;
                     is-automatic: WriterFormatState.foreground-color-value == "" && !WriterFormatState.foreground-color-mixed;

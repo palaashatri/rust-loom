@@ -276,6 +276,17 @@ where
     filtered
 }
 
+pub(crate) fn shorten_display_path(raw: &str) -> String {
+    let normalized = raw.replace('\\', "/");
+    let parts: Vec<&str> = normalized.split('/').filter(|s| !s.is_empty()).collect();
+    if parts.len() <= 2 {
+        return raw.to_string();
+    }
+    let parent = parts[parts.len() - 2];
+    let file = parts[parts.len() - 1];
+    format!("{parent}/{file}")
+}
+
 /// Sync the filtered recent documents into the `StartHubState` Slint global.
 pub(crate) fn sync_recents_to_app(app: &WriterApp) {
     let hub = app.global::<StartHubState>();
@@ -285,11 +296,15 @@ pub(crate) fn sync_recents_to_app(app: &WriterApp) {
     let filtered = filter_recents(&entries, &query, tab);
     let items: Vec<StartHubRecentItem> = filtered
         .into_iter()
-        .map(|entry| StartHubRecentItem {
-            name: SharedString::from(entry.name),
-            path: SharedString::from(entry.path),
-            subtitle: SharedString::from(entry.subtitle),
-            kind: SharedString::from(entry.kind),
+        .map(|entry| {
+            let display_path = shorten_display_path(&entry.path);
+            StartHubRecentItem {
+                name: SharedString::from(entry.name),
+                path: SharedString::from(entry.path),
+                display_path: SharedString::from(display_path),
+                subtitle: SharedString::from(entry.subtitle),
+                kind: SharedString::from(entry.kind),
+            }
         })
         .collect();
     let count = items.len();
@@ -396,6 +411,15 @@ pub(crate) fn wire(
                 );
             }
             app.invoke_focus_page();
+        });
+    }
+    {
+        let app_ref = app.as_weak();
+        hub.on_create_template(move |stable_id| {
+            if let Some(app) = app_ref.upgrade() {
+                app.global::<StartHubState>().set_open(false);
+                app.invoke_create_template(stable_id);
+            }
         });
     }
     {
@@ -606,5 +630,10 @@ mod tests {
         assert_eq!(kind_badge_for_path(Path::new("/tmp/memo.DocX")), "DOCX");
         assert_eq!(display_name_for_path(Path::new("")), "Document");
         assert_eq!(display_name_for_path(Path::new("/tmp/.hidden")), ".hidden");
+        assert_eq!(
+            shorten_display_path("/Users/ada/Documents/Reports/Q4.loomdoc"),
+            "Reports/Q4.loomdoc"
+        );
+        assert_eq!(shorten_display_path("Q4.loomdoc"), "Q4.loomdoc");
     }
 }

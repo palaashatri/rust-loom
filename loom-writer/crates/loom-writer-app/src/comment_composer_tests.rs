@@ -71,10 +71,11 @@ fn focus_name(app: &WriterApp) -> String {
 
 /// Reaches the Insert toolbar item with Tab, opens its menu and runs the row at
 /// `row` (Table is 0, Picture 1, Chart 2, Comment 3).
-/// Insert menu rows, top to bottom: Page Break, Line Break, Table, Picture,
-/// Chart from Clipboard, Comment. The menu highlight is moved with the arrow
-/// keys, so Comment is the sixth row.
-const INSERT_COMMENT_ROW: usize = 5;
+/// Insert menu rows, top to bottom: Page Break, Line Break, Table, Picture...,
+/// Chart from Clipboard, Equation..., Table of Contents,
+/// Update Table of Contents, Comment. The menu highlight is moved with the arrow
+/// keys, so Comment is the ninth row (index 8).
+const INSERT_COMMENT_ROW: usize = 8;
 
 fn run_insert_row(app: &WriterApp, row: usize) {
     app.invoke_focus_page();

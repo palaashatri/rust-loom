@@ -165,6 +165,23 @@ pub(crate) fn table_action(app: &WriterApp, state: &GuiState, action: &str) {
             }
         }
         "split-cell" => next.split_cell_at_offset(caret).map(|_| caret),
+        "cell-fill:clear" => next
+            .set_table_cell_fill_at_offset(caret, None)
+            .map(|_| caret),
+        _ if action.starts_with("cell-fill:") => {
+            let hex = &action["cell-fill:".len()..];
+            next.set_table_cell_fill_at_offset(caret, Some(hex))
+                .map(|_| caret)
+        }
+        _ if action.starts_with("cell-valign:") => {
+            let align = match &action["cell-valign:".len()..] {
+                "middle" => loom_objects::VerticalAlign::Middle,
+                "bottom" => loom_objects::VerticalAlign::Bottom,
+                _ => loom_objects::VerticalAlign::Top,
+            };
+            next.set_table_cell_vertical_align_at_offset(caret, align)
+                .map(|_| caret)
+        }
         _ => return,
     };
     match result {
@@ -201,6 +218,9 @@ fn table_action_status(action: &str) -> &'static str {
         "delete-table" => "Deleted the table",
         "merge-cells" => "Merged the selected cells",
         "split-cell" => "Split the cell",
+        "cell-fill:clear" => "Cleared cell fill",
+        _ if action.starts_with("cell-fill:") => "Updated cell fill",
+        _ if action.starts_with("cell-valign:") => "Updated cell vertical alignment",
         _ => "Table updated",
     }
 }
@@ -209,7 +229,9 @@ fn table_action_status(action: &str) -> &'static str {
 fn table_option_label(option: &str) -> &'static str {
     match option {
         "header_row" => "Header row",
+        "total_row" | "footer_row" => "Footer row",
         "banded_rows" => "Banded rows",
+        "banded_columns" => "Banded columns",
         "first_column" => "First column",
         _ => "Table option",
     }
@@ -291,6 +313,18 @@ pub(crate) fn update_table_selection_properties(
             app.set_table_header_row(loom_table.header_row);
             app.set_table_banded_rows(loom_table.banded_rows);
             app.set_table_first_column(loom_table.first_column);
+            app.set_table_banded_columns(loom_table.banded_columns);
+            app.set_table_total_row(loom_table.total_row);
+            let valign_idx = loom_table
+                .cell(loc.row, loc.col)
+                .and_then(|c| c.style_override.as_ref())
+                .and_then(|s| s.vertical_align)
+                .map_or(0, |v| match v {
+                    loom_objects::VerticalAlign::Top => 0,
+                    loom_objects::VerticalAlign::Middle => 1,
+                    loom_objects::VerticalAlign::Bottom => 2,
+                });
+            app.set_table_cell_valign(valign_idx);
             let cell_text = table.get(loc.row, loc.col).unwrap_or("").trim();
             let col_letter = (b'A' + (loc.col as u8 % 26)) as char;
             let row_num = loc.row + 1;
@@ -336,6 +370,9 @@ pub(crate) fn update_table_selection_properties(
         }
     } else {
         app.set_is_table_selected(false);
+        app.set_table_banded_columns(false);
+        app.set_table_total_row(false);
+        app.set_table_cell_valign(0);
         app.set_document_accessible_label(SharedString::from("Document body"));
     }
 }
@@ -547,68 +584,84 @@ pub(crate) fn table_command_specs() -> Vec<loom_command::CommandSpec> {
             .with_description("Insert a new table row above current row")
             .with_category("table")
             .with_order(30)
-            .with_shortcut("Ctrl+Alt+Up")
+            .with_shortcut(crate::command_dispatch::shortcut_for_id(
+                "table.insert_row_above",
+            ))
             .with_enabled(false),
         CommandSpec::new("table.insert_row_below", "Insert Row Below")
             .with_undo_label("Insert Row Below")
             .with_description("Insert a new table row below current row")
             .with_category("table")
             .with_order(31)
-            .with_shortcut("Ctrl+Alt+Down")
+            .with_shortcut(crate::command_dispatch::shortcut_for_id(
+                "table.insert_row_below",
+            ))
             .with_enabled(false),
         CommandSpec::new("table.insert_col_left", "Insert Column Left")
             .with_undo_label("Insert Column Left")
             .with_description("Insert a new table column to the left")
             .with_category("table")
             .with_order(32)
-            .with_shortcut("Ctrl+Alt+Left")
+            .with_shortcut(crate::command_dispatch::shortcut_for_id(
+                "table.insert_col_left",
+            ))
             .with_enabled(false),
         CommandSpec::new("table.insert_col_right", "Insert Column Right")
             .with_undo_label("Insert Column Right")
             .with_description("Insert a new table column to the right")
             .with_category("table")
             .with_order(33)
-            .with_shortcut("Ctrl+Alt+Right")
+            .with_shortcut(crate::command_dispatch::shortcut_for_id(
+                "table.insert_col_right",
+            ))
             .with_enabled(false),
         CommandSpec::new("table.delete_row", "Delete Row")
             .with_undo_label("Delete Row")
             .with_description("Delete current table row")
             .with_category("table")
             .with_order(34)
-            .with_shortcut("Ctrl+Alt+Backspace")
+            .with_shortcut(crate::command_dispatch::shortcut_for_id("table.delete_row"))
             .with_enabled(false),
         CommandSpec::new("table.delete_column", "Delete Column")
             .with_undo_label("Delete Column")
             .with_description("Delete current table column")
             .with_category("table")
             .with_order(35)
+            .with_shortcut(crate::command_dispatch::shortcut_for_id(
+                "table.delete_column",
+            ))
             .with_enabled(false),
         CommandSpec::new("table.delete_col", "Delete Column")
             .with_undo_label("Delete Column")
             .with_description("Delete current table column")
             .with_category("table")
             .with_order(35)
+            .with_shortcut(crate::command_dispatch::shortcut_for_id("table.delete_col"))
             .with_enabled(false),
         CommandSpec::new("table.merge_cells", "Merge Cells")
             .with_undo_label("Merge Cells")
             .with_description("Merge selected table cells")
             .with_category("table")
             .with_order(36)
-            .with_shortcut("Ctrl+Alt+M")
+            .with_shortcut(crate::command_dispatch::shortcut_for_id(
+                "table.merge_cells",
+            ))
             .with_enabled(false),
         CommandSpec::new("table.split_cell", "Split Cell")
             .with_undo_label("Split Cell")
             .with_description("Split current table cell")
             .with_category("table")
             .with_order(37)
-            .with_shortcut("Ctrl+Alt+S")
+            .with_shortcut(crate::command_dispatch::shortcut_for_id("table.split_cell"))
             .with_enabled(false),
         CommandSpec::new("table.delete_table", "Delete Table")
             .with_undo_label("Delete Table")
             .with_description("Delete the entire current table")
             .with_category("table")
             .with_order(38)
-            .with_shortcut("Ctrl+Alt+Shift+Backspace")
+            .with_shortcut(crate::command_dispatch::shortcut_for_id(
+                "table.delete_table",
+            ))
             .with_enabled(false),
     ]
 }

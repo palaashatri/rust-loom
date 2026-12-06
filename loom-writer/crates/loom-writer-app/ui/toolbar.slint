@@ -1,4 +1,4 @@
-import { LabeledToolbar, ToolbarSpacer } from "toolkit.slint";
+import { LoomLabeledToolbar, LoomToolbarSpacer } from "foundation.slint";
 import { LoomToolbarItem, LoomOverflowTrigger } from "foundation.slint";
 import { Theme } from "theme.slint";
 
@@ -6,9 +6,13 @@ import { Theme } from "theme.slint";
 /// side, Insert/Text/Style/List in the middle, and Export plus the two
 /// inspector tabs on the reading-end side. Items that open a menu report their
 /// window x through `toggle-menu`; the menu itself is `WriterToolbarMenu`.
-export component WriterActionToolbar inherits LabeledToolbar {
+export component WriterActionToolbar inherits LoomLabeledToolbar {
     in property <bool> inspector-visible: false;
     in property <float> page-zoom: 1.0;
+    in property <bool> icon-only-toolbar: false;
+    in property <bool> overflow-toolbar: true;
+    in property <bool> can-undo: false;
+    in property <bool> can-redo: false;
     /// 0 = Format, 1 = Document.
     in property <int> inspector-tab: 0;
     /// 0 = none, 1 View, 2 Zoom, 3 Insert, 4 Text, 5 Style, 6 List, 7 Export,
@@ -21,6 +25,7 @@ export component WriterActionToolbar inherits LabeledToolbar {
     /// LTR, right edge in RTL) so the menu opens beneath it.
     callback toggle-menu(int, length);
     callback show-inspector-tab(int);
+    callback command(string);
 
     // Keyboard focus is requested by number: 1..8 are the menu kinds above,
     // 11 is the Format tab and 12 the Document tab. The item with that number
@@ -71,58 +76,70 @@ export component WriterActionToolbar inherits LabeledToolbar {
         horizontal-stretch: 1;
         spacing: 4px;
         LoomToolbarItem {
-            icon: "view"; label: "View"; accessible-name: "View options"; checked: root.menu-kind == 1; focus-request: root.request(1);
+            icon: "view"; label: root.icon-only-toolbar ? "" : "View"; accessible-name: "View options"; checked: root.menu-kind == 1; focus-request: root.request(1);
             arrow(delta) => { root.step-focus(1, delta); }
             clicked => { root.toggle-menu(1, self.absolute-position.x); }
         }
         LoomToolbarItem {
             icon: "zoom-fit";
-            label: "\{Math.round(root.page-zoom * 100)}%";
+            label: root.icon-only-toolbar ? "" : "\{Math.round(root.page-zoom * 100)}%";
             accessible-name: "Zoom \{Math.round(root.page-zoom * 100)}%";
             checked: root.menu-kind == 2; focus-request: root.request(2);
             arrow(delta) => { root.step-focus(2, delta); }
             clicked => { root.toggle-menu(2, self.absolute-position.x); }
         }
 
-        ToolbarSpacer { }
+        LoomToolbarSpacer { }
 
+        if !root.overflow-toolbar : LoomToolbarItem {
+            icon: "undo"; label: root.icon-only-toolbar ? "" : "Undo"; accessible-name: "Undo"; enabled: root.can-undo;
+            clicked => { root.command("edit.undo"); }
+        }
+        if !root.overflow-toolbar : LoomToolbarItem {
+            icon: "redo"; label: root.icon-only-toolbar ? "" : "Redo"; accessible-name: "Redo"; enabled: root.can-redo;
+            clicked => { root.command("edit.redo"); }
+        }
         LoomToolbarItem {
-            icon: "plus"; label: "Insert"; checked: root.menu-kind == 3; focus-request: root.request(3);
+            icon: "plus"; label: root.icon-only-toolbar ? "" : "Insert"; accessible-name: "Insert"; checked: root.menu-kind == 3; focus-request: root.request(3);
             arrow(delta) => { root.step-focus(3, delta); }
             clicked => { root.toggle-menu(3, self.absolute-position.x); }
         }
         LoomToolbarItem {
-            icon: "text-box"; label: "Text"; checked: root.menu-kind == 4; focus-request: root.request(4);
+            icon: "text-box"; label: root.icon-only-toolbar ? "" : "Text"; accessible-name: "Text"; checked: root.menu-kind == 4; focus-request: root.request(4);
             arrow(delta) => { root.step-focus(4, delta); }
             clicked => { root.toggle-menu(4, self.absolute-position.x); }
         }
         LoomToolbarItem {
-            icon: "text"; label: "Style"; checked: root.menu-kind == 5; focus-request: root.request(5);
+            icon: "text"; label: root.icon-only-toolbar ? "" : "Style"; accessible-name: "Style"; checked: root.menu-kind == 5; focus-request: root.request(5);
             arrow(delta) => { root.step-focus(5, delta); }
             clicked => { root.toggle-menu(5, self.absolute-position.x); }
         }
         LoomToolbarItem {
-            icon: "list"; label: "List"; checked: root.menu-kind == 6; focus-request: root.request(6);
+            icon: "list"; label: root.icon-only-toolbar ? "" : "List"; accessible-name: "List"; checked: root.menu-kind == 6; focus-request: root.request(6);
             arrow(delta) => { root.step-focus(6, delta); }
             clicked => { root.toggle-menu(6, self.absolute-position.x); }
         }
 
-        ToolbarSpacer { }
+        LoomToolbarSpacer { }
 
+        if !root.overflow-toolbar : LoomToolbarItem {
+            icon: "search"; label: root.icon-only-toolbar ? "" : "Find"; accessible-name: "Find";
+            clicked => { root.command("edit.find"); }
+        }
         LoomToolbarItem {
-            icon: "export"; label: "Export"; checked: root.menu-kind == 7; focus-request: root.request(7);
+            icon: "export"; label: root.icon-only-toolbar ? "" : "Export"; accessible-name: "Export"; checked: root.menu-kind == 7; focus-request: root.request(7);
             arrow(delta) => { root.step-focus(7, delta); }
             clicked => { root.toggle-menu(7, self.absolute-position.x); }
         }
         LoomToolbarItem {
-            icon: "format"; label: "Format"; accessible-name: "Format inspector";
+            icon: "format"; label: root.icon-only-toolbar ? "" : "Format"; accessible-name: "Format inspector";
             checked: root.inspector-visible && root.inspector-tab == 0;
             focus-request: root.request(11);
             arrow(delta) => { root.step-focus(11, delta); }
             clicked => { root.show-inspector-tab(0); }
         }
         LoomToolbarItem {
-            icon: "document"; label: "Document";
+            icon: "document"; label: root.icon-only-toolbar ? "" : "Document"; accessible-name: "Document";
             checked: root.inspector-visible && root.inspector-tab == 1;
             focus-request: root.request(12);
             arrow(delta) => { root.step-focus(12, delta); }
@@ -147,60 +164,72 @@ export component WriterActionToolbar inherits LabeledToolbar {
             clicked => { root.toggle-menu(8, self.absolute-position.x + self.width); }
         }
         LoomToolbarItem {
-            icon: "document"; label: "Document";
+            icon: "document"; label: root.icon-only-toolbar ? "" : "Document"; accessible-name: "Document";
             checked: root.inspector-visible && root.inspector-tab == 1;
             focus-request: root.request(12);
             arrow(delta) => { root.step-focus(12, delta); }
             clicked => { root.show-inspector-tab(1); }
         }
         LoomToolbarItem {
-            icon: "format"; label: "Format"; accessible-name: "Format inspector";
+            icon: "format"; label: root.icon-only-toolbar ? "" : "Format"; accessible-name: "Format inspector";
             checked: root.inspector-visible && root.inspector-tab == 0;
             focus-request: root.request(11);
             arrow(delta) => { root.step-focus(11, delta); }
             clicked => { root.show-inspector-tab(0); }
         }
         LoomToolbarItem {
-            icon: "export"; label: "Export"; checked: root.menu-kind == 7; focus-request: root.request(7);
+            icon: "export"; label: root.icon-only-toolbar ? "" : "Export"; accessible-name: "Export"; checked: root.menu-kind == 7; focus-request: root.request(7);
             arrow(delta) => { root.step-focus(7, delta); }
             clicked => { root.toggle-menu(7, self.absolute-position.x + self.width); }
         }
+        if !root.overflow-toolbar : LoomToolbarItem {
+            icon: "search"; label: root.icon-only-toolbar ? "" : "Find"; accessible-name: "Find";
+            clicked => { root.command("edit.find"); }
+        }
 
-        ToolbarSpacer { }
+        LoomToolbarSpacer { }
 
         LoomToolbarItem {
-            icon: "list"; label: "List"; checked: root.menu-kind == 6; focus-request: root.request(6);
+            icon: "list"; label: root.icon-only-toolbar ? "" : "List"; accessible-name: "List"; checked: root.menu-kind == 6; focus-request: root.request(6);
             arrow(delta) => { root.step-focus(6, delta); }
             clicked => { root.toggle-menu(6, self.absolute-position.x + self.width); }
         }
         LoomToolbarItem {
-            icon: "text"; label: "Style"; checked: root.menu-kind == 5; focus-request: root.request(5);
+            icon: "text"; label: root.icon-only-toolbar ? "" : "Style"; accessible-name: "Style"; checked: root.menu-kind == 5; focus-request: root.request(5);
             arrow(delta) => { root.step-focus(5, delta); }
             clicked => { root.toggle-menu(5, self.absolute-position.x + self.width); }
         }
         LoomToolbarItem {
-            icon: "text-box"; label: "Text"; checked: root.menu-kind == 4; focus-request: root.request(4);
+            icon: "text-box"; label: root.icon-only-toolbar ? "" : "Text"; accessible-name: "Text"; checked: root.menu-kind == 4; focus-request: root.request(4);
             arrow(delta) => { root.step-focus(4, delta); }
             clicked => { root.toggle-menu(4, self.absolute-position.x + self.width); }
         }
         LoomToolbarItem {
-            icon: "plus"; label: "Insert"; checked: root.menu-kind == 3; focus-request: root.request(3);
+            icon: "plus"; label: root.icon-only-toolbar ? "" : "Insert"; accessible-name: "Insert"; checked: root.menu-kind == 3; focus-request: root.request(3);
             arrow(delta) => { root.step-focus(3, delta); }
             clicked => { root.toggle-menu(3, self.absolute-position.x + self.width); }
         }
+        if !root.overflow-toolbar : LoomToolbarItem {
+            icon: "redo"; label: root.icon-only-toolbar ? "" : "Redo"; accessible-name: "Redo"; enabled: root.can-redo;
+            clicked => { root.command("edit.redo"); }
+        }
+        if !root.overflow-toolbar : LoomToolbarItem {
+            icon: "undo"; label: root.icon-only-toolbar ? "" : "Undo"; accessible-name: "Undo"; enabled: root.can-undo;
+            clicked => { root.command("edit.undo"); }
+        }
 
-        ToolbarSpacer { }
+        LoomToolbarSpacer { }
 
         LoomToolbarItem {
             icon: "zoom-fit";
-            label: "\{Math.round(root.page-zoom * 100)}%";
+            label: root.icon-only-toolbar ? "" : "\{Math.round(root.page-zoom * 100)}%";
             accessible-name: "Zoom \{Math.round(root.page-zoom * 100)}%";
             checked: root.menu-kind == 2; focus-request: root.request(2);
             arrow(delta) => { root.step-focus(2, delta); }
             clicked => { root.toggle-menu(2, self.absolute-position.x + self.width); }
         }
         LoomToolbarItem {
-            icon: "view"; label: "View"; accessible-name: "View options"; checked: root.menu-kind == 1; focus-request: root.request(1);
+            icon: "view"; label: root.icon-only-toolbar ? "" : "View"; accessible-name: "View options"; checked: root.menu-kind == 1; focus-request: root.request(1);
             arrow(delta) => { root.step-focus(1, delta); }
             clicked => { root.toggle-menu(1, self.absolute-position.x + self.width); }
         }

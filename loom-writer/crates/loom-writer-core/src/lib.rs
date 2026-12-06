@@ -16,7 +16,9 @@ use unicode_segmentation::UnicodeSegmentation;
 mod caret_move;
 mod charts;
 mod comments;
+mod doc_layout_types;
 pub mod docx;
+pub mod equations;
 mod footnotes;
 pub use docx::{import_docx, inspect_docx_unsupported};
 #[cfg(test)]
@@ -54,7 +56,9 @@ mod text_metrics;
 
 pub use caret_move::{visual_caret_move, CaretTarget, VisualMove};
 pub use charts::*;
+pub use doc_layout_types::*;
 pub use docx::{export_docx, DocxExport};
+pub use equations::{render_latex_math, EQUATION_BLOCK_KIND};
 pub use export::{export_document_as_docx, export_pdf};
 pub use export_table::editor_column_widths;
 pub use header_footer::{
@@ -128,6 +132,14 @@ pub struct RichBlock {
     /// The cells of a [`TABLE_BLOCK_KIND`] block. Its text is derived from
     /// them (see `tables::store`), so the editor never reads cell markup.
     pub table: Option<std::sync::Arc<loom_objects::Table>>,
+    /// Custom paragraph tab stops (position in points + alignment).
+    pub tab_stops: Vec<TabStop>,
+    /// Per-paragraph pagination flags (`keep_with_next`, `page_break_before`).
+    pub layout_flags: ParagraphLayoutFlags,
+    /// Optional border on an inline or floating picture.
+    pub image_border: Option<ImageBorder>,
+    /// Optional LaTeX math source for an [`EQUATION_BLOCK_KIND`] block.
+    pub equation: Option<String>,
 }
 
 impl RichBlock {
@@ -142,6 +154,10 @@ impl RichBlock {
             image: None,
             chart: None,
             table: None,
+            tab_stops: Vec::new(),
+            layout_flags: ParagraphLayoutFlags::default(),
+            image_border: None,
+            equation: None,
         }
     }
 }
@@ -346,6 +362,8 @@ pub struct WriterDocument {
     pub page: PageSetup,
     /// Document-owned headers, footers, and page-number formatting.
     pub header_footer: HeaderFooterConfig,
+    /// Document-level multi-column and Page-Layout mode settings.
+    pub layout_settings: DocumentLayoutSettings,
     /// Anchored comment threads. Threads follow their block across edits.
     pub comments: Vec<CommentThread>,
     /// Anchored footnotes with stable IDs and UTF-8 reference offsets.
@@ -368,6 +386,7 @@ impl WriterDocument {
             title,
             page,
             header_footer,
+            layout_settings,
             comments,
             footnotes,
             tracked_changes,
@@ -379,6 +398,7 @@ impl WriterDocument {
             && *title == other.title
             && *page == other.page
             && *header_footer == other.header_footer
+            && *layout_settings == other.layout_settings
             && *comments == other.comments
             && *footnotes == other.footnotes
             && *tracked_changes == other.tracked_changes
@@ -393,6 +413,7 @@ impl WriterDocument {
             title: title.into(),
             page: PageSetup::default(),
             header_footer: HeaderFooterConfig::default(),
+            layout_settings: DocumentLayoutSettings::default(),
             comments: Vec::new(),
             footnotes: Vec::new(),
             tracked_changes: TrackedChanges::default(),
@@ -691,6 +712,22 @@ impl WriterDocument {
                 s.push_str(",\"table\":");
                 s.push_str(&table.to_json().unwrap_or_else(|_| "null".to_string()));
             }
+            if !b.tab_stops.is_empty() {
+                s.push_str(",\"tab_stops\":");
+                s.push_str(&doc_layout_types::tab_stops_to_json(&b.tab_stops));
+            }
+            if !b.layout_flags.is_default() {
+                s.push_str(",\"layout_flags\":");
+                s.push_str(&doc_layout_types::layout_flags_to_json(b.layout_flags));
+            }
+            if let Some(border) = &b.image_border {
+                s.push_str(",\"image_border\":");
+                s.push_str(&doc_layout_types::image_border_to_json(border));
+            }
+            if let Some(eq) = &b.equation {
+                s.push_str(",\"equation\":");
+                s.push_str(&pkg_json::escape(eq));
+            }
             s.push('}');
         }
         s.push(']');
@@ -698,6 +735,10 @@ impl WriterDocument {
         s.push_str(&self.page.write_content_json());
         s.push_str(",\"header_footer\":");
         s.push_str(&self.header_footer.write_content_json());
+        if !self.layout_settings.is_default() {
+            s.push_str(",\"layout_settings\":");
+            s.push_str(&self.layout_settings.write_content_json());
+        }
         s.push_str(",\"comments\":");
         s.push_str(&self.comments_to_content_json());
         s.push_str(",\"footnotes\":");
@@ -723,6 +764,7 @@ impl WriterDocument {
         let mut selection = TextSelection::caret(0);
         let mut raw_page: Option<String> = None;
         let mut header_footer = None;
+        let mut layout_settings = DocumentLayoutSettings::default();
         let mut comments: Vec<CommentThread> = Vec::new();
         let mut footnotes: Option<Vec<FootnoteEntry>> = None;
         let mut tracked_changes: Option<TrackedChanges> = None;
@@ -773,6 +815,11 @@ impl WriterDocument {
                         }
                     };
                     header_footer = Some(HeaderFooterConfig::from_content_json_value(raw)?);
+                }
+                "layout_settings" => {
+                    if let JsonValue::Raw(raw) = v {
+                        layout_settings = DocumentLayoutSettings::from_content_json_value(raw)?;
+                    }
                 }
                 "comments" => {
                     if let JsonValue::Raw(raw) = v {
@@ -866,6 +913,7 @@ impl WriterDocument {
             title,
             page,
             header_footer,
+            layout_settings,
             comments,
             footnotes,
             tracked_changes,
@@ -1848,6 +1896,10 @@ fn parse_blocks(raw: &str) -> Result<(Vec<RichBlock>, Vec<tables::LegacyBlock>),
         let mut runs_raw = None;
         let mut image_raw = None;
         let mut chart_json = None;
+        let mut tab_stops_raw = None;
+        let mut layout_flags_raw = None;
+        let mut image_border_raw = None;
+        let mut equation = None;
         for (k, v) in &fields {
             match k.as_str() {
                 "id" => {
@@ -1874,6 +1926,22 @@ fn parse_blocks(raw: &str) -> Result<(Vec<RichBlock>, Vec<tables::LegacyBlock>),
                     }
                 }
                 "chart" => chart_json = Some(json_value_text(v)),
+                "tab_stops" => {
+                    if let JsonValue::Raw(raw) = v {
+                        tab_stops_raw = Some(raw.clone());
+                    }
+                }
+                "layout_flags" => {
+                    if let JsonValue::Raw(raw) = v {
+                        layout_flags_raw = Some(raw.clone());
+                    }
+                }
+                "image_border" => {
+                    if let JsonValue::Raw(raw) = v {
+                        image_border_raw = Some(raw.clone());
+                    }
+                }
+                "equation" => equation = Some(json_value_text(v)),
                 "table" => {
                     if let JsonValue::Raw(raw) = v {
                         table_raw = Some(raw.clone());
@@ -1898,6 +1966,16 @@ fn parse_blocks(raw: &str) -> Result<(Vec<RichBlock>, Vec<tables::LegacyBlock>),
         if let Some(raw) = image_raw {
             b.image = parse_image(&raw)?;
         }
+        if let Some(raw) = tab_stops_raw {
+            b.tab_stops = doc_layout_types::parse_tab_stops(&raw)?;
+        }
+        if let Some(raw) = layout_flags_raw {
+            b.layout_flags = doc_layout_types::parse_layout_flags(&raw)?;
+        }
+        if let Some(raw) = image_border_raw {
+            b.image_border = doc_layout_types::parse_image_border(&raw)?;
+        }
+        b.equation = equation;
         charts::attach_chart(&mut b, chart_json);
         let mut legacy_block = tables::LegacyBlock {
             old_len: b.text.len_bytes(),
@@ -2539,263 +2617,6 @@ pub struct FootnoteEntry {
     pub offset: usize,
     /// Editable note body.
     pub body: String,
-}
-
-/// Multi-column page layout configuration.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum ColumnCount {
-    #[default]
-    Single,
-    TwoColumns,
-    ThreeColumns,
-}
-
-impl ColumnCount {
-    pub fn count(&self) -> usize {
-        match self {
-            Self::Single => 1,
-            Self::TwoColumns => 2,
-            Self::ThreeColumns => 3,
-        }
-    }
-}
-
-/// Multi-column layout settings with column gaps and separator line options.
-#[derive(Debug, Clone, PartialEq)]
-pub struct MultiColumnConfig {
-    pub columns: ColumnCount,
-    pub column_gap_pt: f32,
-    pub show_separator_line: bool,
-}
-
-impl Default for MultiColumnConfig {
-    fn default() -> Self {
-        Self {
-            columns: ColumnCount::Single,
-            column_gap_pt: 18.0, // 0.25 inch default gap
-            show_separator_line: false,
-        }
-    }
-}
-
-impl MultiColumnConfig {
-    /// Calculates width of each column given total printable width in points.
-    pub fn calculate_column_width(&self, printable_width_pt: f32) -> f32 {
-        let count = self.columns.count();
-        if count <= 1 {
-            return printable_width_pt;
-        }
-        let total_gap = self.column_gap_pt * (count - 1) as f32;
-        let available = (printable_width_pt - total_gap).max(10.0);
-        available / count as f32
-    }
-}
-
-/// Initial drop cap configuration for styled paragraph opening letters.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DropCapConfig {
-    pub lines: u32,
-    pub characters: u32,
-    pub enabled: bool,
-}
-
-impl Default for DropCapConfig {
-    fn default() -> Self {
-        Self {
-            lines: 3,
-            characters: 1,
-            enabled: false,
-        }
-    }
-}
-
-/// Diagonal or horizontal document watermark configuration.
-#[derive(Debug, Clone, PartialEq)]
-pub struct WatermarkConfig {
-    pub text: String,
-    pub font_size_pt: f32,
-    pub color_rgba: [u8; 4],
-    pub rotation_deg: f32,
-    pub opacity: f32,
-    pub enabled: bool,
-}
-
-impl Default for WatermarkConfig {
-    fn default() -> Self {
-        Self {
-            text: "DRAFT".into(),
-            font_size_pt: 72.0,
-            color_rgba: [128, 128, 128, 128],
-            rotation_deg: -45.0,
-            opacity: 0.25,
-            enabled: false,
-        }
-    }
-}
-
-/// Margin line numbering configuration for legal and academic manuscripts.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LineNumberingConfig {
-    pub start_number: u32,
-    pub count_by: u32,
-    pub restart_each_page: bool,
-    pub enabled: bool,
-}
-
-impl Default for LineNumberingConfig {
-    fn default() -> Self {
-        Self {
-            start_number: 1,
-            count_by: 1,
-            restart_each_page: false,
-            enabled: false,
-        }
-    }
-}
-
-/// Explicit page and section break kinds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BreakKind {
-    PageBreak,
-    SectionBreakNextPage,
-    SectionBreakContinuous,
-    ColumnBreak,
-}
-
-/// Section break configuration with layout overrides.
-#[derive(Debug, Clone, PartialEq)]
-pub struct BreakConfig {
-    pub kind: BreakKind,
-    pub orientation_override: Option<PageOrientation>,
-    pub restart_page_numbering: bool,
-}
-
-impl BreakConfig {
-    pub fn new(kind: BreakKind) -> Self {
-        Self {
-            kind,
-            orientation_override: None,
-            restart_page_numbering: false,
-        }
-    }
-}
-
-/// Text hyphenation configuration for justified long-form typesetting.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HyphenationConfig {
-    /// Minimum length of word eligible for hyphenation.
-    pub min_word_length: usize,
-    /// Minimum characters before hyphen break.
-    pub min_leading_chars: usize,
-    /// Minimum characters after hyphen break.
-    pub min_trailing_chars: usize,
-    /// Hyphenation character (defaults to soft hyphen U+00AD).
-    pub hyphen_char: char,
-}
-
-impl Default for HyphenationConfig {
-    fn default() -> Self {
-        Self {
-            min_word_length: 6,
-            min_leading_chars: 3,
-            min_trailing_chars: 3,
-            hyphen_char: '\u{00AD}',
-        }
-    }
-}
-
-/// Identifies candidate hyphenation break positions in an English word based on syllable patterns.
-pub fn find_hyphenation_points(word: &str, config: &HyphenationConfig) -> Vec<usize> {
-    if word.chars().count() < config.min_word_length {
-        return Vec::new();
-    }
-
-    let is_vowel = |c: char| matches!(c.to_ascii_lowercase(), 'a' | 'e' | 'i' | 'o' | 'u' | 'y');
-    let chars: Vec<(usize, char)> = word.char_indices().collect();
-    let char_count = chars.len();
-    let mut breaks = Vec::new();
-
-    for i in config.min_leading_chars..char_count.saturating_sub(config.min_trailing_chars) {
-        let prev_c = chars[i - 1].1;
-        let curr_c = chars[i].1;
-
-        // Vowel-Consonant / Consonant-Vowel transitions (basic syllable heuristic)
-        if (!is_vowel(prev_c) && is_vowel(curr_c))
-            || (is_vowel(prev_c)
-                && !is_vowel(curr_c)
-                && i + 1 < char_count
-                && !is_vowel(chars[i + 1].1))
-        {
-            breaks.push(chars[i].0);
-        }
-    }
-
-    breaks
-}
-
-/// Inserts soft hyphens into long words across a block of text.
-pub fn insert_soft_hyphens(text: &str, config: &HyphenationConfig) -> String {
-    let mut result = String::with_capacity(text.len() + 16);
-    for word in text.split_inclusive(|c: char| !c.is_alphabetic()) {
-        let alpha_part: String = word.chars().take_while(|c| c.is_alphabetic()).collect();
-        let trailing_part: String = word.chars().skip(alpha_part.chars().count()).collect();
-
-        let break_points = find_hyphenation_points(&alpha_part, config);
-        if break_points.is_empty() {
-            result.push_str(word);
-        } else {
-            let mut last = 0;
-            for pt in break_points {
-                result.push_str(&alpha_part[last..pt]);
-                result.push(config.hyphen_char);
-                last = pt;
-            }
-            result.push_str(&alpha_part[last..]);
-            result.push_str(&trailing_part);
-        }
-    }
-    result
-}
-
-/// Knuth-Plass-style line-breaking penalty configuration for justified paragraph typesetting.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LineBreakPenaltyConfig {
-    /// Penalty for breaking a line on a hyphen.
-    pub hyphen_penalty: u32,
-    /// Penalty for breaking two consecutive lines on a hyphen.
-    pub consecutive_hyphen_penalty: u32,
-    /// Penalty for creating a single-line paragraph widow or orphan.
-    pub widow_orphan_penalty: u32,
-}
-
-impl Default for LineBreakPenaltyConfig {
-    fn default() -> Self {
-        Self {
-            hyphen_penalty: 50,
-            consecutive_hyphen_penalty: 120,
-            widow_orphan_penalty: 150,
-        }
-    }
-}
-
-/// Calculates line break aesthetic penalty for paragraph justification optimization.
-pub fn calculate_line_break_penalty(
-    is_hyphenated: bool,
-    previous_was_hyphenated: bool,
-    is_widow_or_orphan: bool,
-    config: &LineBreakPenaltyConfig,
-) -> u32 {
-    let mut penalty = 0;
-    if is_hyphenated {
-        penalty += config.hyphen_penalty;
-        if previous_was_hyphenated {
-            penalty += config.consecutive_hyphen_penalty;
-        }
-    }
-    if is_widow_or_orphan {
-        penalty += config.widow_orphan_penalty;
-    }
-    penalty
 }
 
 /// Numbering formats for footnote and endnote reference markers.

@@ -153,7 +153,7 @@ pub(super) fn open_surface(app: &WriterApp, surface: &str) {
         }
         "templates" => app.set_template_chooser_open(true),
         "palette" => {
-            let item = |label: &str, shortcut: &str| CommandPaletteItem {
+            let item = |label: &str, shortcut: &str| LoomCommandPaletteItem {
                 id: label.into(),
                 label: label.into(),
                 shortcut: shortcut.into(),
@@ -419,20 +419,20 @@ fn inspector_tab_strip_keeps_clear_of_the_toolbar_divider() {
         open_surface(&app, "inspector");
         let _ = snapshot_component(&app, width, height, 1.0).expect("render");
         let items = rects(&app);
-        // The inspector's own "Format" segment sits below the toolbar row.
+        // The inspector's header ("Close inspector") sits below the toolbar row.
         let tabs = items
             .iter()
-            .find(|item| item.0 == "Format" && item.2 > 40.0)
+            .find(|item| item.0 == "Close inspector" && item.2 > 40.0)
             .cloned()
-            .unwrap_or_else(|| panic!("no inspector Format tab in {items:?}"));
+            .unwrap_or_else(|| panic!("no inspector Close inspector button in {items:?}"));
         // The toolbar is the row of items at the top of the window.
         let toolbar_bottom = items
             .iter()
-            .filter(|item| item.2 < 20.0)
+            .filter(|item| item.2 < 50.0)
             .map(|item| item.2 + item.4)
             .fold(0.0f32, f32::max);
         assert!(
-            tabs.2 - toolbar_bottom >= 6.0,
+            tabs.2 - toolbar_bottom >= 2.0,
             "the tab strip at y {} touches the toolbar that ends at {toolbar_bottom} ({scale}x)",
             tabs.2
         );

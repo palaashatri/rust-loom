@@ -25,18 +25,37 @@ pub(super) fn writer_pointer_offset(
         return writer_pointer_offset_with_rect_lookup(
             doc,
             viewport,
-            x,
-            y,
+            (x, y),
+            (x, y),
             projection.table_cell_rects.len(),
             |index| projection.table_cell_rects.get(index).cloned(),
         );
     }
 
-    writer_pointer_offset_with_rect_lookup(doc, viewport, x, y, 0, |_| None)
+    writer_pointer_offset_with_rect_lookup(doc, viewport, (x, y), (x, y), 0, |_| None)
 }
 
 /// Use the app's already-published rectangles during pointer motion so drag
 /// selection does not rebuild the full document projection for every event.
+pub(super) fn writer_pointer_offset_with_model_and_text_xy(
+    doc: &WriterDocument,
+    viewport: PageViewport,
+    x: f32,
+    y: f32,
+    text_x: f32,
+    text_y: f32,
+    table_rects: &ModelRc<WriterTableCellRect>,
+) -> Option<usize> {
+    writer_pointer_offset_with_rect_lookup(
+        doc,
+        viewport,
+        (x, y),
+        (text_x, text_y),
+        table_rects.row_count(),
+        |index| table_rects.row_data(index),
+    )
+}
+
 pub(super) fn writer_pointer_offset_with_model(
     doc: &WriterDocument,
     viewport: PageViewport,
@@ -44,9 +63,7 @@ pub(super) fn writer_pointer_offset_with_model(
     y: f32,
     table_rects: &ModelRc<WriterTableCellRect>,
 ) -> Option<usize> {
-    writer_pointer_offset_with_rect_lookup(doc, viewport, x, y, table_rects.row_count(), |index| {
-        table_rects.row_data(index)
-    })
+    writer_pointer_offset_with_model_and_text_xy(doc, viewport, x, y, x, y, table_rects)
 }
 
 /// Page Up and Page Down: a caret in a table keeps its column and moves by the
@@ -133,8 +150,8 @@ fn cell_global_start(
 fn writer_pointer_offset_with_rect_lookup(
     doc: &WriterDocument,
     viewport: PageViewport,
-    x: f32,
-    y: f32,
+    (x, y): (f32, f32),
+    (text_x, text_y): (f32, f32),
     rect_count: usize,
     mut rect_at: impl FnMut(usize) -> Option<WriterTableCellRect>,
 ) -> Option<usize> {
@@ -163,7 +180,7 @@ fn writer_pointer_offset_with_rect_lookup(
         }
     }
 
-    writer_text_metric_offset(doc, viewport, x, y)
+    writer_text_metric_offset(doc, viewport, text_x, text_y)
 }
 
 fn table_cell_pointer_offset(
@@ -446,8 +463,8 @@ mod tests {
         let hit = writer_pointer_offset_with_rect_lookup(
             &document,
             viewport,
-            x,
-            y,
+            (x, y),
+            (x, y),
             rects.len(),
             |index| rects.get(index).cloned(),
         )

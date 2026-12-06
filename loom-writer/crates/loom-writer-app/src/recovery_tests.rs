@@ -535,30 +535,8 @@ fn invalid_command_line_open_keeps_startup_errors_clear() {
             set_platform();
             let open_path = PathBuf::from(std::env::var_os(OPEN_PATH).expect("invalid path"));
             let args = Args {
-                screenshot: None,
-                smoke: false,
-                palette: false,
-                journey: None,
-                size: DEFAULT_SIZE,
-                position: None,
-                theme: "light".into(),
-                theme_explicit: false,
-                rtl: false,
-                text_scale: 1.0,
-                scale_factor: 1.0,
                 open: Some(open_path.to_string_lossy().into_owned()),
-                template: None,
-                template_chooser: false,
-                inspector: false,
-                document_tab: false,
-                navigator: false,
-                comment: None,
-                table: false,
-                sample: false,
-                welcome_guide: false,
-                start_hub: false,
-                print_preview: false,
-                word_count: false,
+                ..Args::default()
             };
             let error = run_gui_with_dialogs(
                 &args,
@@ -725,7 +703,7 @@ fn a_draft_for_the_opened_file_restores_as_unsaved_and_saves_back() {
             apply_state(&app, &state);
             assert_eq!(
                 app.get_window_title().as_str(),
-                "saved-test * - Loom Writer"
+                file_title::window_title("saved-test", true)
             );
             assert!(save_current_document(&app, &state, false).expect("save restored draft"));
             std::process::exit(0);

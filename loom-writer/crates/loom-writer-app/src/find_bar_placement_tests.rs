@@ -36,12 +36,7 @@ fn find_bar(app: &WriterApp) -> Box4 {
 fn neighbours(app: &WriterApp) -> Vec<(&'static str, Box4)> {
     let mut out = vec![("toolbar", by_id(app, "WriterApp::action-toolbar"))];
     if app.get_show_inspector() {
-        let id = if app.get_compact_inspector_layout() {
-            "WriterApp::compact-inspector"
-        } else {
-            "WriterApp::docked-inspector"
-        };
-        out.push(("inspector", by_id(app, id)));
+        out.push(("inspector", by_id(app, "WriterApp::inspector")));
     }
     if app.get_show_navigator() {
         let outline = ElementHandle::find_by_element_type_name(app, "WriterOutlinePane")
@@ -120,7 +115,7 @@ fn the_find_bar_sits_at_the_reading_end_of_the_document_area() {
         open_find(&ltr, false);
         let _ = snapshot_component(&ltr, width, height, 1.0).expect("render");
         let (x, y, w, _) = find_bar(&ltr);
-        let inspector = by_id(&ltr, "WriterApp::docked-inspector");
+        let inspector = by_id(&ltr, "WriterApp::inspector");
         let toolbar = by_id(&ltr, "WriterApp::action-toolbar");
         assert!(
             (x + w - (inspector.0 - 16.0)).abs() < 1.5,
@@ -139,7 +134,7 @@ fn the_find_bar_sits_at_the_reading_end_of_the_document_area() {
         open_find(&rtl, false);
         let _ = snapshot_component(&rtl, width, height, 1.0).expect("render");
         let (x, _, _, _) = find_bar(&rtl);
-        let inspector = by_id(&rtl, "WriterApp::docked-inspector");
+        let inspector = by_id(&rtl, "WriterApp::inspector");
         assert!(
             (x - (inspector.0 + inspector.2 + 16.0)).abs() < 1.5,
             "RTL mirrors: the bar starts 16 px after the inspector ({x} vs {})",

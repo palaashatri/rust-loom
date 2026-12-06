@@ -1,0 +1,143 @@
+import { WriterInspector, WriterCommentEntry, WriterPageGeometry } from "inspector.slint";
+import { Theme } from "theme.slint";
+
+/// Shared inspector host instantiated by both the docked right panel and the
+/// compact overlay drawer so property and callback bindings stay single-sourced.
+export component WriterInspectorHost inherits Rectangle {
+    in property <string> shortcut-modifier: "Ctrl";
+    in property <bool> active: false;
+    in-out property <int> inspector-tab: 0;
+    in-out property <int> document-tab: 0;
+    in-out property <bool> comment-focus-pending: false;
+    in-out property <string> comment-draft: "";
+    in-out property <bool> quiet-open: false;
+    in-out property <bool> is-bold: false;
+    in-out property <bool> is-italic: false;
+    in-out property <bool> is-underline: false;
+    in-out property <bool> is-strikethrough: false;
+    in-out property <int> heading-level: 0;
+    in-out property <int> font-size-pt: 11;
+    in-out property <string> font-size-value: "11";
+    in-out property <int> line-spacing-index: 1;
+    in-out property <int> page-paper-index: 0;
+    in-out property <int> page-orientation-index: 0;
+    in-out property <int> page-margins-index: 0;
+    in property <WriterPageGeometry> page-geometry;
+    in-out property <int> list-style-index: 0;
+    in property <[WriterCommentEntry]> comment-entries: [];
+    in property <string> status-left: "";
+    in property <int> word-count: 0;
+    in property <int> char-count: 0;
+    in property <int> page-count: 1;
+    in property <int> reading-time-mins: 0;
+    in-out property <bool> is-table-selected: false;
+    in-out property <string> table-style-id: "table-style-medium-1";
+    in-out property <bool> table-header-row: true;
+    in-out property <bool> table-banded-rows: true;
+    in-out property <bool> table-first-column: false;
+    in-out property <bool> table-total-row: false;
+    in-out property <bool> table-banded-columns: false;
+    in property <int> table-row-count: 3;
+    in property <int> table-col-count: 3;
+    in property <int> table-cell-valign: 0;
+
+    callback close-requested;
+    callback f6-pressed(bool);
+    callback add-comment(string);
+    callback navigate-comment(string);
+    callback set-comment-resolved(string, bool);
+    callback delete-comment(string);
+    callback toggle-bold;
+    callback toggle-italic;
+    callback toggle-underline;
+    callback toggle-strikethrough;
+    callback select-heading(int);
+    callback increase-font-size;
+    callback decrease-font-size;
+    callback apply-font-size(string) -> bool;
+    callback select-alignment(int);
+    callback indent-text;
+    callback outdent-text;
+    callback select-line-spacing(int);
+    callback select-paper-size(int);
+    callback select-orientation(int);
+    callback select-margins(int);
+    callback edit-page-geometry(string, string) -> bool;
+    callback select-list-style(int);
+    callback set-table-style(string);
+    callback toggle-table-option(string);
+    callback table-action(string);
+
+    public function focus-first-control() {
+        inner.focus-first-control();
+    }
+
+    inner := WriterInspector {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        shortcut-modifier: root.shortcut-modifier;
+        active: root.active;
+        inspector-tab <=> root.inspector-tab;
+        document-tab <=> root.document-tab;
+        comment-focus-pending <=> root.comment-focus-pending;
+        comment-draft <=> root.comment-draft;
+        quiet-open <=> root.quiet-open;
+        close-requested => { root.close-requested(); }
+        f6-pressed(backwards) => { root.f6-pressed(backwards); }
+        is-bold <=> root.is-bold;
+        is-italic <=> root.is-italic;
+        is-underline <=> root.is-underline;
+        is-strikethrough <=> root.is-strikethrough;
+        heading-level <=> root.heading-level;
+        font-size-pt <=> root.font-size-pt;
+        font-size-value <=> root.font-size-value;
+        line-spacing-index <=> root.line-spacing-index;
+        page-paper-index <=> root.page-paper-index;
+        page-orientation-index <=> root.page-orientation-index;
+        page-margins-index <=> root.page-margins-index;
+        page-geometry: root.page-geometry;
+        list-style-index <=> root.list-style-index;
+        comment-entries: root.comment-entries;
+        add-comment(body) => { root.add-comment(body); }
+        navigate-comment(id) => { root.navigate-comment(id); }
+        set-comment-resolved(id, resolved) => { root.set-comment-resolved(id, resolved); }
+        delete-comment(id) => { root.delete-comment(id); }
+        status-left: root.status-left;
+        word-count: root.word-count;
+        char-count: root.char-count;
+        page-count: root.page-count;
+        reading-time-mins: root.reading-time-mins;
+        toggle-bold => { root.toggle-bold(); }
+        toggle-italic => { root.toggle-italic(); }
+        toggle-underline => { root.toggle-underline(); }
+        toggle-strikethrough => { root.toggle-strikethrough(); }
+        select-heading(idx) => { root.select-heading(idx); }
+        increase-font-size => { root.increase-font-size(); }
+        decrease-font-size => { root.decrease-font-size(); }
+        apply-font-size(value) => { return root.apply-font-size(value); }
+        select-alignment(idx) => { root.select-alignment(idx); }
+        indent-text => { root.indent-text(); }
+        outdent-text => { root.outdent-text(); }
+        select-line-spacing(idx) => { root.select-line-spacing(idx); }
+        select-paper-size(idx) => { root.select-paper-size(idx); }
+        select-orientation(idx) => { root.select-orientation(idx); }
+        select-margins(idx) => { root.select-margins(idx); }
+        edit-page-geometry(field, value) => { return root.edit-page-geometry(field, value); }
+        select-list-style(idx) => { root.select-list-style(idx); }
+        is-table-selected <=> root.is-table-selected;
+        table-style-id <=> root.table-style-id;
+        table-header-row <=> root.table-header-row;
+        table-banded-rows <=> root.table-banded-rows;
+        table-first-column <=> root.table-first-column;
+        table-total-row <=> root.table-total-row;
+        table-banded-columns <=> root.table-banded-columns;
+        table-row-count: root.table-row-count;
+        table-col-count: root.table-col-count;
+        table-cell-valign: root.table-cell-valign;
+        set-table-style(id) => { root.set-table-style(id); }
+        toggle-table-option(opt) => { root.toggle-table-option(opt); }
+        table-action(act) => { root.table-action(act); }
+    }
+}

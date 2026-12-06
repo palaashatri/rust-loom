@@ -25,10 +25,10 @@ impl PdfRevisionView {
 
 /// Export a PDF with the selected tracked-change view.
 ///
-/// The existing export_pdf remains the compatibility path and does not add a view label or
-/// revision appendix. This explicit API labels the PDF itself. Review exports include the
-/// current document followed by a paginated appendix that preserves every unresolved
-/// insertion, deletion, and formatting revision.
+/// `PdfRevisionView::Final` exports the document contents cleanly without
+/// extra banners. `PdfRevisionView::Review` exports the document followed by a
+/// paginated appendix listing every unresolved insertion, deletion, and
+/// formatting revision.
 pub fn export_pdf_with_view(
     document: &WriterDocument,
     view: PdfRevisionView,
@@ -41,16 +41,6 @@ pub fn export_pdf_with_view(
             .tracked_changes
             .validate_for_document(&document.blocks)
             .map_err(WriterError::Invalid)?;
-    }
-
-    push_export_block(
-        &mut export_document,
-        &mut next_block_id,
-        "paragraph",
-        format!("PDF view: {}", view.name()),
-    )?;
-
-    if view == PdfRevisionView::Review {
         append_review_appendix(
             &mut export_document,
             &mut next_block_id,
@@ -194,11 +184,57 @@ fn append_formatting(
     payload: &RevisionPayload,
 ) -> Result<(), WriterError> {
     let description = if payload.runs.is_empty() {
-        format!("{label} formatting runs: inherited formatting")
+        format!("{label} formatting: inherited formatting")
     } else {
-        format!("{label} formatting runs: {:?}", payload.runs)
+        format!("{label} formatting: {}", describe_style_runs(&payload.runs))
     };
     push_export_block(document, next_id, "paragraph", description)
+}
+
+fn describe_style_runs(runs: &[loom_text::StyleRun]) -> String {
+    runs.iter()
+        .map(|run| {
+            let s = &run.style;
+            let mut attrs: Vec<String> = Vec::new();
+            if !s.font_family.is_empty() {
+                attrs.push(s.font_family.clone());
+            }
+            if s.has_own_size() {
+                attrs.push(format!("{} pt", s.font_size));
+            }
+            if s.weight != loom_text::FontWeight::Regular {
+                attrs.push(format!("{:?}", s.weight).to_ascii_lowercase());
+            }
+            if s.italic {
+                attrs.push("italic".to_string());
+            }
+            if s.underline {
+                attrs.push("underline".to_string());
+            }
+            if s.strikethrough {
+                attrs.push("strikethrough".to_string());
+            }
+            if s.superscript {
+                attrs.push("superscript".to_string());
+            }
+            if s.subscript {
+                attrs.push("subscript".to_string());
+            }
+            if let Some(color) = &s.color {
+                attrs.push(format!("color {color}"));
+            }
+            if let Some(bg) = &s.background {
+                attrs.push(format!("highlight {bg}"));
+            }
+            let summary = if attrs.is_empty() {
+                "default".to_string()
+            } else {
+                attrs.join(", ")
+            };
+            format!("[{}..{}] {summary}", run.start, run.end)
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 const fn revision_kind_name(kind: RevisionKind) -> &'static str {
@@ -301,7 +337,7 @@ mod tests {
         let final_pdf =
             export_pdf_with_view(&document, PdfRevisionView::Final).expect("final-view PDF");
         let final_text = pdf_text(&final_pdf);
-        assert!(final_text.contains("PDF view: Final"));
+        assert!(!final_text.contains("PDF view:"));
         assert!(final_text.contains("new idea"));
         assert!(final_text.contains("keep"));
         assert!(final_text.contains("styled"));
@@ -311,7 +347,7 @@ mod tests {
         let review_pdf =
             export_pdf_with_view(&document, PdfRevisionView::Review).expect("review-view PDF");
         let review_text = pdf_text(&review_pdf);
-        assert!(review_text.contains("PDF view: Review"));
+        assert!(!review_text.contains("PDF view:"));
         assert!(review_text.contains("Unresolved tracked changes (3)"));
         assert!(review_text.contains("Ada Editor"));
         assert!(review_text.contains("Insertion"));
@@ -320,9 +356,11 @@ mod tests {
         assert!(review_text.contains("Deleted text: removed"));
         assert!(review_text.contains("Formatting"));
         assert!(review_text.contains("Formatted text: styled"));
-        assert!(review_text.contains("Before formatting runs"));
-        assert!(review_text.contains("After formatting runs"));
-        assert!(review_text.contains("italic: true"));
+        assert!(review_text.contains("Before formatting:"));
+        assert!(review_text.contains("After formatting:"));
+        assert!(review_text.contains("italic"));
+        assert!(!review_text.contains("StyleRun"));
+        assert!(!review_text.contains("explicit_size"));
 
         assert_eq!(document, before_export);
     }
@@ -333,7 +371,7 @@ mod tests {
         let bytes =
             export_pdf_with_view(&document, PdfRevisionView::Review).expect("review-view PDF");
         let text = pdf_text(&bytes);
-        assert!(text.contains("PDF view: Review"));
+        assert!(!text.contains("PDF view:"));
         assert!(text.contains("No unresolved tracked changes."));
     }
 }

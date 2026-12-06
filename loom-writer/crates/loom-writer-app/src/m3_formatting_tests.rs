@@ -18,7 +18,7 @@ fn session(document: WriterDocument) -> (WriterApp, Rc<GuiState>) {
 fn render_format_inspector(app: &WriterApp) {
     app.set_inspector_tab(0);
     app.set_show_inspector(true);
-    let _ = snapshot_component(app, 1280.0, 800.0, 1.0).expect("render Format inspector");
+    let _ = snapshot_component(app, 1280.0, 1200.0, 1.0).expect("render Format inspector");
 }
 
 fn has_accessible_role(app: &WriterApp, label: &str, role: AccessibleRole) -> bool {
@@ -51,7 +51,7 @@ fn invoke_button(app: &WriterApp, label: &str) {
         .find(|element| element.accessible_role() == Some(AccessibleRole::Button))
         .unwrap_or_else(|| panic!("no accessible button named {label:?}"))
         .invoke_accessible_default_action();
-    let _ = snapshot_component(app, 1280.0, 800.0, 1.0).expect("render after button");
+    let _ = snapshot_component(app, 1280.0, 1200.0, 1.0).expect("render after button");
 }
 
 fn key(app: &WriterApp, text: SharedString) {
@@ -319,7 +319,7 @@ fn direction_script_and_color_controls_follow_uniform_mixed_and_caret_selection(
         .is_some_and(|description| description.contains("#CC3300FF")));
 
     app.invoke_selection_changed(0, "first\nsecond".len() as i32);
-    let _ = snapshot_component(&app, 1280.0, 800.0, 1.0).expect("render mixed selection state");
+    let _ = snapshot_component(&app, 1280.0, 1200.0, 1.0).expect("render mixed selection state");
     assert_checkable_button(&app, "Right to Left", false);
     assert_checkable_button(&app, "Automatic", false);
     assert_checkable_button(&app, "Superscript", false);
@@ -337,7 +337,7 @@ fn direction_script_and_color_controls_follow_uniform_mixed_and_caret_selection(
         .is_some_and(|description| description.to_lowercase().contains("mixed")));
 
     app.invoke_selection_changed(2, 2);
-    let _ = snapshot_component(&app, 1280.0, 800.0, 1.0).expect("render caret state");
+    let _ = snapshot_component(&app, 1280.0, 1200.0, 1.0).expect("render caret state");
     assert_checkable_button(&app, "Right to Left", true);
     assert_checkable_button(&app, "Superscript", true);
     assert_checkable_button(&app, "Subscript", false);

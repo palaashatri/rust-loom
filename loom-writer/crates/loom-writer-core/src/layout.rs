@@ -619,17 +619,45 @@ impl WriterDocument {
         let usable_width = style.width_pt - style.margin_left_pt - style.margin_right_pt;
         let usable_height = style.height_pt - style.margin_top_pt - style.margin_bottom_pt;
         let body_line = style.body_font_size_pt * style.line_height;
+        let col_count = self.layout_settings.columns.count().max(1);
+        let col_gap = if col_count > 1 {
+            self.layout_settings.column_gap_pt.max(0.0)
+        } else {
+            0.0
+        };
+        let column_usable_width = self
+            .layout_settings
+            .column_config()
+            .calculate_column_width(usable_width);
         begin_pass();
-        let mut placer = Placer::new(usable_width, usable_height);
+        let mut placer =
+            Placer::with_columns(column_usable_width, usable_height, col_count, col_gap);
         let mut block_starts = Vec::with_capacity(self.blocks.len());
         let mut block_start = 0usize;
         for (block_index, block) in self.blocks.iter().enumerate() {
             block_starts.push(block_start);
+            if block.layout_flags.page_break_before && placer.has_content() {
+                placer.next_page();
+            }
+            if block.style.space_before.is_finite()
+                && block.style.space_before > 0.0
+                && placer.used > 0.0
+            {
+                if placer.used + block.style.space_before <= usable_height {
+                    placer.used += block.style.space_before;
+                } else {
+                    placer.next_column_or_page();
+                }
+            }
             // Pagination must use the same block metrics as the geometry: a
             // heading has wider glyphs and a taller line box than body text.
             let font_size = style.font_size_for_kind(block.kind.as_str());
-            let picture = block.object_display_size(usable_width, usable_height);
-            let col_width = block.text_column_width(style);
+            let picture = block.object_display_size(column_usable_width, usable_height);
+            let col_width = if col_count > 1 {
+                (column_usable_width - block.text_start_pt(style)).max(1.0)
+            } else {
+                block.text_column_width(style)
+            };
             let info = if !placer.exclusions.is_empty()
                 && picture.is_none()
                 && block.kind != crate::TABLE_BLOCK_KIND
@@ -713,8 +741,10 @@ impl WriterDocument {
                 || text_line_height(style, block).max(info.line_height_pt),
                 |(_, h)| h,
             );
-            if block.kind.starts_with("heading") && placer.has_content() {
-                // A heading never ends a page without the start of its text.
+            if (block.kind.starts_with("heading") || block.layout_flags.keep_with_next)
+                && placer.has_content()
+            {
+                // A heading (or keep-with-next paragraph) stays with the start of the next block.
                 let own = info.lines.len() as f32 * line_height;
                 let mut used = placer.used + own;
                 if used + body_line <= usable_height + f32::EPSILON {
@@ -722,21 +752,26 @@ impl WriterDocument {
                 }
                 if let Some(next) = self.blocks.get(block_index + 1) {
                     let next_size = style.font_size_for_kind(next.kind.as_str());
+                    let next_col_w = if col_count > 1 {
+                        (column_usable_width - next.text_start_pt(style)).max(1.0)
+                    } else {
+                        next.text_column_width(style)
+                    };
                     let next_lines = wrapped_document_block(
                         self,
                         next,
                         next_size,
-                        next.text_column_width(style),
+                        next_col_w,
                         next.first_line_indent_pt(style),
                     );
                     let next_height = next
-                        .object_display_size(usable_width, usable_height)
+                        .object_display_size(column_usable_width, usable_height)
                         .map_or(text_line_height(style, next), |(_, h)| h);
                     let wanted = if next_lines.lines.len() >= 3 { 2 } else { 1 };
-                    let mut probe = Placer::new(usable_width, usable_height);
+                    let mut probe = Placer::new(column_usable_width, usable_height);
                     probe.used = used;
                     if !probe.fits(wanted, next_height) {
-                        placer.next_page();
+                        placer.next_column_or_page();
                     }
                 }
             }
@@ -769,11 +804,16 @@ impl WriterDocument {
                 .filter(|_| placer.used > 0.0)
             {
                 let next_size = style.font_size_for_kind(next.kind.as_str());
+                let next_col_w = if col_count > 1 {
+                    (column_usable_width - next.text_start_pt(style)).max(1.0)
+                } else {
+                    next.text_column_width(style)
+                };
                 let next_info = wrapped_document_block(
                     self,
                     next,
                     next_size,
-                    next.text_column_width(style),
+                    next_col_w,
                     next.first_line_indent_pt(style),
                 );
                 let next_height = next
@@ -799,8 +839,15 @@ impl WriterDocument {
                 } else {
                     next_height
                 };
-                if placer.used + body_line + next_height <= usable_height + f32::EPSILON {
-                    placer.used += body_line;
+                let space_after_delta = if block.style.space_after.is_finite()
+                    && (block.style.space_after - 8.0).abs() > f32::EPSILON
+                {
+                    (body_line + (block.style.space_after - 8.0)).max(0.0)
+                } else {
+                    body_line
+                };
+                if placer.used + space_after_delta + next_height <= usable_height + f32::EPSILON {
+                    placer.used += space_after_delta;
                 }
             }
             block_start += block.text.len_bytes() + 1;
@@ -881,6 +928,8 @@ impl WriterDocument {
             });
             let content_x = page_x + style.margin_left_pt * zoom;
             let mut line_y = page_y + style.margin_top_pt * zoom;
+            let mut prev_placed_y = 0.0f32;
+            let mut prev_x_off = 0.0f32;
             for at in range.clone() {
                 let block = &self.blocks[lines[at].block_index];
                 let line = &lines[at];
@@ -941,9 +990,15 @@ impl WriterDocument {
                 }
                 if lines[at].bounds.y > 0.0 {
                     let line_top = page_y + (style.margin_top_pt + lines[at].bounds.y) * zoom;
-                    if line_top > line_y {
+                    if (self.layout_settings.columns.count().max(1) > 1
+                        && (lines[at].bounds.y < prev_placed_y
+                            || line.x_offset_pt > prev_x_off + 1.0))
+                        || line_top > line_y
+                    {
                         line_y = line_top;
                     }
+                    prev_placed_y = lines[at].bounds.y;
+                    prev_x_off = line.x_offset_pt;
                 }
                 lines[at].bounds = PageRect {
                     x: content_x + (block.text_start_pt(style) + line.x_offset_pt) * zoom,

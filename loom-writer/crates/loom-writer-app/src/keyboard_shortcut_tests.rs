@@ -383,12 +383,14 @@ fn new_modals_stay_in_bounds_and_readable_across_scales_and_rtl() {
         StartHubRecentItem {
             name: "Annual Report".into(),
             path: "/tmp/annual-report.docx".into(),
+            display_path: "/tmp/annual-report.docx".into(),
             subtitle: "Modified 5m ago".into(),
             kind: "DOCX".into(),
         },
         StartHubRecentItem {
             name: "Design Spec".into(),
             path: "/tmp/design-spec.loomdoc".into(),
+            display_path: "/tmp/design-spec.loomdoc".into(),
             subtitle: "Modified 2h ago".into(),
             kind: "LOOM".into(),
         },

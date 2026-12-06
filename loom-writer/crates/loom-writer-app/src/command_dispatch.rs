@@ -193,6 +193,7 @@ pub(crate) fn dispatch_command(app: &WriterApp, id: &str) -> bool {
         }
         "insert.header_footer" => app.global::<WriterHeaderFooterState>().invoke_open_editor(),
         "insert.toc" => app.global::<crate::WriterFormatState>().invoke_insert_toc(),
+        "insert.update_toc" => app.global::<crate::WriterFormatState>().invoke_update_toc(),
         "view.ruler" => {
             let fmt = app.global::<crate::WriterFormatState>();
             fmt.set_show_ruler(!fmt.get_show_ruler());
@@ -257,6 +258,19 @@ pub(crate) fn dispatch_command(app: &WriterApp, id: &str) -> bool {
         "view.zoom_actual" => toolbar_commands::zoom_actual(app),
         "view.zoom_fit_width" => toolbar_commands::fit_width(app),
         "view.zoom_fit_page" => toolbar_commands::fit_page_view(app),
+        "view.two_up" => app
+            .global::<crate::WriterFormatState>()
+            .invoke_toggle_two_up_pages(),
+        "insert.equation" => app
+            .global::<crate::WriterFormatState>()
+            .invoke_insert_equation("E = mc^2".into()),
+        id if id.starts_with("view.zoom_preset:") => {
+            if let Ok(pct) = id["view.zoom_preset:".len()..].parse::<u32>() {
+                app.set_page_zoom((pct as f32 / 100.0).clamp(0.5, 4.0));
+            } else {
+                return false;
+            }
+        }
         "table.insert_row_above" | "writer.table.insert_row_above" => {
             app.invoke_table_action("insert-row-above".into())
         }

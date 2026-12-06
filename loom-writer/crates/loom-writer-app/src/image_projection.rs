@@ -40,6 +40,7 @@ pub(crate) struct PageImagePart {
     pub label: String,
     pub image: InlineImage,
     pub z_order: ImageZOrder,
+    pub border: Option<loom_writer_core::ImageBorder>,
 }
 
 /// Orders page images so `BehindText` draws before `Inline` and `InFrontOfText` draws last.

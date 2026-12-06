@@ -1,5 +1,5 @@
 import { TemplateChooserModal, WriterTemplateCatalog } from "template_chooser.slint";
-import { CommandPaletteItem } from "../../../../loom-core/crates/loom-ui/ui/components.slint";
+import { LoomCommandPaletteItem } from "foundation.slint";
 import { LoomWindowResizeEdges, LocalMenuEntry, LocalMenuPopup, LoomToastStack, LoomToasts, LoomPerfHud } from "foundation.slint";
 import { FindBar, FindBarOverlay, FindRect } from "find_bar.slint";
 import { WriterSaveChangesDialog } from "save_changes_dialog.slint";
@@ -18,8 +18,8 @@ import { WriterReviewPanel, WriterReviewState } from "writer_review.slint";
 import { WriterPdfExportDialog } from "writer_pdf_export_dialog.slint";
 import { WriterFormatState } from "alignment_state.slint";
 import { WriterPageGeometry } from "inspector.slint";
-import { WriterRulerState } from "writer_ruler.slint";
-import { PageThumbnailsState, WriterPageThumbnail } from "page_thumbnails.slint";
+import { WriterRulerState, WriterTabStop } from "writer_ruler.slint";
+import { PageThumbnailsState, WriterPageThumbnail, WriterThumbnailBlock } from "page_thumbnails.slint";
 import {
     WriterModals, WelcomeGuideState, StartHubState, StartHubRecentItem,
     PrintPreviewState, PrintPreviewTextLine, PrintPreviewBoxRect, WordCountState,
@@ -33,7 +33,7 @@ export {
     WriterTableCellRect, WriterPageImage, PageImages, PictureAlt, WriterPageGeometry,
     WelcomeGuideState, StartHubState, StartHubRecentItem,
     PrintPreviewState, PrintPreviewTextLine, PrintPreviewBoxRect,
-    WordCountState, WriterRulerState, PageThumbnailsState, WriterPageThumbnail,
+    WordCountState, WriterRulerState, WriterTabStop, PageThumbnailsState, WriterPageThumbnail, WriterThumbnailBlock,
 }
 
 /// Dialogs, the in-window menu popup, the command palette, the find bar and the
@@ -69,7 +69,7 @@ export component WriterOverlays inherits Rectangle {
     callback menu-closed;
     callback local-menu-action(string);
     in-out property <bool> palette-open;
-    in property <[CommandPaletteItem]> palette-commands;
+    in property <[LoomCommandPaletteItem]> palette-commands;
     in-out property <string> palette-query;
     in-out property <bool> palette-query-selected;
     in property <int> palette-selected;

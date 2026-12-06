@@ -1,5 +1,6 @@
-import { LoomIconButton, LoomTabStrip, LoomSplitHandle, LoomPanelLayout } from "foundation.slint";
+import { LoomIconButton, LoomButton, LoomTabStrip, LoomSplitHandle, LoomPanelLayout } from "foundation.slint";
 import { Theme } from "theme.slint";
+import { WriterFormatState } from "alignment_state.slint";
 import { PageThumbnailsPane } from "page_thumbnails.slint";
 
 /// One heading in the document outline. `level` is 1 for the largest heading;
@@ -25,10 +26,11 @@ export component WriterOutlinePane inherits Rectangle {
         if (root.entries.length <= 0) { return; }
         let clamped = clamp(i, 0, root.entries.length - 1);
         let row_y = clamped * root.row-stride;
+        let visible_h = max(60px, root.height - 96px);
         if (row_y < -root.outline-scroll-y) {
             root.outline-scroll-y = -row_y;
-        } else if (row_y + root.row-stride > -root.outline-scroll-y + 320px) {
-            root.outline-scroll-y = min(0px, 320px - (row_y + root.row-stride));
+        } else if (row_y + root.row-stride > -root.outline-scroll-y + visible_h) {
+            root.outline-scroll-y = min(0px, visible_h - (row_y + root.row-stride));
         }
         root.focused-index = clamped;
     }
@@ -192,6 +194,20 @@ export component WriterOutlinePane inherits Rectangle {
                     }
                     touch := TouchArea { clicked => { root.jump(idx); } }
                 }
+            }
+        }
+
+        if root.mode == 0 && root.entries.length > 0 : HorizontalLayout {
+            padding-left: Theme.tokens.space.md;
+            padding-right: Theme.tokens.space.md;
+            padding-bottom: Theme.tokens.space.sm;
+            LoomButton {
+                horizontal-stretch: 1;
+                height: Theme.scaled-control-height;
+                label: "Update TOC";
+                variant: "secondary";
+                accessible-name: "Update Table of Contents";
+                clicked => { WriterFormatState.update-toc(); }
             }
         }
     }

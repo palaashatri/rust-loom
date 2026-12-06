@@ -1,10 +1,21 @@
 import { Theme } from "theme.slint";
 
+/// One miniature layout block inside a page thumbnail card.
+export struct WriterThumbnailBlock {
+    x-frac: float,
+    y-frac: float,
+    w-frac: float,
+    h-frac: float,
+    kind: string, // "heading", "text", "table", "image", "equation"
+}
+
 /// One miniature page card in the left navigator's Pages mode.
 export struct WriterPageThumbnail {
     page-number: int,
     preview: string,
     active: bool,
+    dark-paper: bool,
+    blocks: [WriterThumbnailBlock],
 }
 
 /// Shared state for Page Thumbnails mode in the left navigator.
@@ -22,7 +33,7 @@ export component PageThumbnailsPane inherits Flickable {
     callback close-requested;
 
     property <length> card-w: max(84px, self.width - 2 * Theme.tokens.space.lg);
-    property <length> card-h: clamp(self.card-w * PageThumbnailsState.aspect-ratio, 72px, 168px);
+    property <length> card-h: max(48px, self.card-w * PageThumbnailsState.aspect-ratio);
     property <length> row-stride: self.card-h + Theme.tokens.space.xs + 18px + Theme.tokens.space.md;
     property <int> first-visible: max(0, Math.floor(-self.viewport-y / self.row-stride) - 2);
     property <int> visible-count: min(
@@ -56,7 +67,7 @@ export component PageThumbnailsPane inherits Flickable {
                     : card-focus.has-focus ? Theme.palette().focus
                     : card-touch.has-hover ? Theme.palette().border-strong
                     : Theme.palette().border;
-                background: Theme.palette().paper;
+                background: card.dark-paper ? #141418 : Theme.palette().paper;
                 drop-shadow-blur: card.active ? 10px : 6px;
                 drop-shadow-offset-y: 2px;
                 drop-shadow-color: Theme.palette().shadow;
@@ -66,29 +77,48 @@ export component PageThumbnailsPane inherits Flickable {
                 accessible-description: "Jump to page " + card.page-number;
                 accessible-action-default => { PageThumbnailsState.jump-to-page(card.page-number); }
 
-                VerticalLayout {
-                    padding: Theme.tokens.space.md;
-                    spacing: Theme.tokens.space.xs;
-                    alignment: start;
+                // Real miniature layout blocks mapped from paginated geometry.
+                for blk in card.blocks : Rectangle {
+                    x: clamp(blk.x-frac, 0.04, 0.92) * parent.width;
+                    y: clamp(blk.y-frac, 0.04, 0.94) * parent.height;
+                    width: max(4px, clamp(blk.w-frac, 0.05, 0.88) * parent.width);
+                    height: blk.kind == "heading" ? max(3px, blk.h-frac * parent.height)
+                        : blk.kind == "table" || blk.kind == "image" ? max(8px, blk.h-frac * parent.height)
+                        : max(1.5px, min(4px, blk.h-frac * parent.height));
+                    border-radius: blk.kind == "table" || blk.kind == "image" ? 2px : 1px;
+                    border-width: blk.kind == "table" || blk.kind == "image" ? 1px : 0px;
+                    border-color: blk.kind == "table" ? Theme.palette().accent.with-alpha(0.45)
+                        : blk.kind == "image" ? Theme.palette().border-strong
+                        : transparent;
+                    background: blk.kind == "heading"
+                        ? (card.dark-paper ? #E2E8F0 : #334155)
+                        : blk.kind == "table"
+                            ? (card.dark-paper ? #1E293B : #EEF2FF)
+                            : blk.kind == "image"
+                                ? (card.dark-paper ? #27272A : #E0F2FE)
+                                : blk.kind == "equation"
+                                    ? Theme.palette().selection-soft
+                                    : (card.dark-paper ? #71717A : #CBD5E1);
+                    opacity: blk.kind == "heading" ? 0.92 : 0.85;
+                    clip: true;
 
-                    if card.preview != "" : Text {
+                    if blk.kind == "table" : Rectangle {
+                        x: 0px; y: 0px; width: parent.width; height: min(4px, parent.height * 0.3);
+                        background: Theme.palette().accent.with-alpha(0.55);
+                    }
+                }
+
+                // Subtle title / excerpt caption overlaid cleanly only when no layout blocks exist
+                if card.blocks.length == 0 && card.preview != "" : VerticalLayout {
+                    padding: Theme.tokens.space.md;
+                    Text {
                         text: card.preview;
                         font-size: Theme.type.micro;
-                        color: Theme.palette().paper-ink;
+                        color: card.dark-paper ? #D4D4D8 : Theme.palette().paper-ink;
                         opacity: 0.72;
                         wrap: word-wrap;
                         overflow: elide;
-                        max-height: 44px;
                         horizontal-alignment: Theme.rtl ? right : left;
-                    }
-
-                    // Subtle miniature text-line skeleton below preview excerpt
-                    for line in [0, 1, 2, 3] : Rectangle {
-                        height: 3px;
-                        width: line == 3 ? 62% : line == 1 ? 92% : 100%;
-                        border-radius: 1.5px;
-                        background: Theme.palette().paper-muted;
-                        opacity: 0.25;
                     }
                 }
 

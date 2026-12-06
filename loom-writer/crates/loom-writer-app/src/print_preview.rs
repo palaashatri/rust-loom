@@ -172,18 +172,11 @@ fn build_working_document<'a>(
     revision_view: PdfRevisionView,
 ) -> (Cow<'a, WriterDocument>, usize) {
     let original_blocks = doc.blocks.len();
-    let mut working_doc = doc.clone();
-    let view_id = working_doc.next_id();
-    working_doc.push(RichBlock::new(
-        view_id,
-        "paragraph",
-        &format!("PDF view: {}", revision_view.name()),
-    ));
     if revision_view == PdfRevisionView::Final {
-        return (Cow::Owned(working_doc), original_blocks);
+        return (Cow::Borrowed(doc), original_blocks);
     }
 
-    let mut review_doc = working_doc;
+    let mut review_doc = doc.clone();
 
     let revisions = doc.tracked_changes.revisions();
     let heading_id = review_doc.next_id();

@@ -1,10 +1,12 @@
 use crate::{
     apply_with_history, GuiState, HistoryKind, WriterApp, WriterFormatState, WriterRulerState,
+    WriterTabStop,
 };
-use slint::ComponentHandle;
+use loom_writer_core::{TabStop, TabStopAlign};
+use slint::{ComponentHandle, VecModel};
 use std::rc::Rc;
 
-/// Wire live horizontal ruler margin and paragraph indent callbacks.
+/// Wire live horizontal ruler margin, paragraph indent, and tab-stop callbacks.
 pub(crate) fn wire(app: &WriterApp, state: &Rc<GuiState>) {
     let ruler = app.global::<WriterRulerState>();
 
@@ -48,6 +50,81 @@ pub(crate) fn wire(app: &WriterApp, state: &Rc<GuiState>) {
             apply_indent(&app, &state, None, Some(pt));
         });
     }
+    {
+        let weak = app.as_weak();
+        let state = Rc::clone(state);
+        ruler.on_add_tab_stop(move |pos_pt, align_idx| {
+            if let Some(app) = weak.upgrade() {
+                let max_pt = {
+                    let doc = state.current.borrow();
+                    let style = doc.page.page_style();
+                    (style.width_pt - style.margin_left_pt - style.margin_right_pt - 4.0).max(16.0)
+                };
+                mutate_tab_stops(&app, &state, |stops| {
+                    let clamped = pos_pt.clamp(8.0, max_pt);
+                    if !stops.iter().any(|t| (t.position_pt - clamped).abs() < 4.0) {
+                        stops.push(TabStop::new(clamped, TabStopAlign::from_index(align_idx)));
+                        stops.sort_by(|a, b| a.position_pt.total_cmp(&b.position_pt));
+                    }
+                });
+            }
+        });
+    }
+    {
+        let weak = app.as_weak();
+        let state = Rc::clone(state);
+        ruler.on_remove_tab_stop(move |idx| {
+            if let Some(app) = weak.upgrade() {
+                mutate_tab_stops(&app, &state, |stops| {
+                    if let Ok(i) = usize::try_from(idx) {
+                        if i < stops.len() {
+                            stops.remove(i);
+                        }
+                    }
+                });
+            }
+        });
+    }
+    {
+        let weak = app.as_weak();
+        let state = Rc::clone(state);
+        ruler.on_move_tab_stop(move |idx, pos_pt| {
+            if let Some(app) = weak.upgrade() {
+                let max_pt = {
+                    let doc = state.current.borrow();
+                    let style = doc.page.page_style();
+                    (style.width_pt - style.margin_left_pt - style.margin_right_pt - 4.0).max(16.0)
+                };
+                mutate_tab_stops(&app, &state, |stops| {
+                    if let Ok(i) = usize::try_from(idx) {
+                        if let Some(stop) = stops.get_mut(i) {
+                            stop.position_pt = pos_pt.clamp(8.0, max_pt);
+                        }
+                        stops.sort_by(|a, b| a.position_pt.total_cmp(&b.position_pt));
+                    }
+                });
+            }
+        });
+    }
+}
+
+fn mutate_tab_stops(app: &WriterApp, state: &Rc<GuiState>, mut f: impl FnMut(&mut Vec<TabStop>)) {
+    let mut next = state.current.borrow().clone();
+    let indices: Vec<usize> = loom_writer_core::selected_block_indices(&next, next.selection())
+        .into_iter()
+        .filter(|&i| {
+            next.blocks
+                .get(i)
+                .is_some_and(|b| b.kind != loom_writer_core::TABLE_BLOCK_KIND && !b.is_image())
+        })
+        .collect();
+    for idx in indices {
+        if let Some(block) = next.blocks.get_mut(idx) {
+            f(&mut block.tab_stops);
+        }
+    }
+    let _ = apply_with_history(app, state, next, HistoryKind::DocumentAction);
+    sync_from_document(app, &state.current.borrow());
 }
 
 fn apply_margin(
@@ -95,13 +172,27 @@ pub(crate) fn sync_from_document(app: &WriterApp, doc: &loom_writer_core::Writer
                 .get(i)
                 .is_some_and(|b| b.kind != loom_writer_core::TABLE_BLOCK_KIND && !b.is_image())
         });
-    let (li, fli) = first_para
+    let (li, fli, stops) = first_para
         .and_then(|i| doc.blocks.get(i))
-        .map(|b| (b.style.left_indent, b.style.first_line_indent))
-        .unwrap_or((0.0, 0.0));
+        .map(|b| {
+            (
+                b.style.left_indent,
+                b.style.first_line_indent,
+                b.tab_stops.clone(),
+            )
+        })
+        .unwrap_or_default();
     let ruler = app.global::<WriterRulerState>();
     ruler.set_left_indent_px(li);
     ruler.set_first_line_indent_px(fli);
+    let model: Vec<WriterTabStop> = stops
+        .into_iter()
+        .map(|t| WriterTabStop {
+            position_pt: t.position_pt,
+            align: t.align.index(),
+        })
+        .collect();
+    ruler.set_tab_stops(Rc::new(VecModel::from(model)).into());
 }
 
 fn apply_indent(

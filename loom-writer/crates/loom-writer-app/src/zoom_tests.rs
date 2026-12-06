@@ -65,10 +65,10 @@ fn zoom_button(app: &WriterApp, size: ViewportSize) {
 }
 
 fn expected_fit_zoom(app: &WriterApp, include_height: bool) -> f32 {
-    let width = ((app.get_view_width() - 48.0) / app.get_page_width_pt()).clamp(0.5, 2.0);
+    let width = ((app.get_view_width() - 48.0) / app.get_page_width_pt()).clamp(0.5, 4.0);
     if include_height {
         let height =
-            ((app.get_page_view_height() - 48.0) / app.get_page_height_pt()).clamp(0.5, 2.0);
+            ((app.get_page_view_height() - 48.0) / app.get_page_height_pt()).clamp(0.5, 4.0);
         width.min(height)
     } else {
         width

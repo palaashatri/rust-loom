@@ -783,8 +783,9 @@ impl WriterDocument {
         Ok(())
     }
 
-    /// Toggles a table option (`header_row`, `banded_rows` or `first_column`)
-    /// for the table containing `offset`.
+    /// Toggles a table option (`header_row`, `total_row`, `footer_row`,
+    /// `banded_rows`, `banded_columns`, or `first_column`) for the table
+    /// containing `offset`.
     pub fn toggle_table_option_at_offset(
         &mut self,
         offset: usize,
@@ -800,9 +801,57 @@ impl WriterDocument {
             .ok_or_else(|| "Failed to parse table".to_string())?;
         match option {
             "header_row" => table.header_row = !table.header_row,
+            "total_row" | "footer_row" => table.total_row = !table.total_row,
             "banded_rows" => table.banded_rows = !table.banded_rows,
+            "banded_columns" => table.banded_columns = !table.banded_columns,
             "first_column" => table.first_column = !table.first_column,
             _ => return Err(format!("Unknown table option '{option}'")),
+        }
+        self.set_table_rebasing_footnotes(index, table);
+        Ok(())
+    }
+
+    /// Sets the fill color of the cell at `offset` (or clears it when `None`).
+    pub fn set_table_cell_fill_at_offset(
+        &mut self,
+        offset: usize,
+        color: Option<&str>,
+    ) -> Result<(), String> {
+        let loc = self
+            .table_cell_at_offset(offset)
+            .ok_or_else(|| "Offset is not in a table".to_string())?;
+        let index = loc.block_index;
+        let mut table = self.blocks[index]
+            .typed_table()
+            .cloned()
+            .ok_or_else(|| "Failed to parse table".to_string())?;
+        if let Some(cell) = table.cell_mut(loc.row, loc.col) {
+            cell.style_override
+                .get_or_insert_with(Default::default)
+                .background_color = color.map(str::to_string);
+        }
+        self.set_table_rebasing_footnotes(index, table);
+        Ok(())
+    }
+
+    /// Sets the vertical alignment (`top`, `middle`, `bottom`) of the cell at `offset`.
+    pub fn set_table_cell_vertical_align_at_offset(
+        &mut self,
+        offset: usize,
+        align: loom_objects::VerticalAlign,
+    ) -> Result<(), String> {
+        let loc = self
+            .table_cell_at_offset(offset)
+            .ok_or_else(|| "Offset is not in a table".to_string())?;
+        let index = loc.block_index;
+        let mut table = self.blocks[index]
+            .typed_table()
+            .cloned()
+            .ok_or_else(|| "Failed to parse table".to_string())?;
+        if let Some(cell) = table.cell_mut(loc.row, loc.col) {
+            cell.style_override
+                .get_or_insert_with(Default::default)
+                .vertical_align = Some(align);
         }
         self.set_table_rebasing_footnotes(index, table);
         Ok(())

@@ -3,11 +3,11 @@
 // of the focused item, so Ctrl+A is caught here, selects the search text and is
 // not passed to the page. The palette ignores Ctrl keys. This scope takes no
 // focus on click, so clicks still reach the page beneath.
-import { CommandPalette, CommandPaletteItem } from "../../../../loom-core/crates/loom-ui/ui/components.slint";
+import { LoomCommandPalette, LoomCommandPaletteItem } from "foundation.slint";
 
 export component WriterPaletteHost inherits FocusScope {
     in property <bool> open;
-    in property <[CommandPaletteItem]> commands;
+    in property <[LoomCommandPaletteItem]> commands;
     in-out property <string> query;
     in-out property <bool> query-selected;
     in property <int> selected;
@@ -33,7 +33,7 @@ export component WriterPaletteHost inherits FocusScope {
         return reject;
     }
 
-    palette := CommandPalette {
+    palette := LoomCommandPalette {
         x: 0px;
         y: 0px;
         width: parent.width;

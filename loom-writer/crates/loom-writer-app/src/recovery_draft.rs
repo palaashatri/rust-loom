@@ -64,6 +64,7 @@ impl RecoveredDraft {
                     title,
                     page,
                     header_footer,
+                    layout_settings,
                     comments,
                     tracked_changes,
                     hyperlinks: _,
@@ -81,6 +82,7 @@ impl RecoveredDraft {
                 matches!(title.as_str(), "Untitled" | "Untitled Document")
                     && *page == Default::default()
                     && *header_footer == Default::default()
+                    && layout_settings.is_default()
                     && comments.is_empty()
                     && footnotes.is_empty()
                     && *tracked_changes == loom_writer_core::TrackedChanges::default()

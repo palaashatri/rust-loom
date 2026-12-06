@@ -528,6 +528,7 @@ fn project_inner(
                 label: format!("Picture: {}", picture.name),
                 image: picture.clone(),
                 z_order: ImageZOrder::from_image(picture),
+                border: block.image_border.clone(),
             });
             continue;
         }

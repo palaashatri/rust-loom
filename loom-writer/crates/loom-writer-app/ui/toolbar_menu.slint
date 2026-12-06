@@ -60,11 +60,19 @@ export component WriterToolbarMenu inherits Rectangle {
             { id: "view.appearance.catppuccin_latte", label: "Appearance: Catppuccin Latte", shortcut: "", checked: Theme.appearance == "catppuccin-latte", checkable: true, enabled: true },
         ]
         : root.kind == 2 ? [
-            { id: "view.zoom_in", label: "Zoom In", shortcut: root.primary-mod + "+=", checked: false, checkable: false, enabled: root.page-zoom < 1.99 },
+            { id: "view.zoom_in", label: "Zoom In", shortcut: root.primary-mod + "+=", checked: false, checkable: false, enabled: root.page-zoom < 3.99 },
             { id: "view.zoom_out", label: "Zoom Out", shortcut: root.primary-mod + "+-", checked: false, checkable: false, enabled: root.page-zoom > 0.51 },
             { id: "view.zoom_actual", label: "Actual Size", shortcut: root.primary-mod + "+0", checked: Math.abs(root.page-zoom - 1.0) < 0.01, checkable: true, enabled: true },
+            { id: "view.zoom_preset:50", label: "50%", shortcut: "", checked: Math.abs(root.page-zoom - 0.50) < 0.01, checkable: true, enabled: true },
+            { id: "view.zoom_preset:75", label: "75%", shortcut: "", checked: Math.abs(root.page-zoom - 0.75) < 0.01, checkable: true, enabled: true },
+            { id: "view.zoom_preset:125", label: "125%", shortcut: "", checked: Math.abs(root.page-zoom - 1.25) < 0.01, checkable: true, enabled: true },
+            { id: "view.zoom_preset:150", label: "150%", shortcut: "", checked: Math.abs(root.page-zoom - 1.50) < 0.01, checkable: true, enabled: true },
+            { id: "view.zoom_preset:200", label: "200%", shortcut: "", checked: Math.abs(root.page-zoom - 2.00) < 0.01, checkable: true, enabled: true },
+            { id: "view.zoom_preset:300", label: "300%", shortcut: "", checked: Math.abs(root.page-zoom - 3.00) < 0.01, checkable: true, enabled: true },
+            { id: "view.zoom_preset:400", label: "400%", shortcut: "", checked: Math.abs(root.page-zoom - 4.00) < 0.01, checkable: true, enabled: true },
             { id: "view.zoom_fit_width", label: "Fit Width", shortcut: "", checked: false, checkable: false, enabled: root.view-width > 48px && root.page-width-pt > 0.0 },
             { id: "view.zoom_fit_page", label: "Fit Page", shortcut: "", checked: false, checkable: false, enabled: root.view-width > 48px && root.view-height > 48px && root.page-width-pt > 0.0 && root.page-height-pt > 0.0 },
+            { id: "view.two_up", label: "Two-Up (Facing Pages)", shortcut: "", checked: WriterFormatState.two-up-pages, checkable: true, enabled: true },
         ]
         : root.kind == 3 ? [
             { id: "insert.page_break", label: "Page Break", shortcut: root.primary-mod + "+Enter", checked: false, checkable: false, enabled: true },
@@ -72,6 +80,9 @@ export component WriterToolbarMenu inherits Rectangle {
             { id: "insert.table", label: "Table", shortcut: "", checked: false, checkable: false, enabled: true },
             { id: "insert.image", label: "Picture...", shortcut: "", checked: false, checkable: false, enabled: true },
             { id: "insert.chart", label: "Chart from Clipboard", shortcut: "", checked: false, checkable: false, enabled: true },
+            { id: "insert.equation", label: "Equation\u{2026}", shortcut: "", checked: false, checkable: false, enabled: true },
+            { id: "insert.toc", label: "Table of Contents", shortcut: "", checked: false, checkable: false, enabled: true },
+            { id: "insert.update_toc", label: "Update Table of Contents", shortcut: "", checked: false, checkable: false, enabled: true },
             { id: "insert.comment", label: "Comment", shortcut: "", checked: false, checkable: false, enabled: true },
             { id: "insert.header_footer", label: "Headers & Footers\u{2026}", shortcut: root.primary-mod + "+" + root.alt-mod + "+H", checked: false, checkable: false, enabled: true },
             { id: "writer.footnotes", label: "Footnotes\u{2026}", shortcut: root.primary-mod + "+" + root.alt-mod + "+F", checked: false, checkable: false, enabled: true },
