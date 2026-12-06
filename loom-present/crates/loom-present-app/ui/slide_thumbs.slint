@@ -20,6 +20,11 @@ export struct ThumbRows {
     bg-color: color,
     has-dynamic-bg: bool,
     dynamic-bg-image: image,
+    hidden: bool,
+    indent: int,
+    is-group-header: bool,
+    collapsed: bool,
+    hidden-by-parent: bool,
 }
 
 /// A miniature slide: the editor's own slide canvas at thumbnail size, drawn
@@ -38,6 +43,7 @@ export component MiniSlide inherits Rectangle {
     PresentSlideCanvas {
         width: 100%;
         height: 100%;
+        opacity: root.rows.hidden ? 0.42 : 1.0;
         aspect-ratio-wide: root.aspect-ratio-wide;
         editing-enabled: false;
         fit-screen: true;
@@ -59,6 +65,24 @@ export component MiniSlide inherits Rectangle {
         has-dynamic-bg: root.live-dynamic-bg ? true : root.rows.has-dynamic-bg;
         dynamic-bg-image: root.live-dynamic-bg ? root.live-dynamic-bg-image : root.rows.dynamic-bg-image;
     }
+    if root.rows.hidden : Rectangle {
+        x: parent.width - self.width - 4px;
+        y: 4px;
+        width: skipped-lbl.preferred-width + 8px;
+        height: 16px;
+        border-radius: 4px;
+        background: Theme.palette().ink;
+        opacity: 0.85;
+        skipped-lbl := Text {
+            text: "Skipped";
+            font-size: 9px;
+            font-weight: 700;
+            color: Theme.palette().paper;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+    }
 }
 
 /// One slide in the strip: its number and the real slide, scaled down.
@@ -77,6 +101,7 @@ component PresentSlideThumbnail inherits Rectangle {
     callback clicked;
     /// Ctrl+Up (-1) or Ctrl+Down (1) on the focused thumbnail.
     callback move-requested(int);
+    callback toggle-group;
     changed want-focus => { if (root.want-focus == root.index) { thumb-focus.focus(); } }
     /// Bumped by the controller to move focus to the active slide's thumbnail.
     in property <int> focus-tick: 0;
@@ -110,8 +135,24 @@ component PresentSlideThumbnail inherits Rectangle {
 
     HorizontalLayout {
         spacing: Theme.tokens.space.sm;
-        padding: Theme.tokens.space.sm;
+        padding-top: Theme.tokens.space.sm;
+        padding-bottom: Theme.tokens.space.sm;
+        padding-left: Theme.rtl ? Theme.tokens.space.sm : Theme.tokens.space.sm + root.rows.indent * 12px;
+        padding-right: Theme.rtl ? Theme.tokens.space.sm + root.rows.indent * 12px : Theme.tokens.space.sm;
         cross-axis-alignment: center;
+        if root.rows.is-group-header : Rectangle {
+            width: 16px;
+            height: 20px;
+            Text {
+                text: root.rows.collapsed ? "▸" : "▾";
+                font-size: Theme.type.caption;
+                color: Theme.palette().ink-secondary;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                accessible-role: none;
+            }
+            TouchArea { clicked => { root.toggle-group(); } }
+        }
         // The slide number sits at the reading-start edge: left in LTR, right in RTL,
         // highlighted with a crisp accent pill badge for the active slide.
         if !Theme.rtl : Rectangle {
@@ -181,6 +222,7 @@ export component PresentSlideStrip inherits FocusScope {
     callback move-slide-down;
     /// Move slide `from` so it ends up at position `to` (both slide indices).
     callback reorder-slide(int, int);
+    callback toggle-group(int);
     /// A drag that took keyboard focus ended; the editor should have it back.
     callback drag-finished;
     /// First slide index and number of slides currently instantiated.
@@ -311,11 +353,12 @@ export component PresentSlideStrip inherits FocusScope {
             // keyboard focus from the focused thumbnail) on each refresh.
             for k in 32 : PresentSlideThumbnail {
                 property <int> slide: root.first-row + k;
-                visible: k < root.row-count && self.slide < root.titles.length;
+                property <bool> is-collapsed-child: self.slide < root.thumbs.length && root.thumbs[self.slide].hidden-by-parent;
+                visible: k < root.row-count && self.slide < root.titles.length && !self.is-collapsed-child;
                 x: 0px;
                 y: self.slide * root.pitch;
                 width: strip-flick.width;
-                row-height: root.row-height;
+                row-height: self.is-collapsed-child ? 0px : root.row-height;
                 index: self.slide;
                 count: root.titles.length;
                 title: root.titles[self.slide];
@@ -326,6 +369,7 @@ export component PresentSlideStrip inherits FocusScope {
                 focus-tick: root.focus-active-tick;
                 aspect-ratio-wide: root.aspect-ratio-wide;
                 clicked => { root.select-slide(self.slide); }
+                toggle-group => { root.toggle-group(self.slide); }
                 move-requested(delta) => {
                     let to = self.slide + delta;
                     if (to >= 0 && to < root.titles.length) {

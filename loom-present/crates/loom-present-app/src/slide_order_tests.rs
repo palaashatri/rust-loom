@@ -936,7 +936,8 @@ fn save_reopen_and_both_exports_follow_the_new_order() {
 
     app.invoke_save_deck();
     let reopened =
-        load_presentation_session(&std::fs::read(&deck).expect("saved")).expect("reopen");
+        loom_present_core::load_presentation_session(&std::fs::read(&deck).expect("saved"))
+            .expect("reopen");
     let reopened_titles: Vec<String> = reopened
         .document
         .slides
@@ -980,7 +981,7 @@ fn a_move_marks_the_recovery_draft_stale_and_the_draft_restores_the_order() {
     // What a draft holds is the document and transitions of this session.
     let order = titles(&s.state);
     let bytes = save_presentation_session(&s.state.session.borrow()).expect("draft bytes");
-    let restored = load_presentation_session(&bytes).expect("restore");
+    let restored = loom_present_core::load_presentation_session(&bytes).expect("restore");
     let restored_titles: Vec<String> = restored
         .document
         .slides

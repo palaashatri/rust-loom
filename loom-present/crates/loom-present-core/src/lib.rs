@@ -7,39 +7,54 @@ use loom_package::zip::{self, PackageArchive};
 use serde::{Deserialize, Serialize};
 pub mod animations;
 pub mod arrange;
+pub mod boolean_ops;
 pub mod dynamic_bg;
 mod element_style;
 pub mod find_replace;
 pub mod group_lock;
+pub mod image_edit;
 pub mod list_text;
+pub mod master_slides;
 pub mod morph;
 mod pdf_export;
 mod pictures;
-mod pptx_export;
+pub mod pptx_export;
 mod pptx_titles;
+pub mod presenter_model;
 pub mod print_layout;
 pub mod rich_style;
 pub mod rich_text;
 mod session_history;
-mod slide_order;
+pub mod slide_order;
+pub mod snapping;
 mod tables;
 pub mod templates;
 pub use animations::*;
 pub use arrange::{AlignMode, DistributeAxis};
+pub use boolean_ops::{combine_shapes_on_slide, BooleanOp};
 pub use dynamic_bg::{render_dynamic_frame, DynamicBackground, DynamicBgPreset};
 pub use find_replace::{find_matches, replace_all, replace_match, TextMatch};
+pub use image_edit::{
+    apply_crop_rgba, apply_instant_alpha_rgba, apply_shape_mask_rgba, ImageCrop, ImageMaskShape,
+};
 pub use list_text::*;
+pub use master_slides::{apply_master_to_deck, apply_master_to_slide, master_presets, MasterSlide};
 pub use morph::{
     compute_morph_plan, ease_in_out_cubic, interpolate_morph_frame, MorphElementPair,
     MorphFrameItem, MorphItemKind, MorphPlan, MorphRect,
 };
 pub use pictures::{lock_aspect, ImageAsset, ImageFormat};
+pub use presenter_model::{
+    AnnotationDrawingTool, AnnotationStroke, PresenterDisplayConfig, PresenterSession,
+    RehearsalReport, SlideAnnotationOverlay, SlideTimingRecord,
+};
 pub use print_layout::{
     export_pdf_with_options, preview_print_pages, PaperSize, PrintLayout, PrintOptions,
     PrintOrientation, PrintPagePreview,
 };
 pub use rich_style::*;
 pub use rich_text::{StyledTextRun, TextRangeStyleChange};
+pub use snapping::{calculate_smart_snapping, EqualSpacingGuide, SnapGuide, SnapResult};
 pub use templates::{
     apply_theme_preset, document_from_template, template_catalog, SlideTheme, TemplateDescriptor,
 };
@@ -147,6 +162,16 @@ impl SlideElement {
     }
 }
 
+/// A slide-level review comment (Keynote Comment toolbar item).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SlideComment {
+    pub id: String,
+    pub author: String,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub resolved: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Slide {
     pub id: String,
@@ -161,6 +186,12 @@ pub struct Slide {
     pub animations: Vec<AnimationEntry>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub hidden: bool,
+    #[serde(default)]
+    pub indent_level: u8,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub section_collapsed: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub comments: Vec<SlideComment>,
 }
 
 impl Slide {
@@ -175,6 +206,9 @@ impl Slide {
             dynamic_bg: None,
             animations: Vec::new(),
             hidden: false,
+            indent_level: 0,
+            section_collapsed: false,
+            comments: Vec::new(),
         }
     }
 
@@ -761,35 +795,6 @@ fn point_in_rotated_rect(
     local_x.abs() <= width / 2.0 && local_y.abs() <= height / 2.0
 }
 
-/// Slide master template for uniform slide deck styling and layouts.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct MasterSlide {
-    pub id: String,
-    pub name: String,
-    pub bg_color: String,
-    pub default_title_color: String,
-    pub default_body_color: String,
-    pub footer_text: String,
-}
-
-impl Default for MasterSlide {
-    fn default() -> Self {
-        Self {
-            id: "master-default".into(),
-            name: "Standard Master".into(),
-            bg_color: "#1e1e2e".into(),
-            default_title_color: "#cdd6f4".into(),
-            default_body_color: "#a6adc8".into(),
-            footer_text: "Loom Presentation".into(),
-        }
-    }
-}
-
-/// Applies a master slide template's styling to a target slide.
-pub fn apply_master_to_slide(slide: &mut Slide, master: &MasterSlide) {
-    slide.bg_color = master.bg_color.clone();
-}
-
 /// Type of scene node within a slide hierarchy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SceneNodeType {
@@ -867,299 +872,6 @@ impl SceneNode {
     }
 }
 
-/// Alignment guide line generated when objects snap to common edges or centers.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct SnapGuide {
-    pub position: f32,
-    pub is_vertical: bool,
-}
-
-/// Result of smart snapping computation containing adjusted coordinates and active guide lines.
-#[derive(Debug, Clone, PartialEq)]
-pub struct SnapResult {
-    pub snapped_x: f32,
-    pub snapped_y: f32,
-    pub guides: Vec<SnapGuide>,
-}
-
-/// Computes intelligent object alignment snapping against neighboring elements.
-pub fn calculate_smart_snapping(
-    moving_bounds: (f32, f32, f32, f32),
-    reference_bounds: &[(f32, f32, f32, f32)],
-    threshold_px: f32,
-) -> SnapResult {
-    let (mx, my, mw, mh) = moving_bounds;
-    let mut snapped_x = mx;
-    let mut snapped_y = my;
-    let mut guides = Vec::new();
-
-    let m_left = mx;
-    let m_center_x = mx + mw / 2.0;
-    let m_right = mx + mw;
-
-    let m_top = my;
-    let m_center_y = my + mh / 2.0;
-    let m_bottom = my + mh;
-
-    let mut x_snapped = false;
-    let mut y_snapped = false;
-
-    for &(rx, ry, rw, rh) in reference_bounds {
-        let r_left = rx;
-        let r_center_x = rx + rw / 2.0;
-        let r_right = rx + rw;
-
-        let r_top = ry;
-        let r_center_y = ry + rh / 2.0;
-        let r_bottom = ry + rh;
-
-        // X snapping (left-to-left, center-to-center, right-to-right)
-        if !x_snapped {
-            if (m_left - r_left).abs() <= threshold_px {
-                snapped_x = r_left;
-                guides.push(SnapGuide {
-                    position: r_left,
-                    is_vertical: true,
-                });
-                x_snapped = true;
-            } else if (m_center_x - r_center_x).abs() <= threshold_px {
-                snapped_x = r_center_x - mw / 2.0;
-                guides.push(SnapGuide {
-                    position: r_center_x,
-                    is_vertical: true,
-                });
-                x_snapped = true;
-            } else if (m_right - r_right).abs() <= threshold_px {
-                snapped_x = r_right - mw;
-                guides.push(SnapGuide {
-                    position: r_right,
-                    is_vertical: true,
-                });
-                x_snapped = true;
-            }
-        }
-
-        // Y snapping (top-to-top, center-to-center, bottom-to-bottom)
-        if !y_snapped {
-            if (m_top - r_top).abs() <= threshold_px {
-                snapped_y = r_top;
-                guides.push(SnapGuide {
-                    position: r_top,
-                    is_vertical: false,
-                });
-                y_snapped = true;
-            } else if (m_center_y - r_center_y).abs() <= threshold_px {
-                snapped_y = r_center_y - mh / 2.0;
-                guides.push(SnapGuide {
-                    position: r_center_y,
-                    is_vertical: false,
-                });
-                y_snapped = true;
-            } else if (m_bottom - r_bottom).abs() <= threshold_px {
-                snapped_y = r_bottom - mh;
-                guides.push(SnapGuide {
-                    position: r_bottom,
-                    is_vertical: false,
-                });
-                y_snapped = true;
-            }
-        }
-    }
-
-    SnapResult {
-        snapped_x,
-        snapped_y,
-        guides,
-    }
-}
-
-/// Live presentation session state tracking slide progression, timers, and display modes.
-/// Per-slide rehearsal duration record.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct SlideTimingRecord {
-    pub slide_index: usize,
-    pub duration_seconds: f64,
-}
-
-/// Summary report of a presentation rehearsal session.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct RehearsalReport {
-    pub total_duration_seconds: f64,
-    pub slide_timings: Vec<SlideTimingRecord>,
-}
-
-impl RehearsalReport {
-    /// Computes the average speaking time per slide in seconds.
-    pub fn average_seconds_per_slide(&self) -> f64 {
-        if self.slide_timings.is_empty() {
-            0.0
-        } else {
-            self.total_duration_seconds / self.slide_timings.len() as f64
-        }
-    }
-
-    /// Finds the slide index with the longest presentation duration.
-    pub fn longest_slide(&self) -> Option<(usize, f64)> {
-        self.slide_timings
-            .iter()
-            .max_by(|a, b| {
-                a.duration_seconds
-                    .partial_cmp(&b.duration_seconds)
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            })
-            .map(|rec| (rec.slide_index, rec.duration_seconds))
-    }
-}
-
-/// Live presenter drawing annotation tools.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub enum AnnotationDrawingTool {
-    #[default]
-    Pen,
-    Highlighter,
-    LaserPointer,
-    Eraser,
-}
-
-/// A freehand vector stroke drawn on a presentation slide during a live session.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct AnnotationStroke {
-    pub tool: AnnotationDrawingTool,
-    pub color: String,
-    pub width: f32,
-    pub points: Vec<(f32, f32)>,
-}
-
-/// Collection of annotations drawn over a single slide.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-pub struct SlideAnnotationOverlay {
-    pub slide_index: usize,
-    pub strokes: Vec<AnnotationStroke>,
-}
-
-impl SlideAnnotationOverlay {
-    pub fn new(slide_index: usize) -> Self {
-        Self {
-            slide_index,
-            strokes: Vec::new(),
-        }
-    }
-
-    pub fn add_stroke(&mut self, stroke: AnnotationStroke) {
-        self.strokes.push(stroke);
-    }
-
-    pub fn clear(&mut self) {
-        self.strokes.clear();
-    }
-
-    pub fn total_points(&self) -> usize {
-        self.strokes.iter().map(|s| s.points.len()).sum()
-    }
-}
-
-/// Live presentation session state tracking slide progression, timers, display modes, and drawing annotations.
-#[derive(Debug, Clone, PartialEq)]
-pub struct PresenterSession {
-    pub current_slide_index: usize,
-    pub total_slides: usize,
-    pub elapsed_seconds: f64,
-    pub current_slide_seconds: f64,
-    pub is_paused: bool,
-    pub is_blanked: bool,
-    pub recorded_timings: Vec<SlideTimingRecord>,
-    pub annotations: std::collections::BTreeMap<usize, SlideAnnotationOverlay>,
-}
-
-impl PresenterSession {
-    pub fn new(total_slides: usize) -> Self {
-        Self {
-            current_slide_index: 0,
-            total_slides: total_slides.max(1),
-            elapsed_seconds: 0.0,
-            current_slide_seconds: 0.0,
-            is_paused: false,
-            is_blanked: false,
-            recorded_timings: Vec::new(),
-            annotations: std::collections::BTreeMap::new(),
-        }
-    }
-
-    /// Adds an annotation stroke to the current slide.
-    pub fn add_annotation_stroke(&mut self, stroke: AnnotationStroke) {
-        let entry = self
-            .annotations
-            .entry(self.current_slide_index)
-            .or_insert_with(|| SlideAnnotationOverlay::new(self.current_slide_index));
-        entry.add_stroke(stroke);
-    }
-
-    /// Clears annotations on the specified slide index.
-    pub fn clear_annotations(&mut self, slide_index: usize) {
-        if let Some(overlay) = self.annotations.get_mut(&slide_index) {
-            overlay.clear();
-        }
-    }
-
-    /// Records time on current slide and advances to the next slide if not on the last slide.
-    pub fn advance_slide(&mut self) -> bool {
-        if self.current_slide_index + 1 < self.total_slides {
-            self.recorded_timings.push(SlideTimingRecord {
-                slide_index: self.current_slide_index,
-                duration_seconds: self.current_slide_seconds,
-            });
-            self.current_slide_index += 1;
-            self.current_slide_seconds = 0.0;
-            true
-        } else {
-            false
-        }
-    }
-
-    /// Returns to the previous slide if not on the first slide.
-    pub fn previous_slide(&mut self) -> bool {
-        if self.current_slide_index > 0 {
-            self.current_slide_index -= 1;
-            self.current_slide_seconds = 0.0;
-            true
-        } else {
-            false
-        }
-    }
-
-    /// Toggles the elapsed presentation timer pause state.
-    pub fn toggle_pause(&mut self) {
-        self.is_paused = !self.is_paused;
-    }
-
-    /// Toggles screen blanking (e.g. audience focus on speaker).
-    pub fn toggle_blank(&mut self) {
-        self.is_blanked = !self.is_blanked;
-    }
-
-    /// Advances the presentation timer.
-    pub fn tick(&mut self, delta_seconds: f64) {
-        if !self.is_paused && delta_seconds > 0.0 {
-            self.elapsed_seconds += delta_seconds;
-            self.current_slide_seconds += delta_seconds;
-        }
-    }
-
-    /// Finalizes the rehearsal and returns a summary report.
-    pub fn finish_rehearsal(&mut self) -> RehearsalReport {
-        let mut timings = self.recorded_timings.clone();
-        timings.push(SlideTimingRecord {
-            slide_index: self.current_slide_index,
-            duration_seconds: self.current_slide_seconds,
-        });
-
-        RehearsalReport {
-            total_duration_seconds: self.elapsed_seconds,
-            slide_timings: timings,
-        }
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PresentationDocument {
     pub id: String,
@@ -1174,6 +886,10 @@ pub struct PresentationDocument {
     pub footer_text: String,
     #[serde(default)]
     pub show_slide_number: bool,
+    #[serde(default)]
+    pub master: MasterSlide,
+    #[serde(default)]
+    pub presenter_display: PresenterDisplayConfig,
     /// Embedded picture data keyed by asset id.
     #[serde(skip)]
     pub assets: std::collections::BTreeMap<String, ImageAsset>,
@@ -1195,6 +911,8 @@ impl PresentationDocument {
             aspect_ratio_wide: true,
             footer_text: String::new(),
             show_slide_number: false,
+            master: MasterSlide::default(),
+            presenter_display: PresenterDisplayConfig::default(),
             assets: Default::default(),
         };
         let mut cover = Slide::new("slide-1", "Title Slide", "cover");

@@ -5,7 +5,7 @@ use std::rc::Rc;
 use slint::{ComponentHandle, Model, SharedString, VecModel};
 
 use crate::palette_rank;
-use crate::{appearance, CommandPaletteItem, PresentApp};
+use crate::{appearance, LoomCommandPaletteItem, PresentApp};
 
 /// Commands exposed through the command palette. Dispatch reuses the same
 /// application callbacks as the toolbar and menus.
@@ -411,9 +411,9 @@ pub fn master_palette(app: &PresentApp) -> Vec<PaletteCommand> {
 }
 
 pub fn rebuild_palette(app: &PresentApp, query: &str) {
-    let items: Vec<CommandPaletteItem> = palette_rank::matching(master_palette(app), query)
+    let items: Vec<LoomCommandPaletteItem> = palette_rank::matching(master_palette(app), query)
         .into_iter()
-        .map(|c| CommandPaletteItem {
+        .map(|c| LoomCommandPaletteItem {
             id: c.id.into(),
             label: c.label.into(),
             shortcut: c.shortcut.into(),

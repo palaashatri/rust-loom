@@ -1,3 +1,4 @@
+use crate::image_edit::{ImageCrop, ImageMaskShape};
 use serde::{Deserialize, Serialize};
 
 /// Drop shadow effect configuration.
@@ -83,6 +84,14 @@ pub struct ElementEffects {
     pub shadow: Option<DropShadowConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gradient: Option<GradientFill>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crop: Option<ImageCrop>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mask: Option<ImageMaskShape>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_kind: Option<String>,
 }
 
 impl Default for ElementEffects {
@@ -95,6 +104,10 @@ impl Default for ElementEffects {
             stroke_dash: StrokeDash::Solid,
             shadow: None,
             gradient: None,
+            custom_path: None,
+            crop: None,
+            mask: None,
+            media_kind: None,
         }
     }
 }
@@ -108,6 +121,10 @@ impl ElementEffects {
             && self.stroke_dash == StrokeDash::Solid
             && self.shadow.is_none()
             && self.gradient.is_none()
+            && self.custom_path.is_none()
+            && self.crop.is_none()
+            && self.mask.is_none()
+            && self.media_kind.is_none()
     }
 }
 
@@ -157,6 +174,7 @@ mod tests {
             stroke_dash: StrokeDash::Dashed,
             shadow: Some(DropShadowConfig::default()),
             gradient: Some(GradientFill::default()),
+            ..Default::default()
         };
         let json = serde_json::to_string(&e).unwrap();
         let parsed: ElementEffects = serde_json::from_str(&json).unwrap();

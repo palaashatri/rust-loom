@@ -120,15 +120,38 @@ pub(crate) fn record_recent(deck_path: &Path) {
     let _ = record_recent_at(&settings_path(), deck_path);
 }
 
+fn shorten_folder_path(folder: &Path, home: Option<&Path>) -> String {
+    if let Some(home_dir) = home {
+        if let Ok(rel) = folder.strip_prefix(home_dir) {
+            let rel_s = rel.to_string_lossy();
+            if rel_s.is_empty() {
+                return "~".to_string();
+            }
+            return format!("~/{rel_s}");
+        }
+    }
+    let parts: Vec<&str> = folder
+        .components()
+        .filter_map(|c| c.as_os_str().to_str())
+        .filter(|s| !s.is_empty() && *s != "/")
+        .collect();
+    if parts.len() > 2 {
+        format!("…/{}/{}", parts[parts.len() - 2], parts[parts.len() - 1])
+    } else {
+        folder.to_string_lossy().into_owned()
+    }
+}
+
 fn to_deck_entry(path: &Path, now: SystemTime) -> StartHubDeckEntry {
     let name = path
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("Untitled Deck")
         .to_string();
+    let home = std::env::var_os("HOME").map(PathBuf::from);
     let folder = path
         .parent()
-        .map(|p| p.to_string_lossy().into_owned())
+        .map(|p| shorten_folder_path(p, home.as_deref()))
         .unwrap_or_default();
     let modified_label = std::fs::metadata(path)
         .and_then(|m| m.modified())

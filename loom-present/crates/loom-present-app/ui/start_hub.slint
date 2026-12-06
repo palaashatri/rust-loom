@@ -162,68 +162,109 @@ export component StartHubModal inherits Rectangle {
 
                 // Branded coral header
                 Rectangle {
-                    height: 68px;
+                    min-height: max(68px, Theme.scaled-control-height + 24px);
                     background: Theme.palette().chrome;
 
-                    Image {
-                        x: Theme.rtl ? parent.width - 36px - Theme.tokens.space.xl : Theme.tokens.space.xl;
-                        y: (parent.height - self.height) / 2;
-                        width: 36px;
-                        height: 36px;
-                        source: @image-url("../../../../loom-core/crates/loom-ui/ui/app-icons/loom-present.512.png");
-                        image-fit: contain;
-                    }
-
-                    VerticalLayout {
-                        x: Theme.rtl ? Theme.tokens.space.xl + 260px : Theme.tokens.space.xl + 46px;
-                        y: (parent.height - self.preferred-height) / 2;
-                        width: max(120px, parent.width - Theme.tokens.space.xl * 2 - 310px);
-                        height: self.preferred-height;
-                        spacing: 2px;
-                        Text {
-                            text: "Loom Present";
-                            color: Theme.palette().ink;
-                            font-family: Theme.ui-font-family;
-                            font-size: Theme.type.title;
-                            font-weight: 700;
-                            horizontal-alignment: Theme.rtl ? right : left;
-                        }
-                        Text {
-                            text: "Start a new deck or reopen a recent presentation";
-                            color: Theme.palette().ink-secondary;
-                            font-family: Theme.ui-font-family;
-                            font-size: Theme.type.caption;
-                            horizontal-alignment: Theme.rtl ? right : left;
-                            overflow: elide;
-                        }
-                    }
-
                     HorizontalLayout {
-                        x: Theme.rtl ? Theme.tokens.space.lg : parent.width - self.preferred-width - Theme.tokens.space.lg;
-                        y: (parent.height - self.preferred-height) / 2;
-                        width: self.preferred-width;
-                        height: self.preferred-height;
-                        spacing: Theme.tokens.space.sm;
+                        padding-left: Theme.tokens.space.xl;
+                        padding-right: Theme.tokens.space.lg;
+                        padding-top: Theme.tokens.space.sm;
+                        padding-bottom: Theme.tokens.space.sm;
+                        spacing: Theme.tokens.space.md;
+                        cross-axis-alignment: center;
 
-                        LoomButton {
-                            label: "Open File...";
-                            icon: "folder-open";
-                            variant: "secondary";
-                            accessible-name: "Open Presentation File";
-                            clicked => { StartHubState.open-file(); }
+                        if Theme.rtl : HorizontalLayout {
+                            spacing: Theme.tokens.space.sm;
+                            cross-axis-alignment: center;
+                            LoomIconButton {
+                                icon: "close";
+                                label: "Close Start Hub";
+                                tooltip: "Close Start Hub";
+                                width: Theme.scaled-control-height;
+                                height: Theme.scaled-control-height;
+                                clicked => { StartHubState.close-hub(); }
+                            }
+                            LoomButton {
+                                label: "New Presentation";
+                                icon: "plus";
+                                variant: "primary";
+                                height: Theme.scaled-control-height;
+                                accessible-name: "New Presentation from Template Chooser";
+                                clicked => { StartHubState.new-presentation(); }
+                            }
+                            LoomButton {
+                                label: "Open File...";
+                                icon: "folder-open";
+                                variant: "secondary";
+                                height: Theme.scaled-control-height;
+                                accessible-name: "Open Presentation File";
+                                clicked => { StartHubState.open-file(); }
+                            }
                         }
-                        LoomButton {
-                            label: "New Presentation";
-                            icon: "plus";
-                            variant: "primary";
-                            accessible-name: "New Presentation from Template Chooser";
-                            clicked => { StartHubState.new-presentation(); }
+
+                        if !Theme.rtl : Image {
+                            width: 36px;
+                            height: 36px;
+                            source: @image-url("../../../../loom-core/crates/loom-ui/ui/app-icons/loom-present.512.png");
+                            image-fit: contain;
                         }
-                        LoomIconButton {
-                            icon: "close";
-                            label: "Close Start Hub";
-                            tooltip: "Close Start Hub";
-                            clicked => { StartHubState.close-hub(); }
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            spacing: 2px;
+                            Text {
+                                text: "Loom Present";
+                                color: Theme.palette().ink;
+                                font-family: Theme.ui-font-family;
+                                font-size: Theme.type.title;
+                                font-weight: 700;
+                                horizontal-alignment: Theme.rtl ? right : left;
+                            }
+                            Text {
+                                text: "Start a new deck or reopen a recent presentation";
+                                color: Theme.palette().ink-secondary;
+                                font-family: Theme.ui-font-family;
+                                font-size: Theme.type.caption;
+                                horizontal-alignment: Theme.rtl ? right : left;
+                                overflow: elide;
+                            }
+                        }
+
+                        if Theme.rtl : Image {
+                            width: 36px;
+                            height: 36px;
+                            source: @image-url("../../../../loom-core/crates/loom-ui/ui/app-icons/loom-present.512.png");
+                            image-fit: contain;
+                        }
+
+                        if !Theme.rtl : HorizontalLayout {
+                            spacing: Theme.tokens.space.sm;
+                            cross-axis-alignment: center;
+                            LoomButton {
+                                label: "Open File...";
+                                icon: "folder-open";
+                                variant: "secondary";
+                                height: Theme.scaled-control-height;
+                                accessible-name: "Open Presentation File";
+                                clicked => { StartHubState.open-file(); }
+                            }
+                            LoomButton {
+                                label: "New Presentation";
+                                icon: "plus";
+                                variant: "primary";
+                                height: Theme.scaled-control-height;
+                                accessible-name: "New Presentation from Template Chooser";
+                                clicked => { StartHubState.new-presentation(); }
+                            }
+                            LoomIconButton {
+                                icon: "close";
+                                label: "Close Start Hub";
+                                tooltip: "Close Start Hub";
+                                width: Theme.scaled-control-height;
+                                height: Theme.scaled-control-height;
+                                clicked => { StartHubState.close-hub(); }
+                            }
                         }
                     }
                 }

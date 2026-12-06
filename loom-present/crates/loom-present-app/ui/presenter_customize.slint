@@ -1,0 +1,71 @@
+import { Theme } from "theme.slint";
+import { LoomButton, LoomSectionHeader } from "foundation.slint";
+
+/// Customize Presenter Display modal inside PresenterView (Keynote 14.5 parity).
+export component CustomizePresenterOverlay inherits Rectangle {
+    in-out property <bool> open: false;
+    in-out property <bool> show-clock: true;
+    in-out property <bool> show-timer: true;
+    in-out property <bool> show-current: true;
+    in-out property <bool> show-next: true;
+    in-out property <bool> show-notes: true;
+    in-out property <bool> swap-displays: false;
+
+    width: 100%;
+    height: 100%;
+    visible: root.open;
+    background: Theme.palette().scrim;
+
+    TouchArea { width: 100%; height: 100%; }
+
+    Rectangle {
+        width: 360px;
+        height: card-col.preferred-height;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: Theme.tokens.metrics.radius-large;
+        background: Theme.palette().surface;
+        border-width: 1px;
+        border-color: Theme.palette().border-strong;
+        drop-shadow-blur: 24px;
+        drop-shadow-offset-y: 8px;
+        drop-shadow-color: Theme.palette().shadow;
+
+        card-col := VerticalLayout {
+            padding: Theme.tokens.space.xl;
+            spacing: Theme.tokens.space.sm;
+
+            LoomSectionHeader { title: "Customize Presenter Display"; }
+            LoomButton {
+                label: root.show-timer ? "Elapsed Timer: Shown" : "Elapsed Timer: Hidden";
+                variant: root.show-timer ? "primary" : "secondary";
+                clicked => { root.show-timer = !root.show-timer; }
+            }
+            LoomButton {
+                label: root.show-current ? "Current Slide: Shown" : "Current Slide: Hidden";
+                variant: root.show-current ? "primary" : "secondary";
+                clicked => { root.show-current = !root.show-current; }
+            }
+            LoomButton {
+                label: root.show-next ? "Next Slide: Shown" : "Next Slide: Hidden";
+                variant: root.show-next ? "primary" : "secondary";
+                clicked => { root.show-next = !root.show-next; }
+            }
+            LoomButton {
+                label: root.show-notes ? "Speaker Notes: Shown" : "Speaker Notes: Hidden";
+                variant: root.show-notes ? "primary" : "secondary";
+                clicked => { root.show-notes = !root.show-notes; }
+            }
+            LoomButton {
+                label: root.swap-displays ? "Swap Panes: On" : "Swap Panes: Off";
+                variant: root.swap-displays ? "primary" : "secondary";
+                clicked => { root.swap-displays = !root.swap-displays; }
+            }
+            LoomButton {
+                label: "Done";
+                variant: "primary";
+                clicked => { root.open = false; }
+            }
+        }
+    }
+}

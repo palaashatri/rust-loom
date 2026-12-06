@@ -1,6 +1,6 @@
 import {
     LoomButton, LoomIconButton, LoomStatusBar, LoomStatusText,
-    LoomToastStack, LoomToasts, LoomPerfHud,
+    LoomToastStack, LoomToasts, LoomPerfHud, LoomPerfHudState,
 } from "foundation.slint";
 import { Theme } from "theme.slint";
 export { PresentSlideCanvas, ObjectPart, ObjectParts, ElementInk } from "slide_canvas.slint";
@@ -64,7 +64,7 @@ export component PresentStatusBar inherits LoomStatusBar {
     in property <string> trailing-text: "";
 
     // Right-to-left puts the leading status at the right edge.
-    LoomPerfHud { }
+    if LoomPerfHudState.enabled : LoomPerfHud { }
     if !Theme.rtl : LoomStatusText {
         text: root.leading-text;
         strong: true;
@@ -84,12 +84,16 @@ export component PresentStatusBar inherits LoomStatusBar {
     }
 }
 
-/// Commands that have no toolbar item of their own.
+/// Commands that have no toolbar item of their own or collapse at narrow widths.
 export component PresentToolbarOverflow inherits Rectangle {
     in property <bool> can-undo: false;
     in property <bool> can-redo: false;
     callback undo;
     callback redo;
+    callback add-table;
+    callback add-chart;
+    callback add-picture;
+    callback add-comment;
     callback open-theme-chooser;
     callback export-pdf;
     callback export-pptx;
@@ -132,6 +136,30 @@ export component PresentToolbarOverflow inherits Rectangle {
             variant: "ghost";
             enabled: root.can-redo;
             clicked => { root.redo(); root.close-requested(); }
+        }
+        LoomButton {
+            icon: "table";
+            label: "Insert Table";
+            variant: "ghost";
+            clicked => { root.add-table(); root.close-requested(); }
+        }
+        LoomButton {
+            icon: "chart";
+            label: "Insert Chart";
+            variant: "ghost";
+            clicked => { root.add-chart(); root.close-requested(); }
+        }
+        LoomButton {
+            icon: "image";
+            label: "Insert Media";
+            variant: "ghost";
+            clicked => { root.add-picture(); root.close-requested(); }
+        }
+        LoomButton {
+            icon: "comment";
+            label: "Add Comment";
+            variant: "ghost";
+            clicked => { root.add-comment(); root.close-requested(); }
         }
         theme-button := LoomButton {
             icon: "document";

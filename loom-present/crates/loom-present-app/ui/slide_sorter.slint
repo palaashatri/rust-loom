@@ -79,6 +79,14 @@ export component SlideSorterGrid inherits Rectangle {
                                 width: 200px;
                                 rows: root.slides[idx];
                                 description: "Slide " + (idx + 1);
+                                opacity: root.slides[idx].hidden ? 0.42 : 1.0;
+                            }
+                            if root.slides[idx].hidden : Text {
+                                text: "Skipped";
+                                font-size: Theme.type.caption;
+                                font-weight: 700;
+                                color: Theme.palette().ink-secondary;
+                                vertical-alignment: center;
                             }
                             Rectangle { horizontal-stretch: 1; }
                         }

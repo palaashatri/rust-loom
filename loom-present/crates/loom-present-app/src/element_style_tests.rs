@@ -862,8 +862,8 @@ fn a_font_family_from_the_picker_reaches_the_canvas_model_and_undoes_in_one_step
     crate::keyboard_flow_tests::render(&app);
 
     let field = ElementHandle::find_by_accessible_label(&app, "Font family")
-        .find(|element| element.accessible_role() == Some(AccessibleRole::TextInput))
-        .expect("the font family picker is a keyboard-reachable text field");
+        .find(|element| element.accessible_role() == Some(AccessibleRole::Combobox))
+        .expect("the font family picker is a keyboard-reachable combobox");
     assert!(field.size().width > 0.0 && field.size().height > 0.0);
 
     let ink = app.global::<ElementInk>();
@@ -934,7 +934,7 @@ fn differing_font_families_show_a_mixed_picker_and_apply_as_one_step() {
     assert_eq!(ink.get_font_family().as_str(), "");
     assert!(
         ElementHandle::find_by_accessible_label(&app, "Font family, mixed")
-            .find(|element| element.accessible_role() == Some(AccessibleRole::TextInput))
+            .find(|element| element.accessible_role() == Some(AccessibleRole::Combobox))
             .is_some(),
         "the picker names the mixed state for assistive technology"
     );
@@ -1028,7 +1028,7 @@ fn the_font_picker_is_reachable_in_right_to_left_and_large_text() {
     crate::keyboard_flow_tests::render(&app);
 
     let field = ElementHandle::find_by_accessible_label(&app, "Font family")
-        .find(|element| element.accessible_role() == Some(AccessibleRole::TextInput))
+        .find(|element| element.accessible_role() == Some(AccessibleRole::Combobox))
         .expect("the picker exists in a right-to-left, large-text inspector");
     let position = field.absolute_position();
     let size = field.size();

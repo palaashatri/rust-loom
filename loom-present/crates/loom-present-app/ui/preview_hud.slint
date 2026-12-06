@@ -1,0 +1,85 @@
+import { Theme } from "theme.slint";
+import { LoomButton, LoomIconButton } from "foundation.slint";
+
+/// Floating playback HUD shown during slideshow preview mode (`is-preview-mode`).
+export component PresentPreviewHud inherits Rectangle {
+    in property <int> current-slide: 1;
+    in property <int> total-slides: 1;
+    in property <bool> has-prev: false;
+    in property <bool> has-next: false;
+    callback prev-slide();
+    callback next-slide();
+    callback open-presenter();
+    callback exit-preview();
+
+    width: hud-row.preferred-width;
+    height: 44px;
+    border-radius: 22px;
+    background: Theme.palette().overlay;
+    border-width: 1px;
+    border-color: Theme.palette().border-strong;
+    drop-shadow-blur: 18px;
+    drop-shadow-offset-y: 4px;
+    drop-shadow-color: Theme.palette().shadow;
+    opacity: hud-hover.has-hover ? 1.0 : 0.88;
+
+    hud-hover := TouchArea {
+        width: 100%;
+        height: 100%;
+    }
+
+    hud-row := HorizontalLayout {
+        padding-left: Theme.tokens.space.md;
+        padding-right: Theme.tokens.space.md;
+        spacing: Theme.tokens.space.sm;
+        cross-axis-alignment: center;
+
+        LoomIconButton {
+            icon: Theme.rtl ? "chevron-right" : "chevron-left";
+            label: "Previous slide";
+            tooltip: "Previous slide";
+            enabled: root.has-prev;
+            clicked => { root.prev-slide(); }
+        }
+
+        Text {
+            text: root.current-slide + " / " + root.total-slides;
+            font-size: Theme.type.body;
+            font-weight: 600;
+            color: Theme.palette().ink;
+            vertical-alignment: center;
+            accessible-role: AccessibleRole.text;
+            accessible-label: "Slide " + root.current-slide + " of " + root.total-slides;
+        }
+
+        LoomIconButton {
+            icon: Theme.rtl ? "chevron-left" : "chevron-right";
+            label: "Next slide";
+            tooltip: "Next slide";
+            enabled: root.has-next;
+            clicked => { root.next-slide(); }
+        }
+
+        Rectangle {
+            width: 1px;
+            height: 20px;
+            background: Theme.palette().border;
+        }
+
+        LoomButton {
+            label: "Presenter";
+            icon: "present";
+            variant: "ghost";
+            accessible-name: "Open Presenter View";
+            clicked => { root.open-presenter(); }
+        }
+
+        LoomButton {
+            label: "Exit";
+            icon: "close";
+            variant: "secondary";
+            accessible-name: "Exit Slideshow";
+            clicked => { root.exit-preview(); }
+        }
+    }
+}

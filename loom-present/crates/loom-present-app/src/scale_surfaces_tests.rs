@@ -128,7 +128,7 @@ pub(super) fn open_surface(app: &PresentApp, surface: &str) {
             app.set_save_changes_open(true);
         }
         "palette" => {
-            let item = |label: &str, shortcut: &str| CommandPaletteItem {
+            let item = |label: &str, shortcut: &str| LoomCommandPaletteItem {
                 id: label.into(),
                 label: label.into(),
                 shortcut: shortcut.into(),

@@ -88,6 +88,10 @@ fn spots(layout: &str) -> Vec<Spot> {
             spot(ElementType::BodyText, "body", 500.0, 190.0, 400.0, 260.0),
         ],
         "section" => vec![spot(ElementType::Title, "title", 80.0, 210.0, 840.0, 120.0)],
+        "quote" => vec![
+            spot(ElementType::Title, "title", 110.0, 155.0, 780.0, 140.0),
+            spot(ElementType::Subtitle, "subtitle", 180.0, 320.0, 640.0, 60.0),
+        ],
         "comparison" => vec![
             title,
             spot(ElementType::Subtitle, "subtitle", 80.0, 175.0, 390.0, 40.0),
@@ -173,9 +177,14 @@ pub(crate) fn apply_layout(slide: &mut Slide, layout: &str) {
 /// Appends a slide with the default layout's empty placeholders and makes it
 /// the active slide.
 pub(crate) fn add_blank_slide(document: &mut PresentationDocument) {
-    document.add_slide(UNTITLED_SLIDE, DEFAULT_LAYOUT);
+    add_slide_with_layout(document, DEFAULT_LAYOUT);
+}
+
+/// Appends a slide initialized with `layout`'s empty placeholders and makes it active.
+pub(crate) fn add_slide_with_layout(document: &mut PresentationDocument, layout: &str) {
+    document.add_slide(UNTITLED_SLIDE, layout);
     if let Some(slide) = document.active_slide_mut() {
-        apply_layout(slide, DEFAULT_LAYOUT);
+        apply_layout(slide, layout);
     }
 }
 

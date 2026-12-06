@@ -118,7 +118,7 @@ fn every_toolbar_item_is_a_named_button_in_three_groups() {
         p.x
     };
     let left = ["View menu", "Zoom", "Add Slide"].map(x_of);
-    let centre = ["Insert", "Text", "Shape"].map(x_of);
+    let centre = ["Media", "Text", "Shape"].map(x_of);
     let right = ["Play", "Format", "Animate", "Document"].map(x_of);
     assert!(left.windows(2).all(|w| w[0] < w[1]));
     assert!(centre.windows(2).all(|w| w[0] < w[1]));
@@ -807,7 +807,7 @@ fn compact_1024_keeps_each_inspector_mode_open_visible_and_keyboard_reachable() 
     );
 
     for (label, tab, focus_label, marker) in [
-        ("Format", 0, "Layout Template", "Text colour Red"),
+        ("Format", 0, "Format Sections", "Text colour Red"),
         ("Animate", 1, "Transition Type", "Transition Type"),
         ("Document", 2, "New from Template...", "Deck Information"),
     ] {

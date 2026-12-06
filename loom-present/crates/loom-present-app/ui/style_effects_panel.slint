@@ -1,5 +1,6 @@
 import { Theme } from "theme.slint";
-import { LoomButton } from "foundation.slint";
+import { LoomButton, LoomSectionHeader } from "foundation.slint";
+import { ElementInk } from "object_part.slint";
 
 component EffectStepRow inherits HorizontalLayout {
     in property <string> label-text: "";
@@ -22,7 +23,6 @@ component EffectStepRow inherits HorizontalLayout {
 
 export component StyleEffectsPanel inherits VerticalLayout {
     in property <bool> has-selection: false;
-    in-out property <bool> expanded: false;
     in property <int> opacity-pct: 100;
     in property <int> corner-radius-px: 0;
     in property <int> stroke-width-px: 0;
@@ -37,54 +37,73 @@ export component StyleEffectsPanel inherits VerticalLayout {
     callback toggle-shadow();
     callback toggle-gradient();
 
-    spacing: 2px;
+    spacing: Theme.tokens.space.xs;
     visible: root.has-selection;
 
-    LoomButton {
-        label: root.expanded ? "Hide Effects ▴" : "Effects ▾";
-        variant: "ghost";
-        accessible-name: root.expanded ? "Hide effects controls" : "Show effects controls";
-        clicked => { root.expanded = !root.expanded; }
-    }
+    LoomSectionHeader { title: "Effects"; }
 
-    if root.expanded : VerticalLayout {
+    EffectStepRow {
+        label-text: "Opacity " + root.opacity-pct + "%";
+        dec => { root.set-opacity(Math.max(10, root.opacity-pct - 10)); }
+        inc => { root.set-opacity(Math.min(100, root.opacity-pct + 10)); }
+    }
+    EffectStepRow {
+        label-text: "Radius " + root.corner-radius-px + "px";
+        dec => { root.set-corner-radius(Math.max(0, root.corner-radius-px - 4)); }
+        inc => { root.set-corner-radius(Math.min(48, root.corner-radius-px + 4)); }
+    }
+    EffectStepRow {
+        label-text: "Stroke " + root.stroke-width-px + "px";
+        dec => { root.set-stroke-width(Math.max(0, root.stroke-width-px - 1)); }
+        inc => { root.set-stroke-width(Math.min(12, root.stroke-width-px + 1)); }
+    }
+    LoomButton {
+        label: root.stroke-dash == 0 ? "Dash: Solid" : (root.stroke-dash == 1 ? "Dash: Dashed" : "Dash: Dotted");
+        clicked => { root.cycle-stroke-dash(); }
+    }
+    HorizontalLayout {
         spacing: Theme.tokens.space.xs;
-        EffectStepRow {
-            label-text: "Opacity " + root.opacity-pct + "%";
-            dec => { root.set-opacity(Math.max(10, root.opacity-pct - 10)); }
-            inc => { root.set-opacity(Math.min(100, root.opacity-pct + 10)); }
-        }
-        EffectStepRow {
-            label-text: "Radius " + root.corner-radius-px + "px";
-            dec => { root.set-corner-radius(Math.max(0, root.corner-radius-px - 4)); }
-            inc => { root.set-corner-radius(Math.min(48, root.corner-radius-px + 4)); }
-        }
-        EffectStepRow {
-            label-text: "Stroke " + root.stroke-width-px + "px";
-            dec => { root.set-stroke-width(Math.max(0, root.stroke-width-px - 1)); }
-            inc => { root.set-stroke-width(Math.min(12, root.stroke-width-px + 1)); }
+        if Theme.rtl : LoomButton {
+            horizontal-stretch: 1;
+            label: root.has-gradient ? "Gradient: On" : "Gradient: Off";
+            variant: root.has-gradient ? "primary" : "secondary";
+            clicked => { root.toggle-gradient(); }
         }
         LoomButton {
-            label: root.stroke-dash == 0 ? "Dash: Solid" : (root.stroke-dash == 1 ? "Dash: Dashed" : "Dash: Dotted");
-            clicked => { root.cycle-stroke-dash(); }
+            horizontal-stretch: 1;
+            label: root.has-shadow ? "Shadow: On" : "Shadow: Off";
+            variant: root.has-shadow ? "primary" : "secondary";
+            clicked => { root.toggle-shadow(); }
         }
-        HorizontalLayout {
-            spacing: Theme.tokens.space.xs;
-            if Theme.rtl : LoomButton {
-                label: root.has-gradient ? "Gradient: On" : "Gradient: Off";
-                variant: root.has-gradient ? "primary" : "secondary";
-                clicked => { root.toggle-gradient(); }
-            }
-            LoomButton {
-                label: root.has-shadow ? "Shadow: On" : "Shadow: Off";
-                variant: root.has-shadow ? "primary" : "secondary";
-                clicked => { root.toggle-shadow(); }
-            }
-            if !Theme.rtl : LoomButton {
-                label: root.has-gradient ? "Gradient: On" : "Gradient: Off";
-                variant: root.has-gradient ? "primary" : "secondary";
-                clicked => { root.toggle-gradient(); }
-            }
+        if !Theme.rtl : LoomButton {
+            horizontal-stretch: 1;
+            label: root.has-gradient ? "Gradient: On" : "Gradient: Off";
+            variant: root.has-gradient ? "primary" : "secondary";
+            clicked => { root.toggle-gradient(); }
+        }
+    }
+
+    if ElementInk.is-picture-selected : LoomSectionHeader { title: "Image Crop & Mask"; }
+    if ElementInk.is-picture-selected : HorizontalLayout {
+        spacing: Theme.tokens.space.xs;
+        LoomButton { label: "Reset"; variant: "ghost"; horizontal-stretch: 1; clicked => { ElementInk.image-crop-preset("reset"); } }
+        LoomButton { label: "16:9"; variant: "secondary"; horizontal-stretch: 1; clicked => { ElementInk.image-crop-preset("16:9"); } }
+        LoomButton { label: "1:1"; variant: "secondary"; horizontal-stretch: 1; clicked => { ElementInk.image-crop-preset("1:1"); } }
+        LoomButton { label: "Inset"; variant: "secondary"; horizontal-stretch: 1; clicked => { ElementInk.image-crop-preset("inset"); } }
+    }
+    if ElementInk.is-picture-selected : HorizontalLayout {
+        spacing: Theme.tokens.space.xs;
+        LoomButton {
+            horizontal-stretch: 1;
+            label: "Mask: " + ElementInk.image-mask-label;
+            variant: "secondary";
+            clicked => { ElementInk.image-mask-cycle(); }
+        }
+        LoomButton {
+            horizontal-stretch: 1;
+            label: "Instant Alpha";
+            variant: "ghost";
+            clicked => { ElementInk.image-instant-alpha(); }
         }
     }
 }

@@ -51,17 +51,58 @@ fn draw_side() -> u32 {
 /// The picture ready to draw. Decoding happens once per asset and density, not
 /// once per refresh.
 pub(crate) fn image_for(asset: &ImageAsset) -> Image {
+    image_for_element(asset, None)
+}
+
+/// Decodes and optionally crops/masks/flips a picture for rendering on canvas & thumbnails.
+pub(crate) fn image_for_element(asset: &ImageAsset, element: Option<&SlideElement>) -> Image {
     let side = draw_side();
-    let key = format!("{}@{side}", asset.id);
+    let eff = element.and_then(|e| e.effects.as_ref());
+    let crop = eff.and_then(|x| x.crop);
+    let mask = eff.and_then(|x| x.mask);
+    let flip_h = element.is_some_and(|e| e.flip_h);
+    let flip_v = element.is_some_and(|e| e.flip_v);
+    let key = format!(
+        "{}@{side}:{:?}:{:?}:{flip_h}:{flip_v}",
+        asset.id, crop, mask
+    );
     DECODED.with(|cache| {
         let mut cache = cache.borrow_mut();
         if let Some(image) = cache.images.get(&key) {
             return image.clone();
         }
         let image = match asset.preview_rgba(side) {
-            Ok((width, height, rgba)) => Image::from_rgba8(
-                SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&rgba, width, height),
-            ),
+            Ok((mut width, mut height, mut rgba)) => {
+                if let Some(c) = crop {
+                    let (cw, ch, crgba) =
+                        loom_present_core::apply_crop_rgba(width, height, &rgba, c);
+                    width = cw;
+                    height = ch;
+                    rgba = crgba;
+                }
+                if let Some(m) = mask {
+                    loom_present_core::apply_shape_mask_rgba(width, height, &mut rgba, m);
+                }
+                if flip_h || flip_v {
+                    let mut buf = image::RgbaImage::from_raw(width, height, rgba)
+                        .unwrap_or_else(|| image::RgbaImage::new(width.max(1), height.max(1)));
+                    if flip_h {
+                        image::imageops::flip_horizontal_in_place(&mut buf);
+                    }
+                    if flip_v {
+                        image::imageops::flip_vertical_in_place(&mut buf);
+                    }
+                    Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
+                        buf.as_raw(),
+                        buf.width(),
+                        buf.height(),
+                    ))
+                } else {
+                    Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
+                        &rgba, width, height,
+                    ))
+                }
+            }
             Err(_) => Image::default(),
         };
         let size = image.size();
@@ -92,15 +133,24 @@ pub(crate) fn images_for(document: &PresentationDocument, slide: Option<&Slide>)
             .map(|element| {
                 document
                     .asset_for(element)
-                    .map_or_else(Image::default, image_for)
+                    .map_or_else(Image::default, |asset| {
+                        image_for_element(asset, Some(element))
+                    })
             })
             .collect()
     })
 }
 
-fn fingerprint(document: &PresentationDocument, slide: &Slide) -> String {
+fn fingerprint(document: &PresentationDocument, slide: &Slide, slide_idx: usize) -> String {
     let mut hasher = DefaultHasher::new();
     slide.bg_color.hash(&mut hasher);
+    slide.hidden.hash(&mut hasher);
+    slide.indent_level.hash(&mut hasher);
+    slide.section_collapsed.hash(&mut hasher);
+    loom_present_core::slide_order::is_slide_group_header(&document.slides, slide_idx)
+        .hash(&mut hasher);
+    loom_present_core::slide_order::is_slide_collapsed_child(&document.slides, slide_idx)
+        .hash(&mut hasher);
     if let Some(ref bg) = slide.dynamic_bg {
         bg.hash_key(&mut hasher);
     }
@@ -108,6 +158,11 @@ fn fingerprint(document: &PresentationDocument, slide: &Slide) -> String {
         element.id.hash(&mut hasher);
         element_type_index(&element.element_type).hash(&mut hasher);
         element.content.hash(&mut hasher);
+        element.flip_h.hash(&mut hasher);
+        element.flip_v.hash(&mut hasher);
+        if let Some(ref eff) = element.effects {
+            format!("{eff:?}").hash(&mut hasher);
+        }
         if !element.style.is_default() {
             // Size, weight, colours and alignment change what the thumbnail shows.
             format!("{:?}", element.style).hash(&mut hasher);
@@ -131,8 +186,18 @@ fn fingerprint(document: &PresentationDocument, slide: &Slide) -> String {
 /// The canvas rows of one slide as a thumbnail or presenter view draws them.
 /// Selection is never shown on a thumbnail.
 pub(crate) fn rows_for(document: &PresentationDocument, slide: Option<&Slide>) -> ThumbRows {
+    rows_for_index(document, slide, None)
+}
+
+pub(crate) fn rows_for_index(
+    document: &PresentationDocument,
+    slide: Option<&Slide>,
+    slide_index: Option<usize>,
+) -> ThumbRows {
     #[cfg(test)]
     ROWS_BUILT.with(|built| built.set(built.get() + 1));
+    let resolved_idx = slide_index
+        .or_else(|| slide.and_then(|s| document.slides.iter().position(|cand| cand.id == s.id)));
     let elements = slide.map(|slide| slide.elements.as_slice()).unwrap_or(&[]);
     let floats = |values: Vec<f32>| ModelRc::new(VecModel::from(values));
     let text = |element: &SlideElement| {
@@ -143,9 +208,12 @@ pub(crate) fn rows_for(document: &PresentationDocument, slide: Option<&Slide>) -
         }
     };
     ThumbRows {
-        key: slide
-            .map_or_else(String::new, |slide| fingerprint(document, slide))
-            .into(),
+        key: match (slide, resolved_idx) {
+            (Some(slide), Some(idx)) => fingerprint(document, slide, idx),
+            (Some(slide), None) => fingerprint(document, slide, 0),
+            _ => String::new(),
+        }
+        .into(),
         labels: ModelRc::new(VecModel::from(
             elements.iter().map(text).collect::<Vec<_>>(),
         )),
@@ -185,6 +253,15 @@ pub(crate) fn rows_for(document: &PresentationDocument, slide: Option<&Slide>) -
             .and_then(|s| s.dynamic_bg.as_ref())
             .map(crate::dynamic_bg_view::thumbnail_image)
             .unwrap_or_default(),
+        hidden: slide.is_some_and(|s| s.hidden),
+        indent: slide.map_or(0, |s| i32::from(s.indent_level)),
+        is_group_header: resolved_idx.is_some_and(|idx| {
+            loom_present_core::slide_order::is_slide_group_header(&document.slides, idx)
+        }),
+        collapsed: slide.is_some_and(|s| s.section_collapsed),
+        hidden_by_parent: resolved_idx.is_some_and(|idx| {
+            loom_present_core::slide_order::is_slide_collapsed_child(&document.slides, idx)
+        }),
     }
 }
 
@@ -277,6 +354,21 @@ pub(crate) fn sync(app: &PresentApp, document: &PresentationDocument) {
                 .iter()
                 .map(|e| {
                     let eff = e.effects.as_ref();
+                    let spec = crate::shape_paths::render_spec(e);
+                    let stroke_width = eff.map_or(0.0, |x| x.stroke_width);
+                    let stroke_hex = eff
+                        .and_then(|x| x.stroke_color.as_deref())
+                        .unwrap_or("#1d1d1f");
+                    let grad = eff.and_then(|x| x.gradient.as_ref());
+                    let grad_start = grad
+                        .and_then(|g| g.stops.first())
+                        .map(|s| crate::object_parts::color(&s.color))
+                        .unwrap_or_else(|| crate::object_parts::color("#3b82f6"));
+                    let grad_end = grad
+                        .and_then(|g| g.stops.last())
+                        .map(|s| crate::object_parts::color(&s.color))
+                        .unwrap_or_else(|| crate::object_parts::color("#1d4ed8"));
+                    let custom_fill = e.style.fill.as_deref().filter(|s| !s.is_empty());
                     crate::ElementVisualMeta {
                         opacity: eff.map_or(1.0, |x| x.opacity),
                         corner_radius: eff.map_or(0.0, |x| x.corner_radius),
@@ -290,6 +382,33 @@ pub(crate) fn sync(app: &PresentApp, document: &PresentationDocument) {
                         locked: e.locked,
                         flip_h: e.flip_h,
                         flip_v: e.flip_v,
+                        stroke_width,
+                        stroke_color: crate::object_parts::color(stroke_hex),
+                        has_stroke: stroke_width > 0.0,
+                        stroke_dash: eff.map_or(0, |x| match x.stroke_dash {
+                            loom_present_core::StrokeDash::Solid => 0,
+                            loom_present_core::StrokeDash::Dashed => 1,
+                            loom_present_core::StrokeDash::Dotted => 2,
+                        }),
+                        has_gradient: grad.is_some(),
+                        grad_start,
+                        grad_end,
+                        grad_angle: grad.map_or(180.0, |g| g.angle_deg),
+                        has_custom_fill: custom_fill.is_some(),
+                        fill_color: custom_fill
+                            .map(crate::object_parts::color)
+                            .unwrap_or_else(|| slint::Color::from_argb_encoded(0)),
+                        aabb_x: spec.aabb_x,
+                        aabb_y: spec.aabb_y,
+                        aabb_w: spec.aabb_w,
+                        aabb_h: spec.aabb_h,
+                        fill_commands: spec.fill_commands.into(),
+                        stroke_commands: spec.stroke_commands.into(),
+                        selection_commands: spec.selection_commands.into(),
+                        uses_path: spec.uses_path,
+                        anim_opacity: 1.0,
+                        anim_dx: 0.0,
+                        anim_dy: 0.0,
                     }
                 })
                 .collect::<Vec<_>>(),
@@ -317,12 +436,12 @@ pub(crate) fn sync_thumbnails(app: &PresentApp, document: &PresentationDocument)
         Some(model) if model.row_count() == document.slides.len() => {
             for index in window {
                 let slide = &document.slides[index];
-                let key = fingerprint(document, slide);
+                let key = fingerprint(document, slide, index);
                 let stale = model
                     .row_data(index)
                     .map_or(true, |row| row.key.as_str() != key);
                 if stale {
-                    model.set_row_data(index, rows_for(document, Some(slide)));
+                    model.set_row_data(index, rows_for_index(document, Some(slide), Some(index)));
                 }
             }
         }
@@ -334,7 +453,7 @@ pub(crate) fn sync_thumbnails(app: &PresentApp, document: &PresentationDocument)
                     .enumerate()
                     .map(|(index, slide)| {
                         if window.contains(&index) {
-                            rows_for(document, Some(slide))
+                            rows_for_index(document, Some(slide), Some(index))
                         } else {
                             ThumbRows::default()
                         }

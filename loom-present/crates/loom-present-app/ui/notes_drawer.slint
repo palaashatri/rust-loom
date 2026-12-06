@@ -1,0 +1,157 @@
+import { Theme } from "theme.slint";
+import { LoomIconButton } from "foundation.slint";
+import { PresentNotesEditor } from "present_components.slint";
+
+/// Speaker notes drawer with rich-text formatting helpers and accessible Tab order:
+/// Close button precedes the notes input so Shift+Tab from Speaker notes lands on Close.
+export component PresentNotesDrawer inherits Rectangle {
+    in-out property <string> slide-notes: "";
+    in-out property <bool> notes-bold: false;
+    in-out property <bool> notes-italic: false;
+    in-out property <bool> notes-underline: false;
+    in-out property <length> notes-font-size: Theme.type.body;
+    callback edited(string);
+    callback close-requested();
+
+    height: 124px + 70px * (max(1.0, Theme.text-scale) - 1.0);
+    background: Theme.palette().chrome;
+
+    Rectangle { x: 0px; y: 0px; width: parent.width; height: 1px; background: Theme.palette().border; }
+
+    VerticalLayout {
+        padding-top: 6px;
+        padding-bottom: 8px;
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 4px;
+
+        if !Theme.rtl : HorizontalLayout {
+            spacing: Theme.tokens.space.xs;
+            cross-axis-alignment: center;
+            Text {
+                text: "Speaker Notes";
+                font-size: Theme.type.caption;
+                font-weight: 600;
+                color: Theme.palette().ink;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            LoomIconButton {
+                icon: "close";
+                label: "Close speaker notes";
+                tooltip: "Close speaker notes";
+                clicked => { root.close-requested(); }
+            }
+        }
+        if Theme.rtl : HorizontalLayout {
+            spacing: Theme.tokens.space.xs;
+            cross-axis-alignment: center;
+            LoomIconButton {
+                icon: "close";
+                label: "Close speaker notes";
+                tooltip: "Close speaker notes";
+                clicked => { root.close-requested(); }
+            }
+            Text {
+                text: "Speaker Notes";
+                font-size: Theme.type.caption;
+                font-weight: 600;
+                color: Theme.palette().ink;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                horizontal-alignment: right;
+            }
+        }
+
+        PresentNotesEditor {
+            vertical-stretch: 1;
+            text <=> root.slide-notes;
+            font-size: root.notes-font-size;
+            placeholder-text: "Add presenter notes for this slide...";
+            edited(t) => { root.edited(t); }
+        }
+
+        if !Theme.rtl : HorizontalLayout {
+            spacing: Theme.tokens.space.xs;
+            alignment: start;
+            LoomIconButton {
+                icon: "bold";
+                label: "Notes bold";
+                selected: root.notes-bold;
+                clicked => { root.notes-bold = !root.notes-bold; }
+            }
+            LoomIconButton {
+                icon: "italic";
+                label: "Notes italic";
+                selected: root.notes-italic;
+                clicked => { root.notes-italic = !root.notes-italic; }
+            }
+            LoomIconButton {
+                icon: "underline";
+                label: "Notes underline";
+                selected: root.notes-underline;
+                clicked => { root.notes-underline = !root.notes-underline; }
+            }
+            LoomIconButton {
+                icon: "list";
+                label: "Insert bullet in notes";
+                clicked => {
+                    let prefix = root.slide-notes == "" ? "• " : "\n• ";
+                    root.slide-notes = root.slide-notes + prefix;
+                    root.edited(root.slide-notes);
+                }
+            }
+            LoomIconButton {
+                icon: "minus";
+                label: "Smaller notes text";
+                clicked => { root.notes-font-size = max(11px, root.notes-font-size - 1px); }
+            }
+            LoomIconButton {
+                icon: "plus";
+                label: "Larger notes text";
+                clicked => { root.notes-font-size = min(22px, root.notes-font-size + 1px); }
+            }
+        }
+        if Theme.rtl : HorizontalLayout {
+            spacing: Theme.tokens.space.xs;
+            alignment: end;
+            LoomIconButton {
+                icon: "plus";
+                label: "Larger notes text";
+                clicked => { root.notes-font-size = min(22px, root.notes-font-size + 1px); }
+            }
+            LoomIconButton {
+                icon: "minus";
+                label: "Smaller notes text";
+                clicked => { root.notes-font-size = max(11px, root.notes-font-size - 1px); }
+            }
+            LoomIconButton {
+                icon: "list";
+                label: "Insert bullet in notes";
+                clicked => {
+                    let prefix = root.slide-notes == "" ? "• " : "\n• ";
+                    root.slide-notes = root.slide-notes + prefix;
+                    root.edited(root.slide-notes);
+                }
+            }
+            LoomIconButton {
+                icon: "underline";
+                label: "Notes underline";
+                selected: root.notes-underline;
+                clicked => { root.notes-underline = !root.notes-underline; }
+            }
+            LoomIconButton {
+                icon: "italic";
+                label: "Notes italic";
+                selected: root.notes-italic;
+                clicked => { root.notes-italic = !root.notes-italic; }
+            }
+            LoomIconButton {
+                icon: "bold";
+                label: "Notes bold";
+                selected: root.notes-bold;
+                clicked => { root.notes-bold = !root.notes-bold; }
+            }
+        }
+    }
+}

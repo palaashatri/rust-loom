@@ -4,69 +4,72 @@ import { ElementInk } from "object_part.slint";
 
 export component PresentArrangeSection inherits VerticalLayout {
     in property <int> selection-count: 1;
-    in-out property <bool> expanded: false;
-    spacing: 2px;
+    spacing: Theme.tokens.space.xs;
 
-    LoomButton {
-        label: root.expanded ? "Hide Arrange ▴" : "Arrange ▾";
-        variant: "ghost";
-        accessible-name: root.expanded ? "Hide arrange controls" : "Show arrange controls";
-        clicked => { root.expanded = !root.expanded; }
-    }
-    if root.expanded : VerticalLayout {
+    LoomSectionHeader { title: "Order & Align"; }
+
+    HorizontalLayout {
         spacing: 2px;
-        HorizontalLayout {
-            spacing: 2px;
-            for slot in 4 : VerticalLayout {
-                property <int> k: Theme.rtl ? 3 - slot : slot;
-                horizontal-stretch: 1;
-                if k == 0 : LoomButton { label: "Front"; variant: "ghost"; clicked => { ElementInk.arrange-requested("front"); } }
-                if k == 1 : LoomButton { label: "Fwd"; variant: "ghost"; clicked => { ElementInk.arrange-requested("forward"); } }
-                if k == 2 : LoomButton { label: "Bwd"; variant: "ghost"; clicked => { ElementInk.arrange-requested("backward"); } }
-                if k == 3 : LoomButton { label: "Back"; variant: "ghost"; clicked => { ElementInk.arrange-requested("back"); } }
-            }
+        for slot in 4 : VerticalLayout {
+            property <int> k: Theme.rtl ? 3 - slot : slot;
+            horizontal-stretch: 1;
+            if k == 0 : LoomButton { label: "Front"; variant: "ghost"; clicked => { ElementInk.arrange-requested("front"); } }
+            if k == 1 : LoomButton { label: "Fwd"; variant: "ghost"; clicked => { ElementInk.arrange-requested("forward"); } }
+            if k == 2 : LoomButton { label: "Bwd"; variant: "ghost"; clicked => { ElementInk.arrange-requested("backward"); } }
+            if k == 3 : LoomButton { label: "Back"; variant: "ghost"; clicked => { ElementInk.arrange-requested("back"); } }
         }
-        HorizontalLayout {
-            spacing: 2px;
-            for slot in 3 : VerticalLayout {
-                property <int> k: Theme.rtl ? 2 - slot : slot;
-                horizontal-stretch: 1;
-                if k == 0 : LoomButton { label: "Left"; variant: "ghost"; clicked => { ElementInk.arrange-requested("align-left"); } }
-                if k == 1 : LoomButton { label: "Center"; variant: "ghost"; clicked => { ElementInk.arrange-requested("align-center"); } }
-                if k == 2 : LoomButton { label: "Right"; variant: "ghost"; clicked => { ElementInk.arrange-requested("align-right"); } }
-            }
+    }
+    HorizontalLayout {
+        spacing: 2px;
+        for slot in 3 : VerticalLayout {
+            property <int> k: Theme.rtl ? 2 - slot : slot;
+            horizontal-stretch: 1;
+            if k == 0 : LoomButton { label: "Left"; variant: "ghost"; clicked => { ElementInk.arrange-requested("align-left"); } }
+            if k == 1 : LoomButton { label: "Center"; variant: "ghost"; clicked => { ElementInk.arrange-requested("align-center"); } }
+            if k == 2 : LoomButton { label: "Right"; variant: "ghost"; clicked => { ElementInk.arrange-requested("align-right"); } }
         }
-        HorizontalLayout {
-            spacing: 2px;
-            for slot in 3 : VerticalLayout {
-                property <int> k: Theme.rtl ? 2 - slot : slot;
-                horizontal-stretch: 1;
-                if k == 0 : LoomButton { label: "Top"; variant: "ghost"; clicked => { ElementInk.arrange-requested("align-top"); } }
-                if k == 1 : LoomButton { label: "Mid"; variant: "ghost"; clicked => { ElementInk.arrange-requested("align-middle"); } }
-                if k == 2 : LoomButton { label: "Bot"; variant: "ghost"; clicked => { ElementInk.arrange-requested("align-bottom"); } }
-            }
+    }
+    HorizontalLayout {
+        spacing: 2px;
+        for slot in 3 : VerticalLayout {
+            property <int> k: Theme.rtl ? 2 - slot : slot;
+            horizontal-stretch: 1;
+            if k == 0 : LoomButton { label: "Top"; variant: "ghost"; clicked => { ElementInk.arrange-requested("align-top"); } }
+            if k == 1 : LoomButton { label: "Mid"; variant: "ghost"; clicked => { ElementInk.arrange-requested("align-middle"); } }
+            if k == 2 : LoomButton { label: "Bot"; variant: "ghost"; clicked => { ElementInk.arrange-requested("align-bottom"); } }
         }
-        HorizontalLayout {
-            spacing: 2px;
-            for slot in 4 : VerticalLayout {
-                property <int> k: Theme.rtl ? 3 - slot : slot;
-                horizontal-stretch: 1;
-                if k == 0 : LoomButton { label: "-90°"; variant: "ghost"; clicked => { ElementInk.arrange-requested("rot-ccw"); } }
-                if k == 1 : LoomButton { label: "+90°"; variant: "ghost"; clicked => { ElementInk.arrange-requested("rot-cw"); } }
-                if k == 2 : LoomButton { label: "Dist H"; variant: "ghost"; clicked => { ElementInk.arrange-requested("dist-h"); } }
-                if k == 3 : LoomButton { label: "Dist V"; variant: "ghost"; clicked => { ElementInk.arrange-requested("dist-v"); } }
-            }
+    }
+    HorizontalLayout {
+        spacing: 2px;
+        for slot in 4 : VerticalLayout {
+            property <int> k: Theme.rtl ? 3 - slot : slot;
+            horizontal-stretch: 1;
+            if k == 0 : LoomButton { label: "-90°"; variant: "ghost"; clicked => { ElementInk.arrange-requested("rot-ccw"); } }
+            if k == 1 : LoomButton { label: "+90°"; variant: "ghost"; clicked => { ElementInk.arrange-requested("rot-cw"); } }
+            if k == 2 : LoomButton { label: "Dist H"; variant: "ghost"; clicked => { ElementInk.arrange-requested("dist-h"); } }
+            if k == 3 : LoomButton { label: "Dist V"; variant: "ghost"; clicked => { ElementInk.arrange-requested("dist-v"); } }
         }
-        HorizontalLayout {
-            spacing: 2px;
-            for slot in 4 : VerticalLayout {
-                property <int> k: Theme.rtl ? 3 - slot : slot;
-                horizontal-stretch: 1;
-                if k == 0 : LoomButton { label: ElementInk.selection-grouped ? "Ungroup" : "Group"; variant: "ghost"; clicked => { ElementInk.arrange-requested(ElementInk.selection-grouped ? "ungroup" : "group"); } }
-                if k == 1 : LoomButton { label: ElementInk.selection-locked ? "Unlock" : "Lock"; variant: "ghost"; clicked => { ElementInk.arrange-requested("toggle-lock"); } }
-                if k == 2 : LoomButton { label: "Flip H"; variant: "ghost"; clicked => { ElementInk.arrange-requested("flip-h"); } }
-                if k == 3 : LoomButton { label: "Flip V"; variant: "ghost"; clicked => { ElementInk.arrange-requested("flip-v"); } }
-            }
+    }
+    HorizontalLayout {
+        spacing: 2px;
+        for slot in 4 : VerticalLayout {
+            property <int> k: Theme.rtl ? 3 - slot : slot;
+            horizontal-stretch: 1;
+            if k == 0 : LoomButton { label: ElementInk.selection-grouped ? "Ungroup" : "Group"; variant: "ghost"; clicked => { ElementInk.arrange-requested(ElementInk.selection-grouped ? "ungroup" : "group"); } }
+            if k == 1 : LoomButton { label: ElementInk.selection-locked ? "Unlock" : "Lock"; variant: "ghost"; clicked => { ElementInk.arrange-requested("toggle-lock"); } }
+            if k == 2 : LoomButton { label: "Flip H"; variant: "ghost"; clicked => { ElementInk.arrange-requested("flip-h"); } }
+            if k == 3 : LoomButton { label: "Flip V"; variant: "ghost"; clicked => { ElementInk.arrange-requested("flip-v"); } }
+        }
+    }
+    if root.selection-count >= 2 : HorizontalLayout {
+        spacing: 2px;
+        for slot in 4 : VerticalLayout {
+            property <int> k: Theme.rtl ? 3 - slot : slot;
+            horizontal-stretch: 1;
+            if k == 0 : LoomButton { label: "Unite"; variant: "secondary"; clicked => { ElementInk.arrange-requested("bool-unite"); } }
+            if k == 1 : LoomButton { label: "Intersect"; variant: "secondary"; clicked => { ElementInk.arrange-requested("bool-intersect"); } }
+            if k == 2 : LoomButton { label: "Subtract"; variant: "secondary"; clicked => { ElementInk.arrange-requested("bool-subtract"); } }
+            if k == 3 : LoomButton { label: "Exclude"; variant: "secondary"; clicked => { ElementInk.arrange-requested("bool-exclude"); } }
         }
     }
 }

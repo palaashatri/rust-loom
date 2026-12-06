@@ -1,5 +1,5 @@
 import {
-    LoomSectionHeader, LoomSegmentedControl, LoomColorWell, LoomColorPalette,
+    LoomSectionHeader, LoomSegmentedControl, LoomColorWell, LoomColorPalette, LoomButton, LoomTextField,
 } from "foundation.slint";
 import { Theme } from "theme.slint";
 import { ElementInk } from "object_part.slint";
@@ -12,6 +12,14 @@ export component PresentDocumentSection inherits VerticalLayout {
     spacing: Theme.tokens.space.sm;
 
     LoomSectionHeader { title: "Deck Information"; }
+    Text {
+        text: ElementInk.deck-stats;
+        font-size: Theme.type.caption;
+        color: Theme.palette().ink-secondary;
+        horizontal-alignment: Theme.rtl ? right : left;
+    }
+
+    LoomSectionHeader { title: "Deck Theme"; }
     LoomSegmentedControl {
         items: ["Paper", "Slate", "Warm"];
         label: "Deck Theme";
@@ -37,6 +45,7 @@ export component PresentDocumentSection inherits VerticalLayout {
 
     if !ElementInk.has-dynamic-bg && ElementInk.active-palette == "bg" : LoomColorPalette {
         width: parent.width;
+        preview-kind: "background";
         swatches: ElementInk.color-swatches;
         selected-hex: ElementInk.bg-color-hex;
         is-automatic: ElementInk.bg-color-automatic;
@@ -58,5 +67,52 @@ export component PresentDocumentSection inherits VerticalLayout {
         label: "Slide Aspect Ratio";
         current: ElementInk.aspect-ratio == "4:3" ? 1 : 0;
         selected(idx) => { ElementInk.aspect-requested(idx == 1 ? "4:3" : "16:9"); }
+    }
+
+    LoomSectionHeader { title: "Slide Options & Footer"; }
+    HorizontalLayout {
+        spacing: Theme.tokens.space.xs;
+        LoomButton {
+            horizontal-stretch: 1;
+            label: ElementInk.slide-hidden ? "Skipped" : "Skip Slide";
+            variant: ElementInk.slide-hidden ? "primary" : "secondary";
+            clicked => { ElementInk.toggle-slide-hidden(); }
+        }
+        LoomButton {
+            horizontal-stretch: 1;
+            label: ElementInk.show-slide-number ? "Number: On" : "Number: Off";
+            variant: ElementInk.show-slide-number ? "primary" : "secondary";
+            clicked => { ElementInk.toggle-slide-number(); }
+        }
+    }
+
+    LoomTextField {
+        label: "Slide footer";
+        placeholder: "Footer text (Enter to apply)";
+        value <=> ElementInk.slide-footer-text;
+        accepted(t) => { ElementInk.set-slide-footer(t); }
+    }
+
+    HorizontalLayout {
+        spacing: Theme.tokens.space.xs;
+        LoomButton {
+            horizontal-stretch: 1;
+            label: "Group Slide";
+            variant: "ghost";
+            clicked => { ElementInk.slide-indent(); }
+        }
+        LoomButton {
+            horizontal-stretch: 1;
+            label: "Ungroup";
+            variant: "ghost";
+            clicked => { ElementInk.slide-outdent(); }
+        }
+    }
+
+    LoomButton {
+        icon: "layers";
+        label: "Edit Master Slides...";
+        variant: "secondary";
+        clicked => { ElementInk.open-master-editor(); }
     }
 }

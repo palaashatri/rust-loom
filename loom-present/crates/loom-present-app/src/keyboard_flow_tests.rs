@@ -572,7 +572,7 @@ fn toolbar_items_are_reachable_in_order_and_view_zoom_menus_work_by_keyboard() {
     let s = launched();
     focus_toolbar_item(&s.app, "View menu");
     let mut seen = vec![focus_name(&s.app)];
-    for _ in 0..9 {
+    for _ in 0..13 {
         tab(&s.app);
         seen.push(focus_name(&s.app));
     }
@@ -582,13 +582,17 @@ fn toolbar_items_are_reachable_in_order_and_view_zoom_menus_work_by_keyboard() {
             "View menu",
             "Zoom",
             "Add Slide",
-            "Insert",
+            "Choose slide layout",
+            "Media",
+            "Choose media",
             "Text",
             "Shape",
+            "Choose shape",
             "Play",
             "Format",
             "Animate",
-            "Document"
+            "Document",
+            "More actions",
         ]
     );
 
@@ -742,7 +746,7 @@ fn f6_cycles_toolbar_inspector_strip_and_slide_and_shift_f6_goes_back() {
     press(&s.app, Key::F6);
     assert_eq!(
         focus_name(&s.app),
-        "Layout Template",
+        "Format Sections",
         "F6 again reaches the first control in the inspector"
     );
     press(&s.app, Key::F6);
@@ -1623,9 +1627,12 @@ fn tab_order_is_logical_named_visible_and_free_of_traps() {
                 "View menu",
                 "Zoom",
                 "Add Slide",
-                "Insert",
+                "Choose slide layout",
+                "Media",
+                "Choose media",
                 "Text",
                 "Shape",
+                "Choose shape",
                 "Play",
                 "Format",
                 "Animate",

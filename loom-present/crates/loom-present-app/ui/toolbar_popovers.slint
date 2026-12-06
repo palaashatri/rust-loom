@@ -1,0 +1,246 @@
+import { Theme } from "theme.slint";
+import { LoomButton, LoomSectionHeader, LoomTextField } from "foundation.slint";
+import { DocumentInk, ElementInk } from "object_part.slint";
+
+component LayoutOptionTile inherits Rectangle {
+    in property <string> title: "";
+    in property <string> kind: "content";
+    callback picked();
+
+    width: 112px;
+    height: 84px;
+    border-radius: Theme.tokens.metrics.radius-medium;
+    background: ta.has-hover ? Theme.palette().selection-soft : Theme.palette().surface-raised;
+    border-width: 1px;
+    border-color: ta.has-hover ? Theme.palette().accent : Theme.palette().border;
+
+    ta := TouchArea {
+        accessible-role: button;
+        accessible-label: "Add " + root.title + " slide";
+        clicked => { root.picked(); }
+    }
+
+    VerticalLayout {
+        padding: 6px;
+        spacing: 4px;
+        alignment: center;
+        cross-axis-alignment: center;
+
+        Rectangle {
+            width: 84px;
+            height: 48px;
+            border-radius: 3px;
+            background: DocumentInk.paper;
+            border-width: 1px;
+            border-color: Theme.palette().border;
+
+            if root.kind == "cover" : Rectangle {
+                x: 16px; y: 14px; width: 52px; height: 8px; border-radius: 2px; background: DocumentInk.ink;
+            }
+            if root.kind == "cover" : Rectangle {
+                x: 24px; y: 26px; width: 36px; height: 5px; border-radius: 2px; background: DocumentInk.muted;
+            }
+            if root.kind == "content" : Rectangle {
+                x: 8px; y: 7px; width: 50px; height: 6px; border-radius: 2px; background: DocumentInk.ink;
+            }
+            if root.kind == "content" : Rectangle {
+                x: 8px; y: 17px; width: 68px; height: 22px; border-radius: 2px; background: DocumentInk.shape-fill;
+            }
+            if root.kind == "two-column" : Rectangle {
+                x: 8px; y: 7px; width: 50px; height: 6px; border-radius: 2px; background: DocumentInk.ink;
+            }
+            if root.kind == "two-column" : Rectangle {
+                x: 8px; y: 17px; width: 32px; height: 22px; border-radius: 2px; background: DocumentInk.shape-fill;
+            }
+            if root.kind == "two-column" : Rectangle {
+                x: 44px; y: 17px; width: 32px; height: 22px; border-radius: 2px; background: DocumentInk.circle-fill;
+            }
+            if root.kind == "image-text" : Rectangle {
+                x: 8px; y: 8px; width: 32px; height: 32px; border-radius: 2px; background: DocumentInk.stat-fill;
+            }
+            if root.kind == "image-text" : Rectangle {
+                x: 44px; y: 10px; width: 32px; height: 6px; border-radius: 2px; background: DocumentInk.ink;
+            }
+            if root.kind == "image-text" : Rectangle {
+                x: 44px; y: 20px; width: 32px; height: 18px; border-radius: 2px; background: DocumentInk.shape-fill;
+            }
+            if root.kind == "quote" : Rectangle {
+                x: 12px; y: 14px; width: 60px; height: 8px; border-radius: 2px; background: DocumentInk.ink;
+            }
+            if root.kind == "quote" : Rectangle {
+                x: 28px; y: 26px; width: 28px; height: 4px; border-radius: 2px; background: Theme.palette().accent;
+            }
+            if root.kind == "section" : Rectangle {
+                x: 14px; y: 19px; width: 56px; height: 9px; border-radius: 2px; background: DocumentInk.ink;
+            }
+        }
+
+        Text {
+            text: root.title;
+            font-size: Theme.type.micro;
+            font-weight: 600;
+            color: Theme.palette().ink;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+export component AddSlideLayoutPopover inherits Rectangle {
+    callback pick-layout(string);
+    callback close-requested();
+
+    width: 376px;
+    border-radius: Theme.tokens.metrics.radius-large;
+    border-width: 1px;
+    border-color: Theme.palette().border-strong;
+    background: Theme.palette().surface;
+    drop-shadow-blur: 20px;
+    drop-shadow-offset-y: 6px;
+    drop-shadow-color: Theme.palette().shadow;
+
+    VerticalLayout {
+        padding: Theme.tokens.space.md;
+        spacing: Theme.tokens.space.sm;
+
+        LoomSectionHeader { title: "Choose Slide Layout"; }
+        HorizontalLayout {
+            spacing: Theme.tokens.space.sm;
+            LayoutOptionTile { title: "Title"; kind: "cover"; picked => { root.pick-layout("cover"); root.close-requested(); } }
+            LayoutOptionTile { title: "Bullets"; kind: "content"; picked => { root.pick-layout("content"); root.close-requested(); } }
+            LayoutOptionTile { title: "Two Column"; kind: "two-column"; picked => { root.pick-layout("two-column"); root.close-requested(); } }
+        }
+        HorizontalLayout {
+            spacing: Theme.tokens.space.sm;
+            LayoutOptionTile { title: "Photo"; kind: "image-text"; picked => { root.pick-layout("image-text"); root.close-requested(); } }
+            LayoutOptionTile { title: "Quote"; kind: "quote"; picked => { root.pick-layout("quote"); root.close-requested(); } }
+            LayoutOptionTile { title: "Section"; kind: "section"; picked => { root.pick-layout("section"); root.close-requested(); } }
+        }
+        HorizontalLayout {
+            spacing: Theme.tokens.space.sm;
+            LayoutOptionTile { title: "Blank"; kind: "blank"; picked => { root.pick-layout("blank"); root.close-requested(); } }
+            Rectangle { horizontal-stretch: 1; }
+            LoomButton { label: "Close"; variant: "ghost"; clicked => { root.close-requested(); } }
+        }
+    }
+}
+
+export component ShapePickerPopover inherits Rectangle {
+    in property <int> selection-count: 0;
+    callback pick-shape(string);
+    callback boolean-op(string);
+    callback close-requested();
+
+    width: 280px;
+    border-radius: Theme.tokens.metrics.radius-large;
+    border-width: 1px;
+    border-color: Theme.palette().border-strong;
+    background: Theme.palette().surface;
+    drop-shadow-blur: 20px;
+    drop-shadow-offset-y: 6px;
+    drop-shadow-color: Theme.palette().shadow;
+
+    VerticalLayout {
+        padding: Theme.tokens.space.md;
+        spacing: Theme.tokens.space.xs;
+
+        LoomSectionHeader { title: "Shapes"; }
+        HorizontalLayout {
+            spacing: Theme.tokens.space.xs;
+            LoomButton { label: "Rect"; variant: "secondary"; horizontal-stretch: 1; clicked => { root.pick-shape("rect"); root.close-requested(); } }
+            LoomButton { label: "Rounded"; variant: "secondary"; horizontal-stretch: 1; clicked => { root.pick-shape("rounded-rect"); root.close-requested(); } }
+            LoomButton { label: "Circle"; variant: "secondary"; horizontal-stretch: 1; clicked => { root.pick-shape("circle"); root.close-requested(); } }
+        }
+        HorizontalLayout {
+            spacing: Theme.tokens.space.xs;
+            LoomButton { label: "Arrow"; variant: "secondary"; horizontal-stretch: 1; clicked => { root.pick-shape("arrow"); root.close-requested(); } }
+            LoomButton { label: "Line"; variant: "secondary"; horizontal-stretch: 1; clicked => { root.pick-shape("line"); root.close-requested(); } }
+            LoomButton { label: "Callout"; variant: "secondary"; horizontal-stretch: 1; clicked => { root.pick-shape("callout"); root.close-requested(); } }
+        }
+        LoomSectionHeader { title: "Combine Shapes (2+ selected)"; }
+        HorizontalLayout {
+            spacing: Theme.tokens.space.xs;
+            LoomButton { label: "Unite"; variant: "ghost"; enabled: root.selection-count >= 2; horizontal-stretch: 1; clicked => { root.boolean-op("bool-unite"); root.close-requested(); } }
+            LoomButton { label: "Intersect"; variant: "ghost"; enabled: root.selection-count >= 2; horizontal-stretch: 1; clicked => { root.boolean-op("bool-intersect"); root.close-requested(); } }
+        }
+        HorizontalLayout {
+            spacing: Theme.tokens.space.xs;
+            LoomButton { label: "Subtract"; variant: "ghost"; enabled: root.selection-count >= 2; horizontal-stretch: 1; clicked => { root.boolean-op("bool-subtract"); root.close-requested(); } }
+            LoomButton { label: "Exclude"; variant: "ghost"; enabled: root.selection-count >= 2; horizontal-stretch: 1; clicked => { root.boolean-op("bool-exclude"); root.close-requested(); } }
+        }
+    }
+}
+
+export component MediaPickerPopover inherits Rectangle {
+    callback insert-picture();
+    callback insert-audio();
+    callback insert-video();
+    callback close-requested();
+
+    width: 240px;
+    border-radius: Theme.tokens.metrics.radius-large;
+    border-width: 1px;
+    border-color: Theme.palette().border-strong;
+    background: Theme.palette().surface;
+    drop-shadow-blur: 20px;
+    drop-shadow-offset-y: 6px;
+    drop-shadow-color: Theme.palette().shadow;
+
+    VerticalLayout {
+        padding: Theme.tokens.space.md;
+        spacing: Theme.tokens.space.xs;
+
+        LoomSectionHeader { title: "Insert Media"; }
+        LoomButton { label: "Choose Picture..."; icon: "image"; variant: "secondary"; clicked => { root.insert-picture(); root.close-requested(); } }
+        LoomButton { label: "Insert Audio Clip"; icon: "audio"; variant: "ghost"; clicked => { root.insert-audio(); root.close-requested(); } }
+        LoomButton { label: "Insert Video Clip"; icon: "video"; variant: "ghost"; clicked => { root.insert-video(); root.close-requested(); } }
+    }
+}
+
+export component CommentPopover inherits Rectangle {
+    in-out property <string> draft: "";
+    callback close-requested();
+
+    width: 280px;
+    border-radius: Theme.tokens.metrics.radius-large;
+    border-width: 1px;
+    border-color: Theme.palette().border-strong;
+    background: Theme.palette().surface;
+    drop-shadow-blur: 20px;
+    drop-shadow-offset-y: 6px;
+    drop-shadow-color: Theme.palette().shadow;
+
+    VerticalLayout {
+        padding: Theme.tokens.space.md;
+        spacing: Theme.tokens.space.xs;
+
+        LoomSectionHeader { title: "Slide Comments (" + ElementInk.comment-count + ")"; }
+        if ElementInk.active-comment-text != "" : Text {
+            text: ElementInk.active-comment-text;
+            font-size: Theme.type.caption;
+            color: Theme.palette().ink;
+            wrap: word-wrap;
+        }
+        LoomTextField {
+            label: "New comment";
+            placeholder: "Add a review note...";
+            value <=> root.draft;
+            accepted(t) => { ElementInk.add-comment(t); root.draft = ""; }
+        }
+        HorizontalLayout {
+            spacing: Theme.tokens.space.xs;
+            LoomButton {
+                label: "Add Comment";
+                variant: "primary";
+                horizontal-stretch: 1;
+                clicked => { ElementInk.add-comment(root.draft); root.draft = ""; }
+            }
+            LoomButton {
+                label: "Clear";
+                variant: "ghost";
+                enabled: ElementInk.comment-count > 0;
+                clicked => { ElementInk.clear-comments(); }
+            }
+        }
+    }
+}
