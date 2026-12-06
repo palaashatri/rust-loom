@@ -61,7 +61,7 @@ export component ButtonsSection inherits Rectangle {
                 cross-axis-alignment: center;
                 LoomButton { label: "Outline"; variant: "outline"; size: "sm"; }
                 LoomButton { label: "Export"; variant: "secondary"; dropdown-caret: true; }
-                LoomButton { label: "Saving"; variant: "primary"; loading: true; size: "lg"; }
+                LoomButton { label: "Saving"; variant: "primary"; loading: true; }
                 LoomButton { label: "Warning"; variant: "warning"; }
                 LoomButton { label: "Success"; variant: "success"; }
                 LoomButton { label: "Info"; variant: "info"; }
@@ -91,45 +91,56 @@ export component FieldsSection inherits Rectangle {
         GallerySection {
             title: "Fields";
             detail: "Text, numeric units, invalid, search, long content";
-            HorizontalLayout {
-                spacing: Theme.tokens.space.lg;
-                alignment: start;
-                LoomTextField {
-                    width: 190px;
-                    value <=> root.sample-value;
-                    label: "Document title";
-                    title: "Document title";
-                    placeholder: "Untitled";
+            VerticalLayout {
+                spacing: Theme.tokens.space.md;
+                HorizontalLayout {
+                    spacing: Theme.tokens.space.lg;
+                    alignment: start;
+                    cross-axis-alignment: end;
+                    LoomTextField {
+                        width: 190px;
+                        value <=> root.sample-value;
+                        label: "Document title";
+                        title: "Document title";
+                        placeholder: "Untitled";
+                    }
+                    LoomTextField {
+                        width: 170px;
+                        value: "Invalid value";
+                        label: "Invalid example";
+                        title: "Invalid example";
+                        invalid: true;
+                    }
+                    LoomNumericField {
+                        width: 140px;
+                        title: "Font size";
+                        value: "12.5";
+                        label: "Font size";
+                        unit: "pt";
+                        invalid: true;
+                    }
+                    Rectangle { horizontal-stretch: 1; background: transparent; }
                 }
-                LoomTextField {
-                    width: 170px;
-                    value: "Invalid value";
-                    label: "Invalid example";
-                    title: "Invalid example";
-                    invalid: true;
+                HorizontalLayout {
+                    spacing: Theme.tokens.space.lg;
+                    alignment: start;
+                    cross-axis-alignment: end;
+                    LoomSearchField {
+                        width: 210px;
+                        value <=> root.search-value;
+                        title: "Search this gallery";
+                        placeholder: "Search this gallery";
+                    }
+                    LoomInputGroup {
+                        width: 150px;
+                        title: "Margin";
+                        label: "Margin";
+                        prefix: "L";
+                        suffix: "pt";
+                        value: "36";
+                    }
+                    Rectangle { horizontal-stretch: 1; background: transparent; }
                 }
-                LoomNumericField {
-                    width: 140px;
-                    value: "12.5";
-                    label: "Font size";
-                    unit: "pt";
-                    invalid: true;
-                }
-                LoomSearchField {
-                    width: 190px;
-                    value <=> root.search-value;
-                    title: "Search this gallery";
-                    placeholder: "Search this gallery";
-                }
-                LoomInputGroup {
-                    width: 130px;
-                    title: "Margin";
-                    label: "Margin";
-                    prefix: "L";
-                    suffix: "pt";
-                    value: "36";
-                }
-                Rectangle { horizontal-stretch: 1; background: transparent; }
             }
         }
     }
@@ -239,6 +250,7 @@ export component ButtonsSectionWindow inherits Window {
     preferred-height: 700px;
     background: Theme.palette().canvas;
     VerticalLayout {
+        padding: Theme.tokens.space.xl;
         alignment: start;
         ButtonsSection { }
         Rectangle { vertical-stretch: 1; background: transparent; }
@@ -252,6 +264,7 @@ export component FieldsSectionWindow inherits Window {
     preferred-height: 700px;
     background: Theme.palette().canvas;
     VerticalLayout {
+        padding: Theme.tokens.space.xl;
         alignment: start;
         FieldsSection { }
         Rectangle { vertical-stretch: 1; background: transparent; }
@@ -265,6 +278,7 @@ export component ChoiceSectionWindow inherits Window {
     preferred-height: 700px;
     background: Theme.palette().canvas;
     VerticalLayout {
+        padding: Theme.tokens.space.xl;
         alignment: start;
         ChoiceSection { }
         Rectangle { vertical-stretch: 1; background: transparent; }
@@ -278,6 +292,7 @@ export component NavigationSectionWindow inherits Window {
     preferred-height: 700px;
     background: Theme.palette().canvas;
     VerticalLayout {
+        padding: Theme.tokens.space.xl;
         alignment: start;
         NavigationSection { }
         Rectangle { vertical-stretch: 1; background: transparent; }

@@ -1,9 +1,9 @@
 //! Loom UI — shared Slint infrastructure for the Loom desktop suite.
 //!
-//! `ui/foundation.slint` is the canonical vNext component surface. It is
-//! intentionally blocked from application consumption until the foundation
-//! acceptance gate is approved. `ui/toolkit.slint` and `ui/components.slint`
-//! remain legacy compatibility surfaces during migration.
+//! `ui/foundation.slint` is the canonical component surface (acceptance gate
+//! `ACCEPTED` in `loom-design-bible/contracts/ui-foundation.toml`).
+//! `ui/toolkit.slint` and `ui/components.slint` remain legacy compatibility
+//! surfaces while application migration completes.
 
 slint::include_modules!();
 

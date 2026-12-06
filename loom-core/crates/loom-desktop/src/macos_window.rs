@@ -23,6 +23,49 @@ pub fn set_document_edited<W: ?Sized>(_window: &W, _edited: bool) {}
 /// Associate a filesystem path with the native window (proxy icon on macOS).
 pub fn set_represented_path<W: ?Sized>(_window: &W, _path: Option<&std::path::Path>) {}
 
+/// Toolbar style options for macOS windows (`NSWindowToolbarStyle`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MacosToolbarStyle {
+    /// AppKit chooses the toolbar style automatically.
+    #[default]
+    Automatic,
+    /// Large title below the toolbar.
+    Expanded,
+    /// Preferences-style centered icon toolbar.
+    Preference,
+    /// Unified single-row titlebar + toolbar (~52pt chrome).
+    Unified,
+    /// Compact unified single-row titlebar + toolbar.
+    UnifiedCompact,
+}
+
+/// Opt-in macOS native titlebar and `fullSizeContentView` configuration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct MacosTitlebarOptions {
+    /// Extend the Slint/Winit content view underneath the titlebar (`NSWindowStyleMaskFullSizeContentView`).
+    pub full_size_content_view: bool,
+    /// Make the titlebar background transparent so the underlying surface shows through.
+    pub transparent_titlebar: bool,
+    /// Hide the native window title text (`NSWindowTitleHidden`).
+    pub hide_title: bool,
+    /// AppKit toolbar chrome style (`NSWindowToolbarStyle`).
+    pub toolbar_style: MacosToolbarStyle,
+}
+
+#[cfg(not(target_os = "macos"))]
+/// Configure opt-in native titlebar styling (`fullSizeContentView`, transparency, toolbar style).
+pub fn configure_titlebar<W: ?Sized>(_window: &W, _options: MacosTitlebarOptions) {}
+
+#[cfg(not(target_os = "macos"))]
+/// Set or clear the secondary titlebar subtitle (macOS 11+ `NSWindow.subtitle`).
+pub fn set_window_subtitle<W: ?Sized>(_window: &W, _subtitle: &str) {}
+
+#[cfg(not(target_os = "macos"))]
+/// Return the top titlebar safe-area inset in logical points (`0.0` outside macOS).
+pub fn content_layout_top_inset<W: ?Sized>(_window: &W) -> f64 {
+    0.0
+}
+
 /// Format a window title for the active platform.
 ///
 /// On macOS, native `setDocumentEdited:` and `setRepresentedURL:` convey dirty
@@ -46,7 +89,7 @@ mod platform {
         NSAppearanceNameAccessibilityHighContrastAqua,
         NSAppearanceNameAccessibilityHighContrastDarkAqua, NSAppearanceNameAqua,
         NSAppearanceNameDarkAqua, NSApplication, NSColor, NSImage, NSTitlebarSeparatorStyle,
-        NSView,
+        NSView, NSWindowStyleMask, NSWindowTitleVisibility, NSWindowToolbarStyle,
     };
     use objc2_core_foundation::CGFloat;
     use objc2_foundation::{NSData, NSString, NSURL};
@@ -207,6 +250,92 @@ mod platform {
         }
     }
 
+    /// Configure opt-in native titlebar styling (`fullSizeContentView`, transparency, toolbar style).
+    pub fn configure_titlebar<W: HasWindowHandle + ?Sized>(
+        window: &W,
+        options: super::MacosTitlebarOptions,
+    ) {
+        let Some(_mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        let Ok(handle) = window.window_handle() else {
+            return;
+        };
+        let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
+            return;
+        };
+        unsafe {
+            let view = &*appkit.ns_view.as_ptr().cast::<NSView>();
+            let Some(window) = view.window() else {
+                return;
+            };
+            let mut mask = window.styleMask();
+            if options.full_size_content_view {
+                mask |= NSWindowStyleMask::FullSizeContentView;
+            } else {
+                mask.remove(NSWindowStyleMask::FullSizeContentView);
+            }
+            window.setStyleMask(mask);
+            window.setTitlebarAppearsTransparent(options.transparent_titlebar);
+            window.setTitleVisibility(if options.hide_title {
+                NSWindowTitleVisibility::Hidden
+            } else {
+                NSWindowTitleVisibility::Visible
+            });
+            let toolbar_style = match options.toolbar_style {
+                super::MacosToolbarStyle::Automatic => NSWindowToolbarStyle::Automatic,
+                super::MacosToolbarStyle::Expanded => NSWindowToolbarStyle::Expanded,
+                super::MacosToolbarStyle::Preference => NSWindowToolbarStyle::Preference,
+                super::MacosToolbarStyle::Unified => NSWindowToolbarStyle::Unified,
+                super::MacosToolbarStyle::UnifiedCompact => NSWindowToolbarStyle::UnifiedCompact,
+            };
+            window.setToolbarStyle(toolbar_style);
+        }
+    }
+
+    /// Set or clear the secondary titlebar subtitle (`NSWindow.subtitle`).
+    pub fn set_window_subtitle<W: HasWindowHandle + ?Sized>(window: &W, subtitle: &str) {
+        let Some(_mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        let Ok(handle) = window.window_handle() else {
+            return;
+        };
+        let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
+            return;
+        };
+        unsafe {
+            let view = &*appkit.ns_view.as_ptr().cast::<NSView>();
+            let Some(window) = view.window() else {
+                return;
+            };
+            let ns_subtitle = NSString::from_str(subtitle);
+            window.setSubtitle(&ns_subtitle);
+        }
+    }
+
+    /// Return the top titlebar safe-area inset in logical points when `fullSizeContentView` is active.
+    pub fn content_layout_top_inset<W: HasWindowHandle + ?Sized>(window: &W) -> f64 {
+        let Some(_mtm) = MainThreadMarker::new() else {
+            return 0.0;
+        };
+        let Ok(handle) = window.window_handle() else {
+            return 0.0;
+        };
+        let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
+            return 0.0;
+        };
+        unsafe {
+            let view = &*appkit.ns_view.as_ptr().cast::<NSView>();
+            let Some(window) = view.window() else {
+                return 0.0;
+            };
+            let frame = window.frame();
+            let layout_rect = window.contentLayoutRect();
+            (frame.size.height - layout_rect.size.height).max(0.0)
+        }
+    }
+
     /// Set or clear the AppKit window's represented file URL (proxy icon).
     pub fn set_represented_path<W: HasWindowHandle + ?Sized>(
         window: &W,
@@ -279,6 +408,17 @@ mod platform {
                 super::set_document_edited(&win, true);
                 super::set_represented_path(&win, Some(std::path::Path::new("/tmp/test.loom")));
                 super::set_represented_path(&win, None);
+                super::configure_titlebar(
+                    &win,
+                    super::super::MacosTitlebarOptions {
+                        full_size_content_view: true,
+                        transparent_titlebar: true,
+                        hide_title: false,
+                        toolbar_style: super::super::MacosToolbarStyle::Unified,
+                    },
+                );
+                super::set_window_subtitle(&win, "Edited");
+                assert_eq!(super::content_layout_top_inset(&win), 0.0);
             })
             .join()
             .expect("worker thread completed");
@@ -287,7 +427,10 @@ mod platform {
 }
 
 #[cfg(target_os = "macos")]
-pub use platform::{apply, set_app_icon, set_document_edited, set_represented_path};
+pub use platform::{
+    apply, configure_titlebar, content_layout_top_inset, set_app_icon, set_document_edited,
+    set_represented_path, set_window_subtitle,
+};
 
 #[cfg(test)]
 mod title_tests {

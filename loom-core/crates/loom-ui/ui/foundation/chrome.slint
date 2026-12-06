@@ -1,10 +1,32 @@
-import { Theme } from "../theme.slint";
+import { Theme, ResponsivePolicy } from "../theme.slint";
 import { Icon } from "../icons.slint";
 import { LoomIconButton } from "controls.slint";
 
 export component LoomToolbar inherits Rectangle {
     min-height: Theme.tokens.metrics.toolbar-height;
     max-height: Theme.tokens.metrics.toolbar-height;
+    background: Theme.palette().chrome;
+    border-width: 0px;
+
+    HorizontalLayout {
+        spacing: Theme.tokens.space.sm;
+        padding-left: Theme.tokens.space.md;
+        padding-right: Theme.tokens.space.md;
+        cross-axis-alignment: center;
+        @children
+    }
+    Rectangle {
+        x: 0px;
+        y: root.height - 1px;
+        width: root.width;
+        height: 1px;
+        background: Theme.palette().border;
+    }
+}
+
+export component LoomLabeledToolbar inherits Rectangle {
+    min-height: ResponsivePolicy.labeled-toolbar-min-height + ResponsivePolicy.toolbar-label-extra;
+    max-height: ResponsivePolicy.labeled-toolbar-max-height + ResponsivePolicy.toolbar-label-extra;
     background: Theme.palette().chrome;
     border-width: 0px;
 
@@ -172,7 +194,7 @@ export component LoomTabStrip inherits Rectangle {
                 font-size: Theme.type.body;
                 font-weight: is-active ? 600 : 500;
                 color: !root.enabled ? Theme.palette().ink-disabled
-                    : (root.is-pill && is-active) ? Theme.palette().accent
+                    : (root.is-pill && is-active) ? Theme.control-accent
                     : is-active ? Theme.palette().ink
                     : Theme.palette().ink-secondary;
                 horizontal-alignment: center;

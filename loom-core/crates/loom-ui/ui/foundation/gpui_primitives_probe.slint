@@ -4,6 +4,8 @@ import {
     LoomSearchField, LoomInputGroup, LoomKbd,
     LoomSplitHandle, LoomToastStack, LoomToastItem,
     LoomTabStrip, LoomFontPicker, LoomPerfHud, LoomPerfHudState,
+    LoomColorPalette, LoomColorSwatch, LoomCommandPalette, LoomCommandPaletteItem,
+    LoomLabeledToolbar, LoomToolbarItem, LoomToolbarSpacer,
 } from "foundation.slint";
 
 export { Theme, LoomPerfHudState }
@@ -24,6 +26,8 @@ export component GpuiPrimitivesProbeWindow inherits Window {
     in-out property <[string]> fonts: [];
     in-out property <string> selected-font: "Inter";
     in-out property <bool> font-open: false;
+    out property <length> perf-hud-width: perf-hud.width;
+    out property <length> search-clear-width: search-field.clear-button-width;
 
     VerticalLayout {
         padding: 12px;
@@ -46,7 +50,7 @@ export component GpuiPrimitivesProbeWindow inherits Window {
             LoomKbd { keys: "Cmd+K"; }
         }
 
-        LoomSearchField {
+        search-field := LoomSearchField {
             value <=> root.search-value;
             label: "Probe search";
         }
@@ -75,7 +79,7 @@ export component GpuiPrimitivesProbeWindow inherits Window {
             width-committed(w) => { root.split-committed-width = w; }
         }
 
-        LoomPerfHud { }
+        perf-hud := LoomPerfHud { }
 
         LoomToastStack {
             toasts: [{ id: 42, message: "Saved", intent: "success" }];
@@ -87,5 +91,23 @@ export component GpuiPrimitivesProbeWindow inherits Window {
             selected-font <=> root.selected-font;
             open <=> root.font-open;
         }
+
+        LoomLabeledToolbar {
+            LoomToolbarItem { icon: "format"; label: "Format"; }
+            LoomToolbarSpacer { }
+        }
+    }
+
+    LoomColorPalette {
+        visible: false;
+        preview-kind: "fill";
+        automatic-label: "No fill";
+        kind-label: "Fill color";
+        recent-swatches: [{ name: "Accent", hex: "accent", swatch: Theme.palette().accent }];
+    }
+
+    LoomCommandPalette {
+        open: false;
+        commands: [{ id: "save", label: "Save", shortcut: "Cmd+S", enabled: true }];
     }
 }

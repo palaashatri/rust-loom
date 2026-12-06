@@ -75,13 +75,25 @@ pub const LOOM_SWATCHES: [PaletteSwatch; 48] = [
 ];
 
 /// Parses a `#RRGGBB` or `#RRGGBBAA` hexadecimal color string (trimming surrounding whitespace)
-/// into a 24-bit `0x00RRGGBB` integer.
+/// into a 24-bit `0x00RRGGBB` integer. Use [`parse_hex_rgba`] when the alpha byte matters.
 pub fn parse_hex_rgb(raw: &str) -> Option<u32> {
+    parse_hex_rgba(raw).map(|(rgb, _)| rgb)
+}
+
+/// Parses a `#RRGGBB` or `#RRGGBBAA` hexadecimal color string (trimming surrounding whitespace)
+/// into `(0x00RRGGBB, alpha)` where 6-digit strings default to opaque `0xFF`.
+pub fn parse_hex_rgba(raw: &str) -> Option<(u32, u8)> {
     let digits = raw.trim().strip_prefix('#')?;
     if !matches!(digits.len(), 6 | 8) || !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return None;
     }
-    u32::from_str_radix(&digits[..6], 16).ok()
+    let rgb = u32::from_str_radix(&digits[..6], 16).ok()?;
+    let alpha = if digits.len() == 8 {
+        u8::from_str_radix(&digits[6..8], 16).ok()?
+    } else {
+        0xFF
+    };
+    Some((rgb, alpha))
 }
 
 /// Formats a 24-bit RGB value as uppercase `#RRGGBB`.
@@ -91,7 +103,12 @@ pub fn format_hex_rgb(rgb: u32) -> String {
 
 /// Formats a 24-bit RGB value as opaque uppercase `#RRGGBBFF`.
 pub fn format_hex_rgba(rgb: u32) -> String {
-    format!("#{:06X}FF", rgb & 0x00FF_FFFF)
+    format_hex_rgba_with_alpha(rgb, 0xFF)
+}
+
+/// Formats a 24-bit RGB value and 8-bit alpha channel as uppercase `#RRGGBBAA`.
+pub fn format_hex_rgba_with_alpha(rgb: u32, alpha: u8) -> String {
+    format!("#{:06X}{:02X}", rgb & 0x00FF_FFFF, alpha)
 }
 
 /// Returns the canonical swatch name when `rgb` matches an entry in [`LOOM_SWATCHES`].
@@ -104,11 +121,65 @@ pub fn swatch_name_for_rgb(rgb: u32) -> Option<&'static str> {
 
 /// Converts a 24-bit `0x00RRGGBB` integer into an opaque [`slint::Color`].
 pub fn color_from_rgb(rgb: u32) -> slint::Color {
-    slint::Color::from_rgb_u8(
+    color_from_rgba(rgb, 0xFF)
+}
+
+/// Converts a 24-bit `0x00RRGGBB` integer and 8-bit `alpha` into a [`slint::Color`].
+pub fn color_from_rgba(rgb: u32, alpha: u8) -> slint::Color {
+    slint::Color::from_argb_u8(
+        alpha,
         ((rgb >> 16) & 0xFF) as u8,
         ((rgb >> 8) & 0xFF) as u8,
         (rgb & 0xFF) as u8,
     )
+}
+
+/// Converts a 24-bit `0x00RRGGBB` color to `(hue_deg, saturation, brightness)` in
+/// `[0.0..360.0)`, `0.0..=1.0`, `0.0..=1.0`.
+pub fn rgb_to_hsb(rgb: u32) -> (f32, f32, f32) {
+    let r = ((rgb >> 16) & 0xFF) as f32 / 255.0;
+    let g = ((rgb >> 8) & 0xFF) as f32 / 255.0;
+    let b = (rgb & 0xFF) as f32 / 255.0;
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let delta = max - min;
+    let hue = if delta <= f32::EPSILON {
+        0.0
+    } else if (max - r).abs() <= f32::EPSILON {
+        60.0 * (((g - b) / delta).rem_euclid(6.0))
+    } else if (max - g).abs() <= f32::EPSILON {
+        60.0 * (((b - r) / delta) + 2.0)
+    } else {
+        60.0 * (((r - g) / delta) + 4.0)
+    };
+    let sat = if max <= f32::EPSILON {
+        0.0
+    } else {
+        delta / max
+    };
+    (hue, sat, max)
+}
+
+/// Converts `(hue_deg, saturation, brightness)` into a 24-bit `0x00RRGGBB` color.
+pub fn hsb_to_rgb(hue_deg: f32, saturation: f32, brightness: f32) -> u32 {
+    let h = hue_deg.rem_euclid(360.0) / 60.0;
+    let s = saturation.clamp(0.0, 1.0);
+    let v = brightness.clamp(0.0, 1.0);
+    let c = v * s;
+    let x = c * (1.0 - (h % 2.0 - 1.0).abs());
+    let m = v - c;
+    let (r1, g1, b1) = match h as u32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let r = ((r1 + m) * 255.0).round().clamp(0.0, 255.0) as u32;
+    let g = ((g1 + m) * 255.0).round().clamp(0.0, 255.0) as u32;
+    let b = ((b1 + m) * 255.0).round().clamp(0.0, 255.0) as u32;
+    (r << 16) | (g << 8) | b
 }
 
 #[cfg(test)]
@@ -209,5 +280,25 @@ mod tests {
 
         let white = color_from_rgb(0xFFFFFF);
         assert_eq!(white, slint::Color::from_argb_encoded(0xFFFF_FFFF));
+    }
+
+    #[test]
+    fn parse_hex_rgba_and_hsb_preserve_alpha_and_channels() {
+        assert_eq!(parse_hex_rgba("#1565C0"), Some((0x1565C0, 0xFF)));
+        assert_eq!(parse_hex_rgba(" #1565c080 "), Some((0x1565C0, 0x80)));
+        assert_eq!(parse_hex_rgba("#ABCDEF00"), Some((0xABCDEF, 0x00)));
+        assert_eq!(parse_hex_rgba("#123"), None);
+
+        assert_eq!(format_hex_rgba_with_alpha(0x1565C0, 0x80), "#1565C080");
+        let semi = color_from_rgba(0x1565C0, 0x80);
+        assert_eq!(semi.red(), 0x15);
+        assert_eq!(semi.green(), 0x65);
+        assert_eq!(semi.blue(), 0xC0);
+        assert_eq!(semi.alpha(), 0x80);
+
+        for rgb in [0xFF0000, 0x00FF00, 0x0000FF, 0x1565C0, 0xFFFFFF, 0x000000] {
+            let (h, s, b) = rgb_to_hsb(rgb);
+            assert_eq!(hsb_to_rgb(h, s, b), rgb);
+        }
     }
 }

@@ -75,9 +75,16 @@ fn wave_a_and_b_primitives_behave_correctly() {
     assert_eq!(window.get_split_width(), 240.0);
     assert_eq!(window.get_split_committed_width(), 240.0);
 
-    // 4b. LoomPerfHud displays updated LoomPerfHudState strings when enabled.
+    // 4b. LoomPerfHud starts collapsed at 0px with placeholder strings, then expands when enabled.
     let hud = window.global::<LoomPerfHudState>();
+    assert!(!hud.get_enabled());
+    assert_eq!(hud.get_fps_text(), "-- fps");
+    assert_eq!(hud.get_p95_text(), "p95 -- ms");
+    assert_eq!(window.get_perf_hud_width(), 0.0);
     hud.set_enabled(true);
+    let _ = loom_test_support::capture::snapshot_component(&window, 640.0, 480.0, 1.0)
+        .expect("render enabled hud");
+    assert_eq!(window.get_perf_hud_width(), 280.0);
     hud.set_fps_text("59 fps".into());
     hud.set_rss_text("RSS 142 MB".into());
     assert_eq!(hud.get_fps_text(), "59 fps");
