@@ -368,6 +368,7 @@ fn publish_spill(app: &SheetsApp, grid: &ProjectedSheetGrid, geometry: &GridGeom
         fills: &grid.cell_fills,
         font_families: &grid.cell_font_families,
         wraps: &grid.cell_wraps,
+        occupied: &grid.cell_occupied,
     };
     let ink = app.global::<CellInk>();
     if let Some(model) = refresh_model(ink.get_colors(), grid.cell_text_colors.clone()) {

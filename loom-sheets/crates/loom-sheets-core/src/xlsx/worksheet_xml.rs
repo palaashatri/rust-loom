@@ -127,7 +127,7 @@ fn typed_value(
         Value::Text(text) if formula => (Some("str"), Some(xml_text(text))),
         Value::Text(text) => (Some("s"), Some(strings.intern(text).to_string())),
         Value::Empty if formula => (Some("str"), Some(String::new())),
-        Value::Empty => (None, None),
+        Value::Empty | Value::Sparkline(_, _) => (None, None),
         Value::Array(items, _, _) => match items.first() {
             Some(first) => typed_value(first, formula, strings),
             None => (None, None),

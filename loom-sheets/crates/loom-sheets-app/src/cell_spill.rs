@@ -31,6 +31,8 @@ pub(crate) struct CellFace<'a> {
     pub font_families: &'a [String],
     /// Wrapped cells stay inside their own box and never run into neighbours.
     pub wraps: &'a [bool],
+    /// Cells that are occupied (e.g. sparklines) even if their display text is empty.
+    pub occupied: &'a [bool],
 }
 
 fn is_number(text: &str) -> bool {
@@ -89,7 +91,17 @@ pub(crate) fn compute(
                 continue;
             }
             let align = face.aligns.get(idx).copied().unwrap_or(0);
-            let free = |c: usize| face.cells[row * cols + c].is_empty() && !claimed[c];
+            let src_ink = face.inks.get(idx).copied().unwrap_or(-1);
+            let src_filled = face.fills.get(idx).copied().unwrap_or(-1) >= 0;
+            let free = |c: usize| {
+                let target = row * cols + c;
+                let dst_filled = face.fills.get(target).copied().unwrap_or(-1) >= 0;
+                let bg_ok = src_ink >= 0 || dst_filled == src_filled;
+                bg_ok
+                    && !face.occupied.get(target).copied().unwrap_or(false)
+                    && face.cells[target].is_empty()
+                    && !claimed[c]
+            };
             let (mut first, mut last) = (col, col);
             let mut width = col_widths[col];
             let mut prefer_right = align != 2;

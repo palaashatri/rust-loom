@@ -121,7 +121,7 @@ fn display_cell(sheet: &Sheet, vals: &HashMap<CellRef, Value>, row: u32, col: u3
     let cell = CellRef { row, col };
     if let Some(val) = vals.get(&cell) {
         match val {
-            Value::Empty => String::new(),
+            Value::Empty | Value::Sparkline(_, _) => String::new(),
             Value::Number(n) => format_pivot_number(*n),
             Value::Text(s) => s.clone(),
             Value::Bool(b) => if *b { "TRUE" } else { "FALSE" }.to_string(),
@@ -486,7 +486,14 @@ fn compute_pivot_table_with_qualifier(
         let mut nums = Vec::new();
         let mut non_empty = 0usize;
         for &r in rows_in_bucket {
-            if !display_cell(sheet, &vals, r, abs_col).trim().is_empty() {
+            let is_sparkline = matches!(
+                vals.get(&CellRef {
+                    row: r,
+                    col: abs_col
+                }),
+                Some(Value::Sparkline(..))
+            );
+            if is_sparkline || !display_cell(sheet, &vals, r, abs_col).trim().is_empty() {
                 non_empty += 1;
             }
             if let Some(n) = parse_numeric(sheet, &vals, r, abs_col) {

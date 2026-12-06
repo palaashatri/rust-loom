@@ -28,6 +28,7 @@ class UiFoundationPaletteAuditTests(unittest.TestCase):
             "loom-core/crates/loom-ui/ui/app-accents.slint",
             "loom-core/crates/loom-ui/ui/toolbar_item.slint",
             "loom-sheets/crates/loom-sheets-app/ui/objects.slint",
+            "loom-sheets/crates/loom-sheets-app/ui/vector_shape.slint",
         )
         for name in files:
             target = self.root / name

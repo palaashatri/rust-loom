@@ -73,7 +73,7 @@ fn describe(v: &Value) -> String {
         Value::Number(n) => format!("num {n:?}"),
         Value::Text(s) => format!("text {s:?}"),
         Value::Bool(b) => format!("bool {b}"),
-        Value::Empty => "empty".into(),
+        Value::Empty | Value::Sparkline(_, _) => "empty".into(),
         Value::Error(e) => format!("err {}", error_code(*e)),
     }
 }

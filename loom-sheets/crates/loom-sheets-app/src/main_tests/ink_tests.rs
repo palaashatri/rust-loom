@@ -105,6 +105,7 @@ fn a_wrapped_cell_stays_in_its_own_box_instead_of_spilling_into_neighbours() {
                 fills: &[],
                 font_families: &[],
                 wraps,
+                occupied: &[],
             },
             2,
             &[80.0, 80.0],

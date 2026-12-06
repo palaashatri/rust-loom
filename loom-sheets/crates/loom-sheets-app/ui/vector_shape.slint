@@ -1,17 +1,10 @@
 import { Theme } from "theme.slint";
 
 export component SheetVectorShape inherits Rectangle {
-    in property <string> label: "";
     in property <int> fill: -1;
     in property <int> shape-variant: 0;
-    in property <int> rotation-deg: 0;
     in property <int> stroke-width: 1;
-    in property <int> opacity-pct: 100;
     in property <bool> is-selected: false;
-    callback move-started();
-    callback moved(float, float);
-    callback move-ended();
-    callback move-cancelled();
 
     property <color> shape-fill: root.fill == 0 ? #FECACA
         : root.fill == 1 ? #FED7AA
@@ -26,9 +19,6 @@ export component SheetVectorShape inherits Rectangle {
         : root.is-selected ? Theme.palette().accent : Theme.palette().border-strong;
     property <length> shape-stroke-w: root.is-selected ? (Theme.is-high-contrast ? 4px : 2px) : max(0px, root.stroke-width * 1px);
 
-    opacity: clamp(root.opacity-pct / 100.0, 0.0, 1.0);
-    transform-origin: { x: self.width / 2, y: self.height / 2 };
-    transform-rotation: root.rotation-deg * 1deg;
     background: transparent;
 
     if root.shape-variant == 2 : Rectangle {
@@ -58,40 +48,5 @@ export component SheetVectorShape inherits Rectangle {
             : root.shape-variant == 4 ? "M 50 4 L 96 50 L 50 96 L 4 50 Z"
             : root.shape-variant == 5 ? "M 4 30 L 60 30 L 60 10 L 96 50 L 60 90 L 60 70 L 4 70 Z"
             : "M 50 4 L 61 36 L 96 36 L 68 57 L 79 92 L 50 71 L 21 92 L 32 57 L 4 36 L 39 36 Z";
-    }
-
-    Text {
-        x: Theme.tokens.space.sm;
-        y: Theme.tokens.space.sm;
-        width: parent.width - 2 * Theme.tokens.space.sm;
-        height: parent.height - 2 * Theme.tokens.space.sm;
-        text: root.label != "" ? root.label : "Unnamed object";
-        font-family: Theme.document-font-family;
-        color: root.fill >= 0 && root.fill <= 6 ? Theme.palette().paper-ink : Theme.palette().ink;
-        font-size: Theme.tokens.typography.body;
-        font-weight: 600;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-        wrap: word-wrap;
-        overflow: elide;
-    }
-
-    TouchArea {
-        mouse-cursor: self.pressed ? MouseCursor.grabbing : MouseCursor.grab;
-        pointer-event(event) => {
-            if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) { root.move-started(); }
-            if (event.kind == PointerEventKind.up) { root.move-ended(); }
-            if (event.kind == PointerEventKind.cancel) { root.move-cancelled(); }
-        }
-        moved => {
-            if (self.pressed) {
-                let ldx = (self.mouse-x - self.pressed-x) / 1px;
-                let ldy = (self.mouse-y - self.pressed-y) / 1px;
-                let deg = root.rotation-deg * 1deg;
-                let c = Math.cos(deg);
-                let s = Math.sin(deg);
-                root.moved(ldx * c - ldy * s, ldx * s + ldy * c);
-            }
-        }
     }
 }

@@ -257,6 +257,8 @@ struct PersistedSheet {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     hidden_rows: Vec<u32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    category_hidden_rows: Vec<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     hidden_cols: Vec<u32>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     named_ranges: BTreeMap<String, String>,
@@ -432,6 +434,7 @@ impl From<&Sheet> for PersistedSheet {
                     .collect(),
             }),
             hidden_rows: sheet.hidden_rows.iter().copied().collect(),
+            category_hidden_rows: sheet.category_hidden_rows.iter().copied().collect(),
             hidden_cols: sheet.hidden_cols.iter().copied().collect(),
             named_ranges: sheet
                 .named_ranges
@@ -783,6 +786,7 @@ fn decode_sheet(raw: PersistedSheet) -> Result<Sheet, String> {
         };
     }
     sheet.hidden_rows = raw.hidden_rows.into_iter().collect();
+    sheet.category_hidden_rows = raw.category_hidden_rows.into_iter().collect();
     sheet.hidden_cols = raw.hidden_cols.into_iter().collect();
     for (name, range_a1) in raw.named_ranges {
         let range = CellRange::parse(&range_a1)
@@ -870,6 +874,11 @@ fn decode_sheet(raw: PersistedSheet) -> Result<Sheet, String> {
     sheet.sort_rules = raw.sort_rules;
     sheet.filter_conditions = raw.filter_conditions;
     sheet.pivots = raw.pivots;
+    for pivot in &mut sheet.pivots {
+        if pivot.last_output_range.is_some() && pivot.last_output_sheet.is_none() {
+            pivot.last_output_sheet = Some(sheet.name.clone());
+        }
+    }
     sheet.slicers = raw.slicers;
     for (k, v) in raw.annotations.hyperlinks {
         if let Some(cell) = CellRef::parse(&k) {

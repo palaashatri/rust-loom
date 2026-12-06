@@ -27,12 +27,7 @@ pub fn to_csv_with_values(
         for col in 0..=max_col {
             let cr = CellRef { row, col };
             let v = vals.get(&cr).cloned().unwrap_or(Value::Empty);
-            let cell_str = match &v {
-                Value::Text(s) if s.starts_with(crate::sparkline::SPARKLINE_PREFIX) => {
-                    String::new()
-                }
-                _ => v.display(),
-            };
+            let cell_str = v.display();
             line.push(csv_escape_values(&cell_str));
         }
         out.push_str(&line.join(","));
@@ -42,7 +37,7 @@ pub fn to_csv_with_values(
 }
 
 fn csv_escape_values(s: &str) -> String {
-    if s.contains(',') || s.contains('"') || s.contains('\n') {
+    if s.contains(',') || s.contains('"') || s.contains('\n') || s.contains('\r') {
         format!("\"{}\"", s.replace('"', "\"\""))
     } else {
         s.to_string()
@@ -370,5 +365,15 @@ mod tests {
 
         let imported = from_csv_with_dialect("Imported", "Name;Amount\nAlpha;=A2*2\n", ';');
         assert_eq!(imported.raw(CellRef { row: 1, col: 1 }), Some("=A2*2"));
+    }
+
+    #[test]
+    fn csv_export_hides_sparkline_formulas_but_preserves_literal_prefix_text() {
+        let mut sheet = Sheet::new("Spark");
+        sheet.set_str("A1", "10");
+        sheet.set_str("B1", "=SPARKLINE(A1:A1)");
+        sheet.set_str("C1", "__sparkline__:hello\rworld");
+        let csv = to_csv(&sheet);
+        assert_eq!(csv.trim(), "10,,\"__sparkline__:hello\rworld\"");
     }
 }

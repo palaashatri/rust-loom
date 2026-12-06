@@ -38,9 +38,12 @@ export component SheetChart inherits Rectangle {
     callback drag-started();
     callback drag-delta(length, length);
     callback drag-ended();
+    callback drag-cancelled();
     callback resize-started();
     callback resize-bounds(length, length, length, length);
     callback resize-ended();
+    callback resize-cancelled();
+    callback nudge-bounds(length, length, length, length);
 
     function kind-label() -> string {
         if (root.kind == "line") { return "Line"; }
@@ -107,6 +110,20 @@ export component SheetChart inherits Rectangle {
 
     function handle-data-key(event: KeyEvent) -> EventResult {
         if (event.text == Key.Escape || event.text == Key.F6) { root.leave-data(); return accept; }
+        if (event.modifiers.shift && !event.modifiers.control && !event.modifiers.meta) {
+            let step = 16px;
+            if (event.modifiers.alt) {
+                if (event.text == Key.LeftArrow) { root.nudge-bounds(0px, 0px, -step, 0px); return accept; }
+                if (event.text == Key.RightArrow) { root.nudge-bounds(0px, 0px, step, 0px); return accept; }
+                if (event.text == Key.UpArrow) { root.nudge-bounds(0px, 0px, 0px, -step); return accept; }
+                if (event.text == Key.DownArrow) { root.nudge-bounds(0px, 0px, 0px, step); return accept; }
+            } else {
+                if (event.text == Key.LeftArrow) { root.nudge-bounds(-step, 0px, 0px, 0px); return accept; }
+                if (event.text == Key.RightArrow) { root.nudge-bounds(step, 0px, 0px, 0px); return accept; }
+                if (event.text == Key.UpArrow) { root.nudge-bounds(0px, -step, 0px, 0px); return accept; }
+                if (event.text == Key.DownArrow) { root.nudge-bounds(0px, step, 0px, 0px); return accept; }
+            }
+        }
         if (event.modifiers.alt) {
             if (event.text == "f" || event.text == "F" || event.text == "e" || event.text == "E"
                 || event.text == "v" || event.text == "V" || event.text == "t" || event.text == "T"
@@ -178,6 +195,7 @@ export component SheetChart inherits Rectangle {
             drag-started => { root.drag-started(); }
             drag-delta(dx, dy) => { root.drag-delta(dx, dy); }
             drag-ended => { root.drag-ended(); }
+            drag-cancelled => { root.drag-cancelled(); }
         }
 
         HorizontalLayout {
@@ -394,6 +412,7 @@ export component SheetChart inherits Rectangle {
         resize-started => { root.resize-started(); }
         resize-bounds(dx, dy, dw, dh) => { root.resize-bounds(dx, dy, dw, dh); }
         resize-ended => { root.resize-ended(); }
+        resize-cancelled => { root.resize-cancelled(); }
     }
 }
 
@@ -422,6 +441,10 @@ export component SheetChartOverlay inherits Rectangle {
     private property <length> gesture-start-y: 180px;
     private property <length> gesture-start-w: 430px;
     private property <length> gesture-start-h: 320px;
+    private property <length> gesture-orig-x: 120px;
+    private property <length> gesture-orig-y: 180px;
+    private property <length> gesture-orig-w: 430px;
+    private property <length> gesture-orig-h: 320px;
     callback cycle-kind;
     callback close-chart;
     callback focus-changed(bool);
@@ -467,6 +490,8 @@ export component SheetChartOverlay inherits Rectangle {
         leave-data => { root.leave-data(); }
         select-chart => { SheetChartActions.select-chart(true); }
         drag-started => {
+            root.gesture-orig-x = root.chart-x;
+            root.gesture-orig-y = root.chart-y;
             root.gesture-start-x = sheet-chart.x;
             root.gesture-start-y = sheet-chart.y;
         }
@@ -477,7 +502,15 @@ export component SheetChartOverlay inherits Rectangle {
         drag-ended => {
             SheetChartActions.set-chart-bounds(root.chart-x / 1px, root.chart-y / 1px, root.chart-w / 1px, root.chart-h / 1px);
         }
+        drag-cancelled => {
+            root.chart-x = root.gesture-orig-x;
+            root.chart-y = root.gesture-orig-y;
+        }
         resize-started => {
+            root.gesture-orig-x = root.chart-x;
+            root.gesture-orig-y = root.chart-y;
+            root.gesture-orig-w = root.chart-w;
+            root.gesture-orig-h = root.chart-h;
             root.gesture-start-x = sheet-chart.x;
             root.gesture-start-y = sheet-chart.y;
             root.gesture-start-w = sheet-chart.width;
@@ -498,6 +531,27 @@ export component SheetChartOverlay inherits Rectangle {
             root.chart-y = ny;
         }
         resize-ended => {
+            SheetChartActions.set-chart-bounds(root.chart-x / 1px, root.chart-y / 1px, root.chart-w / 1px, root.chart-h / 1px);
+        }
+        resize-cancelled => {
+            root.chart-x = root.gesture-orig-x;
+            root.chart-y = root.gesture-orig-y;
+            root.chart-w = root.gesture-orig-w;
+            root.chart-h = root.gesture-orig-h;
+        }
+        nudge-bounds(dx, dy, dw, dh) => {
+            let nw = clamp(sheet-chart.width + dw, sheet-chart.min-box-w, sheet-chart.max-box-w);
+            let nh = clamp(sheet-chart.height + dh, sheet-chart.min-box-h, sheet-chart.max-box-h);
+            let nx = clamp(sheet-chart.x + dx, 12px, max(12px, parent.width - nw - 12px));
+            let ny = clamp(sheet-chart.y + dy, 12px, max(12px, parent.height - nh - 12px));
+            if (dw != 0px) {
+                root.chart-w = nw;
+            }
+            if (dh != 0px) {
+                root.chart-h = nh / max(1.0, root.text-scale);
+            }
+            root.chart-x = nx;
+            root.chart-y = ny;
             SheetChartActions.set-chart-bounds(root.chart-x / 1px, root.chart-y / 1px, root.chart-w / 1px, root.chart-h / 1px);
         }
     }

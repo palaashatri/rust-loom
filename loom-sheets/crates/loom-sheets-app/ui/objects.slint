@@ -194,20 +194,20 @@ export component SheetObjectLayer inherits Rectangle {
         y: root.objects[idx].y;
         width: max(80px, root.objects[idx].width * 1px);
         height: max(48px, root.objects[idx].height * 1px);
-        visible: root.objects[idx].visible && !self.is-path-shape;
+        visible: root.objects[idx].visible;
         opacity: clamp(root.objects[idx].opacity / 100.0, 0.0, 1.0);
         transform-origin: { x: self.width / 2, y: self.height / 2 };
         transform-rotation: root.objects[idx].rotation-deg * 1deg;
-        border-width: is-selected ? (Theme.is-high-contrast ? 4px : 2px) : max(0px, root.objects[idx].stroke-width * 1px);
+        border-width: self.is-path-shape ? 0px : (is-selected ? (Theme.is-high-contrast ? 4px : 2px) : max(0px, root.objects[idx].stroke-width * 1px));
         border-color: Theme.is-high-contrast
             ? Theme.palette().paper-ink
             : is-selected ? Theme.palette().accent : Theme.palette().border-strong;
-        border-radius: root.objects[idx].kind == "shape" && root.objects[idx].shape-variant == 1
+        border-radius: self.is-path-shape ? 0px : (root.objects[idx].kind == "shape" && root.objects[idx].shape-variant == 1
             ? 0px
             : (root.objects[idx].kind == "shape" && root.objects[idx].shape-variant == 7
                 ? min(self.width, self.height) / 2
-                : Theme.tokens.metrics.radius-medium);
-        background: root.objects[idx].kind == "shape"
+                : Theme.tokens.metrics.radius-medium));
+        background: self.is-path-shape ? transparent : (root.objects[idx].kind == "shape"
             ? (root.objects[idx].fill == 0 ? #FECACA
                 : root.objects[idx].fill == 1 ? #FED7AA
                 : root.objects[idx].fill == 2 ? #FEF08A
@@ -216,7 +216,7 @@ export component SheetObjectLayer inherits Rectangle {
                 : root.objects[idx].fill == 5 ? #DDD6FE
                 : root.objects[idx].fill == 6 ? #E5E7EB
                 : Theme.palette().surface-raised)
-            : Theme.palette().surface;
+            : Theme.palette().surface);
         accessible-role: list-item;
         accessible-label: object-name + (idx + 1) + ": " + object-label;
         // Only the selected object is in move or resize mode.
@@ -230,6 +230,15 @@ export component SheetObjectLayer inherits Rectangle {
             root.cancel-keyboard-preview();
             root.selected-object = idx;
             root.focus-objects();
+        }
+
+        if self.is-path-shape : SheetVectorShape {
+            width: parent.width;
+            height: parent.height;
+            fill: root.objects[idx].fill;
+            shape-variant: root.objects[idx].shape-variant;
+            stroke-width: root.objects[idx].stroke-width;
+            is-selected: is-selected;
         }
 
         if root.objects[idx].kind == "shape" : Text {
@@ -319,27 +328,6 @@ export component SheetObjectLayer inherits Rectangle {
                 }
             }
         }
-        }
-
-        for idx in root.objects.length : SheetVectorShape {
-            visible: root.objects[idx].visible && root.objects[idx].kind == "shape"
-                && root.objects[idx].shape-variant >= 2 && root.objects[idx].shape-variant <= 6;
-            accessible-role: list-item;
-            x: root.objects[idx].x;
-            y: root.objects[idx].y;
-            width: max(80px, root.objects[idx].width * 1px);
-            height: max(48px, root.objects[idx].height * 1px);
-            label: root.objects[idx].label;
-            fill: root.objects[idx].fill;
-            shape-variant: root.objects[idx].shape-variant;
-            rotation-deg: root.objects[idx].rotation-deg;
-            stroke-width: root.objects[idx].stroke-width;
-            opacity-pct: root.objects[idx].opacity;
-            is-selected: idx == root.selected-object;
-            move-started => { root.object-move-started(idx); }
-            moved(dx, dy) => { root.object-moved(idx, dx, dy); }
-            move-ended => { root.object-move-ended(idx); }
-            move-cancelled => { root.object-move-cancelled(idx); }
         }
 
         if root.selected-object >= 0 && root.selected-object < root.objects.length && root.objects[root.selected-object].visible : SheetObjectSelectionHandles {

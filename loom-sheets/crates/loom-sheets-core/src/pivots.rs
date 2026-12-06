@@ -22,6 +22,8 @@ pub struct PivotDefinition {
     pub auto_refresh: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_output_range: Option<CellRange>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_output_sheet: Option<String>,
 }
 
 fn default_true() -> bool {
@@ -99,7 +101,10 @@ pub fn refresh_pivot_in_sheet(
     let qualify_source = source.name != target.name;
     let updates = plan_pivot_updates(source, &cfg, def.destination_cell, qualify_source)?;
     let new_cells: BTreeSet<CellRef> = updates.iter().map(|(c, _, _)| *c).collect();
-    if let Some(prev) = def.last_output_range {
+    if let Some(prev) = def
+        .last_output_range
+        .filter(|_| def.last_output_sheet.as_deref() == Some(target.name.as_str()))
+    {
         for r in prev.start.row..=prev.end.row {
             for c in prev.start.col..=prev.end.col {
                 let cr = CellRef { row: r, col: c };
@@ -145,6 +150,7 @@ pub fn refresh_pivot_in_sheet(
             },
         )
     });
+    def.last_output_sheet = (count > 0).then(|| target.name.clone());
     Ok(count)
 }
 
@@ -173,6 +179,7 @@ mod tests {
             destination_cell: CellRef::parse("D1").unwrap(),
             auto_refresh: true,
             last_output_range: None,
+            last_output_sheet: None,
         };
         let mut target = sheet.clone();
         let written = refresh_pivot_in_sheet(&sheet, &mut target, &mut def).expect("refresh pivot");
@@ -198,5 +205,44 @@ mod tests {
             formula.contains("Data!"),
             "expected qualified Data! ref, got {formula}"
         );
+    }
+
+    #[test]
+    fn refresh_on_different_target_sheet_does_not_clear_prior_target_range() {
+        let mut source = Sheet::new("Data");
+        source.set_str("A1", "Category");
+        source.set_str("B1", "Amount");
+        source.set_str("A2", "Rent");
+        source.set_str("B2", "1000");
+        source.set_str("A3", "Food");
+        source.set_str("B3", "250");
+
+        let mut def = PivotDefinition {
+            id: "pivot-2".to_string(),
+            title: "By Category".to_string(),
+            source_range: CellRange::parse("A1:B3").unwrap(),
+            row_field: 0,
+            col_field: None,
+            value_field: 1,
+            aggregation: PivotAggregation::Sum,
+            destination_cell: CellRef::parse("D1").unwrap(),
+            auto_refresh: true,
+            last_output_range: None,
+            last_output_sheet: None,
+        };
+        let mut target_a = Sheet::new("TargetA");
+        refresh_pivot_in_sheet(&source, &mut target_a, &mut def).expect("refresh A");
+
+        source.set_str("A3", "Rent");
+        let mut target_b = Sheet::new("TargetB");
+        let d4 = CellRef::parse("D4").unwrap();
+        target_b.set_str("D4", "KeepMe");
+        let mut bold_style = target_b.cell_style(d4);
+        bold_style.bold = true;
+        target_b.set_cell_style(d4, bold_style);
+
+        refresh_pivot_in_sheet(&source, &mut target_b, &mut def).expect("refresh B");
+        assert_eq!(target_b.raw(d4), Some("KeepMe"));
+        assert!(target_b.cell_style(d4).bold);
     }
 }
