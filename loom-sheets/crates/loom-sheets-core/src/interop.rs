@@ -27,7 +27,13 @@ pub fn to_csv_with_values(
         for col in 0..=max_col {
             let cr = CellRef { row, col };
             let v = vals.get(&cr).cloned().unwrap_or(Value::Empty);
-            line.push(csv_escape_values(&v.display()));
+            let cell_str = match &v {
+                Value::Text(s) if s.starts_with(crate::sparkline::SPARKLINE_PREFIX) => {
+                    String::new()
+                }
+                _ => v.display(),
+            };
+            line.push(csv_escape_values(&cell_str));
         }
         out.push_str(&line.join(","));
         out.push('\n');

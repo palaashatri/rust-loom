@@ -6,7 +6,10 @@ export component SheetChartHeader inherits HorizontalLayout {
     in property <float> text-scale: 1.0;
     callback cycle-kind();
     callback select-chart();
+    callback close-chart();
+    callback drag-started();
     callback drag-delta(length, length);
+    callback drag-ended();
 
     spacing: Theme.tokens.space.sm;
     cross-axis-alignment: center;
@@ -31,6 +34,10 @@ export component SheetChartHeader inherits HorizontalLayout {
             pointer-event(event) => {
                 if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
                     root.select-chart();
+                    root.drag-started();
+                }
+                if (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) {
+                    root.drag-ended();
                 }
             }
             moved => {
@@ -66,7 +73,10 @@ export component SheetChartHeader inherits HorizontalLayout {
                 accessible-role: button;
                 accessible-label: root.kind-label;
                 accessible-description: "Switch chart type from " + root.kind-label;
-                accessible-action-default => { root.cycle-kind(); }
+                accessible-action-default => {
+                    root.select-chart();
+                    root.cycle-kind();
+                }
 
                 kind-text := Text {
                     text: root.kind-label;
@@ -82,6 +92,7 @@ export component SheetChartHeader inherits HorizontalLayout {
                 kind-focus := FocusScope {
                     key-pressed(event) => {
                         if (event.text == Key.Space || event.text == Key.Return) {
+                            root.select-chart();
                             root.cycle-kind();
                             return accept;
                         }
@@ -95,6 +106,29 @@ export component SheetChartHeader inherits HorizontalLayout {
                         root.select-chart();
                         root.cycle-kind();
                     }
+                }
+            }
+            close-button := Rectangle {
+                min-width: 24px;
+                min-height: 24px;
+                border-radius: Theme.tokens.metrics.radius-small;
+                background: close-touch.pressed ? Theme.palette().border
+                    : close-touch.has-hover ? Theme.palette().surface-sunken
+                    : Theme.palette().surface;
+                accessible-role: button;
+                accessible-label: "Close chart";
+                accessible-action-default => { root.close-chart(); }
+                Text {
+                    text: "×";
+                    font-size: Theme.tokens.typography.body * max(1.0, root.text-scale);
+                    font-weight: 600;
+                    color: Theme.palette().ink;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    accessible-role: none;
+                }
+                close-touch := TouchArea {
+                    clicked => { root.close-chart(); }
                 }
             }
         }

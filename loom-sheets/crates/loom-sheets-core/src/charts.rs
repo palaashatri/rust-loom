@@ -80,6 +80,8 @@ pub struct SheetChart {
     pub y_axis_label: String,
     /// Optional custom series name overriding the source column header.
     pub series_name: String,
+    /// Optional persisted overlay bounds `[x, y, width, height]` in logical pixels.
+    pub bounds: Option<[f32; 4]>,
 }
 
 impl Default for SheetChart {
@@ -96,6 +98,7 @@ impl Default for SheetChart {
             x_axis_label: String::new(),
             y_axis_label: String::new(),
             series_name: String::new(),
+            bounds: None,
         }
     }
 }

@@ -364,6 +364,10 @@ pub(crate) fn adjust_selection_font_size(
         let current_pt = effective_font_pt(&prev) as i32;
         let stepped_pt = if delta == 0 {
             DEFAULT_FONT_PT
+        } else if (delta < 0 && current_pt <= i32::from(FONT_MIN_PT))
+            || (delta > 0 && current_pt >= i32::from(FONT_MAX_PT))
+        {
+            continue;
         } else {
             (current_pt + delta * FONT_STEP_PT)
                 .clamp(i32::from(FONT_MIN_PT), i32::from(FONT_MAX_PT)) as u8

@@ -74,13 +74,16 @@ pub struct FilterCondition {
 }
 
 fn parse_num(raw: &str) -> Option<f64> {
-    raw.trim()
+    let trimmed = raw.trim();
+    let is_pct = trimmed.ends_with('%');
+    let parsed = trimmed
         .trim_start_matches('$')
         .trim_end_matches('%')
         .replace(',', "")
         .parse::<f64>()
         .ok()
-        .filter(|n| n.is_finite())
+        .filter(|n| n.is_finite())?;
+    Some(if is_pct { parsed / 100.0 } else { parsed })
 }
 
 /// Evaluate whether `cell_text` satisfies a single [`FilterCondition`].
@@ -158,6 +161,19 @@ pub fn apply_multi_filter(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn percentage_filter_operands_scale_by_100() {
+        let cond = FilterCondition {
+            col: 0,
+            op: FilterOp::GreaterThan,
+            value: "50%".to_string(),
+            enabled: true,
+        };
+        assert!(matches_filter_condition("0.6", &cond));
+        assert!(!matches_filter_condition("0.4", &cond));
+        assert!(!matches_filter_condition("40%", &cond));
+    }
     use crate::evaluate;
 
     #[test]

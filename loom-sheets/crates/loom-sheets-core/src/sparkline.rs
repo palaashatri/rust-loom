@@ -37,7 +37,7 @@ pub fn encode_sparkline(kind: SparklineKind, values: &[f64]) -> String {
     let vals: Vec<String> = values
         .iter()
         .filter(|v| v.is_finite())
-        .map(|v| format!("{v:.4}"))
+        .map(|v| v.to_string())
         .collect();
     format!("{SPARKLINE_PREFIX}{}:{}", kind.as_str(), vals.join(","))
 }
@@ -104,6 +104,63 @@ pub fn sparkline_svg_path(values: &[f64], width: f32, height: f32) -> String {
         }
     }
     path
+}
+
+/// Build an SVG path string inside `(width, height)` for any [`SparklineKind`].
+pub fn sparkline_path_commands(
+    kind: SparklineKind,
+    values: &[f64],
+    width: f32,
+    height: f32,
+) -> String {
+    match kind {
+        SparklineKind::Line => sparkline_svg_path(values, width, height),
+        SparklineKind::Bar => {
+            let norm = normalize_sparkline(values);
+            if norm.is_empty() || width <= 2.0 || height <= 2.0 {
+                return String::new();
+            }
+            let pad = 2.0_f32;
+            let inner_w = (width - 2.0 * pad).max(1.0);
+            let inner_h = (height - 2.0 * pad).max(1.0);
+            let bottom = pad + inner_h;
+            let step = inner_w / norm.len() as f32;
+            let mut path = String::new();
+            for (idx, n) in norm.iter().enumerate() {
+                let x = pad + (idx as f32 + 0.5) * step;
+                let bar_h = (n * inner_h).max(1.0);
+                let top = bottom - bar_h;
+                if !path.is_empty() {
+                    path.push(' ');
+                }
+                path.push_str(&format!("M {x:.1} {bottom:.1} L {x:.1} {top:.1}"));
+            }
+            path
+        }
+        SparklineKind::WinLoss => {
+            if values.is_empty() || width <= 2.0 || height <= 2.0 {
+                return String::new();
+            }
+            let pad = 2.0_f32;
+            let inner_w = (width - 2.0 * pad).max(1.0);
+            let inner_h = (height - 2.0 * pad).max(1.0);
+            let mid = pad + inner_h * 0.5;
+            let step = inner_w / values.len() as f32;
+            let mut path = String::new();
+            for (idx, &v) in values.iter().enumerate() {
+                if !v.is_finite() || v == 0.0 {
+                    continue;
+                }
+                let x = pad + (idx as f32 + 0.5) * step;
+                let y_end = if v > 0.0 { pad } else { pad + inner_h };
+                if !path.is_empty() {
+                    path.push(' ');
+                }
+                path.push_str(&format!("M {x:.1} {mid:.1} L {x:.1} {y_end:.1}"));
+            }
+            path
+        }
+    }
 }
 
 /// Evaluate `=SPARKLINE(range, [type])`.
@@ -176,5 +233,18 @@ mod tests {
         assert_eq!(series, vec![10.0, 30.0, 20.0]);
         assert_eq!(normalize_sparkline(&series), vec![0.0, 1.0, 0.5]);
         assert!(sparkline_svg_path(&series, 64.0, 20.0).starts_with("M "));
+        assert!(sparkline_path_commands(SparklineKind::Bar, &series, 64.0, 20.0).contains("L "));
+        assert!(
+            sparkline_path_commands(SparklineKind::WinLoss, &[1.0, -2.0, 0.0], 64.0, 20.0)
+                .contains("M ")
+        );
+    }
+
+    #[test]
+    fn sparkline_preserves_small_values_without_collapsing() {
+        let small = [0.00001, 0.00002, 0.00003];
+        let encoded = encode_sparkline(SparklineKind::Line, &small);
+        let (_, decoded) = decode_sparkline(&encoded).expect("decode small sparkline");
+        assert_eq!(normalize_sparkline(&decoded), vec![0.0, 0.5, 1.0]);
     }
 }

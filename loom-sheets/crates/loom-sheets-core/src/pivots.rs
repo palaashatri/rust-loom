@@ -20,6 +20,8 @@ pub struct PivotDefinition {
     pub destination_cell: CellRef,
     #[serde(default = "default_true")]
     pub auto_refresh: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_output_range: Option<CellRange>,
 }
 
 fn default_true() -> bool {
@@ -27,6 +29,36 @@ fn default_true() -> bool {
 }
 
 impl PivotDefinition {
+    pub fn try_to_field_config(&self) -> Result<PivotFieldConfig, String> {
+        let min_col = self.source_range.start.col;
+        let max_col = self.source_range.end.col;
+        let check_col = |label: &str, col: u32| -> Result<usize, String> {
+            if col < min_col || col > max_col {
+                Err(format!(
+                    "pivot {label} column {col} is outside source range {min_col}..={max_col}"
+                ))
+            } else {
+                Ok((col - min_col) as usize)
+            }
+        };
+        let row_offset = check_col("row_field", self.row_field)?;
+        let col_offset = self
+            .col_field
+            .map(|c| check_col("col_field", c))
+            .transpose()?;
+        let val_offset = check_col("value_field", self.value_field)?;
+        Ok(PivotFieldConfig {
+            source_range: self.source_range,
+            row_fields: vec![row_offset],
+            col_field: col_offset,
+            value_fields: vec![(val_offset, self.aggregation)],
+            filter_field: None,
+            destination_new_sheet: false,
+            destination_cell: Some(self.destination_cell),
+            title: self.title.clone(),
+        })
+    }
+
     pub fn to_field_config(&self) -> PivotFieldConfig {
         let row_offset = self.row_field.saturating_sub(self.source_range.start.col) as usize;
         let col_offset = self
@@ -61,12 +93,35 @@ pub struct SlicerDef {
 pub fn refresh_pivot_in_sheet(
     source: &Sheet,
     target: &mut Sheet,
-    def: &PivotDefinition,
+    def: &mut PivotDefinition,
 ) -> Result<usize, String> {
-    let cfg = def.to_field_config();
-    let updates = plan_pivot_updates(source, &cfg, def.destination_cell, false)?;
+    let cfg = def.try_to_field_config()?;
+    let qualify_source = source.name != target.name;
+    let updates = plan_pivot_updates(source, &cfg, def.destination_cell, qualify_source)?;
+    let new_cells: BTreeSet<CellRef> = updates.iter().map(|(c, _, _)| *c).collect();
+    if let Some(prev) = def.last_output_range {
+        for r in prev.start.row..=prev.end.row {
+            for c in prev.start.col..=prev.end.col {
+                let cr = CellRef { row: r, col: c };
+                if !new_cells.contains(&cr) {
+                    target.cells.remove(&cr);
+                    let mut style = target.cell_style(cr);
+                    style.bold = false;
+                    target.set_cell_style(cr, style);
+                }
+            }
+        }
+    }
     let count = updates.len();
+    let mut min_r = u32::MAX;
+    let mut max_r = 0u32;
+    let mut min_c = u32::MAX;
+    let mut max_c = 0u32;
     for (cell, val, is_bold) in updates {
+        min_r = min_r.min(cell.row);
+        max_r = max_r.max(cell.row);
+        min_c = min_c.min(cell.col);
+        max_c = max_c.max(cell.col);
         if val.raw.is_empty() {
             target.cells.remove(&cell);
         } else if val.text {
@@ -78,6 +133,18 @@ pub fn refresh_pivot_in_sheet(
         style.bold = is_bold;
         target.set_cell_style(cell, style);
     }
+    def.last_output_range = (count > 0).then(|| {
+        CellRange::new(
+            CellRef {
+                row: min_r,
+                col: min_c,
+            },
+            CellRef {
+                row: max_r,
+                col: max_c,
+            },
+        )
+    });
     Ok(count)
 }
 
@@ -95,7 +162,7 @@ mod tests {
         sheet.set_str("A3", "Food");
         sheet.set_str("B3", "250");
 
-        let def = PivotDefinition {
+        let mut def = PivotDefinition {
             id: "pivot-1".to_string(),
             title: "By Category".to_string(),
             source_range: CellRange::parse("A1:B3").unwrap(),
@@ -105,10 +172,31 @@ mod tests {
             aggregation: PivotAggregation::Sum,
             destination_cell: CellRef::parse("D1").unwrap(),
             auto_refresh: true,
+            last_output_range: None,
         };
         let mut target = sheet.clone();
-        let written = refresh_pivot_in_sheet(&sheet, &mut target, &def).expect("refresh pivot");
+        let written = refresh_pivot_in_sheet(&sheet, &mut target, &mut def).expect("refresh pivot");
         assert!(written > 0);
         assert_eq!(target.raw(CellRef::parse("D1").unwrap()), Some("Category"));
+
+        // Shrink source to 1 category and verify obsolete D4 row is cleared.
+        sheet.set_str("A3", "Rent");
+        refresh_pivot_in_sheet(&sheet, &mut target, &mut def).expect("shrink refresh");
+        assert_eq!(target.raw(CellRef::parse("D4").unwrap()), None);
+
+        // Out-of-range field column is rejected.
+        let mut bad_def = def.clone();
+        bad_def.source_range = CellRange::parse("C1:D3").unwrap();
+        bad_def.row_field = 0;
+        assert!(bad_def.try_to_field_config().is_err());
+
+        // Cross-sheet target uses qualified formulas.
+        let mut other = Sheet::new("Summary");
+        refresh_pivot_in_sheet(&sheet, &mut other, &mut def).expect("cross-sheet refresh");
+        let formula = other.raw(CellRef::parse("E2").unwrap()).unwrap_or("");
+        assert!(
+            formula.contains("Data!"),
+            "expected qualified Data! ref, got {formula}"
+        );
     }
 }

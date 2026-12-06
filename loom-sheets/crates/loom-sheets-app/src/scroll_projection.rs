@@ -365,6 +365,8 @@ fn publish_spill(app: &SheetsApp, grid: &ProjectedSheetGrid, geometry: &GridGeom
         italics: &grid.cell_italics,
         sizes: &grid.cell_font_sizes,
         inks: &grid.cell_text_colors,
+        fills: &grid.cell_fills,
+        font_families: &grid.cell_font_families,
         wraps: &grid.cell_wraps,
     };
     let ink = app.global::<CellInk>();

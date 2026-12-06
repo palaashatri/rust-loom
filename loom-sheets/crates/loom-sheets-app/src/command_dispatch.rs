@@ -98,8 +98,9 @@ pub(crate) fn dispatch_command(app: &SheetsApp, id: &str) -> bool {
                 .invoke_open_named_ranges();
         }
         "data.validation" | "sheets.validation" => {
+            app.set_inspector_quiet_open(true);
+            app.set_inspector_tab(1);
             app.global::<crate::DataToolsState>().set_val_expanded(true);
-            app.invoke_show_inspector_tab(0);
         }
         "app.palette" | "help.shortcuts" => app.invoke_open_palette(),
         "help.welcome" | "sheets.welcome" => crate::welcome_guide::open(app),

@@ -209,10 +209,50 @@ pub(super) fn xml_escape_attr(value: &str) -> String {
 }
 
 pub(super) fn xml_unescape(value: &str) -> String {
-    value
-        .replace("&quot;", "\"")
-        .replace("&apos;", "'")
-        .replace("&gt;", ">")
-        .replace("&lt;", "<")
-        .replace("&amp;", "&")
+    let mut out = String::with_capacity(value.len());
+    let mut rest = value;
+    while let Some(amp) = rest.find('&') {
+        out.push_str(&rest[..amp]);
+        let after = &rest[amp..];
+        if let Some(semi) = after.find(';') {
+            let entity = &after[1..semi];
+            let decoded = if let Some(hex) = entity
+                .strip_prefix("#x")
+                .or_else(|| entity.strip_prefix("#X"))
+            {
+                u32::from_str_radix(hex, 16).ok().and_then(char::from_u32)
+            } else if let Some(dec) = entity.strip_prefix('#') {
+                dec.parse::<u32>().ok().and_then(char::from_u32)
+            } else {
+                match entity {
+                    "quot" => Some('"'),
+                    "apos" => Some('\''),
+                    "gt" => Some('>'),
+                    "lt" => Some('<'),
+                    "amp" => Some('&'),
+                    _ => None,
+                }
+            };
+            if let Some(ch) = decoded {
+                out.push(ch);
+                rest = &after[semi + 1..];
+                continue;
+            }
+        }
+        out.push('&');
+        rest = &rest[amp + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::xml_unescape;
+
+    #[test]
+    fn xml_unescape_decodes_numeric_and_named_entities() {
+        assert_eq!(xml_unescape("Times&#x20;New&#x20;Roman"), "Times New Roman");
+        assert_eq!(xml_unescape("A&#38;B &amp;#x20;"), "A&B &#x20;");
+    }
 }

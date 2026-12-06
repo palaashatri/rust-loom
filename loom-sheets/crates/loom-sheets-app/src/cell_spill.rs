@@ -25,6 +25,10 @@ pub(crate) struct CellFace<'a> {
     pub sizes: &'a [i32],
     /// `0xRRGGBB` per cell, `-1` for the paper's ink.
     pub inks: &'a [i32],
+    /// Swatch fill index per cell (`0..=6`), `-1` for no fill.
+    pub fills: &'a [i32],
+    /// Font family override per cell (empty uses document default).
+    pub font_families: &'a [String],
     /// Wrapped cells stay inside their own box and never run into neighbours.
     pub wraps: &'a [bool],
 }
@@ -127,6 +131,13 @@ pub(crate) fn compute(
                 bold,
                 italic: face.italics.get(idx).copied().unwrap_or(false),
                 ink: face.inks.get(idx).copied().unwrap_or(-1),
+                fill_idx: face.fills.get(idx).copied().unwrap_or(-1),
+                font_family: face
+                    .font_families
+                    .get(idx)
+                    .map(|s| s.as_str())
+                    .unwrap_or("")
+                    .into(),
             });
         }
         y += height;

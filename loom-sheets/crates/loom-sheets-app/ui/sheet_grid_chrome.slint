@@ -10,11 +10,13 @@ export component SheetSelectionOverlay inherits Rectangle {
     in property <bool> edge-right: false;
     in property <bool> edge-bottom: false;
     in property <bool> edge-left: false;
+    in property <int> fill-idx: -1;
     callback fill-selection;
     // High contrast draws the selection yellow, about 1.3:1 on the white grid;
     // there the outline is the paper ink, which is 21:1 on that grid.
     property <color> outline-color: Theme.active-theme == "high-contrast"
-        ? Theme.palette().ink : Theme.palette().accent;
+        ? ((root.fill-idx >= 0 && root.fill-idx <= 6) ? Theme.palette().paper-ink : Theme.palette().ink)
+        : Theme.palette().accent;
 
     x: 0px;
     y: 0px;

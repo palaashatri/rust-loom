@@ -319,6 +319,7 @@ pub(super) fn lab_data_and_chart() -> Sheet {
         show_legend: true,
         x_axis_label: "Time (s)".to_string(),
         y_axis_label: "Velocity (m/s)".to_string(),
+        bounds: None,
     });
     sheet
 }

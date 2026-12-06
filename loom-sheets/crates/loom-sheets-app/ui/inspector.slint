@@ -485,7 +485,7 @@ export component SheetInspector inherits LoomPanel {
                 }
 
                 if (root.inspector-tab == 0 && !root.inspector-show-table)
-                    || (root.inspector-tab == 1 && !root.inspector-show-cell && !root.object-selected && !root.chart-selected) : Rectangle {
+                    || (root.inspector-tab == 1 && !root.inspector-show-cell && !(root.inspector-search == "" && (root.object-selected || root.chart-selected))) : Rectangle {
                     height: 72px;
                     Text {
                         text: "No matching properties";

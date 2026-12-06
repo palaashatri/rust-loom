@@ -134,6 +134,10 @@ fn table() -> Vec<(&'static str, Action)> {
         }),
         a("set_cell_alignment", |app| app.invoke_set_cell_alignment(1)),
         a("set_cell_format", |app| app.invoke_set_cell_format(1)),
+        a("set_chart_bounds", |app| {
+            app.global::<SheetChartActions>()
+                .invoke_set_chart_bounds(10.0, 20.0, 300.0, 240.0)
+        }),
         a("set_chart_kind", |app| {
             app.global::<SheetChartActions>().invoke_set_chart_kind(1)
         }),

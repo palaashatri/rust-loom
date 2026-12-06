@@ -779,7 +779,7 @@ fn the_high_contrast_active_cell_ring_is_three_pixels_and_stands_off_the_gridlin
     let y = (origin.y + cell.size().height / 2.0).round() as u32;
     let px = |dx: u32| image.get_pixel(x + dx, y).0;
     let (outer, inner, second, fill) = (px(0), px(1), px(2), px(3));
-    let gridline = [255, 255, 255, 255];
+    let gridline = [0x7c, 0x85, 0x99, 255];
     assert!(
         luminance(inner) > 0.9 && luminance(second) > 0.9,
         "the ink ring is two pixels: {inner:?} {second:?}"

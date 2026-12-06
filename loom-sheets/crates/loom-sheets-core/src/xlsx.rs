@@ -452,7 +452,6 @@ mod tests {
             ("unsupported 3-D area charts", "area3DChart"),
             ("unsupported 3-D bar charts", "bar3DChart"),
             ("unsupported bubble charts", "bubbleChart"),
-            ("unsupported doughnut charts", "doughnutChart"),
             ("unsupported 3-D line charts", "line3DChart"),
             ("unsupported of-pie charts", "ofPieChart"),
             ("unsupported 3-D pie charts", "pie3DChart"),
@@ -1087,7 +1086,7 @@ mod tests {
             | "surfaceChart" | "surface3DChart" => (ChartKind::Line, "lineChart"),
             "bar3DChart" => (ChartKind::Bar, "barChart"),
             "bubbleChart" => (ChartKind::Scatter, "scatterChart"),
-            "doughnutChart" | "ofPieChart" | "pie3DChart" => (ChartKind::Pie, "pieChart"),
+            "ofPieChart" | "pie3DChart" => (ChartKind::Pie, "pieChart"),
             "mysteryChart" => (ChartKind::Line, "lineChart"),
             _ => panic!("add a schema-appropriate source fixture for {chart_tag}"),
         };
@@ -1107,15 +1106,9 @@ mod tests {
         .expect("chart XML is UTF-8");
         assert!(chart_xml.contains(&format!("<c:{source_tag}>")));
         assert!(chart_xml.contains(&format!("</c:{source_tag}>")));
-        let mut chart_xml = chart_xml
+        let chart_xml = chart_xml
             .replace(&format!("<c:{source_tag}>"), &format!("<c:{chart_tag}>"))
             .replace(&format!("</c:{source_tag}>"), &format!("</c:{chart_tag}>"));
-        if chart_tag == "doughnutChart" {
-            chart_xml = chart_xml.replace(
-                "</c:doughnutChart>",
-                "<c:holeSize val=\"50\"/></c:doughnutChart>",
-            );
-        }
         let chart_xml = chart_xml.replace(CHART_NS, namespace);
         let drawing_xml = String::from_utf8(
             archive

@@ -581,6 +581,7 @@ export component SheetsApp inherits Window {
                         selection-reveal-requested => { root.reveal-selection(); }
                     }
                     if root.chart-visible : SheetChartOverlay {
+                        close-chart => { root.close-chart(); }
                         width: parent.width;
                         height: parent.height;
                         chart-visible <=> root.chart-visible;

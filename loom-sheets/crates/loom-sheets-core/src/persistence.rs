@@ -119,6 +119,8 @@ struct PersistedChart {
     y_axis_label: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     series_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bounds: Option<[f32; 4]>,
 }
 
 fn default_chart_start_row() -> u32 {
@@ -393,6 +395,7 @@ impl From<&Sheet> for PersistedSheet {
                 x_axis_label: chart.x_axis_label.clone(),
                 y_axis_label: chart.y_axis_label.clone(),
                 series_name: chart.series_name.clone(),
+                bounds: chart.bounds,
             }),
             objects: sheet
                 .objects
@@ -722,6 +725,7 @@ fn decode_sheet(raw: PersistedSheet) -> Result<Sheet, String> {
                 x_axis_label: chart.x_axis_label,
                 y_axis_label: chart.y_axis_label,
                 series_name: chart.series_name,
+                bounds: chart.bounds,
             })
         })
         .transpose()?;

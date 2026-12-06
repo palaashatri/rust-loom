@@ -39,6 +39,7 @@ pub(crate) enum ObjectGestureMode {
     Move,
     Resize,
     Bounds,
+    Rotate,
 }
 
 #[derive(Debug, Clone)]
@@ -47,9 +48,11 @@ pub(crate) struct ObjectGesture {
     pub(crate) before_anchor: CellRef,
     pub(crate) before_width: u32,
     pub(crate) before_height: u32,
+    pub(crate) before_rotation: i16,
     pub(crate) preview_anchor: CellRef,
     pub(crate) preview_width: u32,
     pub(crate) preview_height: u32,
+    pub(crate) preview_rotation: i16,
     pub(crate) mode: ObjectGestureMode,
     pub(crate) sheet_index: usize,
     pub(crate) document_generation: u64,
@@ -165,7 +168,7 @@ fn keyboard_step_object(
             *width = new_width;
             *height = new_height;
         }
-        ObjectGestureMode::Bounds => return false,
+        ObjectGestureMode::Bounds | ObjectGestureMode::Rotate => return false,
     }
     true
 }
@@ -435,8 +438,8 @@ fn reveal_object(app: &SheetsApp, state: &Rc<GuiState>, index: usize) {
         return;
     };
     let anchor = preview_geometry(state)
-        .filter(|(preview_index, _, _, _)| *preview_index == index)
-        .map(|(_, anchor, _, _)| anchor)
+        .filter(|(preview_index, _, _, _, _)| *preview_index == index)
+        .map(|(_, anchor, _, _, _)| anchor)
         .unwrap_or(object.anchor);
     let zoom = crate::grid_zoom(app);
     let columns: std::collections::BTreeMap<u32, f32> = sheet
@@ -475,6 +478,9 @@ fn apply_gesture_geometry(object: &mut SheetObject, gesture: &ObjectGesture) {
             object.width = gesture.preview_width;
             object.height = gesture.preview_height;
         }
+        ObjectGestureMode::Rotate => {
+            object.rotation_deg = gesture.preview_rotation;
+        }
     }
 }
 
@@ -490,10 +496,11 @@ fn gesture_changed(gesture: &ObjectGesture) -> bool {
                 || (gesture.preview_width, gesture.preview_height)
                     != (gesture.before_width, gesture.before_height)
         }
+        ObjectGestureMode::Rotate => gesture.preview_rotation != gesture.before_rotation,
     }
 }
 
-pub(crate) fn preview_geometry(state: &GuiState) -> Option<(usize, CellRef, u32, u32)> {
+pub(crate) fn preview_geometry(state: &GuiState) -> Option<(usize, CellRef, u32, u32, i16)> {
     let gesture = state.object_gesture.borrow();
     let gesture = gesture.as_ref()?;
     gesture_context_matches(state, gesture).then_some((
@@ -501,6 +508,7 @@ pub(crate) fn preview_geometry(state: &GuiState) -> Option<(usize, CellRef, u32,
         gesture.preview_anchor,
         gesture.preview_width,
         gesture.preview_height,
+        gesture.preview_rotation,
     ))
 }
 
@@ -730,6 +738,9 @@ fn handle_keyboard_action(
                     ObjectGestureMode::Bounds => {
                         format!("{name} bounds updated to {}, {}.", geometry.0, geometry.1)
                     }
+                    ObjectGestureMode::Rotate => {
+                        format!("{name} rotation updated.")
+                    }
                 }
             };
             announce(app, state, outcome);
@@ -801,12 +812,17 @@ fn begin_gesture(app: &SheetsApp, state: &Rc<GuiState>, index: i32, mode: Object
     if state.object_gesture.borrow().is_some() {
         cancel_active_gesture(app, state);
     }
-    let (before_anchor, before_width, before_height) = {
+    let (before_anchor, before_width, before_height, before_rotation) = {
         let current = state.current.borrow();
         let Some(object) = current.objects.get(index) else {
             return;
         };
-        (object.anchor, object.width, object.height)
+        (
+            object.anchor,
+            object.width,
+            object.height,
+            object.rotation_deg,
+        )
     };
     app.set_selected_object(index as i32);
     app.global::<crate::SheetChartConfig>()
@@ -816,9 +832,11 @@ fn begin_gesture(app: &SheetsApp, state: &Rc<GuiState>, index: i32, mode: Object
         before_anchor,
         before_width,
         before_height,
+        before_rotation,
         preview_anchor: before_anchor,
         preview_width: before_width,
         preview_height: before_height,
+        preview_rotation: before_rotation,
         mode,
         sheet_index: *state.active_sheet_index.borrow(),
         document_generation: state.open_operations.borrow().document_generation(),
@@ -887,6 +905,7 @@ fn update_gesture(
                     true
                 }
             }
+            ObjectGestureMode::Rotate => false,
         }
     };
     if changed {
@@ -926,11 +945,57 @@ fn update_bounds_gesture(
         }
         let zoom = crate::grid_zoom(app);
         let anchor = anchor_after_drag(&current, gesture.before_anchor, move_dx, move_dy, zoom);
+        let eff_dw = if move_dx != 0.0 {
+            let start_x = crate::dimension_offset(
+                gesture.before_anchor.col,
+                crate::GRID_COL_WIDTH * zoom,
+                &current
+                    .col_widths
+                    .iter()
+                    .map(|(&c, &w)| (c, w * zoom))
+                    .collect(),
+            );
+            let anchor_x = crate::dimension_offset(
+                anchor.col,
+                crate::GRID_COL_WIDTH * zoom,
+                &current
+                    .col_widths
+                    .iter()
+                    .map(|(&c, &w)| (c, w * zoom))
+                    .collect(),
+            );
+            -(anchor_x - start_x)
+        } else {
+            resize_dw
+        };
+        let eff_dh = if move_dy != 0.0 {
+            let start_y = crate::dimension_offset(
+                gesture.before_anchor.row,
+                crate::GRID_ROW_HEIGHT * zoom,
+                &current
+                    .row_heights
+                    .iter()
+                    .map(|(&r, &h)| (r, h * zoom))
+                    .collect(),
+            );
+            let anchor_y = crate::dimension_offset(
+                anchor.row,
+                crate::GRID_ROW_HEIGHT * zoom,
+                &current
+                    .row_heights
+                    .iter()
+                    .map(|(&r, &h)| (r, h * zoom))
+                    .collect(),
+            );
+            -(anchor_y - start_y)
+        } else {
+            resize_dh
+        };
         let dims = resized_dimensions_from_size(
             gesture.before_width,
             gesture.before_height,
-            resize_dw,
-            resize_dh,
+            eff_dw,
+            eff_dh,
             zoom,
         );
         if gesture.preview_anchor == anchor
@@ -1056,7 +1121,11 @@ pub(crate) fn register_object_actions(
                     app.set_status_left("Rotation must be between -360 and 360 degrees.".into());
                     return false;
                 };
-                let clamped = deg.clamp(-360, 360);
+                if !(-360..=360).contains(&deg) {
+                    app.set_status_left("Rotation must be between -360 and 360 degrees.".into());
+                    return false;
+                }
+                let clamped = deg;
                 update_selected_object_style(
                     &app,
                     &state,
@@ -1088,7 +1157,11 @@ pub(crate) fn register_object_actions(
                     app.set_status_left("Stroke width must be between 0 and 12 px.".into());
                     return false;
                 };
-                let clamped = px.min(12);
+                if px > 12 {
+                    app.set_status_left("Stroke width must be between 0 and 12 px.".into());
+                    return false;
+                }
+                let clamped = px;
                 update_selected_object_style(
                     &app,
                     &state,
@@ -1117,10 +1190,14 @@ pub(crate) fn register_object_actions(
                     return false;
                 }
                 let Ok(pct) = raw.trim().trim_end_matches('%').trim().parse::<u8>() else {
-                    app.set_status_left("Opacity must be between 10 and 100%.".into());
+                    app.set_status_left("Opacity must be between 0 and 100%.".into());
                     return false;
                 };
-                let clamped = pct.clamp(10, 100);
+                if pct > 100 {
+                    app.set_status_left("Opacity must be between 0 and 100%.".into());
+                    return false;
+                }
+                let clamped = pct;
                 update_selected_object_style(
                     &app,
                     &state,
@@ -1302,8 +1379,6 @@ pub(crate) fn register_object_actions(
     }
     {
         let bridge = app.global::<crate::SheetObjectHandleBridge>();
-        let rotation_before: Rc<std::cell::Cell<Option<(usize, i16)>>> =
-            Rc::new(std::cell::Cell::new(None));
         {
             let state = state.clone();
             let app_ref = app.as_weak();
@@ -1362,24 +1437,18 @@ pub(crate) fn register_object_actions(
         }
         {
             let state = state.clone();
-            let rotation_before = rotation_before.clone();
+            let app_ref = app.as_weak();
             bridge.on_rotation_started(move |index| {
-                if let Ok(idx) = usize::try_from(index) {
-                    let deg = state
-                        .current
-                        .borrow()
-                        .objects
-                        .get(idx)
-                        .map(|o| o.rotation_deg)
-                        .unwrap_or(0);
-                    rotation_before.set(Some((idx, deg)));
+                if let Some(app) = app_ref.upgrade() {
+                    if !crate::mutation_guard::refused(&app, &state) {
+                        begin_gesture(&app, &state, index, ObjectGestureMode::Rotate);
+                    }
                 }
             });
         }
         {
             let state = state.clone();
             let app_ref = app.as_weak();
-            let rotation_before = rotation_before.clone();
             bridge.on_rotation_moved(move |index, dx| {
                 let Some(app) = app_ref.upgrade() else {
                     return;
@@ -1387,14 +1456,37 @@ pub(crate) fn register_object_actions(
                 if crate::mutation_guard::refused(&app, &state) {
                     return;
                 }
-                if let Some((idx, base)) = rotation_before.get() {
-                    if usize::try_from(index).ok() == Some(idx) {
-                        let next = (i32::from(base) + dx.round() as i32).clamp(-360, 360) as i16;
-                        if let Some(obj) = state.current.borrow_mut().objects.get_mut(idx) {
-                            obj.rotation_deg = next;
-                        }
-                        project_current_without_reveal(&app, &state);
+                let Ok(index) = usize::try_from(index) else {
+                    return;
+                };
+                let context_matches = state
+                    .object_gesture
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|gesture| gesture_context_matches(&state, gesture));
+                if !context_matches {
+                    cancel_active_gesture(&app, &state);
+                    return;
+                }
+                let changed = {
+                    let mut active = state.object_gesture.borrow_mut();
+                    let Some(gesture) = active.as_mut() else {
+                        return;
+                    };
+                    if gesture.index != index || gesture.mode != ObjectGestureMode::Rotate {
+                        return;
                     }
+                    let next = (i32::from(gesture.before_rotation) + dx.round() as i32)
+                        .clamp(-360, 360) as i16;
+                    if gesture.preview_rotation == next {
+                        false
+                    } else {
+                        gesture.preview_rotation = next;
+                        true
+                    }
+                };
+                if changed {
+                    project_current_without_reveal(&app, &state);
                 }
             });
         }
@@ -1402,39 +1494,34 @@ pub(crate) fn register_object_actions(
             let state = state.clone();
             let app_ref = app.as_weak();
             let menu_service = menu_service.clone();
-            let rotation_before = rotation_before.clone();
             bridge.on_rotation_ended(move |index| {
-                let Some(app) = app_ref.upgrade() else {
-                    return;
-                };
-                if crate::mutation_guard::refused(&app, &state) {
-                    return;
+                if let Some(app) = app_ref.upgrade() {
+                    let cancelled = crate::mutation_guard::refused_ending_gesture(&app, &state);
+                    finish_gesture(
+                        &app,
+                        &state,
+                        &menu_service,
+                        index,
+                        ObjectGestureMode::Rotate,
+                        cancelled,
+                    );
                 }
-                if let Some((idx, base)) = rotation_before.take() {
-                    if usize::try_from(index).ok() == Some(idx) {
-                        let after = state.current.borrow().clone();
-                        let current_deg = after
-                            .objects
-                            .get(idx)
-                            .map(|o| o.rotation_deg)
-                            .unwrap_or(base);
-                        if current_deg != base {
-                            let mut before = after.clone();
-                            if let Some(obj) = before.objects.get_mut(idx) {
-                                obj.rotation_deg = base;
-                            }
-                            push_history(
-                                &mut state.undo_stack.borrow_mut(),
-                                SheetTransaction::Snapshot {
-                                    before: Box::new(before),
-                                    after: Box::new(after),
-                                },
-                            );
-                            state.redo_stack.borrow_mut().clear();
-                            apply_sheet(&app, &state);
-                            sync_menu_state(&menu_service, &app, &state);
-                        }
-                    }
+            });
+        }
+        {
+            let state = state.clone();
+            let app_ref = app.as_weak();
+            let menu_service = menu_service.clone();
+            bridge.on_rotation_cancelled(move |index| {
+                if let Some(app) = app_ref.upgrade() {
+                    finish_gesture(
+                        &app,
+                        &state,
+                        &menu_service,
+                        index,
+                        ObjectGestureMode::Rotate,
+                        true,
+                    );
                 }
             });
         }

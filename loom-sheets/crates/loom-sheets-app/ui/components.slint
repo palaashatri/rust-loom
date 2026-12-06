@@ -169,6 +169,19 @@ export component SheetTable inherits Rectangle {
                                 border-color: grid-line;
                             }
                             if data-bar > 0.0 : CellDataBar { fraction: data-bar; bar-color: data-bar-color; cell-width: parent.width; cell-height: parent.height; }
+                            if cell-idx < CellRichFormat.sparklines.length && CellRichFormat.sparklines[cell-idx] != "" && !is-merged-covered : Path {
+                                x: 6px;
+                                y: 3px;
+                                width: max(1px, parent.width - 12px);
+                                height: max(1px, parent.height - 6px);
+                                viewbox-width: 100;
+                                viewbox-height: 24;
+                                fit: fill;
+                                stroke: Theme.palette().accent;
+                                stroke-width: 1.5px;
+                                fill: transparent;
+                                commands: CellRichFormat.sparklines[cell-idx];
+                            }
                             if border-top : Rectangle { x: 0px; y: 0px; width: parent.width; height: 2px; background: Theme.palette().ink; }
                             if border-bottom : Rectangle { x: 0px; y: parent.height - 2px; width: parent.width; height: 2px; background: Theme.palette().ink; }
                             if border-left : Rectangle { x: 0px; y: 0px; width: 2px; height: parent.height; background: Theme.palette().ink; }
@@ -260,6 +273,7 @@ export component SheetTable inherits Rectangle {
                             }
 
                             SheetSelectionOverlay {
+                                fill-idx: fill-idx;
                                 width: parent.width;
                                 height: parent.height;
                                 active: is-active;

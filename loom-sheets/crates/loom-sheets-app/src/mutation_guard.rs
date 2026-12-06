@@ -84,6 +84,7 @@ pub(crate) const MUTATING: &[&str] = &[
     "set_fill",
     "set_font_size",
     "set_row_height",
+    "set_chart_bounds",
     "set_series_name",
     "set_x_axis_label",
     "set_y_axis_label",
@@ -131,6 +132,7 @@ pub(crate) const ALLOWED: &[&str] = &[
     "bounds_drag_cancelled",
     "rotation_started",
     "rotation_moved",
+    "rotation_cancelled",
     "select_chart",
     // Formula bar editing-assist draft updates (do not mutate the committed workbook).
     "accept_suggestion",

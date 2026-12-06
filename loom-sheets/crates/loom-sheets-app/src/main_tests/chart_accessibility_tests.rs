@@ -1293,6 +1293,12 @@ fn dark_mode_chart_header_uses_unified_paper_tokens_without_dark_box() {
         let y0 = (pos.y + 2.0).ceil() as u32;
         let y1 = (pos.y + size.height - 2.0).floor() as u32;
 
+        let [sr, sg, sb, _] = image
+            .get_pixel(
+                (pos.x - 4.0).max(0.0) as u32,
+                (pos.y + size.height / 2.0) as u32,
+            )
+            .0;
         let mut total_pixels = 0usize;
         let mut paper_pixels = 0usize;
         let mut ink_pixels = 0usize;
@@ -1303,11 +1309,7 @@ fn dark_mode_chart_header_uses_unified_paper_tokens_without_dark_box() {
                 patch.push(pixel);
                 total_pixels += 1;
                 let [r, g, b, _] = pixel;
-                let is_surface = if theme == "dark" || theme == "high-contrast" {
-                    r <= 60 && g <= 60 && b <= 65
-                } else {
-                    r >= 245 && g >= 245 && b >= 245
-                };
+                let is_surface = r.abs_diff(sr) <= 8 && g.abs_diff(sg) <= 8 && b.abs_diff(sb) <= 8;
                 let is_ink = if theme == "dark" || theme == "high-contrast" {
                     r >= 200 && g >= 200 && b >= 200
                 } else {

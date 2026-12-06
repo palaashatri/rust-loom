@@ -14,6 +14,9 @@ export component MergedCellLayer inherits Rectangle {
         property <color> default-ink: (m.fill-idx >= 0 && m.fill-idx <= 6)
             ? Theme.palette().paper-ink
             : Theme.palette().ink;
+        property <bool> dark-explicit-ink: m.fill-idx < 0 && m.ink >= 0
+            && (Theme.active-theme == "dark" || Theme.active-theme == "high-contrast")
+            && (Math.floor(m.ink / 65536) * 299 + Math.mod(Math.floor(m.ink / 256), 256) * 587 + Math.mod(m.ink, 256) * 114) < 128000;
         x: m.x;
         y: m.y;
         width: m.width;
@@ -26,6 +29,7 @@ export component MergedCellLayer inherits Rectangle {
             : m.fill-idx == 4 ? #BFDBFE
             : m.fill-idx == 5 ? #DDD6FE
             : m.fill-idx == 6 ? #E5E7EB
+            : self.dark-explicit-ink ? Theme.palette().paper
             : m.in-selection && !m.is-active ? Theme.palette().selection-soft
             : Theme.palette().surface;
         border-width: m.is-active ? 2px : 1px;
@@ -41,7 +45,7 @@ export component MergedCellLayer inherits Rectangle {
             width: parent.width - 16px;
             height: parent.height;
             text: (m.is-active && root.editing) ? root.edit-text : m.text;
-            font-family: Theme.document-font-family;
+            font-family: m.font-family != "" ? m.font-family : Theme.document-font-family;
             accessible-role: AccessibleRole.none;
             font-size: m.font-px * 1px * root.zoom-factor * max(1.0, Theme.text-scale);
             font-weight: m.bold ? 700 : 400;

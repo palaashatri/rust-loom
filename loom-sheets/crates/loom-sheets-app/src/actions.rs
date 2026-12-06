@@ -605,6 +605,8 @@ pub(crate) fn register_sheet_actions(
         let app_ref = app.as_weak();
         app.on_close_chart(move || {
             if let Some(app) = app_ref.upgrade() {
+                app.global::<crate::SheetChartConfig>()
+                    .set_chart_selected(false);
                 app.set_chart_visible(false);
                 app.invoke_focus_grid();
                 app.set_status_left("Chart hidden".into());

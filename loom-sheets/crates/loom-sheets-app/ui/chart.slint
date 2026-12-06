@@ -34,8 +34,13 @@ export component SheetChart inherits Rectangle {
     callback focus-changed(bool);
     callback leave-data;
     callback select-chart();
+    callback close-chart();
+    callback drag-started();
     callback drag-delta(length, length);
+    callback drag-ended();
+    callback resize-started();
     callback resize-bounds(length, length, length, length);
+    callback resize-ended();
 
     function kind-label() -> string {
         if (root.kind == "line") { return "Line"; }
@@ -169,7 +174,10 @@ export component SheetChart inherits Rectangle {
             text-scale: root.text-scale;
             cycle-kind => { root.cycle-kind(); }
             select-chart => { root.select-chart(); }
+            close-chart => { root.close-chart(); }
+            drag-started => { root.drag-started(); }
             drag-delta(dx, dy) => { root.drag-delta(dx, dy); }
+            drag-ended => { root.drag-ended(); }
         }
 
         HorizontalLayout {
@@ -383,7 +391,9 @@ export component SheetChart inherits Rectangle {
         y: 0px;
         width: parent.width;
         height: parent.height;
+        resize-started => { root.resize-started(); }
         resize-bounds(dx, dy, dw, dh) => { root.resize-bounds(dx, dy, dw, dh); }
+        resize-ended => { root.resize-ended(); }
     }
 }
 
@@ -404,11 +414,16 @@ export component SheetChartOverlay inherits Rectangle {
     in property <string> line-commands: "";
     in property <[string]> pie-commands: [];
     in property <[float]> pie-opacities: [];
-    in-out property <length> chart-x: 120px;
-    in-out property <length> chart-y: 180px;
-    in-out property <length> chart-w: 430px;
-    in-out property <length> chart-h: 320px;
+    in-out property <length> chart-x <=> SheetChartConfig.chart-x;
+    in-out property <length> chart-y <=> SheetChartConfig.chart-y;
+    in-out property <length> chart-w <=> SheetChartConfig.chart-w;
+    in-out property <length> chart-h <=> SheetChartConfig.chart-h;
+    private property <length> gesture-start-x: 120px;
+    private property <length> gesture-start-y: 180px;
+    private property <length> gesture-start-w: 430px;
+    private property <length> gesture-start-h: 320px;
     callback cycle-kind;
+    callback close-chart;
     callback focus-changed(bool);
     callback leave-data;
 
@@ -417,8 +432,10 @@ export component SheetChartOverlay inherits Rectangle {
     if root.chart-visible : sheet-chart := SheetChart {
         private property <length> max-box-w: max(180px, parent.width - 24px);
         private property <length> max-box-h: max(120px, parent.height - 24px);
-        private property <length> box-w: clamp(root.chart-w, min(260px, self.max-box-w), self.max-box-w);
-        private property <length> box-h: clamp(root.chart-h * max(1.0, root.text-scale), min(200px * max(1.0, root.text-scale), self.max-box-h), self.max-box-h);
+        private property <length> min-box-w: min(260px, self.max-box-w);
+        private property <length> min-box-h: min(240px * max(1.0, root.text-scale), self.max-box-h);
+        private property <length> box-w: clamp(root.chart-w, self.min-box-w, self.max-box-w);
+        private property <length> box-h: clamp(root.chart-h * max(1.0, root.text-scale), self.min-box-h, self.max-box-h);
         width: self.box-w;
         height: self.box-h;
         x: clamp(root.chart-x, 12px, max(12px, parent.width - self.box-w - 12px));
@@ -440,18 +457,48 @@ export component SheetChartOverlay inherits Rectangle {
         pie-commands: root.pie-commands;
         pie-opacities: root.pie-opacities;
         cycle-kind => { root.cycle-kind(); }
-        focus-changed(focused) => { root.focus-changed(focused); }
+        close-chart => { root.close-chart(); }
+        focus-changed(focused) => {
+            if (focused) {
+                SheetChartActions.select-chart(true);
+            }
+            root.focus-changed(focused);
+        }
         leave-data => { root.leave-data(); }
         select-chart => { SheetChartActions.select-chart(true); }
+        drag-started => {
+            root.gesture-start-x = sheet-chart.x;
+            root.gesture-start-y = sheet-chart.y;
+        }
         drag-delta(dx, dy) => {
-            root.chart-x = clamp(root.chart-x + dx, 12px, max(12px, parent.width - sheet-chart.width - 12px));
-            root.chart-y = clamp(root.chart-y + dy, 12px, max(12px, parent.height - sheet-chart.height - 12px));
+            root.chart-x = clamp(root.gesture-start-x + dx, 12px, max(12px, parent.width - sheet-chart.width - 12px));
+            root.chart-y = clamp(root.gesture-start-y + dy, 12px, max(12px, parent.height - sheet-chart.height - 12px));
+        }
+        drag-ended => {
+            SheetChartActions.set-chart-bounds(root.chart-x / 1px, root.chart-y / 1px, root.chart-w / 1px, root.chart-h / 1px);
+        }
+        resize-started => {
+            root.gesture-start-x = sheet-chart.x;
+            root.gesture-start-y = sheet-chart.y;
+            root.gesture-start-w = sheet-chart.width;
+            root.gesture-start-h = sheet-chart.height;
         }
         resize-bounds(dx, dy, dw, dh) => {
-            root.chart-w = clamp(root.chart-w + dw, 260px, max(260px, parent.width - 24px));
-            root.chart-h = clamp(root.chart-h + dh, 200px, max(200px, parent.height - 24px));
-            root.chart-x = clamp(root.chart-x + dx, 12px, max(12px, parent.width - sheet-chart.width - 12px));
-            root.chart-y = clamp(root.chart-y + dy, 12px, max(12px, parent.height - sheet-chart.height - 12px));
+            let nw = clamp(root.gesture-start-w + dw, sheet-chart.min-box-w, sheet-chart.max-box-w);
+            let nh = clamp(root.gesture-start-h + dh, sheet-chart.min-box-h, sheet-chart.max-box-h);
+            let nx = dx != 0px
+                ? clamp(root.gesture-start-x + root.gesture-start-w - nw, 12px, max(12px, parent.width - nw - 12px))
+                : clamp(root.gesture-start-x, 12px, max(12px, parent.width - nw - 12px));
+            let ny = dy != 0px
+                ? clamp(root.gesture-start-y + root.gesture-start-h - nh, 12px, max(12px, parent.height - nh - 12px))
+                : clamp(root.gesture-start-y, 12px, max(12px, parent.height - nh - 12px));
+            root.chart-w = nw;
+            root.chart-h = nh / max(1.0, root.text-scale);
+            root.chart-x = nx;
+            root.chart-y = ny;
+        }
+        resize-ended => {
+            SheetChartActions.set-chart-bounds(root.chart-x / 1px, root.chart-y / 1px, root.chart-w / 1px, root.chart-h / 1px);
         }
     }
 }

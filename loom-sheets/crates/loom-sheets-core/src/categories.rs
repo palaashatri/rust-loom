@@ -60,6 +60,9 @@ pub struct CategoryConfig {
     pub collapsed_keys: BTreeSet<String>,
 }
 
+/// Internal key for empty cells so they never collide with literal `"(Blank)"` text.
+pub const BLANK_CATEGORY_KEY: &str = "\0blank";
+
 /// One computed category group with its member rows and subtotal.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CategoryGroup {
@@ -67,6 +70,16 @@ pub struct CategoryGroup {
     pub row_indices: Vec<u32>,
     pub collapsed: bool,
     pub summary_value: Option<f64>,
+}
+
+impl CategoryGroup {
+    pub fn display_label(&self) -> &str {
+        if self.key == BLANK_CATEGORY_KEY {
+            "(Blank)"
+        } else {
+            &self.key
+        }
+    }
 }
 
 fn cell_display(sheet: &Sheet, values: &HashMap<CellRef, Value>, row: u32, col: u32) -> String {
@@ -117,7 +130,7 @@ pub fn compute_category_groups(
     for row in start_row..=end_row {
         let key = cell_display(sheet, values, row, cfg.group_by_col);
         let key = if key.trim().is_empty() {
-            "(Blank)".to_string()
+            BLANK_CATEGORY_KEY.to_string()
         } else {
             key
         };
@@ -152,13 +165,17 @@ pub fn compute_category_groups(
         .collect()
 }
 
-/// Apply group collapse visibility to `sheet.hidden_rows` for `groups`.
+/// Apply group collapse visibility to `sheet.hidden_rows` for `groups`,
+/// preserving rows hidden manually or by AutoFilter.
 pub fn apply_category_collapse(sheet: &mut Sheet, groups: &[CategoryGroup]) {
     for group in groups {
         for &row in &group.row_indices {
             if group.collapsed {
-                sheet.hidden_rows.insert(row);
-            } else {
+                if !sheet.hidden_rows.contains(&row) {
+                    sheet.category_hidden_rows.insert(row);
+                    sheet.hidden_rows.insert(row);
+                }
+            } else if sheet.category_hidden_rows.remove(&row) {
                 sheet.hidden_rows.remove(&row);
             }
         }

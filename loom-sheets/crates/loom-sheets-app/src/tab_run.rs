@@ -84,6 +84,8 @@ pub(crate) fn register_navigation(app: &crate::SheetsApp, state: &std::rc::Rc<cr
     let app_ref = app.as_weak();
     app.on_navigate_selection(move |row_delta, col_delta| {
         let Some(app) = app_ref.upgrade() else { return };
+        app.global::<crate::SheetChartConfig>()
+            .set_chart_selected(false);
         let focus = selection_from_app(&app).focus;
         match state.tab_run.before_move(focus, (row_delta, col_delta)) {
             TabRunMove::Return(cell) => select_cell(&app, &state, cell.row as i32, cell.col as i32),

@@ -372,12 +372,29 @@ fn render_chart_xml(sheet: &Sheet, chart: &SheetChart, exported_sheet_name: &str
         ChartKind::Bar => format!(
             "<c:barChart><c:barDir val=\"col\"/><c:grouping val=\"clustered\"/><c:varyColors val=\"0\"/><c:ser><c:idx val=\"0\"/><c:order val=\"0\"/><c:cat><c:strRef><c:f>{cat_range}</c:f></c:strRef></c:cat><c:val><c:numRef><c:f>{val_range}</c:f></c:numRef></c:val></c:ser><c:axId val=\"-2128941756\"/><c:axId val=\"-2128941755\"/></c:barChart>"
         ),
-        ChartKind::StackedBar => format!(
-            "<c:barChart><c:barDir val=\"bar\"/><c:grouping val=\"stacked\"/><c:varyColors val=\"0\"/><c:ser><c:idx val=\"0\"/><c:order val=\"0\"/><c:cat><c:strRef><c:f>{cat_range}</c:f></c:strRef></c:cat><c:val><c:numRef><c:f>{val_range}</c:f></c:numRef></c:val></c:ser><c:axId val=\"-2128941756\"/><c:axId val=\"-2128941755\"/></c:barChart>"
-        ),
-        ChartKind::StackedColumn => format!(
-            "<c:barChart><c:barDir val=\"col\"/><c:grouping val=\"stacked\"/><c:varyColors val=\"0\"/><c:ser><c:idx val=\"0\"/><c:order val=\"0\"/><c:cat><c:strRef><c:f>{cat_range}</c:f></c:strRef></c:cat><c:val><c:numRef><c:f>{val_range}</c:f></c:numRef></c:val></c:ser><c:axId val=\"-2128941756\"/><c:axId val=\"-2128941755\"/></c:barChart>"
-        ),
+        ChartKind::StackedBar | ChartKind::StackedColumn => {
+            let bar_dir = if chart.kind == ChartKind::StackedBar {
+                "bar"
+            } else {
+                "col"
+            };
+            let mut series_xml = format!(
+                "<c:ser><c:idx val=\"0\"/><c:order val=\"0\"/><c:cat><c:strRef><c:f>{cat_range}</c:f></c:strRef></c:cat><c:val><c:numRef><c:f>{val_range}</c:f></c:numRef></c:val></c:ser>"
+            );
+            for (idx, &extra_col) in chart.extra_val_cols.iter().enumerate() {
+                let extra_letter = column_letters(extra_col as usize);
+                let extra_range = xml_escape_text(&format!(
+                    "{name}!${extra_letter}${start_row}:${extra_letter}${end_row}"
+                ));
+                let s_idx = idx + 1;
+                series_xml.push_str(&format!(
+                    "<c:ser><c:idx val=\"{s_idx}\"/><c:order val=\"{s_idx}\"/><c:cat><c:strRef><c:f>{cat_range}</c:f></c:strRef></c:cat><c:val><c:numRef><c:f>{extra_range}</c:f></c:numRef></c:val></c:ser>"
+                ));
+            }
+            format!(
+                "<c:barChart><c:barDir val=\"{bar_dir}\"/><c:grouping val=\"stacked\"/><c:varyColors val=\"0\"/>{series_xml}<c:axId val=\"-2128941756\"/><c:axId val=\"-2128941755\"/></c:barChart>"
+            )
+        }
     };
     let axes = match chart.kind {
         ChartKind::Bar | ChartKind::Line | ChartKind::StackedBar | ChartKind::StackedColumn => "<c:catAx><c:axId val=\"-2128941756\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"b\"/><c:crossAx val=\"-2128941755\"/><c:crosses val=\"autoZero\"/><c:auto val=\"1\"/><c:lblAlgn val=\"ctr\"/><c:lblOffset val=\"100\"/></c:catAx><c:valAx><c:axId val=\"-2128941755\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"l\"/><c:crossAx val=\"-2128941756\"/><c:crosses val=\"autoZero\"/><c:crossBetween val=\"midCat\"/></c:valAx>",

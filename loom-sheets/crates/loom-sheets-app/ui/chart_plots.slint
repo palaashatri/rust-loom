@@ -97,8 +97,9 @@ export component SheetChartPlotArea inherits Rectangle {
         spacing: Theme.tokens.space.md;
 
         pie-plot := Rectangle {
-            width: parent.height;
-            height: parent.height;
+            property <length> pie-side: min(parent.height, SheetChartConfig.show-legend ? max(40px, parent.width * 0.55) : parent.width);
+            width: self.pie-side;
+            height: self.pie-side;
             clip: true;
 
             for idx in root.categories.length : Rectangle {
@@ -180,24 +181,36 @@ export component SheetChartPlotArea inherits Rectangle {
                 horizontal-stretch: 1;
                 background: Theme.palette().surface-sunken;
                 border-radius: 3px;
-                property <float> mag: abs(idx < root.normalized.length ? root.normalized[idx] : 0.0);
+                property <float> signed-val: idx < root.normalized.length ? root.normalized[idx] : 0.0;
+                property <float> sec-val: idx < SheetChartConfig.secondary-normalized.length ? SheetChartConfig.secondary-normalized[idx] : 0.0;
+                property <length> zero-x: parent.width * (1.0 - root.bar-baseline-fraction);
+                property <length> bar-w: parent.width * abs(self.signed-val);
+                property <length> sec-w: self.sec-val > 0.0 ? parent.width * self.sec-val : 0px;
                 Rectangle {
-                    x: 0px;
+                    x: parent.zero-x;
+                    y: 0px;
+                    width: 1px;
+                    height: parent.height;
+                    background: Doc.line;
+                }
+                if self.signed-val != 0.0 : Rectangle {
+                    x: parent.signed-val >= 0.0 ? parent.zero-x : max(0px, parent.zero-x - parent.bar-w);
                     y: 2px;
                     height: max(6px, parent.height - 4px);
-                    width: max(8px, parent.width * clamp(parent.mag, 0.05, 1.0));
+                    width: max(2px, parent.bar-w);
                     border-radius: 3px;
                     background: Doc.accent;
                     border-width: idx == root.selected-point ? 2px : 0px;
                     border-color: Theme.palette().ink;
-                    Rectangle {
-                        x: parent.width * 0.58;
-                        width: max(0px, parent.width * 0.42);
-                        height: parent.height;
-                        border-radius: 3px;
-                        background: Theme.palette().accent-hover;
-                        opacity: 0.72;
-                    }
+                }
+                if self.sec-w > 0px : Rectangle {
+                    x: parent.zero-x + parent.bar-w;
+                    y: 2px;
+                    width: parent.sec-w;
+                    height: max(6px, parent.height - 4px);
+                    border-radius: 3px;
+                    background: Theme.palette().accent-hover;
+                    opacity: 0.72;
                 }
             }
             Text {
@@ -256,11 +269,12 @@ export component SheetChartPlotArea inherits Rectangle {
                 border-width: idx == root.selected-point ? 2px : 0px;
                 border-color: Theme.palette().ink;
                 border-radius: 4px;
-                if root.kind == "stacked-column" : Rectangle {
+                property <float> sec-h: idx < SheetChartConfig.secondary-normalized.length ? SheetChartConfig.secondary-normalized[idx] : 0.0;
+                if root.kind == "stacked-column" && self.sec-h > 0.0 : Rectangle {
                     x: 0px;
                     y: 0px;
                     width: parent.width;
-                    height: parent.height * 0.38;
+                    height: min(parent.height, bar-column.bar-area-height * parent.sec-h);
                     border-radius: 4px;
                     background: Theme.palette().accent-hover;
                     opacity: 0.72;

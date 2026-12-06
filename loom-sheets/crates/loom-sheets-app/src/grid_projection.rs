@@ -28,6 +28,7 @@ pub(crate) struct ProjectedSheetGrid {
     pub(crate) cell_font_sizes: Vec<i32>,
     /// `0xRRGGBB` per cell, `-1` for the paper's ink.
     pub(crate) cell_text_colors: Vec<i32>,
+    pub(crate) cell_font_families: Vec<String>,
     pub(crate) cell_wraps: Vec<bool>,
     /// `-1` = not boolean, `0` = FALSE, `1` = TRUE.
     pub(crate) cell_bool_states: Vec<i32>,
@@ -134,6 +135,7 @@ pub(crate) fn project_sheet_grid_with_visuals(
     let mut cell_fills = Vec::with_capacity(cap);
     let mut cell_font_sizes = Vec::with_capacity(cap);
     let mut cell_text_colors = Vec::with_capacity(cap);
+    let mut cell_font_families = Vec::with_capacity(cap);
     let mut cell_wraps = Vec::with_capacity(cap);
     let has_data_bars = !sheet.annotations.data_bars.is_empty();
     let has_color_scales = !sheet.annotations.color_scales.is_empty();
@@ -177,9 +179,15 @@ pub(crate) fn project_sheet_grid_with_visuals(
                     formatting::effective_font_size(&style) as f32,
                 )
             };
+            let is_sparkline = raw_val.starts_with(loom_sheets_core::sparkline::SPARKLINE_PREFIX);
             let effective = sheet.effective_style(cell, &formatted_val);
-            cell_labels.push(accessible_cell_label(cell, sheet.raw(cell), &raw_val));
-            cells.push(display_val);
+            if is_sparkline {
+                cell_labels.push(format!("{}, sparkline", cell.to_a1()));
+                cells.push(String::new());
+            } else {
+                cell_labels.push(accessible_cell_label(cell, sheet.raw(cell), &raw_val));
+                cells.push(display_val);
+            }
             cell_alignments.push(align_code);
             cell_bolds.push(effective.bold);
             cell_italics.push(effective.italic);
@@ -192,6 +200,7 @@ pub(crate) fn project_sheet_grid_with_visuals(
                     .text_color
                     .map_or(-1, |rgb| (rgb & 0x00FF_FFFF) as i32),
             );
+            cell_font_families.push(effective.font_family.clone().unwrap_or_default());
             cell_wraps.push(effective.wrap);
             let is_formula = sheet
                 .raw(cell)
@@ -229,6 +238,7 @@ pub(crate) fn project_sheet_grid_with_visuals(
         cell_fills,
         cell_font_sizes,
         cell_text_colors,
+        cell_font_families,
         cell_wraps,
         cell_bool_states,
         cell_has_list_validation,

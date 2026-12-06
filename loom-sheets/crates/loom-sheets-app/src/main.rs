@@ -233,7 +233,7 @@ fn window_fill(app: &SheetsApp, zoom: f32) -> Option<(u32, u32)> {
 fn viewport_from_app(
     app: &SheetsApp,
     sheet: &Sheet,
-    preview: Option<(usize, CellRef, u32, u32)>,
+    preview: Option<(usize, CellRef, u32, u32, i16)>,
 ) -> SheetViewport {
     let selected = selection_from_app(app).focus;
     let zoom = grid_zoom(app);
@@ -507,7 +507,7 @@ fn project_sheet_inner_with_preview(
     sheet: &Sheet,
     vals: &std::collections::HashMap<CellRef, Value>,
     reveal_selection: bool,
-    preview: Option<(usize, CellRef, u32, u32)>,
+    preview: Option<(usize, CellRef, u32, u32, i16)>,
 ) {
     let selection = selection_from_app(app);
     let selected = selection.focus;

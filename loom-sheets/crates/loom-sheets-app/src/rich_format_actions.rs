@@ -74,13 +74,18 @@ pub(crate) fn publish_viewport(
                     SharedString::from(fam.as_str());
             }
             if let Some(Value::Text(s)) = values.get(&cell) {
-                if s.starts_with(loom_sheets_core::sparkline::SPARKLINE_PREFIX) {
-                    if !has_any_spark {
-                        sparklines.resize(cap, SharedString::new());
-                        has_any_spark = true;
+                if let Some((kind, vals)) = loom_sheets_core::sparkline::decode_sparkline(s) {
+                    let cmd = loom_sheets_core::sparkline::sparkline_path_commands(
+                        kind, &vals, 100.0, 24.0,
+                    );
+                    if !cmd.is_empty() {
+                        if !has_any_spark {
+                            sparklines.resize(cap, SharedString::new());
+                            has_any_spark = true;
+                        }
+                        sparklines[slot_idx * mat_cols.len() + col_off] =
+                            SharedString::from(cmd.as_str());
                     }
-                    sparklines[slot_idx * mat_cols.len() + col_off] =
-                        SharedString::from(s.as_str());
                 }
             }
         }
@@ -228,6 +233,7 @@ fn build_merged_views(
             underline: effective.underline,
             strikethrough: effective.strikethrough,
             font_px: formatting::effective_font_size(&effective) as i32,
+            font_family: SharedString::from(effective.font_family.as_deref().unwrap_or("Inter")),
             ink: effective
                 .text_color
                 .map_or(-1, |rgb| (rgb & 0x00FF_FFFF) as i32),

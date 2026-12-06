@@ -36,7 +36,7 @@ export component SheetFontStyleSection inherits VerticalLayout {
     LoomFontPicker {
         label: "Font family";
         fonts: root.all-fonts;
-        selected-font: CellInk.selected-font-family == "" ? "Inter" : CellInk.selected-font-family;
+        selected-font <=> CellInk.selected-font-family;
         search-query <=> root.font-search-query;
         font-selected(font) => { CellInk.set-font-family(font); }
     }

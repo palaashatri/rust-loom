@@ -25,6 +25,17 @@ impl CellControlKind {
     }
 }
 
+fn snap_decimal(value: f64, step: f64, lo: f64, hi: f64) -> f64 {
+    let scale = if step > 0.0 && step < 1.0 && step.is_finite() {
+        let exp = (-step.log10().floor()) as i32 + 2;
+        10_f64.powi(exp.clamp(6, 12))
+    } else {
+        1_000_000.0
+    };
+    let rounded = (value * scale).round() / scale;
+    rounded.clamp(lo, hi)
+}
+
 /// Adjust a Stepper cell value by `delta` steps, clamped to `[min, max]`.
 pub fn step_control_value(current: f64, min: f64, max: f64, step: f64, delta: i32) -> f64 {
     let lo = min.min(max);
@@ -35,9 +46,7 @@ pub fn step_control_value(current: f64, min: f64, max: f64, step: f64, delta: i3
         1.0
     };
     let next = current + (delta as f64) * s;
-    let clamped = next.clamp(lo, hi);
-    // Avoid floating-point noise like 0.30000000000000004 for common decimal steps.
-    (clamped * 1_000_000.0).round() / 1_000_000.0
+    snap_decimal(next.clamp(lo, hi), s, lo, hi)
 }
 
 /// Convert a normalized slider fraction `0.0..=1.0` to a snapped value in `[min, max]`.
@@ -52,8 +61,7 @@ pub fn slider_value_from_fraction(fraction: f64, min: f64, max: f64, step: f64) 
         1.0
     };
     let snapped = lo + ((raw - lo) / s).round() * s;
-    let clamped = snapped.clamp(lo, hi);
-    (clamped * 1_000_000.0).round() / 1_000_000.0
+    snap_decimal(snapped.clamp(lo, hi), s, lo, hi)
 }
 
 /// Convert a value to a normalized `0.0..=1.0` slider fraction.
@@ -68,7 +76,7 @@ pub fn slider_fraction_from_value(value: f64, min: f64, max: f64) -> f32 {
 
 /// Clamp a star rating selection to `0..=max_stars`.
 pub fn clamp_star_rating(stars: i32, max_stars: u8) -> u8 {
-    let cap = max_stars.clamp(1, 10) as i32;
+    let cap = max_stars.min(10) as i32;
     stars.clamp(0, cap) as u8
 }
 
@@ -95,5 +103,12 @@ mod tests {
         assert_eq!(clamp_star_rating(3, 5), 3);
         assert_eq!(clamp_star_rating(8, 5), 5);
         assert_eq!(clamp_star_rating(-1, 5), 0);
+        assert_eq!(clamp_star_rating(3, 0), 0);
+    }
+
+    #[test]
+    fn stepper_preserves_small_step_precision_and_bounds() {
+        let v = step_control_value(0.0000004, 0.0000004, 0.0000006, 0.0000001, 1);
+        assert!((v - 0.0000005).abs() < 1e-12);
     }
 }

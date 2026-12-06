@@ -102,6 +102,8 @@ fn a_wrapped_cell_stays_in_its_own_box_instead_of_spilling_into_neighbours() {
                 italics: &[false, false],
                 sizes: &[14, 14],
                 inks: &[-1, -1],
+                fills: &[],
+                font_families: &[],
                 wraps,
             },
             2,

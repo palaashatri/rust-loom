@@ -541,6 +541,8 @@ pub struct Sheet {
     pub auto_filter: AutoFilterState,
     /// Row indexes hidden by AutoFilter or manual hide.
     pub hidden_rows: BTreeSet<u32>,
+    /// Row indexes hidden specifically by collapsed category groups.
+    pub category_hidden_rows: BTreeSet<u32>,
     /// Column indexes hidden manually.
     pub hidden_cols: BTreeSet<u32>,
     /// Cell hyperlinks, notes, conditional visuals, and print settings.
@@ -587,6 +589,7 @@ impl Sheet {
             objects: Vec::new(),
             auto_filter: AutoFilterState::default(),
             hidden_rows: BTreeSet::new(),
+            category_hidden_rows: BTreeSet::new(),
             hidden_cols: BTreeSet::new(),
             annotations: Default::default(),
             named_ranges: BTreeMap::new(),

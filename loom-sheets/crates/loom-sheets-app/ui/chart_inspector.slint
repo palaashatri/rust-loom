@@ -15,6 +15,11 @@ export global SheetChartConfig {
     in-out property <string> y-axis-label: "";
     in-out property <string> series-name: "";
     in-out property <string> source-range: "";
+    in-out property <[float]> secondary-normalized: [];
+    in-out property <length> chart-x: 120px;
+    in-out property <length> chart-y: 180px;
+    in-out property <length> chart-w: 430px;
+    in-out property <length> chart-h: 320px;
 }
 
 export global SheetChartActions {
@@ -25,6 +30,7 @@ export global SheetChartActions {
     callback set-y-axis-label(string) -> bool;
     callback set-series-name(string) -> bool;
     callback select-chart(bool);
+    callback set-chart-bounds(float, float, float, float);
 }
 
 export component SheetChartInspectorFields inherits VerticalLayout {
