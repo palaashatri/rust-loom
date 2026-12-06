@@ -1,4 +1,4 @@
-import { LabeledToolbar, ToolbarSpacer } from "toolkit.slint";
+import { LoomLabeledToolbar, LoomToolbarSpacer } from "foundation.slint";
 import { LoomToolbarItem, LoomOverflowTrigger } from "foundation.slint";
 import { Theme } from "theme.slint";
 
@@ -6,7 +6,7 @@ import { Theme } from "theme.slint";
 /// side, Insert/Text/Style/List in the middle, and Export plus the two
 /// inspector tabs on the reading-end side. Items that open a menu report their
 /// window x through `toggle-menu`; the menu itself is `WriterToolbarMenu`.
-export component WriterActionToolbar inherits LabeledToolbar {
+export component WriterActionToolbar inherits LoomLabeledToolbar {
     in property <bool> inspector-visible: false;
     in property <float> page-zoom: 1.0;
     in property <bool> icon-only-toolbar: false;
@@ -89,7 +89,7 @@ export component WriterActionToolbar inherits LabeledToolbar {
             clicked => { root.toggle-menu(2, self.absolute-position.x); }
         }
 
-        ToolbarSpacer { }
+        LoomToolbarSpacer { }
 
         if !root.overflow-toolbar : LoomToolbarItem {
             icon: "undo"; label: root.icon-only-toolbar ? "" : "Undo"; accessible-name: "Undo"; enabled: root.can-undo;
@@ -120,7 +120,7 @@ export component WriterActionToolbar inherits LabeledToolbar {
             clicked => { root.toggle-menu(6, self.absolute-position.x); }
         }
 
-        ToolbarSpacer { }
+        LoomToolbarSpacer { }
 
         if !root.overflow-toolbar : LoomToolbarItem {
             icon: "search"; label: root.icon-only-toolbar ? "" : "Find"; accessible-name: "Find";
@@ -187,7 +187,7 @@ export component WriterActionToolbar inherits LabeledToolbar {
             clicked => { root.command("edit.find"); }
         }
 
-        ToolbarSpacer { }
+        LoomToolbarSpacer { }
 
         LoomToolbarItem {
             icon: "list"; label: root.icon-only-toolbar ? "" : "List"; accessible-name: "List"; checked: root.menu-kind == 6; focus-request: root.request(6);
@@ -218,7 +218,7 @@ export component WriterActionToolbar inherits LabeledToolbar {
             clicked => { root.command("edit.undo"); }
         }
 
-        ToolbarSpacer { }
+        LoomToolbarSpacer { }
 
         LoomToolbarItem {
             icon: "zoom-fit";

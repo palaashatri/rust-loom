@@ -1,4 +1,4 @@
-import { CommandPaletteItem } from "../../../../loom-core/crates/loom-ui/ui/components.slint";
+import { LoomCommandPaletteItem } from "foundation.slint";
 import {LoomButton,LoomTitleBar,LocalMenu,LocalMenuBar,LocalMenuLabels,LocalMenuEntry} from "foundation.slint";
 import {Icon} from "icons.slint";
 import {WriterShortcutScope} from "shortcut_scope.slint";
@@ -244,7 +244,7 @@ export component WriterApp inherits Window {
     callback docx-import-cancel;
     callback shortcut-pressed(string, bool, bool) -> bool;
 
-    in-out property <[CommandPaletteItem]> palette-commands: [];
+    in-out property <[LoomCommandPaletteItem]> palette-commands: [];
     in-out property <bool> palette-open: false;
     in-out property <string> palette-query: "";
     // Ctrl+A selects the query for replacement.
@@ -530,7 +530,6 @@ export component WriterApp inherits Window {
                 trailing-text: root.status-right;
             }
         }
-    }
 
     if root.compact-inspector-visible : Rectangle {
         x: 0px;
@@ -611,6 +610,7 @@ export component WriterApp inherits Window {
         set-table-style(id) => { root.set-table-style(id); }
         toggle-table-option(opt) => { root.toggle-table-option(opt); }
         table-action(act) => { root.table-action(act); }
+    }
     }
 
     toolbar-menu-popup := WriterToolbarMenu {

@@ -153,7 +153,7 @@ pub(super) fn open_surface(app: &WriterApp, surface: &str) {
         }
         "templates" => app.set_template_chooser_open(true),
         "palette" => {
-            let item = |label: &str, shortcut: &str| CommandPaletteItem {
+            let item = |label: &str, shortcut: &str| LoomCommandPaletteItem {
                 id: label.into(),
                 label: label.into(),
                 shortcut: shortcut.into(),

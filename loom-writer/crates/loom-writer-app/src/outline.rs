@@ -83,8 +83,8 @@ fn publish_page_thumbnails(app: &WriterApp, doc: &WriterDocument) {
     let dark_paper = app.get_page_appearance() == "black";
 
     let mut previews = Vec::with_capacity(page_count as usize);
-    let mut page_blocks: Vec<Vec<(u32, u32, u32, u32, &'static str)>> =
-        Vec::with_capacity(page_count as usize);
+    type PageBlockSpec = (u32, u32, u32, u32, &'static str);
+    let mut page_blocks: Vec<Vec<PageBlockSpec>> = Vec::with_capacity(page_count as usize);
     if let Some(pages) = pages {
         for page in &pages {
             let mut text = String::new();

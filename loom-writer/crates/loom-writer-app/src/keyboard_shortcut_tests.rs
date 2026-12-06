@@ -197,7 +197,6 @@ fn formatting_headings_alignment_lists_zoom_and_dialogs_respond_to_shortcuts() {
     let insp_before = app.get_show_inspector();
     send_chord(&app, &[m, Key::Alt], "i");
     assert_ne!(app.get_show_inspector(), insp_before);
-    app.invoke_focus_page();
 
     // Header/Footer & Footnotes Primary+Alt+H / F
     send_chord(&app, &[m, Key::Alt], "h");

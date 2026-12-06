@@ -97,11 +97,13 @@ use toolbar_commands::{layout_breakpoints, ResponsiveToolbarState};
 #[cfg(test)]
 use cli::parse_args_from;
 use cli::{parse_args, Args};
+#[cfg(test)]
+use document_formatting::formatting_state_for_selection;
 use document_formatting::{
-    formatting_state_for_selection, indent_selection, selection_text_spans,
-    set_selection_alignment, set_selection_bold, set_selection_font_family, set_selection_heading,
-    set_selection_italic, set_selection_line_spacing, set_selection_list_style,
-    set_selection_underline, DocumentSelection,
+    indent_selection, selection_text_spans, set_selection_alignment, set_selection_bold,
+    set_selection_font_family, set_selection_heading, set_selection_italic,
+    set_selection_line_spacing, set_selection_list_style, set_selection_underline,
+    DocumentSelection,
 };
 #[cfg(test)]
 use document_formatting::{set_selection_font_size, set_selection_strikethrough};
@@ -993,7 +995,7 @@ fn rebuild_palette_with_registry(app: &WriterApp, registry: &CommandRegistry, qu
     // ranking used by the palette. An empty query lists every currently-enabled
     // command in registry order so the user sees the full palette.
     let catalog = master_palette(app);
-    let items: Vec<CommandPaletteItem> = if trimmed.is_empty() {
+    let items: Vec<LoomCommandPaletteItem> = if trimmed.is_empty() {
         let mut specs: Vec<&CommandSpec> = registry
             .commands()
             .filter(|spec| {
@@ -1008,7 +1010,7 @@ fn rebuild_palette_with_registry(app: &WriterApp, registry: &CommandRegistry, qu
             .into_iter()
             .filter_map(|spec| {
                 let palette = catalog.iter().find(|c| c.id == spec.id.as_str())?;
-                Some(CommandPaletteItem {
+                Some(LoomCommandPaletteItem {
                     id: palette.id.into(),
                     label: palette.label.into(),
                     shortcut: palette.shortcut.into(),
@@ -1022,7 +1024,7 @@ fn rebuild_palette_with_registry(app: &WriterApp, registry: &CommandRegistry, qu
             .filter(|spec| spec.enabled)
             .filter_map(|spec| {
                 let palette = catalog.iter().find(|c| c.id == spec.id.as_str())?;
-                Some(CommandPaletteItem {
+                Some(LoomCommandPaletteItem {
                     id: palette.id.into(),
                     label: palette.label.into(),
                     shortcut: palette.shortcut.into(),

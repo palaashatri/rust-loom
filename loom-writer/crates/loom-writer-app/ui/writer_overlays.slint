@@ -1,5 +1,5 @@
 import { TemplateChooserModal, WriterTemplateCatalog } from "template_chooser.slint";
-import { CommandPaletteItem } from "../../../../loom-core/crates/loom-ui/ui/components.slint";
+import { LoomCommandPaletteItem } from "foundation.slint";
 import { LoomWindowResizeEdges, LocalMenuEntry, LocalMenuPopup, LoomToastStack, LoomToasts, LoomPerfHud } from "foundation.slint";
 import { FindBar, FindBarOverlay, FindRect } from "find_bar.slint";
 import { WriterSaveChangesDialog } from "save_changes_dialog.slint";
@@ -69,7 +69,7 @@ export component WriterOverlays inherits Rectangle {
     callback menu-closed;
     callback local-menu-action(string);
     in-out property <bool> palette-open;
-    in property <[CommandPaletteItem]> palette-commands;
+    in property <[LoomCommandPaletteItem]> palette-commands;
     in-out property <string> palette-query;
     in-out property <bool> palette-query-selected;
     in property <int> palette-selected;

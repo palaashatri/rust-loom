@@ -22,7 +22,7 @@ impl TabStopAlign {
         }
     }
 
-    pub fn from_str(s: &str) -> Self {
+    pub fn from_name(s: &str) -> Self {
         match s {
             "center" => Self::Center,
             "right" => Self::Right,
@@ -116,7 +116,7 @@ impl ColumnCount {
         }
     }
 
-    pub fn from_str(s: &str) -> Self {
+    pub fn from_name(s: &str) -> Self {
         match s {
             "two" | "2" => Self::TwoColumns,
             "three" | "3" => Self::ThreeColumns,
@@ -222,7 +222,7 @@ impl DocumentLayoutSettings {
         let mut settings = Self::default();
         for (k, v) in ContentParser::new(raw).parse()? {
             match k.as_str() {
-                "columns" => settings.columns = ColumnCount::from_str(&crate::json_value_text(&v)),
+                "columns" => settings.columns = ColumnCount::from_name(&crate::json_value_text(&v)),
                 "column_gap_pt" => {
                     if let Ok(gap) = crate::json_value_text(&v).parse::<f32>() {
                         if gap.is_finite() && (0.0..=144.0).contains(&gap) {
@@ -468,7 +468,7 @@ pub(crate) fn parse_tab_stops(raw: &str) -> Result<Vec<TabStop>, WriterError> {
         for (k, v) in ContentParser::new(&item).parse()? {
             match k.as_str() {
                 "pos" => pos = crate::json_value_text(&v).parse().unwrap_or(0.0),
-                "align" => align = TabStopAlign::from_str(&crate::json_value_text(&v)),
+                "align" => align = TabStopAlign::from_name(&crate::json_value_text(&v)),
                 _ => {}
             }
         }
