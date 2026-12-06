@@ -222,7 +222,7 @@ fn fill_sheet(
                 },
             );
         }
-        let xf = styles.xfs.get(cell.style).copied().unwrap_or_default();
+        let xf = styles.xfs.get(cell.style).cloned().unwrap_or_default();
         if !xf.style.is_default() {
             sheet.set_cell_style(cell.at, xf.style);
         }
@@ -579,11 +579,35 @@ fn parse_chart(path: &str, xml: &str) -> Result<Option<SheetChart>, String> {
         return Ok(None);
     };
     let imported_group = &chart_groups[imported_group_index];
+    let group_body = elements(xml, &imported_group.name)
+        .next()
+        .map(|el| el.body)
+        .unwrap_or(xml);
     let kind = match imported_group.name.as_str() {
         "pieChart" => ChartKind::Pie,
+        "doughnutChart" => ChartKind::Donut,
         "scatterChart" => ChartKind::Scatter,
         "lineChart" => ChartKind::Line,
-        "barChart" => ChartKind::Bar,
+        "barChart" => {
+            let bar_dir = elements(group_body, "barDir")
+                .next()
+                .and_then(|e| attr(e.attrs, "val"));
+            let grouping = elements(group_body, "grouping")
+                .next()
+                .and_then(|e| attr(e.attrs, "val"));
+            if matches!(
+                grouping.as_deref(),
+                Some("stacked") | Some("percentStacked")
+            ) {
+                if bar_dir.as_deref() == Some("bar") {
+                    ChartKind::StackedBar
+                } else {
+                    ChartKind::StackedColumn
+                }
+            } else {
+                ChartKind::Bar
+            }
+        }
         _ => unreachable!("the import priority only selects supported chart groups"),
     };
     let title = elements(xml, "t")
@@ -617,6 +641,17 @@ fn parse_chart(path: &str, xml: &str) -> Result<Option<SheetChart>, String> {
         let (first, last) = range.split_once(':')?;
         Some((CellRef::parse(first)?.row, CellRef::parse(last)?.row))
     });
+    let extra_val_cols: Vec<u32> = elements(group_body, "ser")
+        .skip(1)
+        .filter_map(|ser| {
+            elements(ser.body, value_tag)
+                .next()
+                .and_then(|value| elements(value.body, "f").next())
+                .map(|formula| xml_unescape(formula.body.trim()))
+                .as_deref()
+                .and_then(formula_column)
+        })
+        .collect();
     Ok(Some(SheetChart {
         start_row: rows.map_or(1, |rows| rows.0),
         end_row: rows.map(|rows| rows.1),
@@ -624,6 +659,7 @@ fn parse_chart(path: &str, xml: &str) -> Result<Option<SheetChart>, String> {
         title,
         cat_col,
         val_col,
+        extra_val_cols,
         ..Default::default()
     }))
 }

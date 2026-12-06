@@ -7,13 +7,13 @@ import {DataToolsOverlay,DataToolsState}from"data_tools.slint";
 import {CloseDrainShield}from"close_drain_shield.slint";
 import {SheetMenuChrome}from"menu_chrome.slint";
 export {SheetToolbarLayout}from"toolbar_layout.slint";
-export {SheetInspectorActions,SheetObjectGeometry,SheetChartConfig,SheetChartActions}from"object_inspector.slint";
+export {SheetInspectorActions,SheetObjectGeometry,SheetChartConfig,SheetChartActions,SheetObjectHandleBridge}from"object_inspector.slint";
 import {LoomWindowResizeEdges,LocalMenu,LocalMenuEntry,LocalMenuPopup}from"foundation.slint";
 import {SheetChartOverlay}from"chart.slint";
 import {SheetToolbarOverflow}from"toolbar_overflow.slint";
 import {SheetToolbarMenu}from"toolbar_menu.slint";
 import {SheetObjectLayer,SheetObjectView}from"objects.slint";
-import {CommandPalette,CommandPaletteItem}from"../../../../loom-core/crates/loom-ui/ui/components.slint";
+import { LoomCommandPalette, LoomCommandPaletteItem } from "foundation.slint";
 import {FormulaNameBar,SheetActionToolbar,SheetGridSurface,SheetInspector,SheetTabs,SheetStatusRow,FormulaAssistPopup}from"components.slint";
 import {Theme,ResponsivePolicy}from"theme.slint";
 export {Theme,ResponsivePolicy}from"theme.slint";
@@ -71,7 +71,7 @@ export component SheetsApp inherits Window {
     property<bool>compact-inspector-visible:root.inspector-visible&&root.icon-only-toolbar;
     in property<bool>can-undo:false;
     in property<bool>can-redo:false;
-    in-out property<int>inspector-tab:0;
+    in-out property<int>inspector-tab:1;
     in property<bool>inspector-show-table:true;
     in property<bool>inspector-show-cell:true;
     callback window-resized(length);
@@ -281,7 +281,7 @@ export component SheetsApp inherits Window {
     in-out property <bool> welcome-focus-request: false;
     callback welcome-close;
     callback welcome-try-action(string);
-    in-out property <[CommandPaletteItem]> palette-commands: [];
+    in-out property <[LoomCommandPaletteItem]> palette-commands: [];
     in-out property <bool> palette-open: false;
     in-out property <string> palette-query: "";
     in-out property <int> palette-selected: 0;
@@ -581,6 +581,7 @@ export component SheetsApp inherits Window {
                         selection-reveal-requested => { root.reveal-selection(); }
                     }
                     if root.chart-visible : SheetChartOverlay {
+                        close-chart => { root.close-chart(); }
                         width: parent.width;
                         height: parent.height;
                         chart-visible <=> root.chart-visible;
@@ -599,7 +600,6 @@ export component SheetsApp inherits Window {
                         line-commands: root.chart-line-commands;
                         pie-commands: root.chart-pie-commands;
                         pie-opacities: root.chart-pie-opacities;
-                        close-chart => { root.close-chart(); }
                         cycle-kind => { root.cycle-chart-kind(); }
                         focus-changed(focused) => { root.chart-focused = focused; }
                         leave-data => {
@@ -773,7 +773,7 @@ export component SheetsApp inherits Window {
         import-continue => { root.xlsx-import-continue(); }
     }
 
-    palette := CommandPalette {
+    palette := LoomCommandPalette {
         width: parent.width;
         height: parent.height;
         open: root.palette-open;

@@ -88,6 +88,9 @@ pub(crate) fn eval_extended_function(
     if let Some(v) = let_binding::eval_let_function(name, raw_args, lookup) {
         return Some(v);
     }
+    if let Some(v) = crate::sparkline::eval_sparkline_function(name, raw_args, lookup) {
+        return Some(v);
+    }
     match name {
         "HYPERLINK" => {
             if raw_args.is_empty() || raw_args.len() > 2 {

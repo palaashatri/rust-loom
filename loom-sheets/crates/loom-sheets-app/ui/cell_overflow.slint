@@ -20,11 +20,11 @@ export component CellOverflowLayer inherits Rectangle {
             width: parent.width - 16px;
             height: parent.height;
             text: item.text;
-            font-family: Theme.document-font-family;
+            font-family: item.font-family != "" ? item.font-family : Theme.document-font-family;
             font-size: item.size;
             font-weight: item.bold ? 700 : 400;
             font-italic: item.italic;
-            color: CellInk.paint(item.ink, Theme.palette().paper-ink);
+            color: CellInk.paint(item.ink, (item.fill-idx >= 0 && item.fill-idx <= 6) ? Theme.palette().paper-ink : Theme.palette().ink);
             horizontal-alignment: item.align == 1 ? TextHorizontalAlignment.center
                 : (item.align == 2 ? TextHorizontalAlignment.right : TextHorizontalAlignment.left);
             vertical-alignment: center;

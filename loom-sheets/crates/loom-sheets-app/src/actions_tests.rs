@@ -1350,7 +1350,7 @@ fn test_borders_fill_and_font_size_toggle_undo() {
     assert!(adjust_selection_font_size(
         &mut sheet, &mut undo, &mut redo, range, 1
     ));
-    assert_eq!(sheet.cell_style(cell).font_size, Some(15));
+    assert_eq!(sheet.cell_style(cell).font_size, Some(16));
     assert!(adjust_selection_font_size(
         &mut sheet, &mut undo, &mut redo, range, -1
     ));

@@ -605,6 +605,8 @@ pub(crate) fn register_sheet_actions(
         let app_ref = app.as_weak();
         app.on_close_chart(move || {
             if let Some(app) = app_ref.upgrade() {
+                app.global::<crate::SheetChartConfig>()
+                    .set_chart_selected(false);
                 app.set_chart_visible(false);
                 app.invoke_focus_grid();
                 app.set_status_left("Chart hidden".into());
@@ -1401,14 +1403,14 @@ pub(crate) fn delete_row(sheet: &Sheet, target_row: u32) -> Option<Sheet> {
     }
     for (cell, style) in &sheet.styles {
         if cell.row < target_row {
-            new_sheet.styles.insert(*cell, *style);
+            new_sheet.styles.insert(*cell, style.clone());
         } else if cell.row > target_row {
             new_sheet.styles.insert(
                 CellRef {
                     row: cell.row - 1,
                     col: cell.col,
                 },
-                *style,
+                style.clone(),
             );
         }
     }
@@ -1467,14 +1469,14 @@ pub(crate) fn delete_col(sheet: &Sheet, target_col: u32) -> Option<Sheet> {
     }
     for (cell, style) in &sheet.styles {
         if cell.col < target_col {
-            new_sheet.styles.insert(*cell, *style);
+            new_sheet.styles.insert(*cell, style.clone());
         } else if cell.col > target_col {
             new_sheet.styles.insert(
                 CellRef {
                     row: cell.row,
                     col: cell.col - 1,
                 },
-                *style,
+                style.clone(),
             );
         }
     }

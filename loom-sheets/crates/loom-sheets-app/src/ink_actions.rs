@@ -93,18 +93,26 @@ fn is_mixed_text_color(sheet: &Sheet, range: CellRange, focus_color: Option<u32>
 }
 
 /// Show the selected cell's text colour and wrap in the inspector.
-pub(crate) fn publish_selected(app: &SheetsApp, sheet: &Sheet, range: CellRange, style: CellStyle) {
+pub(crate) fn publish_selected(
+    app: &SheetsApp,
+    sheet: &Sheet,
+    range: CellRange,
+    style: &CellStyle,
+) {
     let ink = app.global::<CellInk>();
     ensure_swatches_populated(&ink);
     ensure_legacy_palette_populated(&ink);
 
     let focus_color = style.text_color.map(|rgb| rgb & 0x00FF_FFFF);
     let mixed = is_mixed_text_color(sheet, range, focus_color);
-    let default_color = app.global::<Theme>().invoke_palette().paper_ink;
+    let default_color = app.global::<Theme>().invoke_palette().ink;
 
     ink.set_selected_slot(if mixed { -1 } else { slot_for(focus_color) });
     ink.set_selected_wrap(style.wrap);
     ink.set_selected_mixed(mixed);
+    ink.set_selected_font_family(SharedString::from(
+        crate::formatting::effective_font_family(style),
+    ));
     ink.set_hex_error(SharedString::new());
 
     if mixed {
@@ -142,7 +150,7 @@ fn restyle(
     let mut any_change = false;
     for &cell in &cells {
         let prev = sheet.cell_style(cell);
-        let mut next = prev;
+        let mut next = prev.clone();
         change(&mut next);
         any_change |= next != prev;
         before.push((cell, prev));
@@ -204,7 +212,7 @@ fn wrapped_row_heights(sheet: &Sheet, range: CellRange) -> Vec<(u32, f32)> {
         else {
             continue;
         };
-        let size = formatting::effective_font_size(style) as f32;
+        let size = formatting::effective_font_size(&style) as f32;
         let lines = wrapped_lines(text, sheet.col_width(cell.col), size, style.bold);
         let height = (lines as f32 * size * LINE_EM + ROW_PADDING).min(MAX_WRAPPED_ROW);
         let slot = needed.entry(cell.row).or_insert(0.0);
@@ -371,6 +379,28 @@ pub(crate) fn wire(app: &SheetsApp, state: &Rc<GuiState>, menu_service: &Arc<Nat
                     return;
                 }
                 apply_wrap(&app, &state, &menu_service);
+            }
+        });
+    }
+    {
+        let (state, app_ref, menu_service) = (state.clone(), app.as_weak(), menu_service.clone());
+        ink.on_set_font_family(move |family| {
+            if let Some(app) = app_ref.upgrade() {
+                if crate::mutation_guard::refused(&app, &state) {
+                    return;
+                }
+                let selection = selection_from_app(&app);
+                if crate::formatting::set_selection_font_family(
+                    &mut state.current.borrow_mut(),
+                    &mut state.undo_stack.borrow_mut(),
+                    &mut state.redo_stack.borrow_mut(),
+                    selection.range(),
+                    family.as_str(),
+                ) {
+                    apply_sheet(&app, &state);
+                    sync_menu_state(&menu_service, &app, &state);
+                    app.set_status_left(SharedString::from(format!("Font {family}")));
+                }
             }
         });
     }

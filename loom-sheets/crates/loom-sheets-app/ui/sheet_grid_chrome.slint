@@ -10,11 +10,13 @@ export component SheetSelectionOverlay inherits Rectangle {
     in property <bool> edge-right: false;
     in property <bool> edge-bottom: false;
     in property <bool> edge-left: false;
+    in property <int> fill-idx: -1;
     callback fill-selection;
     // High contrast draws the selection yellow, about 1.3:1 on the white grid;
     // there the outline is the paper ink, which is 21:1 on that grid.
     property <color> outline-color: Theme.active-theme == "high-contrast"
-        ? Theme.palette().paper-ink : Theme.palette().accent;
+        ? ((root.fill-idx >= 0 && root.fill-idx <= 6) ? Theme.palette().paper-ink : Theme.palette().ink)
+        : Theme.palette().accent;
 
     x: 0px;
     y: 0px;
@@ -22,8 +24,8 @@ export component SheetSelectionOverlay inherits Rectangle {
     border-width: root.active && Theme.active-theme != "high-contrast" ? 2px : 0px;
     border-color: root.outline-color;
 
-    // High contrast draws a 3px active ring: a paper hairline on the outside,
-    // which contrasts with the black gridline beside the cell, and a 2px ink ring
+    // High contrast draws a 3px active ring: a surface hairline on the outside,
+    // which contrasts with the gridline beside the cell, and a 2px ink ring
     // inside it.
     if root.active && Theme.active-theme == "high-contrast" : Rectangle {
         x: 0px;
@@ -32,7 +34,7 @@ export component SheetSelectionOverlay inherits Rectangle {
         height: parent.height;
         background: transparent;
         border-width: 1px;
-        border-color: Theme.palette().paper;
+        border-color: Theme.palette().surface;
         Rectangle {
             x: 1px;
             y: 1px;
@@ -40,7 +42,7 @@ export component SheetSelectionOverlay inherits Rectangle {
             height: parent.height - 2px;
             background: transparent;
             border-width: 2px;
-            border-color: Theme.palette().paper-ink;
+            border-color: Theme.palette().ink;
         }
     }
 
@@ -55,7 +57,7 @@ export component SheetSelectionOverlay inherits Rectangle {
         width: 5px;
         height: 5px;
         border-radius: 2.5px;
-        background: Theme.palette().paper;
+        background: Theme.palette().surface;
         border-width: 1px;
         border-color: root.outline-color;
     }
@@ -68,7 +70,7 @@ export component SheetSelectionOverlay inherits Rectangle {
         border-radius: 2.5px;
         background: root.outline-color;
         border-width: 1px;
-        border-color: Theme.palette().paper;
+        border-color: Theme.palette().surface;
         accessible-role: button;
         accessible-label: "Selected cell fill handle";
         TouchArea {

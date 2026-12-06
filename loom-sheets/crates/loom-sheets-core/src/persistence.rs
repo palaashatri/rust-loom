@@ -74,6 +74,8 @@ struct PersistedStyle {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     fill: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    font_family: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     font: Option<u8>,
     /// Text colour as `#RRGGBB`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -103,6 +105,8 @@ struct PersistedChart {
     title: String,
     cat_col: u32,
     val_col: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    extra_val_cols: Vec<u32>,
     #[serde(default = "default_chart_start_row")]
     start_row: u32,
     #[serde(default)]
@@ -115,6 +119,8 @@ struct PersistedChart {
     y_axis_label: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     series_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bounds: Option<[f32; 4]>,
 }
 
 fn default_chart_start_row() -> u32 {
@@ -123,6 +129,26 @@ fn default_chart_start_row() -> u32 {
 
 fn default_chart_show_legend() -> bool {
     true
+}
+
+fn default_opacity() -> u8 {
+    100
+}
+
+fn is_default_opacity(v: &u8) -> bool {
+    *v == 100
+}
+
+fn default_stroke_width() -> u8 {
+    1
+}
+
+fn is_default_stroke(v: &u8) -> bool {
+    *v == 1
+}
+
+fn is_zero_i16(v: &i16) -> bool {
+    *v == 0
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -138,6 +164,22 @@ struct PersistedObject {
     asset: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     fill: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    shape_variant: Option<String>,
+    #[serde(default, skip_serializing_if = "is_zero_i16")]
+    rotation_deg: i16,
+    #[serde(
+        default = "default_stroke_width",
+        skip_serializing_if = "is_default_stroke"
+    )]
+    stroke_width: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stroke_color: Option<String>,
+    #[serde(
+        default = "default_opacity",
+        skip_serializing_if = "is_default_opacity"
+    )]
+    opacity: u8,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -228,6 +270,20 @@ struct PersistedSheet {
     annotations: PersistedAnnotations,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     tables: Vec<crate::SheetTable>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tab_color: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    cell_controls: BTreeMap<String, crate::CellControlKind>,
+    #[serde(default)]
+    categories: crate::CategoryConfig,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    sort_rules: Vec<crate::SortRule>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    filter_conditions: Vec<crate::FilterCondition>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pivots: Vec<crate::PivotDefinition>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    slicers: Vec<crate::SlicerDef>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -305,6 +361,7 @@ impl From<&Sheet> for PersistedSheet {
                     ),
                     fill: (style.fill != crate::style::FillColor::None)
                         .then(|| style.fill.as_str().to_string()),
+                    font_family: style.font_family.clone(),
                     font: style.font_size,
                     color: style
                         .text_color
@@ -331,12 +388,14 @@ impl From<&Sheet> for PersistedSheet {
                 title: chart.title.clone(),
                 cat_col: chart.cat_col,
                 val_col: chart.val_col,
+                extra_val_cols: chart.extra_val_cols.clone(),
                 start_row: chart.start_row,
                 end_row: chart.end_row,
                 show_legend: chart.show_legend,
                 x_axis_label: chart.x_axis_label.clone(),
                 y_axis_label: chart.y_axis_label.clone(),
                 series_name: chart.series_name.clone(),
+                bounds: chart.bounds,
             }),
             objects: sheet
                 .objects
@@ -351,6 +410,13 @@ impl From<&Sheet> for PersistedSheet {
                     path: object.path.clone(),
                     asset: object.asset.clone(),
                     fill: Some(object.fill.as_str().to_string()),
+                    shape_variant: Some(object.shape_variant.as_str().to_string()),
+                    rotation_deg: object.rotation_deg,
+                    stroke_width: object.stroke_width,
+                    stroke_color: object
+                        .stroke_color
+                        .map(|rgb| format!("#{:06X}", rgb & 0x00FF_FFFF)),
+                    opacity: object.opacity,
                 })
                 .collect(),
             auto_filter: (sheet.auto_filter.enabled
@@ -476,6 +542,17 @@ impl From<&Sheet> for PersistedSheet {
                 })
                 .collect(),
             tables: sheet.tables.clone(),
+            tab_color: sheet.tab_color.clone(),
+            cell_controls: sheet
+                .cell_controls
+                .iter()
+                .map(|(k, v)| (k.to_a1(), v.clone()))
+                .collect(),
+            categories: sheet.categories.clone(),
+            sort_rules: sheet.sort_rules.clone(),
+            filter_conditions: sheet.filter_conditions.clone(),
+            pivots: sheet.pivots.clone(),
+            slicers: sheet.slicers.clone(),
         }
     }
 }
@@ -541,6 +618,9 @@ fn parse_chart_kind(raw: &str) -> Result<crate::ChartKind, String> {
         "line" => Ok(crate::ChartKind::Line),
         "pie" => Ok(crate::ChartKind::Pie),
         "scatter" => Ok(crate::ChartKind::Scatter),
+        "donut" | "doughnut" => Ok(crate::ChartKind::Donut),
+        "stacked-bar" | "stacked_bar" => Ok(crate::ChartKind::StackedBar),
+        "stacked-column" | "stacked_column" => Ok(crate::ChartKind::StackedColumn),
         other => Err(format!("unknown chart kind {other:?}")),
     }
 }
@@ -615,6 +695,7 @@ fn decode_sheet(raw: PersistedSheet) -> Result<Sheet, String> {
             decimal_places: style.decimals,
             borders,
             fill: parse_fill(style.fill.as_deref())?,
+            font_family: style.font_family.filter(|f| !f.trim().is_empty()),
             font_size: style.font,
             text_color: parse_text_color(style.color.as_deref())?,
             wrap: style.wrap,
@@ -637,12 +718,14 @@ fn decode_sheet(raw: PersistedSheet) -> Result<Sheet, String> {
                 title: chart.title,
                 cat_col: chart.cat_col,
                 val_col: chart.val_col,
+                extra_val_cols: chart.extra_val_cols,
                 start_row: chart.start_row,
                 end_row: chart.end_row,
                 show_legend: chart.show_legend,
                 x_axis_label: chart.x_axis_label,
                 y_axis_label: chart.y_axis_label,
                 series_name: chart.series_name,
+                bounds: chart.bounds,
             })
         })
         .transpose()?;
@@ -658,6 +741,12 @@ fn decode_sheet(raw: PersistedSheet) -> Result<Sheet, String> {
                     object.label
                 ));
             }
+            let shape_variant = object
+                .shape_variant
+                .as_deref()
+                .map(crate::ShapeVariant::parse)
+                .unwrap_or_default();
+            let stroke_color = parse_text_color(object.stroke_color.as_deref())?;
             Ok(crate::SheetObject {
                 kind,
                 anchor: CellRef {
@@ -671,6 +760,11 @@ fn decode_sheet(raw: PersistedSheet) -> Result<Sheet, String> {
                 embedded: None,
                 asset: object.asset,
                 fill: parse_fill(object.fill.as_deref())?,
+                shape_variant,
+                rotation_deg: object.rotation_deg.clamp(-360, 360),
+                stroke_width: object.stroke_width.min(12),
+                stroke_color,
+                opacity: object.opacity.min(100),
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
@@ -766,6 +860,17 @@ fn decode_sheet(raw: PersistedSheet) -> Result<Sheet, String> {
         });
     }
     sheet.tables = raw.tables;
+    sheet.tab_color = raw.tab_color;
+    for (cell_a1, ctrl) in raw.cell_controls {
+        if let Some(cell) = CellRef::parse(&cell_a1) {
+            sheet.cell_controls.insert(cell, ctrl);
+        }
+    }
+    sheet.categories = raw.categories;
+    sheet.sort_rules = raw.sort_rules;
+    sheet.filter_conditions = raw.filter_conditions;
+    sheet.pivots = raw.pivots;
+    sheet.slicers = raw.slicers;
     for (k, v) in raw.annotations.hyperlinks {
         if let Some(cell) = CellRef::parse(&k) {
             sheet.annotations.hyperlinks.insert(cell, v);
@@ -1067,7 +1172,15 @@ mod tests {
     fn sheet_chart_roundtrip_and_kind_cycle() {
         assert_eq!(crate::ChartKind::Bar.cycle(), crate::ChartKind::Line);
         assert_eq!(crate::ChartKind::Line.cycle(), crate::ChartKind::Pie);
-        assert_eq!(crate::ChartKind::Pie.cycle(), crate::ChartKind::Bar);
+        assert_eq!(crate::ChartKind::Pie.cycle(), crate::ChartKind::Donut);
+        assert_eq!(
+            crate::ChartKind::Donut.cycle(),
+            crate::ChartKind::StackedColumn
+        );
+        assert_eq!(
+            crate::ChartKind::StackedColumn.cycle(),
+            crate::ChartKind::Bar
+        );
         assert_eq!(crate::ChartKind::parse_kind("line"), crate::ChartKind::Line);
         assert_eq!(crate::ChartKind::parse_kind("bogus"), crate::ChartKind::Bar);
 
@@ -1193,6 +1306,7 @@ mod tests {
             x_axis_label: "Quarter".to_string(),
             y_axis_label: "USD".to_string(),
             series_name: "Revenue".to_string(),
+            ..Default::default()
         });
         let restored = sheet_from_json(&sheet_to_json(&sheet))
             .unwrap()

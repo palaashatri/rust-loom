@@ -13,7 +13,7 @@ use loom_sheets_core::{CellRef, Sheet};
 use crate::GridSelection;
 
 /// One cell's look: its style and its alignment.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct CellFormat {
     pub style: CellStyle,
     pub alignment: CellAlignment,
@@ -118,21 +118,21 @@ pub(crate) fn apply(
         sheet.set_cell_alignment(cell, format.alignment);
     };
     match (fill_over, formats.first().and_then(|row| row.first())) {
-        (Some((start, end)), Some(&first)) => {
+        (Some((start, end)), Some(first)) => {
             for row in start.row..=end.row {
                 for col in start.col..=end.col {
-                    set(CellRef { row, col }, first);
+                    set(CellRef { row, col }, first.clone());
                 }
             }
         }
         _ => {
             for (row_offset, row) in formats.iter().enumerate() {
-                for (col_offset, &format) in row.iter().enumerate() {
+                for (col_offset, format) in row.iter().enumerate() {
                     let cell = CellRef {
                         row: anchor.row.saturating_add(row_offset as u32),
                         col: anchor.col.saturating_add(col_offset as u32),
                     };
-                    set(cell, format);
+                    set(cell, format.clone());
                 }
             }
         }

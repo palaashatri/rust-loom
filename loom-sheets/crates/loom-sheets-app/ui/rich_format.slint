@@ -12,6 +12,7 @@ export struct MergedCellView {
     underline: bool,
     strikethrough: bool,
     font-px: int,
+    font-family: string,
     ink: int,
     fill-idx: int,
     align: int,
@@ -40,6 +41,8 @@ export global CellRichFormat {
     in-out property <[bool]> border-lefts: [];
     in-out property <[bool]> merged-covered: [];
     in-out property <[MergedCellView]> merged-views: [];
+    in-out property <[string]> font-families: [];
+    in-out property <[string]> sparklines: [];
 
     in-out property <bool> selected-strikethrough: false;
     in-out property <bool> selected-merged: false;

@@ -56,6 +56,9 @@ fn chart_shape_key(
         ChartKind::Line => 1,
         ChartKind::Pie => 2,
         ChartKind::Scatter => 3,
+        ChartKind::Donut => 4,
+        ChartKind::StackedBar => 5,
+        ChartKind::StackedColumn => 6,
     };
     ShapeKey {
         data_hash: hasher.finish(),
@@ -79,7 +82,10 @@ fn cached_chart_geometry(
     }
     let normalized_y = normalize_plot_values(values, 1.0);
     let bar_geometry = bar_plot_geometry(values);
-    let norm = if chart.kind == ChartKind::Bar {
+    let norm = if matches!(
+        chart.kind,
+        ChartKind::Bar | ChartKind::StackedBar | ChartKind::StackedColumn
+    ) {
         bar_geometry.signed_heights.clone()
     } else if chart.kind == ChartKind::Scatter {
         let normalized_x = normalize_plot_values(scatter_x, 0.5);
@@ -123,6 +129,7 @@ fn clear_chart_points(app: &SheetsApp) {
 fn hide_chart(app: &SheetsApp, announcement: String) {
     let was_focused = app.get_chart_focused();
     clear_chart_points(app);
+    app.global::<SheetChartConfig>().set_chart_selected(false);
     if was_focused {
         app.set_status_left(announcement.into());
         app.set_chart_focused(false);
@@ -175,6 +182,8 @@ pub(crate) fn sync_chart_to_app(app: &SheetsApp, sheet: &Sheet) {
         app.set_chart_exists(false);
         let cfg = app.global::<SheetChartConfig>();
         cfg.set_chart_exists(false);
+        cfg.set_chart_selected(false);
+        cfg.set_secondary_normalized(Rc::new(VecModel::<f32>::from(Vec::new())).into());
         cfg.set_show_legend(true);
         cfg.set_title("Chart".into());
         cfg.set_kind("bar".into());
@@ -240,6 +249,53 @@ pub(crate) fn sync_chart_to_app(app: &SheetsApp, sheet: &Sheet) {
     cfg.set_y_axis_label(SharedString::from(chart.y_axis_label.as_str()));
     cfg.set_series_name(SharedString::from(series));
     cfg.set_source_range(SharedString::from(source.as_str()));
+    if let Some([bx, by, bw, bh]) = chart.bounds {
+        cfg.set_chart_x(bx);
+        cfg.set_chart_y(by);
+        cfg.set_chart_w(bw);
+        cfg.set_chart_h(bh);
+    } else {
+        cfg.set_chart_x(120.0);
+        cfg.set_chart_y(180.0);
+        cfg.set_chart_w(430.0);
+        cfg.set_chart_h(320.0);
+    }
+    let sec_norm: Vec<f32> =
+        if matches!(chart.kind, ChartKind::StackedBar | ChartKind::StackedColumn) {
+            if let Some(&extra_col) = chart.extra_val_cols.first() {
+                let primary_pts = chart_points(sheet, &chart);
+                let extra_chart = SheetChart {
+                    val_col: extra_col,
+                    ..chart.clone()
+                };
+                let extra_pts = chart_points(sheet, &extra_chart);
+                let max_stack = primary_pts
+                    .iter()
+                    .zip(extra_pts.iter())
+                    .map(|((_, a, _), (_, b, _))| {
+                        (a.max(0.0) + b.max(0.0)).max(a.abs()).max(b.abs())
+                    })
+                    .fold(0.0_f64, f64::max);
+                if max_stack > 0.0 {
+                    let prim_norm: Vec<f32> = primary_pts
+                        .iter()
+                        .map(|(_, a, _)| (*a / max_stack) as f32)
+                        .collect();
+                    app.set_chart_normalized(Rc::new(VecModel::<f32>::from(prim_norm)).into());
+                    extra_pts
+                        .iter()
+                        .map(|(_, b, _)| (b.max(0.0) / max_stack) as f32)
+                        .collect()
+                } else {
+                    Vec::new()
+                }
+            } else {
+                Vec::new()
+            }
+        } else {
+            Vec::new()
+        };
+    cfg.set_secondary_normalized(Rc::new(VecModel::<f32>::from(sec_norm)).into());
     if !app.get_chart_visible() {
         return;
     }
@@ -403,6 +459,9 @@ pub(crate) fn register_chart_inspector_actions(
                     1 => ChartKind::Line,
                     2 => ChartKind::Pie,
                     3 => ChartKind::Scatter,
+                    4 => ChartKind::Donut,
+                    5 => ChartKind::StackedColumn,
+                    6 => ChartKind::StackedBar,
                     _ => ChartKind::Bar,
                 };
                 if kind == ChartKind::Scatter {
@@ -516,6 +575,48 @@ pub(crate) fn register_chart_inspector_actions(
                 })
             });
     }
+    {
+        let app_ref = app.as_weak();
+        app.global::<SheetChartActions>()
+            .on_select_chart(move |selected| {
+                let Some(app) = app_ref.upgrade() else {
+                    return;
+                };
+                app.global::<SheetChartConfig>()
+                    .set_chart_selected(selected);
+                if selected && app.get_selected_object() >= 0 {
+                    app.set_selected_object(-1);
+                }
+            });
+    }
+    {
+        let state = state.clone();
+        let app_ref = app.as_weak();
+        let menu_service = menu_service.clone();
+        app.global::<SheetChartActions>()
+            .on_set_chart_bounds(move |x, y, w, h| {
+                let Some(app) = app_ref.upgrade() else {
+                    return;
+                };
+                if crate::mutation_guard::refused(&app, &state) {
+                    return;
+                }
+                let next = [x, y, w, h];
+                let _ = update_chart_property(
+                    &app,
+                    &state,
+                    &menu_service,
+                    "Updated chart bounds",
+                    |c| {
+                        if c.bounds == Some(next) {
+                            return false;
+                        }
+                        c.bounds = Some(next);
+                        true
+                    },
+                );
+            });
+    }
 }
 
 /// Copies the active chart from the worksheet to the system clipboard in multi-format form.
@@ -560,9 +661,9 @@ pub(crate) fn copy_active_chart_to_clipboard(app: &SheetsApp, state: &GuiState) 
     let values: Vec<f64> = points.iter().map(|(_, val, _)| *val).collect();
 
     let chart_type = match chart.kind {
-        ChartKind::Bar => ChartType::Bar,
+        ChartKind::Bar | ChartKind::StackedBar | ChartKind::StackedColumn => ChartType::Bar,
         ChartKind::Line => ChartType::Line,
-        ChartKind::Pie => ChartType::Pie,
+        ChartKind::Pie | ChartKind::Donut => ChartType::Pie,
         ChartKind::Scatter => ChartType::Scatter,
     };
 
@@ -608,12 +709,14 @@ mod chart_shape_cache_tests {
             title: "Sales".into(),
             cat_col: 0,
             val_col: 1,
+            extra_val_cols: Vec::new(),
             start_row: 1,
             end_row: Some(3),
             show_legend: true,
             x_axis_label: String::new(),
             y_axis_label: String::new(),
             series_name: String::new(),
+            bounds: None,
         };
         let cats = vec![SharedString::from("A"), SharedString::from("B")];
         let vals = vec![10.0, 20.0];

@@ -65,11 +65,11 @@ pub(crate) fn update_selection_range(
     app.set_cell_decimals_label(SharedString::from(decimals.to_string()));
     app.set_cell_border(style.borders.any());
     app.set_cell_fill(style.fill.swatch_index());
-    crate::ink_actions::publish_selected(app, sheet, range, style);
+    crate::ink_actions::publish_selected(app, sheet, range, &style);
     crate::rich_format_actions::publish_selected(app, sheet, range);
-    let font_size = formatting::effective_font_size(style);
-    app.set_cell_font_size(font_size as i32);
-    app.set_cell_font_label(SharedString::from(font_size.to_string()));
+    let font_pt = formatting::effective_font_pt(&style);
+    app.set_cell_font_size(font_pt as i32);
+    app.set_cell_font_label(SharedString::from(font_pt.to_string()));
 
     let raw_display = cell_value(sheet, vals, selected.row, selected.col);
     let display = style.format_value(&raw_display);

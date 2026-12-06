@@ -13,7 +13,7 @@ use super::number_formats::{builtin_format_code, parse_number_format};
 use super::styles::{fill_from_rgb, rgb_for_fill};
 use super::xml::{attr, contains_element, elements, xml_unescape};
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(super) struct XfDef {
     pub(super) style: CellStyle,
     pub(super) alignment: CellAlignment,
@@ -39,12 +39,13 @@ pub(super) struct StyleTable {
     pub(super) xfs: Vec<XfDef>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct FontFacts {
     bold: bool,
     italic: bool,
     underline: bool,
     strikethrough: bool,
+    family: Option<String>,
     size: Option<u8>,
     color: Option<u32>,
     approximated: bool,
@@ -98,6 +99,15 @@ fn font_facts(body: &str) -> FontFacts {
                 || attr(color.attrs, "auto").is_some();
             (None, !default_ink)
         });
+    let family = elements(body, "name")
+        .next()
+        .and_then(|value| attr(value.attrs, "val"))
+        .map(|value| xml_unescape(&value).trim().to_string())
+        .filter(|name| {
+            !name.is_empty()
+                && !name.eq_ignore_ascii_case("Calibri")
+                && !name.eq_ignore_ascii_case("Inter")
+        });
     FontFacts {
         bold: truthy_flag(body, "b"),
         italic: truthy_flag(body, "i"),
@@ -105,6 +115,7 @@ fn font_facts(body: &str) -> FontFacts {
             && attr(elements(body, "u").next().map_or("", |u| u.attrs), "val").as_deref()
                 != Some("none"),
         strikethrough: truthy_flag(body, "strike"),
+        family,
         size,
         color,
         approximated: color_unresolved || contains_element(body, "vertAlign"),
@@ -198,12 +209,13 @@ pub(super) fn parse_styles(xml: &str) -> StyleTable {
     for xf in elements(cell_xfs.body, "xf") {
         let font = fonts
             .get(index(&xf, "fontId"))
-            .copied()
+            .cloned()
             .unwrap_or(FontFacts {
                 bold: false,
                 italic: false,
                 underline: false,
                 strikethrough: false,
+                family: None,
                 size: None,
                 color: None,
                 approximated: false,
@@ -264,6 +276,7 @@ pub(super) fn parse_styles(xml: &str) -> StyleTable {
                 decimal_places: number.decimals,
                 borders,
                 fill,
+                font_family: font.family.clone(),
                 font_size: font.size,
                 text_color: font.color,
                 wrap,
@@ -311,7 +324,7 @@ mod tests {
         let table = parse_styles(xml);
         assert!(table.xfs[1].number_lossy);
         assert_eq!(table.xfs[1].style.number_format, NumberFormat::General);
-        let styled = table.xfs[2];
+        let styled = &table.xfs[2];
         assert!(!styled.style.bold, "<b val=\"0\"/> is not bold");
         assert_eq!(styled.style.fill, FillColor::Yellow);
         assert_eq!(styled.alignment, CellAlignment::Center);

@@ -17,6 +17,8 @@ pub use charts::{
 pub mod annotations;
 pub mod autofill;
 pub mod banded;
+pub mod categories;
+pub mod cell_controls;
 pub mod conditional_format;
 pub mod data_tools;
 pub mod dates;
@@ -36,18 +38,23 @@ pub(crate) mod functions_util;
 pub mod interop;
 mod number_text;
 pub mod objects;
+pub mod organize_rules;
 pub mod pdf_export;
 pub mod persistence;
 pub mod pivot_builder;
+pub mod pivots;
 pub mod refs;
 pub mod row_order;
 pub mod sheet_tables;
+pub mod sparkline;
 pub mod style;
 mod style_fit;
 pub mod visibility;
 pub mod workbook;
 pub mod xlsx;
 pub use banded::{BandedMap, StoredValue};
+pub use categories::{CategoryConfig, CategoryGroup, CategorySummaryOp};
+pub use cell_controls::CellControlKind;
 pub use conditional_format::{
     readable_ink_for_fill, wcag_contrast_ratio, CellConditionalRule, ColorScaleRule,
     ConditionalOperator, ConditionalVisual, ConditionalVisualContext, DataBarRule,
@@ -59,7 +66,8 @@ pub use interop::{
     from_csv, from_csv_sniffed, from_csv_with_dialect, parse_csv_records, sniff_csv_dialect,
     to_csv, to_csv_with_formulas, to_csv_with_values, CsvDialect,
 };
-pub use objects::{reorder_objects, SheetObject, SheetObjectKind, ZOrderAction};
+pub use objects::{reorder_objects, ShapeVariant, SheetObject, SheetObjectKind, ZOrderAction};
+pub use organize_rules::{FilterCondition, FilterOp, SortRule};
 pub use pdf_export::{
     export_sheet_pdf, export_sheet_pdf_with_options, export_workbook_sheet_pdf,
     export_workbook_sheet_pdf_with_options, preview_sheet_pages, preview_workbook_sheet_page,
@@ -73,9 +81,14 @@ pub use pivot_builder::{
     build_pivot_sheet, compute_pivot_table, detect_headers, extract_unique_values,
     plan_pivot_updates, PivotCell, PivotFieldConfig, PivotTableResult,
 };
+pub use pivots::{PivotDefinition, SlicerDef};
 pub use row_order::RowOrder;
 pub use sheet_tables::{SheetTable, TableStylePreset};
-pub use style::{BorderPreset, CellAlignment, CellBorders, CellStyle};
+pub use sparkline::SparklineKind;
+pub use style::{
+    format_cell_display, format_number_currency, format_number_percentage, BorderPreset,
+    CellAlignment, CellBorders, CellStyle, NumberFormat,
+};
 pub use xlsx::{
     export_xlsx_sheets, export_xlsx_sheets_with_warnings, extract_xlsx_sheets, import_xlsx_sheets,
     XlsxChartType, XlsxExportWarning, XlsxImport, XlsxImportWarning,
@@ -528,6 +541,8 @@ pub struct Sheet {
     pub auto_filter: AutoFilterState,
     /// Row indexes hidden by AutoFilter or manual hide.
     pub hidden_rows: BTreeSet<u32>,
+    /// Row indexes hidden specifically by collapsed category groups.
+    pub category_hidden_rows: BTreeSet<u32>,
     /// Column indexes hidden manually.
     pub hidden_cols: BTreeSet<u32>,
     /// Cell hyperlinks, notes, conditional visuals, and print settings.
@@ -542,6 +557,20 @@ pub struct Sheet {
     pub conditional_rules: Vec<CellConditionalRule>,
     /// Independent named canvas tables on this worksheet.
     pub tables: Vec<SheetTable>,
+    /// Optional sheet tab accent colour name.
+    pub tab_color: Option<String>,
+    /// Interactive cell controls (Stepper, Slider, Star Rating, Pop-Up Menu).
+    pub cell_controls: BTreeMap<CellRef, CellControlKind>,
+    /// Smart row grouping and subtotals configuration.
+    pub categories: CategoryConfig,
+    /// Saved multi-column sort rules in Organize.
+    pub sort_rules: Vec<SortRule>,
+    /// Saved multi-condition filter rules in Organize.
+    pub filter_conditions: Vec<FilterCondition>,
+    /// Live-linked Pivot Table definitions on this sheet.
+    pub pivots: Vec<PivotDefinition>,
+    /// Interactive canvas Slicers on this sheet.
+    pub slicers: Vec<SlicerDef>,
 }
 
 impl Sheet {
@@ -560,6 +589,7 @@ impl Sheet {
             objects: Vec::new(),
             auto_filter: AutoFilterState::default(),
             hidden_rows: BTreeSet::new(),
+            category_hidden_rows: BTreeSet::new(),
             hidden_cols: BTreeSet::new(),
             annotations: Default::default(),
             named_ranges: BTreeMap::new(),
@@ -567,6 +597,13 @@ impl Sheet {
             merged_ranges: Vec::new(),
             conditional_rules: Vec::new(),
             tables: Vec::new(),
+            tab_color: None,
+            cell_controls: BTreeMap::new(),
+            categories: CategoryConfig::default(),
+            sort_rules: Vec::new(),
+            filter_conditions: Vec::new(),
+            pivots: Vec::new(),
+            slicers: Vec::new(),
         }
     }
 
@@ -633,7 +670,7 @@ impl Sheet {
 
     /// Gets style for a cell (defaulting to unstyled).
     pub fn cell_style(&self, r: CellRef) -> CellStyle {
-        self.styles.get(&r).copied().unwrap_or_default()
+        self.styles.get(&r).cloned().unwrap_or_default()
     }
 
     /// Sets style for a single cell.
@@ -653,7 +690,7 @@ impl Sheet {
         let max_row = start.row.max(end.row);
         for col in min_col..=max_col {
             for row in min_row..=max_row {
-                self.set_cell_style(CellRef { col, row }, style);
+                self.set_cell_style(CellRef { col, row }, style.clone());
             }
         }
     }
@@ -678,7 +715,7 @@ impl Sheet {
             for col in range.start.col..=range.end.col {
                 let cell = CellRef { row, col };
                 let prev = self.cell_style(cell);
-                let mut next = prev;
+                let mut next = prev.clone();
                 match preset {
                     BorderPreset::All => next.borders = CellBorders::ALL,
                     BorderPreset::None => next.borders = CellBorders::NONE,
@@ -825,95 +862,6 @@ impl Sheet {
             }
         }
         style
-    }
-}
-
-/// Formats a numeric value as currency (e.g. "$1,234.50").
-pub fn format_number_currency(value: f64, symbol: &str, decimals: usize) -> String {
-    let sign = if value < 0.0 { "-" } else { "" };
-    let abs_val = functions_format::round_decimals(value.abs(), decimals);
-    let int_part = abs_val.trunc() as u64;
-    let frac_part = abs_val.fract();
-
-    // Group integer part by thousands
-    let int_str = int_part.to_string();
-    let mut grouped = String::new();
-    let chars: Vec<char> = int_str.chars().collect();
-    let len = chars.len();
-    for (i, c) in chars.into_iter().enumerate() {
-        if i > 0 && (len - i) % 3 == 0 {
-            grouped.push(',');
-        }
-        grouped.push(c);
-    }
-
-    if decimals == 0 {
-        format!("{sign}{symbol}{grouped}")
-    } else {
-        let frac_str = format!("{:.1$}", frac_part, decimals);
-        let frac_formatted = frac_str.trim_start_matches("0.");
-        format!("{sign}{symbol}{grouped}.{frac_formatted}")
-    }
-}
-
-/// Formats a fractional numeric value as percentage (e.g. "25.0%").
-pub fn format_number_percentage(value: f64, decimals: usize) -> String {
-    format!(
-        "{:.1$}%",
-        functions_format::round_decimals(value * 100.0, decimals),
-        decimals
-    )
-}
-
-/// Standard spreadsheet cell numeric display formats.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum NumberFormat {
-    #[default]
-    General,
-    Currency,
-    Percentage,
-    Number,
-    Scientific,
-    DateIso,
-    PlainText,
-}
-
-/// Applies a number format to a raw string or evaluated numerical result.
-pub fn format_cell_display(raw: &str, format: NumberFormat) -> String {
-    if raw.is_empty() {
-        return String::new();
-    }
-    match format {
-        NumberFormat::General | NumberFormat::PlainText => raw.to_string(),
-        NumberFormat::Currency => {
-            if let Ok(num) = raw.parse::<f64>() {
-                format_number_currency(num, "$", 2)
-            } else {
-                raw.to_string()
-            }
-        }
-        NumberFormat::Percentage => {
-            if let Ok(num) = raw.parse::<f64>() {
-                format_number_percentage(num, 1)
-            } else {
-                raw.to_string()
-            }
-        }
-        NumberFormat::Number => {
-            if let Ok(num) = raw.parse::<f64>() {
-                format!("{:.2}", functions_format::round_decimals(num, 2))
-            } else {
-                raw.to_string()
-            }
-        }
-        NumberFormat::Scientific => {
-            if let Ok(num) = raw.parse::<f64>() {
-                format!("{:e}", num)
-            } else {
-                raw.to_string()
-            }
-        }
-        NumberFormat::DateIso => raw.to_string(),
     }
 }
 
@@ -1511,7 +1459,7 @@ pub fn stdev_s(values: &[f64]) -> Result<f64, String> {
 }
 
 /// Aggregation operations available to pivot table value fields.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum PivotAggregation {
     #[default]
     Sum,

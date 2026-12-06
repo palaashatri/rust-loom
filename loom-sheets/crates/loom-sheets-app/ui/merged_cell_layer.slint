@@ -6,11 +6,17 @@ export component MergedCellLayer inherits Rectangle {
     in property <bool> editing: false;
     in property <string> edit-text: "";
 
-    property <color> readable-line: Theme.is-high-contrast
-        ? Theme.palette().paper
-        : Theme.palette().paper-line;
+    property <color> grid-line: Theme.active-theme == "high-contrast"
+        ? Theme.palette().border
+        : Theme.palette().grid-minor;
 
     for m in CellRichFormat.merged-views : Rectangle {
+        property <color> default-ink: (m.fill-idx >= 0 && m.fill-idx <= 6)
+            ? Theme.palette().paper-ink
+            : Theme.palette().ink;
+        property <bool> dark-explicit-ink: m.fill-idx < 0 && m.ink >= 0
+            && (Theme.active-theme == "dark" || Theme.active-theme == "high-contrast")
+            && (Math.floor(m.ink / 65536) * 299 + Math.mod(Math.floor(m.ink / 256), 256) * 587 + Math.mod(m.ink, 256) * 114) < 128000;
         x: m.x;
         y: m.y;
         width: m.width;
@@ -23,10 +29,11 @@ export component MergedCellLayer inherits Rectangle {
             : m.fill-idx == 4 ? #BFDBFE
             : m.fill-idx == 5 ? #DDD6FE
             : m.fill-idx == 6 ? #E5E7EB
-            : m.in-selection && !m.is-active ? (!Theme.is-dark ? Theme.palette().selection-soft : root.readable-line)
-            : Theme.palette().paper;
+            : self.dark-explicit-ink ? Theme.palette().paper
+            : m.in-selection && !m.is-active ? Theme.palette().selection-soft
+            : Theme.palette().surface;
         border-width: m.is-active ? 2px : 1px;
-        border-color: m.is-active ? Theme.palette().accent : Theme.palette().paper-line;
+        border-color: m.is-active ? Theme.palette().accent : root.grid-line;
 
         if m.border-top : Rectangle { x: 0px; y: 0px; width: parent.width; height: 2px; background: Theme.palette().ink; }
         if m.border-bottom : Rectangle { x: 0px; y: parent.height - 2px; width: parent.width; height: 2px; background: Theme.palette().ink; }
@@ -38,12 +45,12 @@ export component MergedCellLayer inherits Rectangle {
             width: parent.width - 16px;
             height: parent.height;
             text: (m.is-active && root.editing) ? root.edit-text : m.text;
-            font-family: Theme.document-font-family;
+            font-family: m.font-family != "" ? m.font-family : Theme.document-font-family;
             accessible-role: AccessibleRole.none;
             font-size: m.font-px * 1px * root.zoom-factor * max(1.0, Theme.text-scale);
             font-weight: m.bold ? 700 : 400;
             font-italic: m.italic;
-            color: CellInk.paint(m.ink, Theme.palette().paper-ink);
+            color: CellInk.paint(m.ink, default-ink);
             wrap: m.wraps ? TextWrap.word-wrap : TextWrap.no-wrap;
             horizontal-alignment: m.align == 1 ? TextHorizontalAlignment.center : (m.align == 2 ? TextHorizontalAlignment.right : TextHorizontalAlignment.left);
             vertical-alignment: m.wraps ? TextVerticalAlignment.top : TextVerticalAlignment.center;
@@ -51,11 +58,11 @@ export component MergedCellLayer inherits Rectangle {
         }
         if m.underline : Rectangle {
             x: 8px; y: parent.height - 3px; width: parent.width - 16px; height: 1px;
-            background: CellInk.paint(m.ink, Theme.palette().paper-ink);
+            background: CellInk.paint(m.ink, default-ink);
         }
         if m.strikethrough : Rectangle {
             x: 8px; y: parent.height / 2; width: parent.width - 16px; height: 1px;
-            background: CellInk.paint(m.ink, Theme.palette().paper-ink);
+            background: CellInk.paint(m.ink, default-ink);
         }
     }
 }

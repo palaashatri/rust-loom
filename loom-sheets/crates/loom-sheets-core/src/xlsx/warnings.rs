@@ -862,9 +862,15 @@ fn resolved_chart_namespace(path: &str, namespace: ResolveResult<'_>) -> Result<
 }
 
 pub(super) fn imported_chart_group_index(chart_groups: &[ChartPlotGroup<'_>]) -> Option<usize> {
-    ["pieChart", "scatterChart", "lineChart", "barChart"]
-        .iter()
-        .find_map(|name| chart_groups.iter().position(|group| &group.name == name))
+    [
+        "pieChart",
+        "doughnutChart",
+        "scatterChart",
+        "lineChart",
+        "barChart",
+    ]
+    .iter()
+    .find_map(|name| chart_groups.iter().position(|group| &group.name == name))
 }
 
 const SPREADSHEET_NS: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";

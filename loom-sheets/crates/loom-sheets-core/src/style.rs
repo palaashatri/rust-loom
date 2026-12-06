@@ -1,7 +1,95 @@
 //! Cell style and formatting model for Loom Sheets.
 
 use crate::banded::StoredValue;
-use crate::{format_cell_display, format_number_currency, format_number_percentage, NumberFormat};
+use crate::functions_format;
+
+/// Standard spreadsheet cell numeric display formats.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum NumberFormat {
+    #[default]
+    General,
+    Currency,
+    Percentage,
+    Number,
+    Scientific,
+    DateIso,
+    PlainText,
+}
+
+/// Formats a numeric value as currency (e.g. "$1,234.50").
+pub fn format_number_currency(value: f64, symbol: &str, decimals: usize) -> String {
+    let sign = if value < 0.0 { "-" } else { "" };
+    let abs_val = functions_format::round_decimals(value.abs(), decimals);
+    let int_part = abs_val.trunc() as u64;
+    let frac_part = abs_val.fract();
+
+    let int_str = int_part.to_string();
+    let mut grouped = String::new();
+    let chars: Vec<char> = int_str.chars().collect();
+    let len = chars.len();
+    for (i, c) in chars.into_iter().enumerate() {
+        if i > 0 && (len - i) % 3 == 0 {
+            grouped.push(',');
+        }
+        grouped.push(c);
+    }
+
+    if decimals == 0 {
+        format!("{sign}{symbol}{grouped}")
+    } else {
+        let frac_str = format!("{:.1$}", frac_part, decimals);
+        let frac_formatted = frac_str.trim_start_matches("0.");
+        format!("{sign}{symbol}{grouped}.{frac_formatted}")
+    }
+}
+
+/// Formats a fractional numeric value as percentage (e.g. "25.0%").
+pub fn format_number_percentage(value: f64, decimals: usize) -> String {
+    format!(
+        "{:.1$}%",
+        functions_format::round_decimals(value * 100.0, decimals),
+        decimals
+    )
+}
+
+/// Applies a number format to a raw string or evaluated numerical result.
+pub fn format_cell_display(raw: &str, format: NumberFormat) -> String {
+    if raw.is_empty() {
+        return String::new();
+    }
+    match format {
+        NumberFormat::General | NumberFormat::PlainText => raw.to_string(),
+        NumberFormat::Currency => {
+            if let Ok(num) = raw.parse::<f64>() {
+                format_number_currency(num, "$", 2)
+            } else {
+                raw.to_string()
+            }
+        }
+        NumberFormat::Percentage => {
+            if let Ok(num) = raw.parse::<f64>() {
+                format_number_percentage(num, 1)
+            } else {
+                raw.to_string()
+            }
+        }
+        NumberFormat::Number => {
+            if let Ok(num) = raw.parse::<f64>() {
+                format!("{:.2}", functions_format::round_decimals(num, 2))
+            } else {
+                raw.to_string()
+            }
+        }
+        NumberFormat::Scientific => {
+            if let Ok(num) = raw.parse::<f64>() {
+                format!("{:e}", num)
+            } else {
+                raw.to_string()
+            }
+        }
+        NumberFormat::DateIso => raw.to_string(),
+    }
+}
 
 /// Text alignment within a spreadsheet cell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -206,7 +294,7 @@ pub enum VerticalAlign {
     Bottom,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub struct CellStyle {
     /// Bold text weight.
     pub bold: bool,
@@ -224,6 +312,8 @@ pub struct CellStyle {
     pub borders: CellBorders,
     /// Cell fill swatch (`None` is paper).
     pub fill: FillColor,
+    /// Explicit font family name (`None` follows the document font).
+    pub font_family: Option<String>,
     /// Explicit font size in px (`None` follows the theme body size).
     pub font_size: Option<u8>,
     /// Text colour as `0xRRGGBB` (`None` follows the paper's ink).
@@ -242,6 +332,10 @@ impl StoredValue for CellStyle {
     fn is_persisted(&self) -> bool {
         !self.is_default()
     }
+
+    fn heap_bytes(&self) -> usize {
+        self.font_family.as_ref().map_or(0, String::capacity)
+    }
 }
 
 impl CellStyle {
@@ -256,6 +350,7 @@ impl CellStyle {
             decimal_places: None,
             borders: CellBorders::NONE,
             fill: FillColor::None,
+            font_family: None,
             font_size: None,
             text_color: None,
             wrap: false,
@@ -274,6 +369,7 @@ impl CellStyle {
             && self.decimal_places.is_none()
             && !self.borders.any()
             && self.fill == FillColor::None
+            && self.font_family.is_none()
             && self.font_size.is_none()
             && self.text_color.is_none()
             && !self.wrap

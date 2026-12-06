@@ -1,0 +1,320 @@
+import { Theme } from "theme.slint";
+import { Doc } from "doc_palette.slint";
+import { SheetChartConfig } from "chart_inspector.slint";
+import { SheetChartPieLegend } from "chart_legend.slint";
+
+export component SheetChartPlotArea inherits Rectangle {
+    in property <string> kind: "bar";
+    in property <float> text-scale: 1.0;
+    in property <int> point-count: 0;
+    in property <int> selected-point: 0;
+    in property <[string]> categories: [];
+    in property <[string]> values-display: [];
+    in property <[float]> normalized: [];
+    in property <float> bar-baseline-fraction: 1.0;
+    in property <string> line-commands: "";
+    in property <[string]> pie-commands: [];
+    in property <[float]> pie-opacities: [];
+
+    vertical-stretch: 1;
+    background: transparent;
+    border-width: 0px;
+    clip: true;
+    min-height: 20px + 57px * max(1.0, root.text-scale);
+
+    if root.point-count == 0 : Text {
+        x: Theme.tokens.space.lg;
+        y: Theme.tokens.space.lg;
+        width: max(1px, parent.width - 2 * Theme.tokens.space.lg);
+        text: "No chart data points are available for this source.";
+        wrap: word-wrap;
+        color: Doc.muted;
+        font-size: Theme.tokens.typography.body * root.text-scale;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    // Horizontal hairlines
+    Rectangle { x: 0px; y: parent.height * 0.25; width: parent.width; height: 1px; background: Theme.palette().border; opacity: Theme.is-high-contrast ? 1.0 : 0.45; }
+    Rectangle { x: 0px; y: parent.height * 0.50; width: parent.width; height: 1px; background: Theme.palette().border; opacity: Theme.is-high-contrast ? 1.0 : 0.45; }
+    Rectangle { x: 0px; y: parent.height * 0.75; width: parent.width; height: 1px; background: Theme.palette().border; opacity: Theme.is-high-contrast ? 1.0 : 0.45; }
+
+    if root.kind == "line" || root.kind == "scatter" : line-plot := Rectangle {
+        x: 12px;
+        y: 10px;
+        width: parent.width - 24px;
+        height: parent.height - 20px;
+        clip: true;
+
+        if root.kind == "line" : Path {
+            x: 6px;
+            y: 6px;
+            width: parent.width - 12px;
+            height: parent.height - 12px;
+            stroke: Doc.accent;
+            stroke-width: 2px;
+            viewbox-x: 0;
+            viewbox-y: 0;
+            viewbox-width: 100;
+            viewbox-height: 60;
+            fit: fill;
+            fill: transparent;
+            commands: root.line-commands;
+        }
+
+        for idx in root.point-count : line-point-marker := Rectangle {
+            property <float> nx: root.kind == "scatter"
+                ? (idx * 2 + 1 < root.normalized.length ? root.normalized[idx * 2 + 1] : 0.5)
+                : (root.categories.length > 1 ? idx / (root.categories.length - 1) : 0.5);
+            property <float> ny: root.kind == "scatter"
+                ? (idx * 2 < root.normalized.length ? root.normalized[idx * 2] : 0.0)
+                : (idx < root.normalized.length ? root.normalized[idx] : 0.0);
+            width: 11px;
+            height: 11px;
+            border-radius: 6px;
+            background: idx == root.selected-point ? Doc.accent : transparent;
+            border-width: idx == root.selected-point ? 2px : 0px;
+            border-color: Theme.palette().ink;
+            x: 6px + (parent.width - 12px) * self.nx - self.width / 2;
+            y: 6px + (parent.height - 12px) * ((58 - 54 * self.ny) / 60) - self.height / 2;
+
+            if idx != root.selected-point : Rectangle {
+                x: 2px;
+                y: 2px;
+                width: 7px;
+                height: 7px;
+                border-radius: 4px;
+                background: Doc.accent;
+            }
+        }
+    }
+
+    if root.kind == "pie" || root.kind == "donut" : HorizontalLayout {
+        x: 12px;
+        y: 10px;
+        width: parent.width - 24px;
+        height: parent.height - 20px;
+        spacing: Theme.tokens.space.md;
+
+        pie-plot := Rectangle {
+            property <length> pie-side: min(parent.height, SheetChartConfig.show-legend ? max(40px, parent.width * 0.55) : parent.width);
+            width: self.pie-side;
+            height: self.pie-side;
+            clip: true;
+
+            for idx in root.categories.length : Rectangle {
+                width: parent.width;
+                height: parent.height;
+
+                Path {
+                    width: parent.width;
+                    height: parent.height;
+                    viewbox-x: 0;
+                    viewbox-y: 0;
+                    viewbox-width: 100;
+                    viewbox-height: 100;
+                    fit: fill;
+                    fill: Doc.accent;
+                    opacity: idx < root.pie-opacities.length ? root.pie-opacities[idx] : 1.0;
+                    stroke: Theme.palette().surface;
+                    stroke-width: 1px;
+                    commands: idx < root.pie-commands.length ? root.pie-commands[idx] : "";
+                }
+
+                if idx == root.selected-point : Path {
+                    width: parent.width;
+                    height: parent.height;
+                    viewbox-x: 0;
+                    viewbox-y: 0;
+                    viewbox-width: 100;
+                    viewbox-height: 100;
+                    fit: fill;
+                    fill: transparent;
+                    stroke: Theme.palette().ink;
+                    stroke-width: 2px;
+                    commands: idx < root.pie-commands.length ? root.pie-commands[idx] : "";
+                }
+            }
+
+            if root.kind == "donut" : Rectangle {
+                x: parent.width * 0.27;
+                y: parent.height * 0.27;
+                width: parent.width * 0.46;
+                height: parent.height * 0.46;
+                border-radius: self.width / 2;
+                background: Theme.palette().surface;
+                border-width: 1px;
+                border-color: Theme.palette().border;
+            }
+        }
+
+        if SheetChartConfig.show-legend : SheetChartPieLegend {
+            horizontal-stretch: 1;
+            height: parent.height;
+            categories: root.categories;
+            values-display: root.values-display;
+            pie-opacities: root.pie-opacities;
+            text-scale: root.text-scale;
+        }
+    }
+
+    if root.kind == "stacked-bar" : VerticalLayout {
+        x: 12px;
+        y: 10px;
+        width: parent.width - 24px;
+        height: parent.height - 20px;
+        spacing: Theme.tokens.space.xs;
+
+        for idx in root.categories.length : HorizontalLayout {
+            vertical-stretch: 1;
+            spacing: Theme.tokens.space.xs;
+
+            Text {
+                width: 72px;
+                text: root.categories[idx];
+                font-size: Theme.tokens.typography.micro * root.text-scale;
+                color: Doc.muted;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+                background: Theme.palette().surface-sunken;
+                border-radius: 3px;
+                property <float> signed-val: idx < root.normalized.length ? root.normalized[idx] : 0.0;
+                property <float> sec-val: idx < SheetChartConfig.secondary-normalized.length ? SheetChartConfig.secondary-normalized[idx] : 0.0;
+                property <length> zero-x: parent.width * (1.0 - root.bar-baseline-fraction);
+                property <length> bar-w: parent.width * abs(self.signed-val);
+                property <length> sec-w: self.sec-val > 0.0 ? parent.width * self.sec-val : 0px;
+                Rectangle {
+                    x: parent.zero-x;
+                    y: 0px;
+                    width: 1px;
+                    height: parent.height;
+                    background: Doc.line;
+                }
+                if self.signed-val != 0.0 : Rectangle {
+                    x: parent.signed-val >= 0.0 ? parent.zero-x : max(0px, parent.zero-x - parent.bar-w);
+                    y: 2px;
+                    height: max(6px, parent.height - 4px);
+                    width: max(2px, parent.bar-w);
+                    border-radius: 3px;
+                    background: Doc.accent;
+                    border-width: idx == root.selected-point ? 2px : 0px;
+                    border-color: Theme.palette().ink;
+                }
+                if self.sec-w > 0px : Rectangle {
+                    x: parent.zero-x + parent.bar-w;
+                    y: 2px;
+                    width: parent.sec-w;
+                    height: max(6px, parent.height - 4px);
+                    border-radius: 3px;
+                    background: Theme.palette().accent-hover;
+                    opacity: 0.72;
+                }
+            }
+            Text {
+                width: 64px;
+                text: idx < root.values-display.length ? root.values-display[idx] : "";
+                font-size: Theme.tokens.typography.micro * root.text-scale;
+                font-weight: 600;
+                color: Theme.palette().ink;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+    }
+
+    if root.kind == "bar" || root.kind == "stacked-column" : HorizontalLayout {
+        x: 12px;
+        y: 10px;
+        width: parent.width - 24px;
+        height: parent.height - 20px;
+        spacing: Theme.tokens.space.md;
+
+        for idx in root.categories.length : bar-column := Rectangle {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            preferred-width: 0px;
+            height: parent.height;
+            property <length> value-label-height: 14px * max(1.0, root.text-scale);
+            property <length> category-label-height: 15px * max(1.0, root.text-scale);
+            property <length> min-bar-area-height: 24px * max(1.0, root.text-scale);
+            property <length> bar-area-height: max(self.min-bar-area-height, parent.height - self.value-label-height - self.category-label-height - 8px * max(1.0, root.text-scale));
+            property <float> signed-bar-height: idx < root.normalized.length ? root.normalized[idx] : 0.0;
+            property <float> bar-top-fraction: self.signed-bar-height >= 0.0
+                ? root.bar-baseline-fraction - self.signed-bar-height : root.bar-baseline-fraction;
+            property <float> bar-height-fraction: self.signed-bar-height >= 0.0
+                ? self.signed-bar-height : -self.signed-bar-height;
+            property <length> bar-origin-y: self.value-label-height + 4px * max(1.0, root.text-scale);
+            property <length> zero-axis-y: self.bar-origin-y + self.bar-area-height * root.bar-baseline-fraction;
+            property <length> bar-shape-y: self.bar-origin-y + self.bar-area-height * self.bar-top-fraction;
+            property <length> bar-shape-height: max(1px, self.bar-area-height * self.bar-height-fraction);
+
+            Rectangle {
+                x: 0px;
+                y: bar-column.zero-axis-y;
+                width: parent.width;
+                height: 1px;
+                background: Doc.line;
+            }
+
+            bar-shape := Rectangle {
+                x: parent.width * 0.18;
+                width: parent.width * 0.64;
+                y: bar-column.bar-shape-y;
+                height: bar-column.bar-shape-height;
+                background: Doc.accent;
+                border-width: idx == root.selected-point ? 2px : 0px;
+                border-color: Theme.palette().ink;
+                border-radius: 4px;
+                property <float> sec-h: idx < SheetChartConfig.secondary-normalized.length ? SheetChartConfig.secondary-normalized[idx] : 0.0;
+                if root.kind == "stacked-column" && self.sec-h > 0.0 : Rectangle {
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width;
+                    height: min(parent.height, bar-column.bar-area-height * parent.sec-h);
+                    border-radius: 4px;
+                    background: Theme.palette().accent-hover;
+                    opacity: 0.72;
+                }
+            }
+
+            Rectangle {
+                x: (parent.width - self.width) / 2;
+                width: min(parent.width, bar-value-text.preferred-width + 6px);
+                height: bar-column.value-label-height;
+                y: max(0px, bar-column.bar-shape-y - self.height - 2px * max(1.0, root.text-scale));
+                background: Theme.palette().surface;
+                border-radius: 2px;
+                bar-value-text := Text {
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width;
+                    height: parent.height;
+                    text: idx < root.values-display.length ? root.values-display[idx] : "";
+                    font-size: Theme.tokens.typography.micro * root.text-scale;
+                    font-weight: 600;
+                    color: Theme.palette().ink;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+
+            Text {
+                x: 0px;
+                width: parent.width;
+                height: bar-column.category-label-height;
+                y: parent.height - self.height;
+                text: root.categories[idx];
+                font-size: Theme.tokens.typography.micro * root.text-scale;
+                color: Doc.muted;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+    }
+}

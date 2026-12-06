@@ -24,7 +24,7 @@ component SheetRowLabel inherits Text {
 /// moves back by that much: its text starts at the column edge of the rows below.
 export component SheetHeading inherits Rectangle {
     in property <string> title: "";
-    height: Theme.tokens.metrics.panel-header-height;
+    height: max(24px, Theme.tokens.metrics.panel-header-height - 4px);
 
     LoomSectionHeader {
         x: Theme.rtl ? Theme.tokens.space.xl : -Theme.tokens.space.xl;
@@ -320,6 +320,7 @@ export component SheetTextColorRow inherits VerticalLayout {
     }
 
     if CellInk.palette-open : LoomColorPalette {
+        preview-kind: "text";
         swatches: CellInk.swatches;
         selected-hex: CellInk.selected-hex;
         is-automatic: !CellInk.selected-mixed && CellInk.selected-hex == "";
@@ -360,19 +361,21 @@ export component SheetChoiceRow inherits Rectangle {
     in property <int> current: 0;
     callback chosen(int);
 
+    height: max(Theme.scaled-control-height, choice-layout.preferred-height);
     background: Theme.palette().surface-sunken;
     border-radius: Theme.tokens.metrics.radius-medium;
     border-width: 1px;
     border-color: Theme.palette().border;
 
-    HorizontalLayout {
-        padding: 0px;
-        spacing: 0px;
+    choice-layout := HorizontalLayout {
+        padding: 2px;
+        spacing: 2px;
         for slot in root.choices.length : Rectangle {
             property <int> k: Theme.rtl ? root.choices.length - 1 - slot : slot;
             property <bool> active: root.current == self.k;
             horizontal-stretch: 1;
-            min-height: 28px;
+            min-width: 0px;
+            min-height: max(24px, Theme.scaled-control-height - 4px);
             border-radius: Theme.tokens.metrics.radius-small;
             background: self.active ? Theme.palette().surface-raised : transparent;
             border-width: choice-focus.has-focus ? 2px : (self.active ? 1px : 0px);
@@ -386,12 +389,16 @@ export component SheetChoiceRow inherits Rectangle {
             accessible-action-default => { root.chosen(self.k); }
 
             Text {
+                width: parent.width - 4px;
+                height: parent.height;
+                x: 2px;
                 text: root.choices[parent.k];
                 color: parent.active ? Theme.palette().ink : Theme.palette().ink-secondary;
                 font-size: Theme.tokens.typography.caption * Theme.text-scale;
                 font-weight: parent.active ? 600 : 500;
                 horizontal-alignment: center;
                 vertical-alignment: center;
+                overflow: elide;
             }
 
             choice-focus := FocusScope {

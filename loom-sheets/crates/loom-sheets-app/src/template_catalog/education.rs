@@ -312,12 +312,14 @@ pub(super) fn lab_data_and_chart() -> Sheet {
         title: "Mean Velocity vs Time".to_string(),
         cat_col: 0,
         val_col: 3,
+        extra_val_cols: Vec::new(),
         start_row: 1,
         end_row: Some(6),
         series_name: "Mean Velocity".to_string(),
         show_legend: true,
         x_axis_label: "Time (s)".to_string(),
         y_axis_label: "Velocity (m/s)".to_string(),
+        bounds: None,
     });
     sheet
 }

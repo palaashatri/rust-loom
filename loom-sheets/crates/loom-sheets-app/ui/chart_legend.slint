@@ -26,7 +26,7 @@ export component SheetChartPieLegend inherits Flickable {
             Text {
                 text: (idx < root.categories.length ? root.categories[idx] : "") + " — " + (idx < root.values-display.length ? root.values-display[idx] : "");
                 font-size: Theme.tokens.typography.micro * root.text-scale;
-                color: Theme.palette().paper-ink;
+                color: Theme.palette().ink;
                 overflow: elide;
                 horizontal-stretch: 1;
             }
@@ -40,7 +40,7 @@ export component SheetChartLegendBar inherits HorizontalLayout {
     in property <float> text-scale: 1.0;
 
     spacing: Theme.tokens.space.sm;
-    visible: root.kind != "pie" && (SheetChartConfig.show-legend || SheetChartConfig.x-axis-label != "" || SheetChartConfig.y-axis-label != "");
+    visible: root.kind != "pie" && root.kind != "donut" && (SheetChartConfig.show-legend || SheetChartConfig.x-axis-label != "" || SheetChartConfig.y-axis-label != "");
     height: self.visible ? self.preferred-height : 0px;
 
     if SheetChartConfig.show-legend : HorizontalLayout {
@@ -56,7 +56,7 @@ export component SheetChartLegendBar inherits HorizontalLayout {
         Text {
             text: root.series-label;
             font-size: Theme.tokens.typography.micro * root.text-scale;
-            color: Theme.palette().paper-ink;
+            color: Theme.palette().ink;
             overflow: elide;
         }
     }

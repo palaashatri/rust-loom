@@ -1,4 +1,4 @@
-import { LoomButton, LoomIconButton, LoomTextField, LoomToolbarSpacer, LoomTabStrip, LoomPerfHud, LoomToasts } from "foundation.slint";
+import { LoomButton, LoomIconButton, LoomTextField, LoomToolbarSpacer, LoomTabStrip, LoomPerfHud, LoomPerfHudState, LoomToasts } from "foundation.slint";
 import { LoomStatusBar, LoomStatusText } from "foundation.slint";
 import { Theme } from "theme.slint";
 import { SheetsOperationStatusText } from "operation_status_text.slint";
@@ -377,11 +377,11 @@ export component SheetStatusRow inherits LoomStatusBar {
             }
         }
     }
-    if !root.rtl : LoomPerfHud { }
+    if !root.rtl && LoomPerfHudState.enabled : LoomPerfHud { }
     if !root.rtl : LoomStatusText { text: root.summary; horizontal-alignment: right; }
     if !root.rtl : LoomStatusText { text: root.state; horizontal-alignment: right; }
     if root.rtl : LoomStatusText { text: root.state; horizontal-alignment: left; }
     if root.rtl : LoomStatusText { text: root.summary; horizontal-alignment: left; }
-    if root.rtl : LoomPerfHud { }
+    if root.rtl && LoomPerfHudState.enabled : LoomPerfHud { }
     if root.rtl : SheetsOperationStatusText { message: root.operation; horizontal-alignment: right; }
 }

@@ -15,10 +15,6 @@ const SHARED_ACTIONS: &[(&str, &str)] = &[
         "Cancel formula edit",
         "Discard formula bar changes and keep the current cell value.",
     ),
-    (
-        "Hide chart panel",
-        "Hide the chart preview and keep the chart in the worksheet.",
-    ),
     ("Close", "Close inspector"),
 ];
 
@@ -60,11 +56,11 @@ const CELL_ACTIONS: &[(&str, &str)] = &[
     ),
     (
         "Decrease selected cell font size",
-        "Reduce the font size of selected cells by one step.",
+        "Reduce the font size of selected cells by 1 pt.",
     ),
     (
         "Increase selected cell font size",
-        "Increase the font size of selected cells by one step.",
+        "Increase the font size of selected cells by 1 pt.",
     ),
     (
         "Decrease displayed decimal places",
@@ -195,6 +191,7 @@ fn every_sheets_icon_action_has_a_unique_name_and_useful_description_in_the_acce
     assert_eq!(
         declaring_files,
         [
+            "font_style_section.slint",
             "inspector.slint",
             "inspector_rows.slint",
             "sheet_bars.slint"
@@ -354,11 +351,4 @@ fn inspector_steppers_and_chart_close_support_their_accessible_default_action() 
         icon_button(&app, label).invoke_accessible_default_action();
         assert_eq!(events.borrow().last(), Some(&expected));
     }
-
-    icon_button(&app, "Hide chart panel").invoke_accessible_default_action();
-    assert!(
-        !app.get_chart_visible(),
-        "accessible Close should hide the chart panel"
-    );
-    assert_eq!(events.borrow().last(), Some(&IconActionEvent::CloseChart));
 }

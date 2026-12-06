@@ -50,9 +50,13 @@ pub(crate) fn publish_viewport(
     let mut border_bottoms = Vec::with_capacity(cap);
     let mut border_lefts = Vec::with_capacity(cap);
     let mut merged_covered = Vec::with_capacity(cap);
+    let mut has_any_font = false;
+    let mut font_families: Vec<SharedString> = Vec::new();
+    let mut has_any_spark = false;
+    let mut sparklines: Vec<SharedString> = Vec::new();
 
-    for &row in &mat_rows {
-        for &col in &mat_cols {
+    for (slot_idx, &row) in mat_rows.iter().enumerate() {
+        for (col_off, &col) in mat_cols.iter().enumerate() {
             let cell = CellRef { row, col };
             let style = sheet.cell_style(cell);
             strikethroughs.push(style.strikethrough);
@@ -61,6 +65,29 @@ pub(crate) fn publish_viewport(
             border_bottoms.push(style.borders.bottom);
             border_lefts.push(style.borders.left);
             merged_covered.push(sheet.is_merged_covered(cell));
+            if let Some(ref fam) = style.font_family {
+                if !has_any_font {
+                    font_families.resize(cap, SharedString::new());
+                    has_any_font = true;
+                }
+                font_families[slot_idx * mat_cols.len() + col_off] =
+                    SharedString::from(fam.as_str());
+            }
+            if let Some(Value::Text(s)) = values.get(&cell) {
+                if let Some((kind, vals)) = loom_sheets_core::sparkline::decode_sparkline(s) {
+                    let cmd = loom_sheets_core::sparkline::sparkline_path_commands(
+                        kind, &vals, 100.0, 24.0,
+                    );
+                    if !cmd.is_empty() {
+                        if !has_any_spark {
+                            sparklines.resize(cap, SharedString::new());
+                            has_any_spark = true;
+                        }
+                        sparklines[slot_idx * mat_cols.len() + col_off] =
+                            SharedString::from(cmd.as_str());
+                    }
+                }
+            }
         }
     }
 
@@ -100,6 +127,14 @@ pub(crate) fn publish_viewport(
         crate::scroll_projection::refresh_model(rf.get_merged_views(), merged_views)
     {
         rf.set_merged_views(model);
+    }
+    if let Some(model) =
+        crate::scroll_projection::refresh_model(rf.get_font_families(), font_families)
+    {
+        rf.set_font_families(model);
+    }
+    if let Some(model) = crate::scroll_projection::refresh_model(rf.get_sparklines(), sparklines) {
+        rf.set_sparklines(model);
     }
 }
 
@@ -172,7 +207,7 @@ fn build_merged_views(
             None => base_style.format_value_fit(
                 &raw_val,
                 width / zoom.max(0.1),
-                formatting::effective_font_size(base_style) as f32,
+                formatting::effective_font_size(&base_style) as f32,
             ),
         };
         let effective = sheet.effective_style(anchor, &formatted_val);
@@ -197,7 +232,8 @@ fn build_merged_views(
             italic: effective.italic,
             underline: effective.underline,
             strikethrough: effective.strikethrough,
-            font_px: formatting::effective_font_size(effective) as i32,
+            font_px: formatting::effective_font_size(&effective) as i32,
+            font_family: SharedString::from(effective.font_family.as_deref().unwrap_or("Inter")),
             ink: effective
                 .text_color
                 .map_or(-1, |rgb| (rgb & 0x00FF_FFFF) as i32),

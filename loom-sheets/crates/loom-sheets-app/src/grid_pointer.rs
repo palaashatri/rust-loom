@@ -335,6 +335,8 @@ pub(crate) fn wire(app: &SheetsApp, state: &Rc<GuiState>, menu_service: &Arc<Nat
         let (state, app_ref) = (state.clone(), app.as_weak());
         pointer.on_cell_pressed(move |row, col, shift| {
             if let Some(app) = app_ref.upgrade() {
+                app.global::<crate::SheetChartConfig>()
+                    .set_chart_selected(false);
                 cell_pressed(&app, &state, row, col, shift);
             }
         });
@@ -352,6 +354,8 @@ pub(crate) fn wire(app: &SheetsApp, state: &Rc<GuiState>, menu_service: &Arc<Nat
         let (state, app_ref) = (state.clone(), app.as_weak());
         pointer.on_header_pressed(move |is_row, index, shift| {
             if let Some(app) = app_ref.upgrade() {
+                app.global::<crate::SheetChartConfig>()
+                    .set_chart_selected(false);
                 header_pressed(&app, &state, is_row, index, shift);
             }
         });
@@ -379,6 +383,8 @@ pub(crate) fn wire(app: &SheetsApp, state: &Rc<GuiState>, menu_service: &Arc<Nat
         let (state, app_ref) = (state.clone(), app.as_weak());
         pointer.on_goto_cell(move |text| {
             if let Some(app) = app_ref.upgrade() {
+                app.global::<crate::SheetChartConfig>()
+                    .set_chart_selected(false);
                 goto_cell(&app, &state, text.as_str());
             }
         });

@@ -473,7 +473,7 @@ fn inspector_search_filters_worksheet_and_cell_sections() {
         inspector_section_visibility("worksheet name"),
         (true, false)
     );
-    assert_eq!(inspector_section_visibility("table"), (false, false));
+    assert_eq!(inspector_section_visibility("table"), (true, false));
     assert_eq!(inspector_section_visibility(" rows "), (true, false));
     assert_eq!(inspector_section_visibility("formula"), (false, true));
     for label in [
@@ -482,8 +482,8 @@ fn inspector_search_filters_worksheet_and_cell_sections() {
         "italic",
         "underline",
         "font size",
-        "font size in pixels",
-        "pixels",
+        "font size in points",
+        "points",
         "text colour",
         "text color",
         "wrap text",
@@ -779,13 +779,13 @@ fn the_high_contrast_active_cell_ring_is_three_pixels_and_stands_off_the_gridlin
     let y = (origin.y + cell.size().height / 2.0).round() as u32;
     let px = |dx: u32| image.get_pixel(x + dx, y).0;
     let (outer, inner, second, fill) = (px(0), px(1), px(2), px(3));
-    let gridline = [0, 0, 0, 255];
+    let gridline = [0x7c, 0x85, 0x99, 255];
     assert!(
-        luminance(inner) < 0.05 && luminance(second) < 0.05,
+        luminance(inner) > 0.9 && luminance(second) > 0.9,
         "the ink ring is two pixels: {inner:?} {second:?}"
     );
     assert!(
-        luminance(fill) > 0.9,
+        luminance(fill) < 0.05,
         "the cell interior is outside the ring: {fill:?}"
     );
     assert!(

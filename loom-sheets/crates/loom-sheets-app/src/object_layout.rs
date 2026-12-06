@@ -48,7 +48,7 @@ pub(crate) fn project_sheet_objects(
     zoom: f32,
     scroll_x: f32,
     scroll_y: f32,
-    preview: Option<(usize, CellRef, u32, u32)>,
+    preview: Option<(usize, CellRef, u32, u32, i16)>,
     image_for: &dyn Fn(usize, &loom_sheets_core::SheetObject) -> Image,
 ) -> ProjectedSheetObjects {
     let scaled_cols: std::collections::BTreeMap<u32, f32> = sheet
@@ -65,10 +65,15 @@ pub(crate) fn project_sheet_objects(
         views: Vec::with_capacity(sheet.objects.len()),
     };
     for (index, object) in sheet.objects.iter().enumerate() {
-        let (anchor, width, height) = preview
-            .filter(|(preview_index, _, _, _)| *preview_index == index)
-            .map(|(_, anchor, width, height)| (anchor, width, height))
-            .unwrap_or((object.anchor, object.width, object.height));
+        let (anchor, width, height, rotation_deg) = preview
+            .filter(|(preview_index, _, _, _, _)| *preview_index == index)
+            .map(|(_, anchor, width, height, rot)| (anchor, width, height, rot))
+            .unwrap_or((
+                object.anchor,
+                object.width,
+                object.height,
+                object.rotation_deg,
+            ));
         let absolute_x = dimension_offset(anchor.col, geometry.default_col_width, &scaled_cols);
         let absolute_y = dimension_offset(anchor.row, GRID_ROW_HEIGHT * zoom, &scaled_rows);
         let x = absolute_x + scroll_x;
@@ -107,6 +112,13 @@ pub(crate) fn project_sheet_objects(
             anchor_row: (anchor.row + 1).to_string().into(),
             width_label: width.to_string().into(),
             height_label: height.to_string().into(),
+            shape_variant: object.shape_variant.index(),
+            rotation_deg: i32::from(rotation_deg),
+            rotation_label: rotation_deg.to_string().into(),
+            stroke_width: i32::from(object.stroke_width),
+            stroke_label: object.stroke_width.to_string().into(),
+            opacity: i32::from(object.opacity),
+            opacity_label: object.opacity.to_string().into(),
         });
     }
     projected
@@ -152,7 +164,7 @@ pub(crate) fn editor_dimensions_with_preview(
     fill: Option<(u32, u32)>,
     default_col_width: f32,
     zoom: f32,
-    preview: Option<(usize, CellRef, u32, u32)>,
+    preview: Option<(usize, CellRef, u32, u32, i16)>,
 ) -> SheetDimensions {
     const SCROLL_AHEAD_COLS: u32 = 12;
     const SCROLL_AHEAD_ROWS: u32 = 30;
@@ -202,10 +214,15 @@ pub(crate) fn editor_dimensions_with_preview(
         .map(|(&row, &height)| (row, height))
         .collect();
     for (index, object) in sheet.objects.iter().enumerate() {
-        let (anchor, width, height) = preview
-            .filter(|(preview_index, _, _, _)| *preview_index == index)
-            .map(|(_, anchor, width, height)| (anchor, width, height))
-            .unwrap_or((object.anchor, object.width, object.height));
+        let (anchor, width, height, _rotation_deg) = preview
+            .filter(|(preview_index, _, _, _, _)| *preview_index == index)
+            .map(|(_, anchor, width, height, rot)| (anchor, width, height, rot))
+            .unwrap_or((
+                object.anchor,
+                object.width,
+                object.height,
+                object.rotation_deg,
+            ));
         rows = rows.max(count_for_pixel_extent(
             rows,
             anchor.row,

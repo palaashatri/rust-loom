@@ -28,9 +28,15 @@ fn transaction_bytes(tx: &SheetTransaction, counted: &mut HashSet<usize>) -> usi
                 + before.capacity() * std::mem::size_of::<(CellRef, CellAlignment)>()
         }
         SheetTransaction::Style { before, after } => {
+            let family_bytes: usize = before
+                .iter()
+                .chain(after.iter())
+                .filter_map(|(_, s)| s.font_family.as_ref().map(String::capacity))
+                .sum();
             std::mem::size_of_val(tx)
                 + (before.capacity() + after.capacity())
                     * std::mem::size_of::<(CellRef, CellStyle)>()
+                + family_bytes
         }
         SheetTransaction::Snapshot { before, after } => {
             std::mem::size_of_val(tx)

@@ -1199,7 +1199,7 @@ fn inspector_property_search_reveals_a_keyboard_usable_control_and_keeps_selecti
     assert!(!s.app.get_inspector_show_table());
     assert!(s.app.get_inspector_show_cell());
 
-    tab_to(&s.app, "Font size in pixels");
+    tab_to(&s.app, "Font size in points");
     ctrl(&s.app, "a");
     type_text(&s.app, "20");
     press(&s.app, Key::Return);
@@ -1209,7 +1209,7 @@ fn inspector_property_search_reveals_a_keyboard_usable_control_and_keeps_selecti
             .borrow()
             .cell_style(CellRef::parse("B3").unwrap())
             .font_size,
-        Some(20),
+        Some(27),
         "the search result is reachable and operable by keyboard"
     );
 
@@ -1281,10 +1281,10 @@ fn inspector_numeric_entry_is_exact_validated_undoable_and_persistent() {
         render(&s.app);
     };
 
-    edit("Font size in pixels", "19");
+    edit("Font size in points", "19");
     assert_eq!(
         s.state.current.borrow().cell_style(cell).font_size,
-        Some(19)
+        Some(25)
     );
     edit("Selected row height", "44.5");
     assert_eq!(s.state.current.borrow().row_height(0), 44.5);
@@ -1343,7 +1343,7 @@ fn inspector_numeric_entry_is_exact_validated_undoable_and_persistent() {
     ));
     save_workbook(&path, &[s.state.current.borrow().clone()], 0).expect("save dimensions");
     let reopened = load_workbook(&path).expect("reopen dimensions");
-    assert_eq!(reopened.sheets[0].cell_style(cell).font_size, Some(19));
+    assert_eq!(reopened.sheets[0].cell_style(cell).font_size, Some(25));
     assert_eq!(reopened.sheets[0].cell_style(cell).decimal_places, Some(4));
     assert_eq!(reopened.sheets[0].row_height(0), 44.5);
     assert_eq!(reopened.sheets[0].col_width(0), 123.25);

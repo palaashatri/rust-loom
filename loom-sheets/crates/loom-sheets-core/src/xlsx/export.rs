@@ -66,7 +66,7 @@ pub fn export_xlsx_sheets_with_warnings(
     let style_ids = style_keys
         .iter()
         .enumerate()
-        .map(|(id, key)| (*key, id))
+        .map(|(id, key)| (key.clone(), id))
         .collect::<Vec<_>>();
     let mut archive = PackageArchive::new();
     let mut add = |path: &str, bytes: Vec<u8>| {
@@ -363,17 +363,43 @@ fn render_chart_xml(sheet: &Sheet, chart: &SheetChart, exported_sheet_name: &str
         ChartKind::Pie => format!(
             "<c:pieChart><c:varyColors val=\"1\"/><c:ser><c:idx val=\"0\"/><c:order val=\"0\"/><c:cat><c:strRef><c:f>{cat_range}</c:f></c:strRef></c:cat><c:val><c:numRef><c:f>{val_range}</c:f></c:numRef></c:val></c:ser></c:pieChart>"
         ),
+        ChartKind::Donut => format!(
+            "<c:doughnutChart><c:varyColors val=\"1\"/><c:ser><c:idx val=\"0\"/><c:order val=\"0\"/><c:cat><c:strRef><c:f>{cat_range}</c:f></c:strRef></c:cat><c:val><c:numRef><c:f>{val_range}</c:f></c:numRef></c:val></c:ser><c:holeSize val=\"55\"/></c:doughnutChart>"
+        ),
         ChartKind::Line => format!(
             "<c:lineChart><c:grouping val=\"standard\"/><c:varyColors val=\"0\"/><c:ser><c:idx val=\"0\"/><c:order val=\"0\"/><c:cat><c:strRef><c:f>{cat_range}</c:f></c:strRef></c:cat><c:val><c:numRef><c:f>{val_range}</c:f></c:numRef></c:val></c:ser><c:axId val=\"-2128941756\"/><c:axId val=\"-2128941755\"/></c:lineChart>"
         ),
         ChartKind::Bar => format!(
             "<c:barChart><c:barDir val=\"col\"/><c:grouping val=\"clustered\"/><c:varyColors val=\"0\"/><c:ser><c:idx val=\"0\"/><c:order val=\"0\"/><c:cat><c:strRef><c:f>{cat_range}</c:f></c:strRef></c:cat><c:val><c:numRef><c:f>{val_range}</c:f></c:numRef></c:val></c:ser><c:axId val=\"-2128941756\"/><c:axId val=\"-2128941755\"/></c:barChart>"
         ),
+        ChartKind::StackedBar | ChartKind::StackedColumn => {
+            let bar_dir = if chart.kind == ChartKind::StackedBar {
+                "bar"
+            } else {
+                "col"
+            };
+            let mut series_xml = format!(
+                "<c:ser><c:idx val=\"0\"/><c:order val=\"0\"/><c:cat><c:strRef><c:f>{cat_range}</c:f></c:strRef></c:cat><c:val><c:numRef><c:f>{val_range}</c:f></c:numRef></c:val></c:ser>"
+            );
+            for (idx, &extra_col) in chart.extra_val_cols.iter().enumerate() {
+                let extra_letter = column_letters(extra_col as usize);
+                let extra_range = xml_escape_text(&format!(
+                    "{name}!${extra_letter}${start_row}:${extra_letter}${end_row}"
+                ));
+                let s_idx = idx + 1;
+                series_xml.push_str(&format!(
+                    "<c:ser><c:idx val=\"{s_idx}\"/><c:order val=\"{s_idx}\"/><c:cat><c:strRef><c:f>{cat_range}</c:f></c:strRef></c:cat><c:val><c:numRef><c:f>{extra_range}</c:f></c:numRef></c:val></c:ser>"
+                ));
+            }
+            format!(
+                "<c:barChart><c:barDir val=\"{bar_dir}\"/><c:grouping val=\"stacked\"/><c:varyColors val=\"0\"/>{series_xml}<c:axId val=\"-2128941756\"/><c:axId val=\"-2128941755\"/></c:barChart>"
+            )
+        }
     };
     let axes = match chart.kind {
-        ChartKind::Bar | ChartKind::Line => "<c:catAx><c:axId val=\"-2128941756\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"b\"/><c:crossAx val=\"-2128941755\"/><c:crosses val=\"autoZero\"/><c:auto val=\"1\"/><c:lblAlgn val=\"ctr\"/><c:lblOffset val=\"100\"/></c:catAx><c:valAx><c:axId val=\"-2128941755\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"l\"/><c:crossAx val=\"-2128941756\"/><c:crosses val=\"autoZero\"/><c:crossBetween val=\"midCat\"/></c:valAx>",
+        ChartKind::Bar | ChartKind::Line | ChartKind::StackedBar | ChartKind::StackedColumn => "<c:catAx><c:axId val=\"-2128941756\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"b\"/><c:crossAx val=\"-2128941755\"/><c:crosses val=\"autoZero\"/><c:auto val=\"1\"/><c:lblAlgn val=\"ctr\"/><c:lblOffset val=\"100\"/></c:catAx><c:valAx><c:axId val=\"-2128941755\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"l\"/><c:crossAx val=\"-2128941756\"/><c:crosses val=\"autoZero\"/><c:crossBetween val=\"midCat\"/></c:valAx>",
         ChartKind::Scatter => "<c:valAx><c:axId val=\"-2128941756\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"b\"/><c:crossAx val=\"-2128941755\"/><c:crosses val=\"autoZero\"/></c:valAx><c:valAx><c:axId val=\"-2128941755\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"l\"/><c:crossAx val=\"-2128941756\"/><c:crosses val=\"autoZero\"/></c:valAx>",
-        ChartKind::Pie => "",
+        ChartKind::Pie | ChartKind::Donut => "",
     };
     format!(
         "<?xml version=\"1.0\"?><c:chartSpace xmlns:c=\"{CHART_NS}\" xmlns:a=\"{DRAWINGML_NS}\"><c:chart><c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang=\"en-US\"/><a:t>{title}</a:t></a:r></a:p></c:rich></c:tx><c:layout/></c:title><c:plotArea><c:layout/>{series}{axes}</c:plotArea><c:plotVisOnly val=\"1\"/></c:chart></c:chartSpace>"

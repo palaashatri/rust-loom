@@ -736,7 +736,7 @@ pub fn build_pivot_sheet(source: &Sheet, config: &PivotFieldConfig) -> Result<Sh
             }
         }
         if is_bold {
-            pivot.set_cell_style(cell, bold_style);
+            pivot.set_cell_style(cell, bold_style.clone());
         }
     }
     Ok(pivot)

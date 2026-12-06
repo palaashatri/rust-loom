@@ -40,6 +40,8 @@ export struct SpillItem {
     italic: bool,
     // 0xRRGGBB text colour, or -1 for the paper's ink.
     ink: int,
+    fill-idx: int,
+    font-family: string,
 }
 
 /// Per-cell text colour and wrapping, and the selected cell's values for the
@@ -62,6 +64,8 @@ export global CellInk {
     in-out property <bool> selected-mixed: false;
     in-out property <string> hex-input: "";
     in-out property <string> hex-error: "";
+    in-out property <string> selected-font-family: "Inter";
+    callback set-font-family(string);
     callback color-requested(int);
     callback color-hex-requested(string);
     callback automatic-requested();

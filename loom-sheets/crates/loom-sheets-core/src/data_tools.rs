@@ -461,7 +461,7 @@ pub fn remove_duplicates(
                     let cell = CellRef { row: r, col: c };
                     (
                         sheet.cells.get(&cell).cloned(),
-                        sheet.styles.get(&cell).copied(),
+                        sheet.styles.get(&cell).cloned(),
                         sheet.alignments.get(&cell).copied(),
                     )
                 })
@@ -486,7 +486,7 @@ pub fn remove_duplicates(
                     sheet.cells.remove(&cell);
                 }
                 if let Some(st) = style {
-                    sheet.styles.insert(cell, *st);
+                    sheet.styles.insert(cell, st.clone());
                 } else {
                     sheet.styles.remove(&cell);
                 }
@@ -532,7 +532,7 @@ pub fn multi_level_sort(
                     let cell = CellRef { row: r, col: c };
                     (
                         sheet.cells.get(&cell).cloned(),
-                        sheet.styles.get(&cell).copied(),
+                        sheet.styles.get(&cell).cloned(),
                         sheet.alignments.get(&cell).copied(),
                     )
                 })
@@ -574,7 +574,7 @@ pub fn multi_level_sort(
                     sheet.cells.remove(&cell);
                 }
                 if let Some(st) = style {
-                    sheet.styles.insert(cell, *st);
+                    sheet.styles.insert(cell, st.clone());
                 } else {
                     sheet.styles.remove(&cell);
                 }

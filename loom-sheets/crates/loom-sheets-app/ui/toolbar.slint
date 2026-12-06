@@ -1,4 +1,4 @@
-import { LabeledToolbar, ToolbarSpacer } from "toolkit.slint";
+import { LoomLabeledToolbar, LoomToolbarSpacer } from "foundation.slint";
 import { LoomToolbarItem, LoomOverflowTrigger } from "foundation.slint";
 import { Theme, ResponsivePolicy } from "theme.slint";
 import { SheetToolbarLayout } from "toolbar_layout.slint";
@@ -9,10 +9,10 @@ import { SheetToolbarLayout } from "toolbar_layout.slint";
 /// open a menu report their window x through `toggle-menu`; every direct item
 /// sends a command id through `command`. When the window is compact, Add Sheet,
 /// Chart, Shape and Image move into the More actions menu instead.
-export component SheetActionToolbar inherits LabeledToolbar {
+export component SheetActionToolbar inherits LoomLabeledToolbar {
     in property <bool> inspector-visible: false;
     in property <bool> inspector-preference: false;
-    in property <int> inspector-tab: 0;
+    in property <int> inspector-tab: 1;
     /// 0 = none, 1 = View, 2 = Zoom, 3 = Table, 4 = Text, 5 = Export.
     in property <int> menu-kind: 0;
     /// Window y just below the toolbar, where menus open.
@@ -71,7 +71,7 @@ export component SheetActionToolbar inherits LabeledToolbar {
             clicked => { root.command("sheets.add_sheet"); }
         }
 
-        ToolbarSpacer { }
+        LoomToolbarSpacer { }
 
         if !SheetToolbarLayout.compact : LoomToolbarItem {
             icon: "chart"; label: "Chart";
@@ -94,7 +94,7 @@ export component SheetActionToolbar inherits LabeledToolbar {
             clicked => { root.command("sheets.insert_image"); }
         }
 
-        ToolbarSpacer { }
+        LoomToolbarSpacer { }
 
         LoomToolbarItem {
             icon: "export"; label: "Export"; checked: root.menu-kind == 5; focus-request: root.request(5);
@@ -153,7 +153,7 @@ export component SheetActionToolbar inherits LabeledToolbar {
             clicked => { root.toggle-menu(5, self.absolute-position.x + self.width); }
         }
 
-        ToolbarSpacer { }
+        LoomToolbarSpacer { }
 
         if !SheetToolbarLayout.compact : LoomToolbarItem {
             icon: "image"; label: "Image";
@@ -176,7 +176,7 @@ export component SheetActionToolbar inherits LabeledToolbar {
             clicked => { root.command("sheets.insert_chart"); }
         }
 
-        ToolbarSpacer { }
+        LoomToolbarSpacer { }
 
         if !SheetToolbarLayout.compact : LoomToolbarItem {
             icon: "plus"; label: "Add Sheet";

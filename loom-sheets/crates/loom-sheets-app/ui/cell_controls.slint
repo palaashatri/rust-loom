@@ -79,7 +79,7 @@ export component CellDataBar inherits Rectangle {
     height: root.high-contrast ? 3px : max(0px, root.cell-height - 4px);
     border-radius: root.high-contrast ? 1px : 3px;
     background: root.high-contrast
-        ? Theme.palette().paper-ink
+        ? Theme.palette().ink
         : CellControls.rgb-color(root.bar-color, Doc.accent);
     opacity: root.high-contrast ? 1.0 : 0.22;
     visible: root.fraction > 0.0;
@@ -99,11 +99,11 @@ component CellCheckboxControl inherits Rectangle {
     border-color: focus.has-focus
         ? Theme.palette().focus
         : (root.high-contrast
-            ? Theme.palette().paper-ink
+            ? Theme.palette().ink
             : (root.checked ? Doc.accent : Doc.muted));
     background: root.checked
-        ? (root.high-contrast ? Theme.palette().paper-ink : Doc.accent)
-        : Theme.palette().paper;
+        ? (root.high-contrast ? Theme.palette().ink : Doc.accent)
+        : Theme.palette().surface;
     accessible-role: checkbox;
     accessible-checked: root.checked;
     accessible-label: root.cell-label != "" ? root.cell-label : (root.checked ? "TRUE" : "FALSE");
@@ -116,7 +116,7 @@ component CellCheckboxControl inherits Rectangle {
         y: 2px;
         size: 12px;
         icon: "check";
-        tint: Theme.palette().paper;
+        tint: root.high-contrast ? Theme.palette().surface : Theme.palette().accent-ink;
     }
 
     focus := FocusScope {
@@ -160,7 +160,7 @@ component CellValidationChevronControl inherits Rectangle {
         y: (parent.height - self.size) / 2;
         size: 10px;
         icon: "chevron-down";
-        tint: Theme.active-theme == "high-contrast" ? Theme.palette().paper-ink : Doc.muted;
+        tint: Theme.active-theme == "high-contrast" ? Theme.palette().ink : Doc.muted;
     }
 
     focus := FocusScope {
@@ -185,11 +185,11 @@ component CellValidationChevronControl inherits Rectangle {
 export component ValidationDropdownPopup inherits Rectangle {
     width: max(140px, CellControls.dropdown-width);
     height: min(200px, CellControls.dropdown-items.length * 28px + 8px);
-    background: Theme.palette().paper;
+    background: Theme.palette().surface;
     border-width: 1px;
     border-color: Theme.active-theme == "high-contrast"
-        ? Theme.palette().paper-ink
-        : Theme.palette().paper-line;
+        ? Theme.palette().ink
+        : Theme.palette().border;
     border-radius: Theme.tokens.metrics.radius-small;
     drop-shadow-blur: 12px;
     drop-shadow-offset-y: 4px;
@@ -273,7 +273,7 @@ export component ValidationDropdownPopup inherits Rectangle {
                         text: item;
                         font-size: Theme.tokens.typography.caption;
                         font-weight: item == CellControls.dropdown-current ? 600 : 400;
-                        color: Theme.palette().paper-ink;
+                        color: Theme.palette().ink;
                         vertical-alignment: center;
                         horizontal-stretch: 1;
                         overflow: elide;
@@ -283,7 +283,7 @@ export component ValidationDropdownPopup inherits Rectangle {
                         y: (parent.height - self.size) / 2;
                         size: 12px;
                         icon: "check";
-                        tint: Theme.active-theme == "high-contrast" ? Theme.palette().paper-ink : Doc.accent;
+                        tint: Theme.active-theme == "high-contrast" ? Theme.palette().ink : Doc.accent;
                     }
                 }
 

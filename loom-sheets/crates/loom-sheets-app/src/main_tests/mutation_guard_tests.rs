@@ -134,6 +134,10 @@ fn table() -> Vec<(&'static str, Action)> {
         }),
         a("set_cell_alignment", |app| app.invoke_set_cell_alignment(1)),
         a("set_cell_format", |app| app.invoke_set_cell_format(1)),
+        a("set_chart_bounds", |app| {
+            app.global::<SheetChartActions>()
+                .invoke_set_chart_bounds(10.0, 20.0, 300.0, 240.0)
+        }),
         a("set_chart_kind", |app| {
             app.global::<SheetChartActions>().invoke_set_chart_kind(1)
         }),
@@ -151,6 +155,37 @@ fn table() -> Vec<(&'static str, Action)> {
                 .invoke_set_decimals("4".into());
         }),
         a("set_fill", |app| app.invoke_set_fill(1)),
+        a("bounds_drag_ended", |app| {
+            app.global::<crate::SheetObjectHandleBridge>()
+                .invoke_bounds_drag_ended(0);
+        }),
+        a("rotation_ended", |app| {
+            app.global::<crate::SheetObjectHandleBridge>()
+                .invoke_rotation_ended(0);
+        }),
+        a("set_font_family", |app| {
+            app.global::<crate::CellInk>()
+                .invoke_set_font_family("Inter".into());
+        }),
+        a("set_object_opacity", |app| {
+            let _ = app
+                .global::<SheetInspectorActions>()
+                .invoke_set_object_opacity("80".into());
+        }),
+        a("set_object_rotation", |app| {
+            let _ = app
+                .global::<SheetInspectorActions>()
+                .invoke_set_object_rotation("15".into());
+        }),
+        a("set_object_shape", |app| {
+            app.global::<SheetInspectorActions>()
+                .invoke_set_object_shape(1);
+        }),
+        a("set_object_stroke", |app| {
+            let _ = app
+                .global::<SheetInspectorActions>()
+                .invoke_set_object_stroke("2".into());
+        }),
         a("set_font_size", |app| {
             let _ = app.invoke_set_font_size("18".into());
         }),

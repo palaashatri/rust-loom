@@ -18,6 +18,8 @@ fn face<'a>(
         italics: flags,
         sizes,
         inks: &[],
+        fills: &[],
+        font_families: &[],
         wraps: &[],
     }
 }

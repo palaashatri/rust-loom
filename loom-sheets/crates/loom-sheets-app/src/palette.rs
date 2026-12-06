@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use slint::{ComponentHandle, Model, SharedString, VecModel};
 
-use crate::{dispatch_command, CommandPaletteItem, SheetsApp};
+use crate::{dispatch_command, LoomCommandPaletteItem, SheetsApp};
 
 /// Commands exposed through the command palette. Invocation dispatches
 /// through the same application callbacks as the toolbar.
@@ -753,10 +753,10 @@ pub fn master_palette(app: &SheetsApp) -> Vec<PaletteCommand> {
 
 pub fn rebuild_palette(app: &SheetsApp, query: &str) {
     let query_lower = query.trim().to_lowercase();
-    let items: Vec<CommandPaletteItem> = master_palette(app)
+    let items: Vec<LoomCommandPaletteItem> = master_palette(app)
         .into_iter()
         .filter(|c| command_matches(c, &query_lower))
-        .map(|c| CommandPaletteItem {
+        .map(|c| LoomCommandPaletteItem {
             id: c.id.into(),
             label: c.label.into(),
             shortcut: c.shortcut.into(),
