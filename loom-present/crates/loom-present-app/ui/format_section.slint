@@ -1,9 +1,9 @@
 import {
-    LoomSectionHeader, LoomSegmentedControl, LoomButton, LoomIconButton, LoomColorWell, LoomColorPalette, LoomTextField,
+    LoomSectionHeader, LoomSegmentedControl, LoomButton, LoomIconButton, LoomColorWell, LoomColorPalette,
 } from "foundation.slint";
 import { Theme } from "theme.slint";
 import { ElementInk } from "object_part.slint";
-import { FontPicker, PresentFontPicker } from "font_picker.slint";
+import { FontPicker, PresentFontField, PresentFontPicker } from "font_picker.slint";
 
 component StyleSwatch inherits Rectangle {
     in property <color> swatch-color: transparent;
@@ -66,19 +66,14 @@ component StyleSwatchRow inherits HorizontalLayout {
 export component PresentFormatSection inherits VerticalLayout {
     spacing: Theme.tokens.space.sm;
 
-    HorizontalLayout {
-        spacing: Theme.tokens.space.xs;
-        for slot in 2 : VerticalLayout {
-            property <int> k: Theme.rtl ? 1 - slot : slot;
-            horizontal-stretch: k == 0 ? 1 : 0;
-            if k == 0 : LoomSectionHeader { title: "Text & Style"; }
-            if k == 1 : LoomButton {
-                label: "Fonts";
-                variant: "ghost";
-                accessible-name: "Browse fonts";
-                clicked => { if (FontPicker.open) { FontPicker.close-requested(); } else { FontPicker.open-requested(); } }
-            }
-        }
+    LoomSectionHeader { title: "Text & Font"; }
+
+    PresentFontField {
+        width: parent.width;
+    }
+
+    if FontPicker.open : PresentFontPicker {
+        width: parent.width;
     }
 
     HorizontalLayout {
@@ -89,23 +84,6 @@ export component PresentFormatSection inherits VerticalLayout {
             if k == 0 : LoomButton { label: "• List"; variant: "ghost"; clicked => { ElementInk.requested("list-bullet", 0); } }
             if k == 1 : LoomButton { label: "1. List"; variant: "ghost"; clicked => { ElementInk.requested("list-numbered", 0); } }
         }
-    }
-
-    LoomTextField {
-        label: ElementInk.font-family-mixed ? "Font family, mixed" : "Font family";
-        title: ElementInk.font-family-mixed ? "Font family (mixed)" : "Font family";
-        description: ElementInk.font-family-mixed
-            ? "The selected objects use different font families. Type one to apply it to all of them."
-            : "Type a font family such as Inter or Aptos. Leave empty to follow the theme.";
-        placeholder: ElementInk.font-family-mixed ? "Mixed - type to apply" : "Theme font";
-        field-min-width: 120px;
-        value <=> ElementInk.font-family;
-        accepted(text) => { ElementInk.font-requested(text); }
-        cancelled => { ElementInk.font-cancelled(); }
-    }
-
-    if FontPicker.open : PresentFontPicker {
-        width: parent.width;
     }
 
     // Font size stepper
@@ -201,6 +179,14 @@ export component PresentFormatSection inherits VerticalLayout {
         selected(idx) => { ElementInk.requested("align", idx); }
     }
 
+    Text {
+        text: "Text Color";
+        font-size: Theme.type.caption;
+        font-weight: 600;
+        color: Theme.palette().ink-secondary;
+        horizontal-alignment: Theme.rtl ? right : left;
+    }
+
     StyleSwatchRow {
         chosen: ElementInk.color-slot;
         kind-name: "Text colour";
@@ -222,6 +208,7 @@ export component PresentFormatSection inherits VerticalLayout {
 
     if ElementInk.active-palette == "text" : LoomColorPalette {
         width: parent.width;
+        preview-kind: "text";
         swatches: ElementInk.color-swatches;
         selected-hex: ElementInk.text-color-hex;
         is-automatic: ElementInk.text-color-automatic;
@@ -241,6 +228,31 @@ export component PresentFormatSection inherits VerticalLayout {
 /// Shape fill swatches and 48-color Shape Fill picker shown under Format -> Style.
 export component PresentStyleFillSection inherits VerticalLayout {
     spacing: Theme.tokens.space.sm;
+
+    HorizontalLayout {
+        spacing: Theme.tokens.space.xs;
+        LoomButton {
+            horizontal-stretch: 1;
+            label: "Copy Style";
+            variant: "ghost";
+            clicked => { ElementInk.copy-format-style(); }
+        }
+        LoomButton {
+            horizontal-stretch: 1;
+            label: "Paste Style";
+            variant: ElementInk.format-painter-active ? "primary" : "ghost";
+            enabled: ElementInk.format-painter-active;
+            clicked => { ElementInk.apply-format-style(); }
+        }
+    }
+
+    Text {
+        text: "Shape Fill";
+        font-size: Theme.type.caption;
+        font-weight: 600;
+        color: Theme.palette().ink-secondary;
+        horizontal-alignment: Theme.rtl ? right : left;
+    }
 
     StyleSwatchRow {
         chosen: ElementInk.fill-slot;
@@ -264,6 +276,7 @@ export component PresentStyleFillSection inherits VerticalLayout {
 
     if ElementInk.active-palette == "fill" : LoomColorPalette {
         width: parent.width;
+        preview-kind: "fill";
         swatches: ElementInk.color-swatches;
         selected-hex: ElementInk.fill-color-hex;
         is-automatic: ElementInk.fill-color-automatic;

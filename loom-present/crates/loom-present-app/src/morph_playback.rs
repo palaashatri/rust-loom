@@ -161,6 +161,8 @@ fn apply_frame(
             locked: false,
             flip_h: backing.map(|e| e.flip_h).unwrap_or(false),
             flip_v: backing.map(|e| e.flip_v).unwrap_or(false),
+            anim_opacity: 1.0,
+            ..Default::default()
         });
     }
 

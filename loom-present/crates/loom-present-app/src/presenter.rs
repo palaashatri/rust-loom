@@ -176,6 +176,12 @@ pub(crate) fn sync(session: &PresentationSession) {
         window.set_next_title(
             next.map_or_else(SharedString::new, |slide| slide.title.as_str().into()),
         );
+        let pd = &document.presenter_display;
+        window.set_show_timer(pd.show_timer);
+        window.set_show_current(pd.show_current_slide);
+        window.set_show_next(pd.show_next_slide);
+        window.set_show_notes(pd.show_notes);
+        window.set_swap_displays(pd.swap_displays);
         sync_annotations(window, &presenter.tools.borrow(), index);
     });
 }

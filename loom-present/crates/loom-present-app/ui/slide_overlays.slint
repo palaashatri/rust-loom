@@ -1,0 +1,225 @@
+import { Theme } from "theme.slint";
+import { ElementVisualMeta, DocumentInk } from "object_part.slint";
+
+export struct SpacingGuide {
+    x1: float,
+    y1: float,
+    x2: float,
+    y2: float,
+    label: string,
+    horizontal: bool,
+}
+
+export component SlideGuideOverlays inherits Rectangle {
+    in property <bool> editing-enabled: true;
+    in property <[float]> snap-guides-x: [];
+    in property <[float]> snap-guides-y: [];
+    in property <[SpacingGuide]> spacing-guides: [];
+    in property <bool> marquee-visible: false;
+    in property <float> marquee-x: 0;
+    in property <float> marquee-y: 0;
+    in property <float> marquee-width: 0;
+    in property <float> marquee-height: 0;
+
+    background: transparent;
+    accessible-role: none;
+
+    for guide_x in root.snap-guides-x : Rectangle {
+        x: guide_x * parent.width / 1000.0;
+        y: 0px;
+        width: 1px;
+        height: parent.height;
+        background: Theme.palette().focus;
+        opacity: root.editing-enabled ? 0.7 : 0;
+    }
+    for guide_y in root.snap-guides-y : Rectangle {
+        x: 0px;
+        y: guide_y * parent.height / 562.5;
+        width: parent.width;
+        height: 1px;
+        background: Theme.palette().focus;
+        opacity: root.editing-enabled ? 0.7 : 0;
+    }
+    for sg in root.spacing-guides : Rectangle {
+        visible: root.editing-enabled;
+        x: min(sg.x1, sg.x2) * parent.width / 1000.0;
+        y: min(sg.y1, sg.y2) * parent.height / 562.5;
+        width: sg.horizontal ? max(2px, abs(sg.x2 - sg.x1) * parent.width / 1000.0) : 2px;
+        height: sg.horizontal ? 2px : max(2px, abs(sg.y2 - sg.y1) * parent.height / 562.5);
+        background: Theme.palette().accent;
+        opacity: 0.85;
+        Rectangle {
+            visible: sg.label != "";
+            x: (parent.width - self.width) / 2;
+            y: sg.horizontal ? -18px : (parent.height - self.height) / 2;
+            width: max(28px, sg-lbl.preferred-width + 8px);
+            height: 16px;
+            border-radius: 4px;
+            background: Theme.palette().accent;
+            sg-lbl := Text {
+                text: sg.label;
+                font-size: 9px;
+                font-weight: 700;
+                color: Theme.palette().accent-ink;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+    if root.marquee-visible && root.editing-enabled : Rectangle {
+        x: root.marquee-x * parent.width / 1000.0;
+        y: root.marquee-y * parent.height / 562.5;
+        width: root.marquee-width * parent.width / 1000.0;
+        height: root.marquee-height * parent.height / 562.5;
+        border-width: 1px;
+        border-color: Theme.palette().accent;
+        background: Theme.palette().selection-soft;
+        opacity: 0.45;
+    }
+}
+
+export component SlidePathLayer inherits Rectangle {
+    in property <bool> miniature: false;
+    in property <bool> editing-enabled: true;
+    in property <[int]> element-types: [];
+    in property <[bool]> element-selected: [];
+    in property <[ElementVisualMeta]> element-meta: [];
+    in property <length> slide-height: 562.5px;
+
+    background: transparent;
+    accessible-role: none;
+
+    for meta[idx] in root.element-meta : Rectangle {
+        visible: !root.miniature && meta.uses-path && idx < root.element-types.length;
+        x: meta.aabb-x * parent.width / 1000.0;
+        y: meta.aabb-y * parent.height / 562.5;
+        width: max(1px, meta.aabb-w * parent.width / 1000.0);
+        height: max(1px, meta.aabb-h * parent.height / 562.5);
+        opacity: meta.opacity * meta.anim-opacity;
+        accessible-role: none;
+
+        if !root.miniature && meta.fill-commands != "" && (idx < root.element-types.length && (root.element-types[idx] == 3 || root.element-types[idx] == 4 || root.element-types[idx] == 5 || meta.has-custom-fill || meta.has-gradient)) : Path {
+            width: 100%;
+            height: 100%;
+            viewbox-width: max(1.0, meta.aabb-w);
+            viewbox-height: max(1.0, meta.aabb-h);
+            commands: meta.fill-commands;
+            fill: meta.has-gradient ? @linear-gradient(180deg, meta.grad-start 0%, meta.grad-end 100%)
+                : meta.has-custom-fill ? meta.fill-color
+                : (root.element-types[idx] == 3 ? DocumentInk.shape-fill
+                : root.element-types[idx] == 4 ? DocumentInk.circle-fill
+                : root.element-types[idx] == 5 ? DocumentInk.stat-fill : transparent);
+            accessible-role: none;
+        }
+        if !root.miniature && meta.has-stroke && meta.stroke-commands != "" : Path {
+            width: 100%;
+            height: 100%;
+            viewbox-width: max(1.0, meta.aabb-w);
+            viewbox-height: max(1.0, meta.aabb-h);
+            commands: meta.stroke-commands;
+            fill: transparent;
+            stroke: meta.stroke-color;
+            stroke-width: max(1px, meta.stroke-width * root.slide-height / 562.5);
+            accessible-role: none;
+        }
+        if !root.miniature && root.editing-enabled && root.element-selected.length > idx && root.element-selected[idx] && meta.selection-commands != "" : Path {
+            width: 100%;
+            height: 100%;
+            viewbox-width: max(1.0, meta.aabb-w);
+            viewbox-height: max(1.0, meta.aabb-h);
+            commands: meta.selection-commands;
+            fill: transparent;
+            stroke: Theme.palette().accent;
+            stroke-width: 2px;
+            accessible-role: none;
+        }
+    }
+}
+
+export component SlideFooterOverlay inherits HorizontalLayout {
+    in property <string> footer-text: "";
+    in property <bool> show-slide-number: false;
+    in property <int> slide-number: 1;
+    in property <length> slide-height: 562.5px;
+
+    Text {
+        text: root.footer-text;
+        font-size: max(6px, 11 * root.slide-height / 562.5);
+        color: DocumentInk.muted;
+        vertical-alignment: center;
+    }
+    Rectangle { horizontal-stretch: 1; }
+    if root.show-slide-number : Text {
+        text: "" + root.slide-number;
+        font-size: max(6px, 11 * root.slide-height / 562.5);
+        color: DocumentInk.muted;
+        vertical-alignment: center;
+    }
+}
+
+export component SlideCursorHud inherits Rectangle {
+    in property <float> hud-x: 0;
+    in property <float> hud-y: 0;
+    in property <string> hud-text: "";
+    in property <length> slide-width: 1000px;
+    in property <length> slide-height: 562.5px;
+
+    x: clamp(root.hud-x * root.slide-width / 1000.0 + 14px, 4px, max(4px, root.slide-width - self.width - 4px));
+    y: clamp(root.hud-y * root.slide-height / 562.5 + 14px, 4px, max(4px, root.slide-height - self.height - 4px));
+    width: hud-lbl.preferred-width + 14px;
+    height: 22px;
+    border-radius: 5px;
+    background: Theme.palette().ink;
+    opacity: 0.9;
+
+    hud-lbl := Text {
+        text: root.hud-text;
+        font-size: Theme.type.caption;
+        font-weight: 600;
+        color: Theme.palette().paper;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+export component SlideLockedBadge inherits Rectangle {
+    width: 50px;
+    height: 18px;
+    border-radius: 9px;
+    background: Theme.palette().surface-raised;
+    border-width: 1px;
+    border-color: Theme.palette().border;
+    Text {
+        text: "Locked";
+        font-size: Theme.type.caption;
+        color: Theme.palette().ink-secondary;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+export component SlideTooSmallBars inherits Rectangle {
+    in property <string> content: "";
+    in property <length> text-px: 4px;
+    in property <bool> too-small: false;
+
+    property <length> bar-pitch: root.text-px * 1.25;
+    property <float> bar-chars: (self.width * 0.88) / (max(root.text-px, 1px) * 0.5);
+    property <float> bar-count: root.content == "" ? 0.0
+        : min(5.0, max(1.0, ceil(root.content.character-count / self.bar-chars)));
+    property <float> bar-last: max(0.35, min(1.0, root.content.character-count / self.bar-chars - (self.bar-count - 1.0)));
+
+    background: transparent;
+    accessible-role: none;
+
+    for slot in [0.0, 1.0, 2.0, 3.0, 4.0] : Rectangle {
+        visible: root.too-small && slot < parent.bar-count;
+        x: parent.width * 0.06;
+        y: (parent.height - parent.bar-count * parent.bar-pitch) / 2 + slot * parent.bar-pitch;
+        width: parent.width * 0.88 * (slot + 1.0 < parent.bar-count ? 1.0 : parent.bar-last);
+        height: max(1px, root.text-px * 0.45);
+        border-radius: self.height / 2;
+        background: DocumentInk.muted;
+        opacity: 0.45;
+    }
+}

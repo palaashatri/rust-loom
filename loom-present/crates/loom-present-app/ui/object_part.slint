@@ -36,6 +36,16 @@ export struct ObjectPart {
     shape-kind: string,
 }
 
+export struct BuildOrderEntry {
+    index: int,
+    target: string,
+    effect: string,
+    phase: string,
+    trigger: string,
+    duration-ms: int,
+    delay-ms: int,
+}
+
 export struct ElementVisualMeta {
     opacity: float,
     corner-radius: float,
@@ -45,6 +55,27 @@ export struct ElementVisualMeta {
     locked: bool,
     flip-h: bool,
     flip-v: bool,
+    stroke-width: float,
+    stroke-color: color,
+    has-stroke: bool,
+    stroke-dash: int,
+    has-gradient: bool,
+    grad-start: color,
+    grad-end: color,
+    grad-angle: float,
+    has-custom-fill: bool,
+    fill-color: color,
+    aabb-x: float,
+    aabb-y: float,
+    aabb-w: float,
+    aabb-h: float,
+    fill-commands: string,
+    stroke-commands: string,
+    selection-commands: string,
+    uses-path: bool,
+    anim-opacity: float,
+    anim-dx: float,
+    anim-dy: float,
 }
 
 /// The slide's own colours. They are document artwork, not window chrome, so
@@ -196,6 +227,55 @@ export global ElementInk {
     in-out property <bool> format-painter-active: false;
     callback copy-format-style();
     callback apply-format-style();
+
+    // Aspect lock, Build Order, Transition details, Picture crop/mask, Master Slides, Grouping, Comments, Media
+    in-out property <bool> aspect-locked: false;
+    in-out property <int> build-effect: 1;
+    in-out property <int> build-duration-ms: 350;
+    in-out property <int> build-delay-ms: 0;
+    in-out property <[BuildOrderEntry]> build-order-items: [];
+    callback cycle-build-effect();
+    callback add-build-full(int, int, int, int, int);
+    callback remove-build-at(int);
+    callback move-build-item(int, int);
+    callback preview-builds();
+
+    in-out property <int> transition-duration-ms: 500;
+    in-out property <int> transition-direction: 0;
+    in-out property <bool> transition-auto-advance: false;
+    callback cycle-transition-direction();
+    callback set-transition-duration(int);
+    callback toggle-transition-auto();
+    callback preview-transition();
+
+    in-out property <bool> is-picture-selected: false;
+    in-out property <string> image-mask-label: "None";
+    in-out property <string> image-crop-label: "None";
+    callback image-crop-preset(string);
+    callback image-mask-cycle();
+    callback image-instant-alpha();
+
+    in-out property <bool> master-editor-open: false;
+    in-out property <string> master-bg-hex: "#ffffff";
+    in-out property <string> master-title-hex: "#1d1d1f";
+    in-out property <string> master-body-hex: "#4b5563";
+    in-out property <string> master-font: "Inter";
+    in-out property <string> master-footer: "";
+    in-out property <bool> master-slide-numbers: true;
+    callback open-master-editor();
+    callback apply-master-preset(int);
+    callback apply-master-to-deck(string, string, string, string, string, bool);
+
+    callback slide-indent();
+    callback slide-outdent();
+    callback toggle-slide-group(int);
+
+    in-out property <int> comment-count: 0;
+    in-out property <string> active-comment-text: "";
+    callback add-comment(string);
+    callback clear-comments();
+    callback add-media-clip(string);
+    in-out property <bool> presenter-customize-open: false;
 }
 
 /// A part drawn at the box its caller gives it. `text-scale` is the slide's
@@ -205,22 +285,36 @@ export component ObjectPartView inherits Rectangle {
     in property <length> slide-height;
     in property <float> text-scale: 1.0;
 
-    background: root.part.has-bg && root.part.shape-kind == "" ? root.part.bg : transparent;
+    in property <bool> flip-h: false;
+    in property <bool> flip-v: false;
+    in property <bool> hide-bg: false;
+    in property <bool> has-gradient: false;
+    in property <color> grad-start: transparent;
+    in property <color> grad-end: transparent;
+    in property <bool> has-stroke: false;
+    in property <color> stroke-color: transparent;
+    in property <length> stroke-width: 0px;
+
+    background: !root.hide-bg && root.part.has-bg && root.part.shape-kind == ""
+        ? (root.has-gradient ? @linear-gradient(180deg, root.grad-start 0%, root.grad-end 100%) : root.part.bg)
+        : transparent;
     border-radius: root.part.round ? self.width / 2 : 0px;
-    border-width: root.part.has-border ? 1px : 0px;
-    border-color: #d0d0d0;
+    border-width: !root.hide-bg && root.has-stroke && root.part.shape-kind == "" ? root.stroke-width : (!root.hide-bg && root.part.has-border ? 1px : 0px);
+    border-color: root.has-stroke && root.part.shape-kind == "" ? root.stroke-color : #d0d0d0;
     clip: true;
     accessible-role: none;
 
-    if root.part.shape-kind == "rounded-rect" : Rectangle {
+    if !root.hide-bg && root.part.shape-kind == "rounded-rect" : Rectangle {
         width: 100%;
         height: 100%;
         border-radius: min(self.width, self.height) * 0.22;
-        background: root.part.bg;
+        background: root.has-gradient ? @linear-gradient(180deg, root.grad-start 0%, root.grad-end 100%) : root.part.bg;
+        border-width: root.has-stroke ? root.stroke-width : 0px;
+        border-color: root.stroke-color;
         accessible-role: none;
     }
 
-    if root.part.shape-kind == "line" : Rectangle {
+    if !root.hide-bg && root.part.shape-kind == "line" : Rectangle {
         x: 0px;
         y: (parent.height - max(2px, parent.height * 0.14)) / 2;
         width: parent.width;
@@ -229,12 +323,14 @@ export component ObjectPartView inherits Rectangle {
         accessible-role: none;
     }
 
-    if root.part.shape-kind == "arrow-right" : Path {
+    if !root.hide-bg && root.part.shape-kind == "arrow-right" && !root.flip-h : Path {
         width: 100%;
         height: 100%;
         viewbox-width: 100;
         viewbox-height: 100;
-        fill: root.part.bg;
+        fill: root.has-gradient ? @linear-gradient(180deg, root.grad-start 0%, root.grad-end 100%) : root.part.bg;
+        stroke: root.has-stroke ? root.stroke-color : transparent;
+        stroke-width: root.has-stroke ? root.stroke-width : 0px;
         MoveTo { x: 0; y: 32; }
         LineTo { x: 65; y: 32; }
         LineTo { x: 65; y: 12; }
@@ -246,12 +342,33 @@ export component ObjectPartView inherits Rectangle {
         accessible-role: none;
     }
 
-    if root.part.shape-kind == "callout" : Path {
+    if !root.hide-bg && root.part.shape-kind == "arrow-right" && root.flip-h : Path {
         width: 100%;
         height: 100%;
         viewbox-width: 100;
         viewbox-height: 100;
-        fill: root.part.bg;
+        fill: root.has-gradient ? @linear-gradient(180deg, root.grad-start 0%, root.grad-end 100%) : root.part.bg;
+        stroke: root.has-stroke ? root.stroke-color : transparent;
+        stroke-width: root.has-stroke ? root.stroke-width : 0px;
+        MoveTo { x: 100; y: 32; }
+        LineTo { x: 35; y: 32; }
+        LineTo { x: 35; y: 12; }
+        LineTo { x: 0; y: 50; }
+        LineTo { x: 35; y: 88; }
+        LineTo { x: 35; y: 68; }
+        LineTo { x: 100; y: 68; }
+        Close {}
+        accessible-role: none;
+    }
+
+    if !root.hide-bg && root.part.shape-kind == "callout" && !root.flip-h && !root.flip-v : Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 100;
+        viewbox-height: 100;
+        fill: root.has-gradient ? @linear-gradient(180deg, root.grad-start 0%, root.grad-end 100%) : root.part.bg;
+        stroke: root.has-stroke ? root.stroke-color : transparent;
+        stroke-width: root.has-stroke ? root.stroke-width : 0px;
         MoveTo { x: 6; y: 6; }
         LineTo { x: 94; y: 6; }
         LineTo { x: 94; y: 74; }
@@ -259,6 +376,25 @@ export component ObjectPartView inherits Rectangle {
         LineTo { x: 20; y: 96; }
         LineTo { x: 24; y: 74; }
         LineTo { x: 6; y: 74; }
+        Close {}
+        accessible-role: none;
+    }
+
+    if !root.hide-bg && root.part.shape-kind == "callout" && (root.flip-h || root.flip-v) : Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 100;
+        viewbox-height: 100;
+        fill: root.has-gradient ? @linear-gradient(180deg, root.grad-start 0%, root.grad-end 100%) : root.part.bg;
+        stroke: root.has-stroke ? root.stroke-color : transparent;
+        stroke-width: root.has-stroke ? root.stroke-width : 0px;
+        MoveTo { x: root.flip-h ? 94 : 6; y: root.flip-v ? 94 : 6; }
+        LineTo { x: root.flip-h ? 6 : 94; y: root.flip-v ? 94 : 6; }
+        LineTo { x: root.flip-h ? 6 : 94; y: root.flip-v ? 26 : 74; }
+        LineTo { x: root.flip-h ? 62 : 38; y: root.flip-v ? 26 : 74; }
+        LineTo { x: root.flip-h ? 80 : 20; y: root.flip-v ? 4 : 96; }
+        LineTo { x: root.flip-h ? 76 : 24; y: root.flip-v ? 26 : 74; }
+        LineTo { x: root.flip-h ? 94 : 6; y: root.flip-v ? 26 : 74; }
         Close {}
         accessible-role: none;
     }

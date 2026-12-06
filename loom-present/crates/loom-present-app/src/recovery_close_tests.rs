@@ -219,7 +219,7 @@ fn close_failure_save_as_writes_visible_deck_and_allows_close() {
     assert_eq!(saved.transitions, visible.transitions);
     assert_eq!(
         launched.app.get_status_left().to_string(),
-        format!("Saved {}", save_path.display()),
+        format!("Saved {}", crate::display_file_name(&save_path)),
         "status confirms the file save without claiming a recovery checkpoint"
     );
     assert!(launched

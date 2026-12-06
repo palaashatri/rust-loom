@@ -14,14 +14,9 @@ pub(crate) fn display_title(save_path: Option<&Path>, deck_title: &str) -> Strin
         .unwrap_or_else(|| deck_title.to_owned())
 }
 
-/// The OS window title: the deck's name, a `*` while there are unsaved changes,
-/// then the application name. The in-app title bar shows the same unsaved state.
+/// The OS window title formatted for the active platform via `macos_window::format_window_title`.
 pub(crate) fn window_title(name: &str, dirty: bool) -> String {
-    if dirty {
-        format!("{name} * - Loom Present")
-    } else {
-        format!("{name} - Loom Present")
-    }
+    loom_desktop::macos_window::format_window_title(name, dirty, "Loom Present")
 }
 
 pub(crate) fn sync_macos_window(app: &crate::PresentApp, dirty: bool, save_path: Option<&Path>) {
@@ -119,21 +114,21 @@ mod tests {
         refresh(&app, &state);
         assert_eq!(
             app.get_os_window_title().as_str(),
-            "Untitled Presentation - Loom Present",
+            window_title("Untitled Presentation", false),
             "a new deck is named by its title"
         );
 
         app.invoke_add_slide();
         assert_eq!(
             app.get_os_window_title().as_str(),
-            "Untitled Presentation * - Loom Present",
+            window_title("Untitled Presentation", true),
             "unsaved work is marked in the window title"
         );
 
         app.invoke_save_deck();
         assert_eq!(
             app.get_os_window_title().as_str(),
-            "qa_deck - Loom Present",
+            window_title("qa_deck", false),
             "saving names the window after the file and clears the mark"
         );
         let _ = std::fs::remove_dir_all(dir);

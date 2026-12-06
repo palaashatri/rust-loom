@@ -150,6 +150,18 @@ export component WelcomeGuideModal inherits Rectangle {
         ][s]
     }
 
+    pure function step-try-icon(s: int) -> string {
+        [
+            "grid",
+            "layers",
+            "table",
+            "document",
+            "present",
+            "export",
+            "sparkle",
+        ][s]
+    }
+
     function step-prev() {
         if WelcomeGuideState.step > 0 {
             WelcomeGuideState.step -= 1;
@@ -310,7 +322,7 @@ export component WelcomeGuideModal inherits Rectangle {
                             padding-top: Theme.tokens.space.xs;
                             try-btn := LoomButton {
                                 label: root.step-try-label(root.clamped-step());
-                                icon: "play";
+                                icon: root.step-try-icon(root.clamped-step());
                                 variant: "secondary";
                                 accessible-name: root.step-try-label(root.clamped-step());
                                 clicked => { WelcomeGuideState.try-action(root.step-try-id(root.clamped-step())); }
@@ -358,7 +370,7 @@ export component WelcomeGuideModal inherits Rectangle {
                             }
                         }
 
-                        if key-handler.width >= 720px && Theme.text-scale < 1.35 : Text {
+                        if (Theme.rtl ? (dots-row.x - (nav-group.x + nav-group.width) >= 140px) : (nav-group.x - (dots-row.x + dots-row.width) >= 140px)) : Text {
                             text: "\u{2190} \u{2192} Navigate  \u{2022}  Esc Close";
                             color: Theme.palette().ink-secondary;
                             font-family: Theme.ui-font-family;

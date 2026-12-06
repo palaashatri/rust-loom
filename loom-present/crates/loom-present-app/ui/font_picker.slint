@@ -1,5 +1,6 @@
 import { LoomTextField } from "foundation.slint";
 import { Theme } from "theme.slint";
+import { ElementInk } from "object_part.slint";
 
 /// One line of the font list: a section heading or a font. Every filtered line
 /// is sent; the list scrolls inside an isolated Flickable.
@@ -62,7 +63,7 @@ export component PresentFontField inherits Rectangle {
         width: parent.width;
         height: parent.height;
         accessible-role: combobox;
-        accessible-label: "Font family";
+        accessible-label: ElementInk.font-family-mixed ? "Font family, mixed" : "Font family";
         accessible-value: FontPicker.current + (FontPicker.current-note != "" ? ", " + FontPicker.current-note : "");
         accessible-expandable: true;
         accessible-expanded: FontPicker.open;

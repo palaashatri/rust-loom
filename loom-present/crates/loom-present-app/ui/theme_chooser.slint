@@ -87,16 +87,11 @@ component PresentThemeOption inherits PresentThemeCard {
     VerticalLayout {
         padding: 12px;
         alignment: center;
-        spacing: 4px;
-        Text {
-            text: root.title;
-            font-size: Theme.tokens.typography.caption;
-            font-weight: 700;
-            color: DocumentInk.ink;
-            horizontal-alignment: center;
-            overflow: elide;
+        spacing: 6px;
+        HorizontalLayout {
+            alignment: center;
+            Rectangle { width: 40px; height: 2px; background: Theme.palette().accent; }
         }
-        Rectangle { width: 40px; height: 2px; background: Theme.palette().accent; }
         Text {
             text: ["One empty slide", "A title slide, then a content slide", "Title with two empty columns", "Title with room for a picture"][root.theme];
             font-size: Theme.tokens.typography.micro;
@@ -302,7 +297,9 @@ export component PresentThemeChooser inherits Rectangle {
                     // Right-to-left starts each row at the right edge.
                     grid-scroll := Flickable {
                         vertical-stretch: 1;
-                        viewport-height: theme-grid.height;
+                        interactive: true;
+                        viewport-width: self.width;
+                        viewport-height: max(self.height, theme-grid.height + Theme.tokens.space.md);
 
                         theme-grid := Rectangle {
                             width: parent.width;
@@ -429,7 +426,7 @@ export component PresentThemeChooser inherits Rectangle {
             // Footer Bar. The primary button sits at the reading end: right in
             // LTR, left in RTL; the hint fills the rest.
             Rectangle {
-                height: 56px * max(1.0, Theme.text-scale);
+                height: max(56px, Theme.scaled-control-height + Theme.tokens.space.lg);
                 background: Theme.palette().chrome;
 
                 Rectangle { x: 0px; y: 0px; width: parent.width; height: 1px; background: Theme.palette().border; }
@@ -438,7 +435,7 @@ export component PresentThemeChooser inherits Rectangle {
                     label: "Cancel";
                     variant: "secondary";
                     width: self.preferred-width;
-                    height: Theme.tokens.metrics.control-height;
+                    height: Theme.scaled-control-height;
                     x: Theme.rtl
                         ? create-button.x + create-button.width + Theme.tokens.space.lg
                         : create-button.x - Theme.tokens.space.lg - self.width;
@@ -450,7 +447,7 @@ export component PresentThemeChooser inherits Rectangle {
                     label: "Create Presentation";
                     variant: "primary";
                     width: self.preferred-width;
-                    height: Theme.tokens.metrics.control-height;
+                    height: Theme.scaled-control-height;
                     x: Theme.rtl ? Theme.tokens.space.xl : parent.width - Theme.tokens.space.xl - self.width;
                     y: (parent.height - self.height) / 2;
                     clicked => { root.create-theme(root.theme-selected); }

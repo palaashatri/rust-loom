@@ -1,12 +1,11 @@
-import { LabeledToolbar, ToolbarSpacer } from "components.slint";
-import { LoomMenuItem, LoomToolbarItem, LoomOverflowTrigger } from "foundation.slint";
+import { LoomLabeledToolbar, LoomToolbarSpacer, LoomMenuItem, LoomToolbarItem, LoomOverflowTrigger, LoomIconButton } from "foundation.slint";
 import { ElementInk } from "object_part.slint";
 import { Theme } from "theme.slint";
 
 /// One icon-over-label row in three groups: View/Zoom/Add Slide on the
-/// reading-start side, Insert/Text/Shape in the middle, Play and the three
+/// reading-start side, Media/Table/Chart/Text/Shape/Comment in the middle, Play and the three
 /// inspector tabs on the reading-end side.
-export component PresentActionToolbar inherits LabeledToolbar {
+export component PresentActionToolbar inherits LoomLabeledToolbar {
     in property <bool> overflow: false;
     /// Compact icon-only chrome: distinguish a toolbar mode button from the
     /// local menu's top-level item with the same visible caption.
@@ -21,11 +20,15 @@ export component PresentActionToolbar inherits LabeledToolbar {
     callback toggle-view-menu(length);
     callback toggle-zoom-menu(length);
     callback add-slide;
+    callback choose-slide-layout(length);
     callback add-text;
     callback add-shape;
+    callback choose-shape(length);
     callback add-picture;
+    callback choose-media(length);
     callback add-table;
     callback add-chart;
+    callback add-comment;
     callback toggle-preview;
     callback show-inspector-tab(int);
     callback overflow-requested;
@@ -62,21 +65,31 @@ export component PresentActionToolbar inherits LabeledToolbar {
             label: "Add Slide";
             clicked => { root.add-slide(); }
         }
+        if !root.compact : LoomIconButton {
+            icon: "chevron-down";
+            label: "Choose slide layout";
+            width: 24px;
+            clicked => { root.choose-slide-layout(self.absolute-position.x); }
+        }
 
-        ToolbarSpacer { }
+        LoomToolbarSpacer { }
 
         LoomToolbarItem {
             icon: "image";
-            label: "Insert";
+            label: "Media";
             clicked => { root.add-picture(); }
         }
-        // Wide windows only: narrow ones reach it from the Slide menu and palette.
+        if !root.compact : LoomIconButton {
+            icon: "chevron-down";
+            label: "Choose media";
+            width: 24px;
+            clicked => { root.choose-media(self.absolute-position.x); }
+        }
         if !root.overflow : LoomToolbarItem {
             icon: "table";
             label: "Table";
             clicked => { root.add-table(); }
         }
-        // Wide windows only: narrow ones reach it from the Slide menu and palette.
         if !root.overflow : LoomToolbarItem {
             icon: "chart";
             label: "Chart";
@@ -93,8 +106,19 @@ export component PresentActionToolbar inherits LabeledToolbar {
             label: "Shape";
             clicked => { root.add-shape(); }
         }
+        if !root.compact : LoomIconButton {
+            icon: "chevron-down";
+            label: "Choose shape";
+            width: 24px;
+            clicked => { root.choose-shape(self.absolute-position.x); }
+        }
+        if !root.overflow : LoomToolbarItem {
+            icon: "comment";
+            label: "Comment";
+            clicked => { root.add-comment(); }
+        }
 
-        ToolbarSpacer { }
+        LoomToolbarSpacer { }
 
         LoomToolbarItem {
             icon: "play";
@@ -157,8 +181,19 @@ export component PresentActionToolbar inherits LabeledToolbar {
             clicked => { root.toggle-preview(); }
         }
 
-        ToolbarSpacer { }
+        LoomToolbarSpacer { }
 
+        if !root.overflow : LoomToolbarItem {
+            icon: "comment";
+            label: "Comment";
+            clicked => { root.add-comment(); }
+        }
+        if !root.compact : LoomIconButton {
+            icon: "chevron-down";
+            label: "Choose shape";
+            width: 24px;
+            clicked => { root.choose-shape(self.absolute-position.x + self.width); }
+        }
         LoomToolbarItem {
             icon: "shape";
             label: "Shape";
@@ -169,27 +204,37 @@ export component PresentActionToolbar inherits LabeledToolbar {
             label: "Text";
             clicked => { root.add-text(); }
         }
-        // Wide windows only: narrow ones reach it from the Slide menu and palette.
         if !root.overflow : LoomToolbarItem {
             icon: "chart";
             label: "Chart";
             accessible-name: "Paste Chart from Sheets";
             clicked => { root.add-chart(); }
         }
-        // Wide windows only: narrow ones reach it from the Slide menu and palette.
         if !root.overflow : LoomToolbarItem {
             icon: "table";
             label: "Table";
             clicked => { root.add-table(); }
         }
+        if !root.compact : LoomIconButton {
+            icon: "chevron-down";
+            label: "Choose media";
+            width: 24px;
+            clicked => { root.choose-media(self.absolute-position.x + self.width); }
+        }
         LoomToolbarItem {
             icon: "image";
-            label: "Insert";
+            label: "Media";
             clicked => { root.add-picture(); }
         }
 
-        ToolbarSpacer { }
+        LoomToolbarSpacer { }
 
+        if !root.compact : LoomIconButton {
+            icon: "chevron-down";
+            label: "Choose slide layout";
+            width: 24px;
+            clicked => { root.choose-slide-layout(self.absolute-position.x + self.width); }
+        }
         LoomToolbarItem {
             icon: "slide";
             label: "Add Slide";

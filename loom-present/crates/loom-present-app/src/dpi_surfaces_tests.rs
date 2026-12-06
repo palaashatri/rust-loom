@@ -95,6 +95,9 @@ fn scale_factor_is_independent_of_text_scale() {
             scale_factor: 1.0,
             open: None,
             theme_chooser: false,
+            perf_hud: false,
+            show_help: false,
+            show_version: false,
         };
         let mut it = extra.iter();
         while let Some(flag) = it.next() {

@@ -431,6 +431,7 @@ fn high_contrast_segmented_control_draws_no_partial_dividers() {
     app.set_show_inspector(true);
     app.set_inspector_tab(0);
     app.set_active_template_index(0);
+    app.set_selection_count(0);
     let image = snapshot_component(app, 1920.0, 1200.0, 1.0).unwrap();
 
     // The Layout Template control is selected on Title; check the boundary
@@ -492,7 +493,7 @@ fn toolbar_icons_and_caption_glyphs_scale_with_text() {
             .find_first()
             .expect("close glyph");
         measured.push((icon.size().width, glyph.size().width));
-        for label in ["Add Slide", "Insert", "Play", "Close window"] {
+        for label in ["Add Slide", "Media", "Play", "Close window"] {
             let b = named_button(app, label);
             let p = b.absolute_position();
             let s = b.size();

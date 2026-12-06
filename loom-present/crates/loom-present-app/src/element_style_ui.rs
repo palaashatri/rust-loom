@@ -65,6 +65,18 @@ pub(crate) fn publish(
 ) {
     parity_ui::publish_selection_effects(app, session);
     let ink = app.global::<ElementInk>();
+    let is_pic = element.element_type == loom_present_core::ElementType::Picture;
+    ink.set_is_picture_selected(is_pic);
+    if is_pic {
+        let eff = element.effects.as_ref();
+        let mask_label = eff.and_then(|x| x.mask).map_or("None", |m| m.label());
+        let crop_label = match eff.and_then(|x| x.crop) {
+            Some(c) if !c.is_identity() => "Cropped",
+            _ => "None",
+        };
+        ink.set_image_mask_label(mask_label.into());
+        ink.set_image_crop_label(crop_label.into());
+    }
     let Some(active_look) = look(element) else {
         ink.set_available(false);
         return;
@@ -267,7 +279,19 @@ pub(crate) fn publish_document(app: &PresentApp, session: &PresentationSession) 
     let wide = session.document.aspect_ratio_wide;
     app.set_aspect_ratio_wide(wide);
     ink.set_aspect_ratio(if wide { "16:9" } else { "4:3" }.into());
-    ink.set_deck_stats(format!("{} slide(s)", session.document.slides.len()).into());
+    let slides_n = session.document.slides.len();
+    let dims = if wide {
+        "1000 × 562.5 pt"
+    } else {
+        "1000 × 750 pt"
+    };
+    ink.set_deck_stats(
+        format!(
+            "{slides_n} {} · {dims}",
+            if slides_n == 1 { "slide" } else { "slides" }
+        )
+        .into(),
+    );
     let active_layout = session
         .document
         .active_slide()
@@ -293,6 +317,7 @@ pub(crate) fn publish_document(app: &PresentApp, session: &PresentationSession) 
 pub(crate) fn clear(app: &PresentApp) {
     let ink = app.global::<ElementInk>();
     ink.set_available(false);
+    ink.set_is_picture_selected(false);
     ink.set_font_family("".into());
     ink.set_font_family_mixed(false);
 }
@@ -343,7 +368,12 @@ fn parse_number(field: &str, text: &str) -> Option<f32> {
         .filter(|value| value.is_finite())
 }
 
-pub(crate) fn apply_geometry(state: &GuiState, field: &str, text: &str) -> Result<bool, String> {
+pub(crate) fn apply_geometry_with_aspect(
+    state: &GuiState,
+    field: &str,
+    text: &str,
+    aspect_locked: bool,
+) -> Result<bool, String> {
     if text.trim().is_empty() {
         return Ok(false);
     }
@@ -387,8 +417,22 @@ pub(crate) fn apply_geometry(state: &GuiState, field: &str, text: &str) -> Resul
     Ok(match field {
         "x" => session.transform_element(&id, value, y, width, height),
         "y" => session.transform_element(&id, x, value, width, height),
-        "w" => session.transform_element(&id, x, y, value, height),
-        "h" => session.transform_element(&id, x, y, width, value),
+        "w" => {
+            let new_h = if aspect_locked && width > 1.0 {
+                (height * (value / width)).max(10.0)
+            } else {
+                height
+            };
+            session.transform_element(&id, x, y, value, new_h)
+        }
+        "h" => {
+            let new_w = if aspect_locked && height > 1.0 {
+                (width * (value / height)).max(10.0)
+            } else {
+                width
+            };
+            session.transform_element(&id, x, y, new_w, value)
+        }
         "rot" => session.set_element_rotation(&id, value),
         _ => false,
     })
@@ -784,7 +828,9 @@ pub(crate) fn wire(app: &PresentApp, state: &Rc<GuiState>) {
         let (state, app_ref) = (state.clone(), app.as_weak());
         ink.on_geometry_requested(move |field, text| {
             let Some(app) = app_ref.upgrade() else { return };
-            let message = apply_geometry(&state, field.as_str(), text.as_str()).err();
+            let locked = app.global::<ElementInk>().get_aspect_locked();
+            let message =
+                apply_geometry_with_aspect(&state, field.as_str(), text.as_str(), locked).err();
             // Whatever happened, the fields show the object's real values again.
             refresh(&app, &state);
             if let Some(message) = message {

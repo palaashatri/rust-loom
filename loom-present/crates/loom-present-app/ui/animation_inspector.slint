@@ -1,51 +1,161 @@
 import { Theme } from "theme.slint";
-import { LoomButton } from "foundation.slint";
+import { LoomButton, LoomIconButton, LoomSectionHeader } from "foundation.slint";
+import { ElementInk } from "object_part.slint";
 
 export component AnimationInspector inherits VerticalLayout {
     in property <bool> has-selection: false;
-    in-out property <bool> expanded: false;
     in property <int> build-count: 0;
     in property <int> selected-phase: 0; // 0=BuildIn, 1=Action, 2=BuildOut
     in property <int> selected-trigger: 0; // 0=OnClick, 1=WithPrevious, 2=AfterPrevious
 
-    callback add-build(int, int); // phase, trigger
+    callback add-build(int, int);
     callback remove-last-build();
     callback cycle-phase();
     callback cycle-trigger();
 
-    spacing: 2px;
+    spacing: Theme.tokens.space.xs;
 
-    LoomButton {
-        label: root.expanded ? "Hide Animate ▴" : "Animate (" + root.build-count + ") ▾";
-        variant: "ghost";
-        accessible-name: root.expanded ? "Hide animation controls" : "Show animation controls";
-        clicked => { root.expanded = !root.expanded; }
+    LoomSectionHeader { title: "Build Animation (" + root.build-count + ")"; }
+
+    HorizontalLayout {
+        spacing: Theme.tokens.space.xs;
+        LoomButton {
+            horizontal-stretch: 1;
+            label: root.selected-phase == 0 ? "Build In" : (root.selected-phase == 1 ? "Action" : "Build Out");
+            variant: "secondary";
+            clicked => { root.cycle-phase(); }
+        }
+        LoomButton {
+            horizontal-stretch: 1;
+            label: root.selected-trigger == 0 ? "On Click" : (root.selected-trigger == 1 ? "With Prev" : "After Prev");
+            variant: "secondary";
+            clicked => { root.cycle-trigger(); }
+        }
     }
 
-    if root.expanded : VerticalLayout {
+    LoomButton {
+        label: "Effect: " + ["Appear", "Fade In", "Fly In Left", "Fly In Right", "Zoom In", "Fade Out", "Fly Out Left", "Fly Out Right", "Zoom Out", "Pulse"][ElementInk.build-effect];
+        variant: "secondary";
+        clicked => { ElementInk.cycle-build-effect(); }
+    }
+
+    HorizontalLayout {
         spacing: Theme.tokens.space.xs;
-        HorizontalLayout {
-            spacing: Theme.tokens.space.xs;
-            LoomButton {
-                label: root.selected-phase == 0 ? "Build In" : (root.selected-phase == 1 ? "Action" : "Build Out");
-                clicked => { root.cycle-phase(); }
-            }
-            LoomButton {
-                label: root.selected-trigger == 0 ? "On Click" : (root.selected-trigger == 1 ? "With Prev" : "After Prev");
-                clicked => { root.cycle-trigger(); }
+        cross-axis-alignment: center;
+        Text {
+            text: "Duration " + ElementInk.build-duration-ms + "ms";
+            font-size: Theme.type.caption;
+            color: Theme.palette().ink-secondary;
+            horizontal-stretch: 1;
+        }
+        LoomIconButton {
+            icon: "minus";
+            label: "Decrease build duration";
+            clicked => { ElementInk.build-duration-ms = max(100, ElementInk.build-duration-ms - 100); }
+        }
+        LoomIconButton {
+            icon: "plus";
+            label: "Increase build duration";
+            clicked => { ElementInk.build-duration-ms = min(2000, ElementInk.build-duration-ms + 100); }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: Theme.tokens.space.xs;
+        cross-axis-alignment: center;
+        Text {
+            text: "Delay " + ElementInk.build-delay-ms + "ms";
+            font-size: Theme.type.caption;
+            color: Theme.palette().ink-secondary;
+            horizontal-stretch: 1;
+        }
+        LoomIconButton {
+            icon: "minus";
+            label: "Decrease build delay";
+            clicked => { ElementInk.build-delay-ms = max(0, ElementInk.build-delay-ms - 100); }
+        }
+        LoomIconButton {
+            icon: "plus";
+            label: "Increase build delay";
+            clicked => { ElementInk.build-delay-ms = min(2000, ElementInk.build-delay-ms + 100); }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: Theme.tokens.space.xs;
+        LoomButton {
+            horizontal-stretch: 1;
+            label: "+ Add Build";
+            variant: "primary";
+            enabled: root.has-selection;
+            clicked => {
+                ElementInk.add-build-full(
+                    root.selected-phase,
+                    root.selected-trigger,
+                    ElementInk.build-effect,
+                    ElementInk.build-duration-ms,
+                    ElementInk.build-delay-ms
+                );
             }
         }
+        LoomButton {
+            label: "Preview";
+            icon: "play";
+            variant: "secondary";
+            enabled: root.build-count > 0;
+            clicked => { ElementInk.preview-builds(); }
+        }
+    }
+
+    if ElementInk.build-order-items.length > 0 : LoomSectionHeader { title: "Build Order"; }
+
+    for item in ElementInk.build-order-items : Rectangle {
+        height: 44px;
+        border-radius: Theme.tokens.metrics.radius-small;
+        background: Theme.palette().surface-raised;
+        border-width: 1px;
+        border-color: Theme.palette().border;
+
         HorizontalLayout {
-            spacing: Theme.tokens.space.xs;
-            LoomButton {
-                label: "+ Add Build";
-                enabled: root.has-selection;
-                clicked => { root.add-build(root.selected-phase, root.selected-trigger); }
+            padding-left: Theme.tokens.space.sm;
+            padding-right: Theme.tokens.space.xs;
+            spacing: 2px;
+            cross-axis-alignment: center;
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                Text {
+                    text: (item.index + 1) + ". " + item.target + " (" + item.effect + ")";
+                    font-size: Theme.type.caption;
+                    font-weight: 600;
+                    color: Theme.palette().ink;
+                    overflow: elide;
+                }
+                Text {
+                    text: item.phase + " • " + item.trigger + " • " + item.duration-ms + "ms";
+                    font-size: Theme.type.micro;
+                    color: Theme.palette().ink-secondary;
+                    overflow: elide;
+                }
             }
-            LoomButton {
-                label: "Remove";
-                enabled: root.build-count > 0;
-                clicked => { root.remove-last-build(); }
+
+            LoomIconButton {
+                icon: "chevron-up";
+                label: "Move build earlier";
+                enabled: item.index > 0;
+                clicked => { ElementInk.move-build-item(item.index, -1); }
+            }
+            LoomIconButton {
+                icon: "chevron-down";
+                label: "Move build later";
+                enabled: item.index + 1 < ElementInk.build-order-items.length;
+                clicked => { ElementInk.move-build-item(item.index, 1); }
+            }
+            LoomIconButton {
+                icon: "trash-2";
+                label: "Remove build";
+                clicked => { ElementInk.remove-build-at(item.index); }
             }
         }
     }

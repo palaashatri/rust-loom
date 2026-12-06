@@ -280,7 +280,7 @@ fn bench_size(slides: usize, mode: &str) {
     let bytes = save_presentation_session(&session).expect("save");
     let save_ms = ms(t);
     let t = Instant::now();
-    let loaded = load_presentation_session(&bytes).expect("load");
+    let loaded = loom_present_core::load_presentation_session(&bytes).expect("load");
     let load_ms = ms(t);
     let t = Instant::now();
     let pdf = loom_present_core::export_pdf(&session.document);

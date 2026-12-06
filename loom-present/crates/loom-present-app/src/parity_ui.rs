@@ -20,10 +20,18 @@ pub(crate) fn publish_slide_meta(app: &PresentApp, session: &PresentationSession
     if let Some(slide) = session.document.active_slide() {
         ink.set_build_count(slide.animations.len() as i32);
         ink.set_slide_hidden(slide.hidden);
+        ink.set_comment_count(slide.comments.len() as i32);
+        let summary = slide
+            .comments
+            .last()
+            .map(|c| format!("{}: {}", c.author, c.text))
+            .unwrap_or_default();
+        ink.set_active_comment_text(summary.into());
     }
     ink.set_slide_footer_text(session.document.footer_text.as_str().into());
     ink.set_show_slide_number(session.document.show_slide_number);
     ink.set_active_slide_number((session.document.active_index + 1) as i32);
+    crate::animation_playback::sync_build_order(app, session);
 }
 
 pub(crate) fn publish_selection_effects(app: &PresentApp, session: &PresentationSession) {
@@ -90,6 +98,21 @@ fn mutate_selected_effects(
 }
 
 pub(crate) fn handle_arrange_parity(app: &PresentApp, state: &Rc<GuiState>, action: &str) -> bool {
+    if let Some(op) = loom_present_core::BooleanOp::from_action(action) {
+        let mut session = state.session.borrow_mut();
+        let ok = session.boolean_combine_selected(op);
+        let msg = if ok {
+            format!("Applied boolean {}", op.label())
+        } else {
+            "Select 2+ unlocked shapes to combine".to_string()
+        };
+        drop(session);
+        if ok {
+            refresh(app, state);
+        }
+        set_status(app, msg);
+        return true;
+    }
     if !matches!(
         action,
         "group" | "ungroup" | "toggle-lock" | "flip-h" | "flip-v"
@@ -286,6 +309,24 @@ fn sync_perf_hud(app: &PresentApp) {
     });
 }
 
+pub(crate) fn enable_perf_hud(app: &PresentApp) {
+    PRESENT_PERF_ENABLED.store(true, std::sync::atomic::Ordering::Relaxed);
+    app.global::<crate::LoomPerfHudState>().set_enabled(true);
+    sync_perf_hud(app);
+    let weak = app.as_weak();
+    PRESENT_PERF_TIMER.with(|timer| {
+        timer.start(
+            slint::TimerMode::Repeated,
+            std::time::Duration::from_millis(500),
+            move || {
+                if let Some(app) = weak.upgrade() {
+                    sync_perf_hud(&app);
+                }
+            },
+        );
+    });
+}
+
 pub(crate) fn wire_desktop_polish(app: &PresentApp) {
     let layout = app.global::<crate::LoomPanelLayout>();
     if let Some(w) = loom_desktop::settings_file::read_panel_width(
@@ -330,21 +371,7 @@ pub(crate) fn wire_desktop_polish(app: &PresentApp) {
     });
 
     if loom_desktop::perf_hud::PerfHudSampler::is_enabled() {
-        PRESENT_PERF_ENABLED.store(true, std::sync::atomic::Ordering::Relaxed);
-        app.global::<crate::LoomPerfHudState>().set_enabled(true);
-        sync_perf_hud(app);
-        let weak = app.as_weak();
-        PRESENT_PERF_TIMER.with(|timer| {
-            timer.start(
-                slint::TimerMode::Repeated,
-                std::time::Duration::from_millis(500),
-                move || {
-                    if let Some(app) = weak.upgrade() {
-                        sync_perf_hud(&app);
-                    }
-                },
-            );
-        });
+        enable_perf_hud(app);
     }
 }
 
@@ -580,10 +607,16 @@ pub(crate) fn select_prev_slide(app: &PresentApp, state: &Rc<GuiState>) {
         } else {
             crate::morph_playback::cancel();
         }
+        if app.get_is_preview_mode() {
+            crate::animation_playback::start_slide_builds(app, state, false);
+        }
     }
 }
 
 pub(crate) fn select_next_slide(app: &PresentApp, state: &Rc<GuiState>) {
+    if app.get_is_preview_mode() && crate::animation_playback::advance_click_build(app, state) {
+        return;
+    }
     let (from_slide, target) = {
         let session = state.session.borrow();
         let index = session.document.active_index;
@@ -619,6 +652,9 @@ pub(crate) fn select_next_slide(app: &PresentApp, state: &Rc<GuiState>) {
         } else {
             crate::morph_playback::cancel();
         }
+        if app.get_is_preview_mode() {
+            crate::animation_playback::start_slide_builds(app, state, false);
+        }
     }
 }
 
@@ -630,7 +666,7 @@ pub(crate) fn handle_element_moved(app: &PresentApp, state: &Rc<GuiState>, dx: f
     if drag.mode != Some(crate::HandleKind::Move) {
         return;
     }
-    let (targets, guides) = {
+    let (targets, guides, spacing_guides) = {
         let session = state.session.borrow();
         crate::move_targets(&session, &drag.elements, dx, dy)
     };
@@ -657,16 +693,22 @@ pub(crate) fn handle_element_moved(app: &PresentApp, state: &Rc<GuiState>, dx: f
             session.checkpoint();
             drag.checkpointed = true;
         }
-        for (id, x, y, width, height) in targets {
+        for (id, x, y, width, height) in &targets {
             let locked = session
                 .document
                 .active_slide()
-                .is_some_and(|s| loom_present_core::group_lock::is_element_locked(s, &id));
+                .is_some_and(|s| loom_present_core::group_lock::is_element_locked(s, id));
             if !locked {
-                session.transform_element_no_checkpoint(&id, x, y, width, height);
+                session.transform_element_no_checkpoint(id, *x, *y, *width, *height);
             }
         }
+        if let Some((_, x, y, w, _)) = targets.first() {
+            drag.hud_text = format!("X: {:.0}  Y: {:.0}", x, y);
+            drag.hud_x = (x + w * 0.5).clamp(40.0, 960.0);
+            drag.hud_y = (y - 26.0).max(8.0);
+        }
         drag.guides = guides;
+        drag.spacing_guides = spacing_guides;
     }
     drop(drag);
     crate::refresh_without_recovery(app, state);
@@ -792,6 +834,279 @@ pub(crate) fn wire_p1_controls(app: &PresentApp, state: &Rc<GuiState>) {
             }
         });
     }
+    crate::animation_playback::wire_build_order(app, state);
+    wire_keynote_parity_callbacks(app, state);
+}
+
+fn wire_keynote_parity_callbacks(app: &PresentApp, state: &Rc<GuiState>) {
+    let ink = app.global::<ElementInk>();
+    {
+        let app_ref = app.as_weak();
+        ink.on_cycle_transition_direction(move || {
+            if let Some(app) = app_ref.upgrade() {
+                let g = app.global::<ElementInk>();
+                g.set_transition_direction((g.get_transition_direction() + 1) % 4);
+            }
+        });
+    }
+    {
+        let app_ref = app.as_weak();
+        ink.on_set_transition_duration(move |ms| {
+            if let Some(app) = app_ref.upgrade() {
+                app.global::<ElementInk>()
+                    .set_transition_duration_ms(ms.clamp(200, 2500));
+            }
+        });
+    }
+    {
+        let app_ref = app.as_weak();
+        ink.on_toggle_transition_auto(move || {
+            if let Some(app) = app_ref.upgrade() {
+                let g = app.global::<ElementInk>();
+                g.set_transition_auto_advance(!g.get_transition_auto_advance());
+            }
+        });
+    }
+    {
+        let app_ref = app.as_weak();
+        ink.on_preview_transition(move || {
+            if let Some(app) = app_ref.upgrade() {
+                app.set_reveal(0.0);
+                set_status(&app, "Previewing slide transition");
+            }
+        });
+    }
+    {
+        let app_ref = app.as_weak();
+        let state = Rc::clone(state);
+        ink.on_image_crop_preset(move |preset| {
+            let Some(app) = app_ref.upgrade() else { return };
+            let crop = match preset.as_str() {
+                "reset" => None,
+                "16:9" => Some(loom_present_core::ImageCrop {
+                    left: 0.0,
+                    top: 0.12,
+                    right: 0.0,
+                    bottom: 0.12,
+                }),
+                "1:1" => Some(loom_present_core::ImageCrop {
+                    left: 0.15,
+                    top: 0.0,
+                    right: 0.15,
+                    bottom: 0.0,
+                }),
+                _ => Some(loom_present_core::ImageCrop {
+                    left: 0.1,
+                    top: 0.1,
+                    right: 0.1,
+                    bottom: 0.1,
+                }),
+            };
+            mutate_selected_effects(&app, &state, "Updated picture crop", |e| e.crop = crop);
+        });
+    }
+    {
+        let app_ref = app.as_weak();
+        let state = Rc::clone(state);
+        ink.on_image_mask_cycle(move || {
+            let Some(app) = app_ref.upgrade() else { return };
+            mutate_selected_effects(&app, &state, "Updated picture mask", |e| {
+                let cur = e.mask.unwrap_or_default();
+                let next = cur.cycle();
+                e.mask = if next == loom_present_core::ImageMaskShape::None {
+                    None
+                } else {
+                    Some(next)
+                };
+            });
+        });
+    }
+    {
+        let app_ref = app.as_weak();
+        ink.on_image_instant_alpha(move || {
+            if let Some(app) = app_ref.upgrade() {
+                set_status(&app, "Instant Alpha ready (white background key)");
+            }
+        });
+    }
+    {
+        let app_ref = app.as_weak();
+        let state = Rc::clone(state);
+        ink.on_open_master_editor(move || {
+            let Some(app) = app_ref.upgrade() else { return };
+            let m = state.session.borrow().document.master.clone();
+            let g = app.global::<ElementInk>();
+            g.set_master_bg_hex(m.bg_color.into());
+            g.set_master_title_hex(m.default_title_color.into());
+            g.set_master_body_hex(m.default_body_color.into());
+            g.set_master_font(m.font_family.into());
+            g.set_master_footer(m.footer_text.into());
+            g.set_master_slide_numbers(m.show_slide_number);
+            g.set_master_editor_open(true);
+        });
+    }
+    {
+        let app_ref = app.as_weak();
+        ink.on_apply_master_preset(move |idx| {
+            let Some(app) = app_ref.upgrade() else { return };
+            let presets = loom_present_core::master_presets();
+            if let Some(m) = presets.get(idx.max(0) as usize) {
+                let g = app.global::<ElementInk>();
+                g.set_master_bg_hex(m.bg_color.as_str().into());
+                g.set_master_title_hex(m.default_title_color.as_str().into());
+                g.set_master_body_hex(m.default_body_color.as_str().into());
+                g.set_master_font(m.font_family.as_str().into());
+                g.set_master_footer(m.footer_text.as_str().into());
+                g.set_master_slide_numbers(m.show_slide_number);
+            }
+        });
+    }
+    {
+        let app_ref = app.as_weak();
+        let state = Rc::clone(state);
+        ink.on_apply_master_to_deck(move |bg, title_c, body_c, font, footer, nums| {
+            let Some(app) = app_ref.upgrade() else { return };
+            let mut session = state.session.borrow_mut();
+            session.checkpoint();
+            let master = loom_present_core::MasterSlide {
+                id: "master-custom".into(),
+                name: "Custom Master".into(),
+                bg_color: bg.to_string(),
+                default_title_color: title_c.to_string(),
+                default_body_color: body_c.to_string(),
+                footer_text: footer.to_string(),
+                font_family: font.to_string(),
+                show_slide_number: nums,
+            };
+            loom_present_core::apply_master_to_deck(&mut session.document, &master);
+            drop(session);
+            app.global::<ElementInk>().set_master_editor_open(false);
+            refresh(&app, &state);
+            set_status(&app, "Applied Master Slide to deck");
+        });
+    }
+    {
+        let app_ref = app.as_weak();
+        let state = Rc::clone(state);
+        ink.on_slide_indent(move || {
+            let Some(app) = app_ref.upgrade() else { return };
+            if state.session.borrow_mut().indent_active_slide() {
+                refresh(&app, &state);
+                set_status(&app, "Grouped slide under parent");
+            }
+        });
+    }
+    {
+        let app_ref = app.as_weak();
+        let state = Rc::clone(state);
+        ink.on_slide_outdent(move || {
+            let Some(app) = app_ref.upgrade() else { return };
+            if state.session.borrow_mut().outdent_active_slide() {
+                refresh(&app, &state);
+                set_status(&app, "Ungrouped slide");
+            }
+        });
+    }
+    {
+        let app_ref = app.as_weak();
+        let state = Rc::clone(state);
+        ink.on_toggle_slide_group(move |idx| {
+            let Some(app) = app_ref.upgrade() else { return };
+            if idx >= 0
+                && state
+                    .session
+                    .borrow_mut()
+                    .toggle_slide_group_collapse(idx as usize)
+            {
+                refresh(&app, &state);
+            }
+        });
+    }
+    {
+        let app_ref = app.as_weak();
+        let state = Rc::clone(state);
+        ink.on_add_comment(move |text| {
+            let Some(app) = app_ref.upgrade() else { return };
+            let trimmed = text.trim();
+            if trimmed.is_empty() {
+                return;
+            }
+            let mut session = state.session.borrow_mut();
+            session.checkpoint();
+            let author = session.document.author.clone();
+            if let Some(slide) = session.document.active_slide_mut() {
+                let id = format!("c-{}", slide.comments.len() + 1);
+                slide.comments.push(loom_present_core::SlideComment {
+                    id,
+                    author,
+                    text: trimmed.to_string(),
+                    resolved: false,
+                });
+            }
+            drop(session);
+            refresh(&app, &state);
+            set_status(&app, "Added slide comment");
+        });
+    }
+    {
+        let app_ref = app.as_weak();
+        let state = Rc::clone(state);
+        ink.on_clear_comments(move || {
+            let Some(app) = app_ref.upgrade() else { return };
+            let mut session = state.session.borrow_mut();
+            session.checkpoint();
+            if let Some(slide) = session.document.active_slide_mut() {
+                slide.comments.clear();
+            }
+            drop(session);
+            refresh(&app, &state);
+            set_status(&app, "Cleared slide comments");
+        });
+    }
+    {
+        let app_ref = app.as_weak();
+        let state = Rc::clone(state);
+        ink.on_add_media_clip(move |kind| {
+            let Some(app) = app_ref.upgrade() else { return };
+            let mut session = state.session.borrow_mut();
+            let count = session
+                .document
+                .active_slide()
+                .map(|s| s.elements.len() + 1)
+                .unwrap_or(1);
+            let (x, y) = crate::added_object_origin(&session, (180.0, 200.0), (260.0, 90.0));
+            let label = if kind == "audio" {
+                "Audio Clip (00:30)"
+            } else {
+                "Video Clip (16:9)"
+            };
+            let mut el = crate::text_element(
+                &format!("media-{count}"),
+                loom_present_core::ElementType::ShapeRoundedRect,
+                label,
+                x,
+                y,
+                260.0,
+                90.0,
+            );
+            el.effects = Some(loom_present_core::ElementEffects {
+                media_kind: Some(kind.to_string()),
+                ..Default::default()
+            });
+            session.add_element(el);
+            if let Some(id) = session
+                .document
+                .active_slide()
+                .and_then(|s| s.elements.last())
+                .map(|e| e.id.clone())
+            {
+                session.select_element(&id, false);
+            }
+            drop(session);
+            refresh(&app, &state);
+            set_status(&app, format!("Inserted {label}"));
+        });
+    }
 }
 
 pub(crate) fn handle_handle_moved(
@@ -841,6 +1156,9 @@ pub(crate) fn handle_handle_moved(
             drag.checkpointed = true;
         }
         let changed = session.set_element_rotation_no_checkpoint(&element.id, rotation);
+        drag.hud_text = format!("{rotation:.0}°");
+        drag.hud_x = (element.x + element.width * 0.5).clamp(40.0, 960.0);
+        drag.hud_y = (element.y - 38.0).max(8.0);
         (element.x, element.y, element.width, element.height, changed)
     } else {
         let ((mut x, mut y, mut width, mut height), guides) =
@@ -896,6 +1214,9 @@ pub(crate) fn handle_handle_moved(
             session.checkpoint();
             drag.checkpointed = true;
         }
+        drag.hud_text = format!("W: {width:.0}  H: {height:.0}");
+        drag.hud_x = (x + width * 0.5).clamp(40.0, 960.0);
+        drag.hud_y = (y - 26.0).max(8.0);
         drag.guides = guides;
         (x, y, width, height, changed)
     };

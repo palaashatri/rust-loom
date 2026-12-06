@@ -1,0 +1,152 @@
+import { Theme } from "theme.slint";
+import { LoomButton, LoomSectionHeader, LoomTextField } from "foundation.slint";
+import { ElementInk } from "object_part.slint";
+
+/// Interactive Master Slide & Layout Editor modal (Keynote Edit Slide Layouts).
+export component MasterSlideEditorModal inherits Rectangle {
+    in-out property <bool> open: ElementInk.master-editor-open;
+
+    width: 100%;
+    height: 100%;
+    visible: root.open;
+    background: Theme.palette().scrim;
+
+    TouchArea { width: 100%; height: 100%; }
+
+    Rectangle {
+        width: min(760px, max(480px, parent.width - 48px));
+        height: min(520px, max(400px, parent.height - 48px));
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: Theme.tokens.metrics.radius-large;
+        background: Theme.palette().surface;
+        border-width: 1px;
+        border-color: Theme.palette().border-strong;
+        drop-shadow-blur: 28px;
+        drop-shadow-offset-y: 8px;
+        drop-shadow-color: Theme.palette().shadow;
+        clip: true;
+
+        VerticalLayout {
+            width: 100%;
+            height: 100%;
+
+            Rectangle {
+                height: 52px;
+                background: Theme.palette().chrome;
+                HorizontalLayout {
+                    padding-left: Theme.tokens.space.xl;
+                    padding-right: Theme.tokens.space.lg;
+                    cross-axis-alignment: center;
+                    Text {
+                        text: "Edit Master Slide & Layouts";
+                        font-size: Theme.type.title;
+                        font-weight: 700;
+                        color: Theme.palette().ink;
+                        horizontal-stretch: 1;
+                    }
+                    LoomButton {
+                        label: "Close";
+                        variant: "ghost";
+                        clicked => { ElementInk.master-editor-open = false; }
+                    }
+                }
+            }
+            Rectangle { height: 1px; background: Theme.palette().border; }
+
+            HorizontalLayout {
+                vertical-stretch: 1;
+                padding: Theme.tokens.space.xl;
+                spacing: Theme.tokens.space.xl;
+
+                // Master preview stage
+                VerticalLayout {
+                    horizontal-stretch: 3;
+                    spacing: Theme.tokens.space.sm;
+                    alignment: center;
+
+                    Rectangle {
+                        height: self.width * 0.5625;
+                        border-radius: Theme.tokens.metrics.radius-medium;
+                        border-width: 1px;
+                        border-color: Theme.palette().border-strong;
+                        background: ElementInk.master-bg-hex == "#0f172a" ? #0f172a
+                            : ElementInk.master-bg-hex == "#faf7f2" ? #faf7f2
+                            : ElementInk.master-bg-hex == "#1e1e2e" ? #1e1e2e
+                            : #ffffff;
+                        VerticalLayout {
+                            padding: 24px;
+                            spacing: 12px;
+                            Text {
+                                text: "Master Title Style";
+                                font-family: ElementInk.master-font;
+                                font-size: 22px;
+                                font-weight: 700;
+                                color: ElementInk.master-bg-hex == "#0f172a" || ElementInk.master-bg-hex == "#1e1e2e" ? #f8fafc : #1d1d1f;
+                            }
+                            Text {
+                                text: "Body copy and bullet styling inherited across deck slides.";
+                                font-family: ElementInk.master-font;
+                                font-size: 14px;
+                                wrap: word-wrap;
+                                color: ElementInk.master-bg-hex == "#0f172a" || ElementInk.master-bg-hex == "#1e1e2e" ? #cbd5e1 : #4b5563;
+                                vertical-stretch: 1;
+                            }
+                            HorizontalLayout {
+                                Text {
+                                    text: ElementInk.master-footer;
+                                    font-size: 11px;
+                                    color: #6e6e73;
+                                    horizontal-stretch: 1;
+                                }
+                                if ElementInk.master-slide-numbers : Text {
+                                    text: "1";
+                                    font-size: 11px;
+                                    color: #6e6e73;
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: Theme.tokens.space.xs;
+                        LoomButton { label: "Paper"; variant: "secondary"; horizontal-stretch: 1; clicked => { ElementInk.apply-master-preset(0); } }
+                        LoomButton { label: "Slate"; variant: "secondary"; horizontal-stretch: 1; clicked => { ElementInk.apply-master-preset(1); } }
+                        LoomButton { label: "Warm"; variant: "secondary"; horizontal-stretch: 1; clicked => { ElementInk.apply-master-preset(2); } }
+                        LoomButton { label: "Midnight"; variant: "secondary"; horizontal-stretch: 1; clicked => { ElementInk.apply-master-preset(3); } }
+                    }
+                }
+
+                // Master properties
+                VerticalLayout {
+                    horizontal-stretch: 2;
+                    spacing: Theme.tokens.space.sm;
+                    LoomSectionHeader { title: "Master Attributes"; }
+                    LoomTextField { label: "Master Font"; value <=> ElementInk.master-font; }
+                    LoomTextField { label: "Background Hex"; value <=> ElementInk.master-bg-hex; }
+                    LoomTextField { label: "Default Footer"; value <=> ElementInk.master-footer; }
+                    LoomButton {
+                        label: ElementInk.master-slide-numbers ? "Slide Numbers: On" : "Slide Numbers: Off";
+                        variant: ElementInk.master-slide-numbers ? "primary" : "secondary";
+                        clicked => { ElementInk.master-slide-numbers = !ElementInk.master-slide-numbers; }
+                    }
+                    Rectangle { vertical-stretch: 1; }
+                    LoomButton {
+                        label: "Apply Master to All Slides";
+                        variant: "primary";
+                        clicked => {
+                            ElementInk.apply-master-to-deck(
+                                ElementInk.master-bg-hex,
+                                ElementInk.master-title-hex,
+                                ElementInk.master-body-hex,
+                                ElementInk.master-font,
+                                ElementInk.master-footer,
+                                ElementInk.master-slide-numbers
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

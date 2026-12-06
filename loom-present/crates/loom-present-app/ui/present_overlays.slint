@@ -1,0 +1,311 @@
+import { Theme } from "theme.slint";
+import { LocalMenu, LocalMenuEntry, LocalMenuPopup, LoomCommandPalette, LoomCommandPaletteItem } from "foundation.slint";
+import { PresentStatusBar, PresentToolbarOverflow, SlideSorterGrid, ElementInk } from "present_components.slint";
+import { PresentToolbarMenu } from "toolbar.slint";
+import { PresentModals, WelcomeGuideState, StartHubState, PrintPreviewState, FindReplaceState } from "present_modals.slint";
+import { PresentPreviewHud } from "preview_hud.slint";
+import { AddSlideLayoutPopover, ShapePickerPopover, MediaPickerPopover, CommentPopover } from "toolbar_popovers.slint";
+import { MasterSlideEditorModal } from "master_editor.slint";
+import { ThumbRows } from "slide_thumbs.slint";
+
+/// Floating toolbars, popovers, modal sheets, slide sorter, and slideshow HUD
+/// extracted from `app.slint` to keep the main window shell concise.
+export component PresentOverlays inherits Rectangle {
+    in property <bool> is-preview-mode: false;
+    in property <bool> overflow-toolbar: false;
+    in-out property <bool> toolbar-overflow-open: false;
+    in-out property <bool> view-menu-open: false;
+    in-out property <bool> zoom-menu-open: false;
+    in-out property <int> toolbar-popover-kind: 0;
+    in property <length> menu-x: 0px;
+    in property <length> menu-top: 0px;
+    in property <bool> show-navigator: true;
+    in property <bool> show-notes-drawer: false;
+    in-out property <int> zoom-index: 0;
+    in property <bool> can-undo: false;
+    in property <bool> can-redo: false;
+    in property <int> selection-count: 0;
+    in property <int> active-slide-index: 0;
+    in property <[string]> slide-titles: [];
+    in property <[ThumbRows]> slide-thumbs: [];
+
+    in-out property <bool> theme-chooser-open: false;
+    in property <int> theme-refocus-tick: 0;
+    in-out property <int> theme-selected: 0;
+    in-out property <int> theme-category: 0;
+    in property <bool> save-changes-open: false;
+    in property <string> save-changes-document: "";
+    in property <bool> save-changes-closing: false;
+    in property <bool> rtl: false;
+    in property <bool> pptx-import-warning-open: false;
+    in property <string> pptx-import-warning-message: "";
+    in-out property <bool> insert-table-dialog-open: false;
+    in-out property <int> insert-table-dialog-rows: 3;
+    in-out property <int> insert-table-dialog-cols: 3;
+
+    in property <bool> local-menu-visible: true;
+    in property <[string]> local-menu-labels: [];
+    in property <[LocalMenuEntry]> local-menu-popup-items: [];
+    in-out property <int> local-menu-open-index: -1;
+    in property <int> local-menu-popup-selected-index: -1;
+
+    in-out property <bool> palette-open: false;
+    in-out property <[LoomCommandPaletteItem]> palette-commands: [];
+    in-out property <string> palette-query: "";
+    in-out property <int> palette-selected: 0;
+
+    callback focus-editor();
+    callback view-state-changed();
+    callback toggle-navigator();
+    callback toggle-notes();
+    callback undo();
+    callback redo();
+    callback add-table();
+    callback add-chart();
+    callback add-picture();
+    callback export-pdf();
+    callback export-pptx();
+    callback close-overflow-menu();
+    callback close-toolbar-overflow();
+    callback close-view-menus();
+    callback dismiss-view-menus();
+    callback local-menu-opened(int);
+    callback local-menu-move(int);
+    callback local-menu-action(string);
+    callback window-key-unhandled(string);
+    callback choose-theme-category(int);
+    callback cancel-theme();
+    callback create-theme(int);
+    callback save-changes-save();
+    callback save-changes-discard();
+    callback save-changes-cancel();
+    callback pptx-import-cancel();
+    callback pptx-import-continue();
+    callback insert-table-size(int, int);
+    callback palette-invoked(int);
+    callback palette-query-changed(string);
+    callback palette-move(int);
+    callback palette-key-text(string);
+    callback palette-backspace();
+    callback palette-close();
+    callback select-slide(int);
+    callback prev-slide();
+    callback next-slide();
+    callback open-presenter();
+    callback toggle-preview-mode();
+    callback add-slide-with-layout(string);
+    callback add-shape-kind(string);
+
+    public function grab-palette-focus() { palette.grab-focus(); }
+
+    background: transparent;
+
+    if root.toolbar-overflow-open && root.overflow-toolbar : Rectangle {
+        width: root.width;
+        height: root.height;
+        background: transparent;
+        TouchArea { clicked => { root.close-toolbar-overflow(); } }
+        VerticalLayout {
+            padding-top: root.menu-top + Theme.tokens.space.sm;
+            padding-left: Theme.tokens.space.lg;
+            padding-right: Theme.tokens.space.lg;
+            cross-axis-alignment: root.rtl ? start : end;
+            PresentToolbarOverflow {
+                can-undo: root.can-undo;
+                can-redo: root.can-redo;
+                undo => { root.undo(); }
+                redo => { root.redo(); }
+                add-table => { root.add-table(); }
+                add-chart => { root.add-chart(); }
+                add-picture => { root.add-picture(); }
+                add-comment => { root.toolbar-popover-kind = 4; }
+                open-theme-chooser => { root.theme-selected = 0; root.theme-category = 0; root.theme-chooser-open = true; }
+                export-pdf => { root.export-pdf(); }
+                export-pptx => { root.export-pptx(); }
+                close-requested => { root.close-overflow-menu(); }
+            }
+        }
+    }
+
+    if (root.view-menu-open || root.zoom-menu-open) && !root.is-preview-mode : Rectangle {
+        width: root.width;
+        height: root.height;
+        background: transparent;
+        TouchArea { clicked => { root.close-view-menus(); } }
+        PresentToolbarMenu {
+            kind: root.zoom-menu-open ? 1 : 0;
+            x: root.rtl
+                ? max(8px, min(root.menu-x - self.width, root.width - self.width - 8px))
+                : max(0px, min(root.menu-x, root.width - self.width - 8px));
+            y: root.menu-top;
+            height-cap: max(140px, root.height - root.menu-top - 16px);
+            navigator-visible: root.show-navigator;
+            notes-visible: root.show-notes-drawer;
+            zoom-index: root.zoom-index;
+            toggle-navigator => { root.toggle-navigator(); }
+            toggle-notes => { root.toggle-notes(); }
+            open-welcome-guide => { root.local-menu-action("help.welcome_guide"); }
+            choose-zoom(idx) => { root.zoom-index = idx; }
+            choose-appearance(id) => { root.local-menu-action(id); }
+            close-requested => { root.close-view-menus(); }
+            dismissed => { root.dismiss-view-menus(); }
+        }
+    }
+
+    PresentModals {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        theme-chooser-open <=> root.theme-chooser-open;
+        theme-refocus-tick: root.theme-refocus-tick;
+        theme-selected <=> root.theme-selected;
+        theme-category <=> root.theme-category;
+        choose-theme-category(cat) => { root.choose-theme-category(cat); }
+        cancel-theme => { root.cancel-theme(); }
+        create-theme(idx) => { root.create-theme(idx); }
+        save-changes-open: root.save-changes-open;
+        save-changes-document: root.save-changes-document;
+        save-changes-closing: root.save-changes-closing;
+        rtl: root.rtl;
+        save-changes-save => { root.save-changes-save(); }
+        save-changes-discard => { root.save-changes-discard(); }
+        save-changes-cancel => { root.save-changes-cancel(); }
+        pptx-import-warning-open: root.pptx-import-warning-open;
+        pptx-import-warning-message: root.pptx-import-warning-message;
+        pptx-import-cancel => { root.pptx-import-cancel(); }
+        pptx-import-continue => { root.pptx-import-continue(); }
+        insert-table-dialog-open <=> root.insert-table-dialog-open;
+        insert-table-dialog-rows <=> root.insert-table-dialog-rows;
+        insert-table-dialog-cols <=> root.insert-table-dialog-cols;
+        insert-table-size(r, c) => { root.insert-table-size(r, c); }
+        restore-editor-focus => {
+            if (!root.pptx-import-warning-open && !root.save-changes-open && !root.theme-chooser-open && !root.insert-table-dialog-open) {
+                root.focus-editor();
+            }
+        }
+    }
+
+    menu-keys := FocusScope {
+        x: 0px;
+        y: 36px;
+        width: root.width;
+        height: root.height - 36px;
+        focus-on-click: false;
+        focus-on-tab-navigation: false;
+        capture-key-pressed(event) => {
+            if (root.local-menu-open-index < 0) { return reject; }
+            if (event.text == Key.Escape || event.text == Key.F10 || event.text == Key.UpArrow || event.text == Key.DownArrow || event.text == Key.LeftArrow || event.text == Key.RightArrow || event.text == Key.Return || event.text == Key.Space || LocalMenu.target(event) >= 0) { return reject; }
+            root.local-menu-open-index = -1;
+            root.focus-editor();
+            if (!event.modifiers.control && !event.modifiers.meta) { root.window-key-unhandled(event.text); }
+            return accept;
+        }
+
+        LocalMenuPopup {
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            height: parent.height;
+            menu-enabled: root.local-menu-visible && !root.is-preview-mode;
+            labels: root.local-menu-labels;
+            items: root.local-menu-popup-items;
+            open-index <=> root.local-menu-open-index;
+            selected-index: root.local-menu-popup-selected-index;
+            menu-opened(index) => { root.local-menu-opened(index); }
+            menu-move(direction) => { root.local-menu-move(direction); }
+            menu-closed => { root.focus-editor(); }
+            menu-action(id) => { root.local-menu-action(id); }
+        }
+    }
+
+    palette := LoomCommandPalette {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        open: root.palette-open;
+        commands: root.palette-commands;
+        query: root.palette-query;
+        selected: root.palette-selected;
+        command-invoked(idx) => { root.palette-invoked(idx); }
+        query-changed(q) => { root.palette-query = q; root.palette-query-changed(q); }
+        move-selection(delta) => { root.palette-move(delta); }
+        key-text(text) => { root.palette-key-text(text); }
+        backspace => { root.palette-backspace(); }
+        close-requested => { root.palette-open = false; root.palette-close(); }
+    }
+
+    if ElementInk.slide-sorter-open : SlideSorterGrid {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        slides: root.slide-thumbs;
+        active-index: max(0, ElementInk.active-slide-number - 1);
+        select-slide(idx) => { root.select-slide(idx); ElementInk.slide-sorter-open = false; root.view-state-changed(); }
+        close-sorter => { ElementInk.slide-sorter-open = false; root.view-state-changed(); }
+    }
+
+    if root.toolbar-popover-kind > 0 && !root.is-preview-mode : Rectangle {
+        width: root.width;
+        height: root.height;
+        background: transparent;
+        TouchArea { clicked => { root.toolbar-popover-kind = 0; root.focus-editor(); } }
+        if root.toolbar-popover-kind == 1 : AddSlideLayoutPopover {
+            x: clamp(root.menu-x, 8px, max(8px, root.width - self.width - 8px));
+            y: root.menu-top;
+            pick-layout(k) => { root.add-slide-with-layout(k); }
+            close-requested => { root.toolbar-popover-kind = 0; root.focus-editor(); }
+        }
+        if root.toolbar-popover-kind == 2 : ShapePickerPopover {
+            x: clamp(root.menu-x, 8px, max(8px, root.width - self.width - 8px));
+            y: root.menu-top;
+            selection-count: root.selection-count;
+            pick-shape(k) => { root.add-shape-kind(k); }
+            boolean-op(op) => { ElementInk.arrange-requested(op); }
+            close-requested => { root.toolbar-popover-kind = 0; root.focus-editor(); }
+        }
+        if root.toolbar-popover-kind == 3 : MediaPickerPopover {
+            x: clamp(root.menu-x, 8px, max(8px, root.width - self.width - 8px));
+            y: root.menu-top;
+            insert-picture => { root.add-picture(); }
+            insert-audio => { ElementInk.add-media-clip("audio"); }
+            insert-video => { ElementInk.add-media-clip("video"); }
+            close-requested => { root.toolbar-popover-kind = 0; root.focus-editor(); }
+        }
+        if root.toolbar-popover-kind == 4 : CommentPopover {
+            x: clamp(root.menu-x, 8px, max(8px, root.width - self.width - 8px));
+            y: root.menu-top;
+            close-requested => { root.toolbar-popover-kind = 0; root.focus-editor(); }
+        }
+    }
+
+    MasterSlideEditorModal { x: 0px; y: 0px; }
+
+    if root.is-preview-mode : TouchArea {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down) {
+                if (event.button == PointerEventButton.right) { root.prev-slide(); }
+                else if (event.button == PointerEventButton.left) { root.next-slide(); }
+            }
+        }
+    }
+
+    if root.is-preview-mode : PresentPreviewHud {
+        x: (parent.width - self.width) / 2;
+        y: max(16px, parent.height - self.height - 20px);
+        current-slide: root.active-slide-index + 1;
+        total-slides: max(1, root.slide-titles.length);
+        has-prev: root.active-slide-index > 0;
+        has-next: root.active-slide-index + 1 < root.slide-titles.length;
+        prev-slide => { root.prev-slide(); }
+        next-slide => { root.next-slide(); }
+        open-presenter => { root.open-presenter(); }
+        exit-preview => { root.toggle-preview-mode(); }
+    }
+}
