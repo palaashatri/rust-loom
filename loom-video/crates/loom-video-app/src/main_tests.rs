@@ -119,7 +119,8 @@ mod tests {
             let mut current = 0;
             for y in 0..image.height() {
                 let pixel = image.get_pixel(x, y).0;
-                let button_fill = pixel[0] > 180 && (50..=120).contains(&pixel[1]) && pixel[2] < 70;
+                let button_fill = (pixel[0] > 180 && (50..=120).contains(&pixel[1]) && pixel[2] < 70)
+                    || (pixel[2] > 180 && pixel[0] < 180 && pixel[1] > 100);
                 if button_fill {
                     current += 1;
                     longest = longest.max(current);

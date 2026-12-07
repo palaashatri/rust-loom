@@ -16,7 +16,7 @@ loom-production = { path = "../../../loom-core/crates/loom-production" }
 loom-storage = { path = "../../../loom-core/crates/loom-storage" }
 loom-test-support.workspace = true
 loom-ui.workspace = true
-slint = "1.7"
+slint = "1.17.1"
 cpal.workspace = true
 midir.workspace = true
 arc-swap.workspace = true
@@ -24,4 +24,4 @@ crossbeam-queue.workspace = true
 serde_json.workspace = true
 
 [build-dependencies]
-slint-build = "1.7"
+slint-build = "1.17.1"
