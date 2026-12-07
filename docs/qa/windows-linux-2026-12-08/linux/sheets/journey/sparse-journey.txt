@@ -1,0 +1,1 @@
+rows=1000 cells=6 selection=A995:A996 formula==A995+1 undo=true save=/home/palaa/gui-evidence/sheets/journey/sparse-1000.loomtable

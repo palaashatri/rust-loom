@@ -1,0 +1,9 @@
+{
+  "app": "present",
+  "journey": "add-shape-select-move-snap-resize-rotate-undo-save-reopen-present-export",
+  "passed": true,
+  "size": [ 1280, 800 ],
+  "saved_package": "present-manipulation.loomdeck",
+  "exported_pdf": "present-manipulation.pdf",
+  "steps": [ {"screenshot":"present-manipulation-initial.png"},{"screenshot":"present-manipulation-add-select.png"},{"screenshot":"present-manipulation-move-snap-guides.png"},{"screenshot":"present-manipulation-resize.png"},{"screenshot":"present-manipulation-rotate.png"},{"screenshot":"present-manipulation-undo.png"},{"screenshot":"present-manipulation-save.png"},{"screenshot":"present-manipulation-reopen.png"},{"screenshot":"present-manipulation-present-mode.png"},{"screenshot":"present-manipulation-export-pdf.png"} ]
+}

@@ -34,5 +34,6 @@ Open only the named section needed to establish an original finding, owner grant
 | [Linux QA, Nov 06](qa/linux-2026-11-06/README.md) | Dated Linux desktop QA run record |
 | [Linux QA, Nov 07](qa/linux-2026-11-07/README.md) | Dated Linux desktop QA run record |
 | [macOS Native UI & Logo Audit, Nov 28](qa/macos-2026-11-28/README.md) | Dated macOS 27.2.1 Design Bible, logo, and Apple iWork 14.5 comparison record |
+| [Windows & Linux sign-off re-runs, Dec 08](qa/windows-linux-2026-12-08/README.md) | Dated Windows 11 + WSLg Ubuntu test, journey, and GUI evidence for Sheets, Writer, Present |
 
 Migration evidence is in `.work/docs-split-20261027/`: the pre-split source snapshot, exact line-range hashes, final file hashes, caller/link checks and focused governance outputs. Ignored evidence is not a second authority.

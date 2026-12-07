@@ -1,0 +1,10 @@
+{
+  "app": "writer",
+  "journey": "type-select-bold-italic-heading-undo-redo-zoom-save-reopen-export",
+  "passed": true,
+  "size": [ 1280, 800 ],
+  "selection_announcement": "Caret at character 15",
+  "saved_package": "writer-selection.loomdoc",
+  "exported_pdf": "writer-selection.pdf",
+  "steps": [ {"screenshot":"writer-selection-initial.png"},{"screenshot":"writer-selection-typed.png"},{"screenshot":"writer-selection-selected.png"},{"screenshot":"writer-selection-formatted.png"},{"screenshot":"writer-selection-undo.png"},{"screenshot":"writer-selection-redo.png"},{"screenshot":"writer-selection-zoom-scroll.png"},{"screenshot":"writer-selection-lists.png"},{"screenshot":"writer-selection-comments.png"},{"screenshot":"writer-selection-table.png"},{"screenshot":"writer-selection-page-setup.png"},{"screenshot":"writer-selection-save.png"},{"screenshot":"writer-selection-reopen.png"},{"screenshot":"writer-selection-open-cancelled.png"},{"screenshot":"writer-selection-export.png"},{"screenshot":"writer-selection-export-cancelled.png"},{"screenshot":"writer-selection-export-failed.png"} ]
+}

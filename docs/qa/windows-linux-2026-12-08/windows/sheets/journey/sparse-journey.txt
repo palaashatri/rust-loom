@@ -1,0 +1,1 @@
+rows=1000 cells=6 selection=A995:A996 formula==A995+1 undo=true save=C:\Users\palaa\AppData\Local\Temp\opencode\sheets-win\journey\sparse-1000.loomtable

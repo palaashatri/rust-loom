@@ -1,0 +1,91 @@
+{
+  "app": "sheets",
+  "notes": [
+    "open step uses the Ctrl+K host hook (Slint 1.17 public API cannot inject modifiers); all other steps are real dispatched key events"
+  ],
+  "passed": true,
+  "query": "save",
+  "steps": [
+    {
+      "commands": 99,
+      "keys": "",
+      "name": "0-initial",
+      "palette_open": false,
+      "query": "",
+      "screenshot": "sheets-journey-0-initial.png",
+      "selected": 0
+    },
+    {
+      "commands": 99,
+      "keys": "ctrl+k",
+      "name": "1-open",
+      "palette_open": true,
+      "query": "",
+      "screenshot": "sheets-journey-1-open.png",
+      "selected": 0
+    },
+    {
+      "commands": 79,
+      "keys": "s",
+      "name": "2-query-1",
+      "palette_open": true,
+      "query": "s",
+      "screenshot": "sheets-journey-2-query-1.png",
+      "selected": 0
+    },
+    {
+      "commands": 2,
+      "keys": "a",
+      "name": "2-query-2",
+      "palette_open": true,
+      "query": "sa",
+      "screenshot": "sheets-journey-2-query-2.png",
+      "selected": 0
+    },
+    {
+      "commands": 2,
+      "keys": "v",
+      "name": "2-query-3",
+      "palette_open": true,
+      "query": "sav",
+      "screenshot": "sheets-journey-2-query-3.png",
+      "selected": 0
+    },
+    {
+      "commands": 2,
+      "keys": "e",
+      "name": "2-query-4",
+      "palette_open": true,
+      "query": "save",
+      "screenshot": "sheets-journey-2-query-4.png",
+      "selected": 0
+    },
+    {
+      "commands": 2,
+      "keys": "down",
+      "name": "3-move-down",
+      "palette_open": true,
+      "query": "save",
+      "screenshot": "sheets-journey-3-move-down.png",
+      "selected": 1
+    },
+    {
+      "commands": 2,
+      "keys": "return",
+      "name": "4-invoke",
+      "palette_open": false,
+      "query": "save",
+      "screenshot": "sheets-journey-4-invoke.png",
+      "selected": 1
+    },
+    {
+      "commands": 2,
+      "keys": "escape",
+      "name": "5-dismiss",
+      "palette_open": false,
+      "query": "",
+      "screenshot": "sheets-journey-5-dismiss.png",
+      "selected": 1
+    }
+  ]
+}
