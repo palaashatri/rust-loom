@@ -3,7 +3,9 @@ import { Theme, ResponsivePolicy } from "theme.slint";
 import { PhotoActionToolbar } from "toolbar.slint";
 import { PhotoInspector } from "inspector.slint";
 import { PhotoCanvas, PhotoStatusBar, PhotoToolbarOverflow } from "photo_components.slint";
-import { LoomButton } from "foundation.slint";
+import { PhotoToolRail } from "tool_rail.slint";
+import { PhotoLayersSidebar, PhotoLayerItem } from "layers_sidebar.slint";
+import { LoomButton, LoomSplitHandle } from "foundation.slint";
 
 export { Theme, ResponsivePolicy } from "theme.slint";
 
@@ -24,7 +26,12 @@ export component PhotoApp inherits Window {
     in property <bool> overflow-toolbar: false;
     in property <bool> inspector-action-labeled: false;
     in-out property <bool> show-inspector: true;
+    in-out property <bool> show-layers: true;
+    in-out property <length> layers-width: 224px;
+    in-out property <length> inspector-width: 300px;
     property <bool> inspector-visible: root.show-inspector && root.inspector-available;
+    property <bool> layers-visible: root.show-layers && !root.overflow-toolbar;
+    property <bool> rail-visible: !root.icon-only-toolbar;
     in-out property <bool> toolbar-overflow-open: false;
 
     callback window-resized(length);
@@ -90,7 +97,21 @@ export component PhotoApp inherits Window {
 
     in-out property <length> viewport-pan-x: 0px;
     in-out property <length> viewport-pan-y: 0px;
-    property <bool> show-grid: true;
+    property <bool> show-grid: false;
+    in-out property <bool> compare-original: false;
+    in-out property <color> brush-color: #f8f7f4;
+    in-out property <float> brush-size: 10.0;
+    in-out property <float> brush-opacity: 90.0;
+    in-out property <float> jpeg-quality: 90.0;
+    in property <[PhotoLayerItem]> layer-items: [];
+    in property <image> histogram-image;
+    in property <bool> has-histogram: false;
+    in property <bool> active-has-mask: false;
+    in property <string> cursor-readout: "";
+    in property <float> selection-norm-x: 0.0;
+    in property <float> selection-norm-y: 0.0;
+    in property <float> selection-norm-w: 0.0;
+    in property <float> selection-norm-h: 0.0;
 
     callback new-project;
     callback open-project;
@@ -121,6 +142,28 @@ export component PhotoApp inherits Window {
     callback export-png;
     callback export-jpeg;
     callback toggle-inspector;
+    callback duplicate-layer;
+    callback add-typed-adjustment(string);
+    callback auto-enhance;
+    callback toggle-compare;
+    callback brush-color-selected(string);
+    callback brush-settings-changed(float, float);
+    callback flip-horizontal;
+    callback flip-vertical;
+    callback rotate-90-cw;
+    callback apply-blur(int);
+    callback apply-sharpen(float);
+    callback apply-vignette(float);
+    callback apply-grain(float);
+    callback apply-split-toning;
+    callback add-mask;
+    callback add-radial-mask;
+    callback invert-mask;
+    callback remove-mask;
+    callback canvas-pointer-down(float, float);
+    callback canvas-pointer-move(float, float);
+    callback canvas-pointer-up(float, float);
+    callback canvas-hover(float, float);
 
     in-out property <[CommandPaletteItem]> palette-commands: [];
     in-out property <bool> palette-open: false;
@@ -145,16 +188,28 @@ export component PhotoApp inherits Window {
     }
 
     app-focus := FocusScope {
+        width: root.width;
+        height: root.height;
         key-pressed(event) => {
             if (root.palette-open || root.save-changes-open) { return reject; }
             if ((event.modifiers.control || event.modifiers.meta) && (event.text == Key.K || event.text == "k")) {
                 root.open-palette();
                 return accept;
             }
+            if (!event.modifiers.control && !event.modifiers.meta && !event.modifiers.alt) {
+                if (event.text == "v" || event.text == "V") { root.pan-mode = false; root.select-tool("select"); return accept; }
+                if (event.text == "b" || event.text == "B") { root.pan-mode = false; root.select-tool("brush"); return accept; }
+                if (event.text == "m" || event.text == "M") { root.pan-mode = false; root.select-tool("marquee"); return accept; }
+                if (event.text == "i" || event.text == "I") { root.pan-mode = false; root.select-tool("eyedropper"); return accept; }
+                if (event.text == "h" || event.text == "H") { root.pan-mode = !root.pan-mode; return accept; }
+                if (event.text == "\\") { root.toggle-compare(); return accept; }
+            }
             return reject;
         }
 
         VerticalLayout {
+            width: root.width;
+            height: root.height;
             spacing: 0px;
             padding: 0px;
 
@@ -164,6 +219,11 @@ export component PhotoApp inherits Window {
                 pan-mode: root.pan-mode;
                 zoom-value <=> root.zoom-value;
                 inspector-visible: root.show-inspector;
+                show-tools: !root.rail-visible;
+                layers-visible: root.show-layers;
+                compare-original: root.compare-original;
+                can-undo: root.can-undo;
+                can-redo: root.can-redo;
                 labeled: root.labeled-toolbar;
                 overflow: root.overflow-toolbar;
                 inspector-action-labeled: root.inspector-action-labeled;
@@ -179,6 +239,10 @@ export component PhotoApp inherits Window {
                 add-adjustment => { root.add-adjustment(); }
                 import-image => { root.import-image(); }
                 export-png => { root.export-png(); }
+                undo => { root.undo(); }
+                redo => { root.redo(); }
+                toggle-layers => { root.show-layers = !root.show-layers; }
+                toggle-compare => { root.toggle-compare(); }
                 toggle-inspector => {
                     root.show-inspector = !root.show-inspector;
                     root.toggle-inspector();
@@ -252,6 +316,49 @@ export component PhotoApp inherits Window {
                     export-jpeg => { root.export-jpeg(); }
                 }
 
+                if !root.rtl && root.rail-visible : PhotoToolRail {
+                    active-tool: root.active-tool;
+                    pan-mode: root.pan-mode;
+                    brush-color <=> root.brush-color;
+                    select-tool(tool) => {
+                        if (tool == "pan") {
+                            root.pan-mode = !root.pan-mode;
+                        } else {
+                            root.pan-mode = false;
+                            root.select-tool(tool);
+                        }
+                    }
+                    brush-color-selected(hex) => { root.brush-color-selected(hex); }
+                }
+
+                if !root.rtl && root.layers-visible : PhotoLayersSidebar {
+                    width: root.layers-width;
+                    layers: root.layer-items;
+                    active-layer-index: root.active-layer-index;
+                    can-move-up: root.can-move-up;
+                    can-move-down: root.can-move-down;
+                    active-has-mask: root.active-has-mask;
+                    select-layer(idx) => { root.select-layer(idx); }
+                    toggle-layer-visibility(idx) => { root.toggle-layer-visibility(idx); }
+                    add-layer => { root.add-layer(); }
+                    add-adjustment => { root.add-adjustment(); }
+                    duplicate-layer => { root.duplicate-layer(); }
+                    move-layer(dir) => { root.move-layer(dir); }
+                    remove-layer => { root.remove-layer(); }
+                    add-mask => { root.add-mask(); }
+                    add-radial-mask => { root.add-radial-mask(); }
+                    invert-mask => { root.invert-mask(); }
+                    remove-mask => { root.remove-mask(); }
+                }
+
+                if !root.rtl && root.layers-visible : LoomSplitHandle {
+                    target-width <=> root.layers-width;
+                    default-width: 224px;
+                    min-width-limit: 180px;
+                    max-width-limit: 320px;
+                    direction: 1.0;
+                }
+
                 PhotoCanvas {
                     horizontal-stretch: 1;
                     vertical-stretch: 1;
@@ -265,15 +372,35 @@ export component PhotoApp inherits Window {
                     selected-layer-bounds-height: root.selected-layer-bounds-height;
                     has-selected-layer-bounds: root.has-selected-layer-bounds;
                     show-grid: root.show-grid;
+                    compare-original: root.compare-original;
+                    has-selection: root.has-selection;
+                    selection-norm-x: root.selection-norm-x;
+                    selection-norm-y: root.selection-norm-y;
+                    selection-norm-w: root.selection-norm-w;
+                    selection-norm-h: root.selection-norm-h;
                     active-tool: root.active-tool;
                     pan-mode <=> root.pan-mode;
                     zoom-value <=> root.zoom-value;
                     viewport-pan-x <=> root.viewport-pan-x;
                     viewport-pan-y <=> root.viewport-pan-y;
                     import-image => { root.import-image(); }
+                    canvas-pointer-down(nx, ny) => { root.canvas-pointer-down(nx, ny); }
+                    canvas-pointer-move(nx, ny) => { root.canvas-pointer-move(nx, ny); }
+                    canvas-pointer-up(nx, ny) => { root.canvas-pointer-up(nx, ny); }
+                    canvas-hover(nx, ny) => { root.canvas-hover(nx, ny); }
+                    toggle-compare => { root.toggle-compare(); }
+                }
+
+                if !root.rtl && root.inspector-visible : LoomSplitHandle {
+                    target-width <=> root.inspector-width;
+                    default-width: 300px;
+                    min-width-limit: 260px;
+                    max-width-limit: 380px;
+                    direction: -1.0;
                 }
 
                 if !root.rtl && root.inspector-visible : PhotoInspector {
+                    width: root.inspector-width;
                     inspector-tab <=> root.inspector-tab;
                     scroll-y <=> root.inspector-scroll-y;
                     layer-labels: root.layer-labels;
@@ -307,10 +434,19 @@ export component PhotoApp inherits Window {
                     has-crop: root.has-crop;
                     has-active-layer-crop: root.has-active-layer-crop;
                     has-selected-layer-bounds: root.has-selected-layer-bounds;
+                    histogram-image: root.histogram-image;
+                    has-histogram: root.has-histogram;
+                    compare-original: root.compare-original;
+                    active-has-mask: root.active-has-mask;
+                    jpeg-quality <=> root.jpeg-quality;
+                    brush-size <=> root.brush-size;
+                    brush-opacity <=> root.brush-opacity;
                     select-layer(idx) => { root.select-layer(idx); }
                     toggle-layer-visibility(idx) => { root.toggle-layer-visibility(idx); }
                     add-layer => { root.add-layer(); }
                     add-adjustment => { root.add-adjustment(); }
+                    add-typed-adjustment(kind) => { root.add-typed-adjustment(kind); }
+                    duplicate-layer => { root.duplicate-layer(); }
                     move-layer(dir) => { root.move-layer(dir); }
                     remove-layer => { root.remove-layer(); }
                     blend-mode-changed(mode) => { root.blend-mode-changed(mode); }
@@ -328,6 +464,21 @@ export component PhotoApp inherits Window {
                     import-image => { root.import-image(); }
                     export-png => { root.export-png(); }
                     export-jpeg => { root.export-jpeg(); }
+                    auto-enhance => { root.auto-enhance(); }
+                    toggle-compare => { root.toggle-compare(); }
+                    brush-settings-changed(sz, op) => { root.brush-settings-changed(sz, op); }
+                    flip-horizontal => { root.flip-horizontal(); }
+                    flip-vertical => { root.flip-vertical(); }
+                    rotate-90-cw => { root.rotate-90-cw(); }
+                    apply-blur(r) => { root.apply-blur(r); }
+                    apply-sharpen(a) => { root.apply-sharpen(a); }
+                    apply-vignette(s) => { root.apply-vignette(s); }
+                    apply-grain(g) => { root.apply-grain(g); }
+                    apply-split-toning => { root.apply-split-toning(); }
+                    add-mask => { root.add-mask(); }
+                    add-radial-mask => { root.add-radial-mask(); }
+                    invert-mask => { root.invert-mask(); }
+                    remove-mask => { root.remove-mask(); }
                 }
             }
 
@@ -335,6 +486,8 @@ export component PhotoApp inherits Window {
             PhotoStatusBar {
                 project-name: root.project-name;
                 dimensions: root.dimensions-text;
+                cursor-readout: root.cursor-readout;
+                zoom-value: root.zoom-value;
                 status-left: root.status-left;
                 status-right: root.status-right;
             }

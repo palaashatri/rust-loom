@@ -1,0 +1,111 @@
+import { LoomIconButton, LoomToolbarSpacer } from "foundation.slint";
+import { Theme } from "theme.slint";
+
+export component PhotoToolRail inherits Rectangle {
+    in property <int> active-tool: 0;
+    in property <bool> pan-mode: false;
+    in-out property <color> brush-color: #f8f7f4;
+    in-out property <bool> swatch-open: false;
+
+    callback select-tool(string);
+    callback brush-color-selected(string);
+
+    width: 44px;
+    background: Theme.palette().chrome;
+
+    Rectangle {
+        x: Theme.rtl ? 0px : parent.width - 1px;
+        width: 1px;
+        height: parent.height;
+        background: Theme.palette().border;
+    }
+
+    VerticalLayout {
+        padding-top: Theme.tokens.space.sm;
+        padding-bottom: Theme.tokens.space.sm;
+        padding-left: 4px;
+        padding-right: 4px;
+        spacing: 4px;
+        alignment: start;
+
+        LoomIconButton {
+            icon: "cursor";
+            tooltip: "Select / Move (V)";
+            selected: root.active-tool == 0 && !root.pan-mode;
+            clicked => { root.select-tool("select"); }
+        }
+        LoomIconButton {
+            icon: "crop";
+            tooltip: "Marquee Select (M)";
+            selected: root.active-tool == 2 && !root.pan-mode;
+            clicked => { root.select-tool("marquee"); }
+        }
+        LoomIconButton {
+            icon: "brush";
+            tooltip: "Brush (B)";
+            selected: root.active-tool == 1 && !root.pan-mode;
+            clicked => { root.select-tool("brush"); }
+        }
+        LoomIconButton {
+            icon: "wand";
+            tooltip: "Eyedropper (I)";
+            selected: root.active-tool == 3 && !root.pan-mode;
+            clicked => { root.select-tool("eyedropper"); }
+        }
+        LoomIconButton {
+            icon: "hand";
+            tooltip: "Pan (H)";
+            selected: root.pan-mode;
+            clicked => { root.select-tool("pan"); }
+        }
+
+        Rectangle {
+            height: 1px;
+            background: Theme.palette().border;
+        }
+
+        // Foreground brush color well
+        Rectangle {
+            width: 28px;
+            height: 28px;
+            border-radius: Theme.tokens.metrics.radius-small;
+            background: root.brush-color;
+            border-width: 2px;
+            border-color: root.swatch-open ? Theme.palette().accent : Theme.palette().border-strong;
+
+            TouchArea {
+                clicked => { root.swatch-open = !root.swatch-open; }
+            }
+        }
+
+        if root.swatch-open : VerticalLayout {
+            spacing: 3px;
+            for hex in [
+                "#F8F7F4", "#18181B", "#E05A47", "#E69F3E",
+                "#1E9E76", "#2563EB", "#7C3AED", "#DB2777"
+            ] : Rectangle {
+                width: 24px;
+                height: 16px;
+                border-radius: 3px;
+                border-width: 1px;
+                border-color: Theme.palette().border-strong;
+                background: hex == "#F8F7F4" ? #f8f7f4
+                    : hex == "#18181B" ? #18181b
+                    : hex == "#E05A47" ? #e05a47
+                    : hex == "#E69F3E" ? #e69f3e
+                    : hex == "#1E9E76" ? #1e9e76
+                    : hex == "#2563EB" ? #2563eb
+                    : hex == "#7C3AED" ? #7c3aed
+                    : #db2777;
+                TouchArea {
+                    clicked => {
+                        root.brush-color-selected(hex);
+                        root.swatch-open = false;
+                    }
+                }
+            }
+        }
+
+        LoomToolbarSpacer { }
+    }
+}

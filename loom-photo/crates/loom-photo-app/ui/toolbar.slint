@@ -10,7 +10,12 @@ export component PhotoActionToolbar inherits LoomToolbar {
     in property <bool> pan-mode: false;
     in-out property <float> zoom-value: 72.0;
     in property <bool> inspector-visible: true;
+    in property <bool> layers-visible: true;
+    in property <bool> compare-original: false;
+    in property <bool> can-undo: false;
+    in property <bool> can-redo: false;
     in property <bool> inspector-action-labeled: false;
+    in property <bool> show-tools: true;
     in property <bool> labeled: false;
     in property <bool> overflow: false;
 
@@ -20,10 +25,14 @@ export component PhotoActionToolbar inherits LoomToolbar {
     callback import-image;
     callback export-png;
     callback toggle-inspector;
+    callback toggle-layers;
+    callback toggle-compare;
+    callback undo;
+    callback redo;
     callback overflow-requested;
 
-    // Tools Group: Selection, Brush, Wand, Pan
-    LoomToolbarGroup {
+    // Tools Group: Selection, Brush, Wand, Pan (shown when left tool rail is hidden)
+    if root.show-tools : LoomToolbarGroup {
         LoomIconButton {
             icon: "cursor";
             tooltip: "Selection Tool";
@@ -50,7 +59,7 @@ export component PhotoActionToolbar inherits LoomToolbar {
         }
     }
 
-    LoomToolbarDivider { }
+    if root.show-tools : LoomToolbarDivider { }
 
     // Actions Group: Add Layer, Adjustment, Import
     LoomToolbarGroup {
@@ -75,6 +84,30 @@ export component PhotoActionToolbar inherits LoomToolbar {
 
     // View & Inspector Group (Format inspector and Zoom always accessible)
     LoomToolbarGroup {
+        if !root.overflow : LoomIconButton {
+            icon: "undo";
+            tooltip: "Undo";
+            enabled: root.can-undo;
+            clicked => { root.undo(); }
+        }
+        if !root.overflow : LoomIconButton {
+            icon: "redo";
+            tooltip: "Redo";
+            enabled: root.can-redo;
+            clicked => { root.redo(); }
+        }
+        if !root.overflow : LoomIconButton {
+            icon: "layers";
+            tooltip: "Toggle Layers Sidebar";
+            selected: root.layers-visible;
+            clicked => { root.toggle-layers(); }
+        }
+        if !root.overflow : LoomIconButton {
+            icon: "eye";
+            tooltip: "Before / After Compare (\\)";
+            selected: root.compare-original;
+            clicked => { root.toggle-compare(); }
+        }
         if !root.overflow : LoomIconButton {
             icon: "export";
             tooltip: "Export PNG";

@@ -1,5 +1,5 @@
 //! Core nondestructive photo and image editing engine for Loom Photo.
-
+mod mask_ops;
 use image::ImageEncoder;
 use loom_package::manifest::{
     json as pkg_json, Checksum, Manifest, ManifestEntry, MimeType, PackageKind, SchemaVersion,
@@ -60,8 +60,7 @@ impl Rect {
             return Err("rectangle dimensions must be positive".into());
         }
         // Check the derived edges as well as the stored fields. A finite
-        // origin plus a finite extent can still overflow to infinity, which
-        // would make containment and clipping silently accept invalid state.
+        // origin plus a finite extent can still overflow to infinity.
         if !self.right().is_finite() || !self.bottom().is_finite() {
             return Err("rectangle right and bottom edges must be finite".into());
         }

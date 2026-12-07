@@ -2,6 +2,7 @@ import {
     LoomPanel, LoomSectionHeader, LoomSegmentedControl,
     LoomButton, LoomIconButton, LoomToolbarSpacer,
 } from "foundation.slint";
+import { PhotoEffectsPanel } from "effects_panel.slint";
 import { Theme } from "theme.slint";
 
 export component PhotoRangeSlider inherits Rectangle {
@@ -208,11 +209,20 @@ export component PhotoInspector inherits LoomPanel {
     in property <bool> has-crop: false;
     in property <bool> has-active-layer-crop: false;
     in property <bool> has-selected-layer-bounds: false;
+    in property <image> histogram-image;
+    in property <bool> has-histogram: false;
+    in property <bool> compare-original: false;
+    in property <bool> active-has-mask: false;
+    in-out property <float> jpeg-quality: 90.0;
+    in-out property <float> brush-size: 10.0;
+    in-out property <float> brush-opacity: 90.0;
 
     callback select-layer(int);
     callback toggle-layer-visibility(int);
     callback add-layer;
     callback add-adjustment;
+    callback add-typed-adjustment(string);
+    callback duplicate-layer;
     callback move-layer(int);
     callback remove-layer;
     callback blend-mode-changed(string);
@@ -230,6 +240,21 @@ export component PhotoInspector inherits LoomPanel {
     callback import-image;
     callback export-png;
     callback export-jpeg;
+    callback auto-enhance;
+    callback toggle-compare;
+    callback brush-settings-changed(float, float);
+    callback flip-horizontal;
+    callback flip-vertical;
+    callback rotate-90-cw;
+    callback apply-blur(int);
+    callback apply-sharpen(float);
+    callback apply-vignette(float);
+    callback apply-grain(float);
+    callback apply-split-toning;
+    callback add-mask;
+    callback add-radial-mask;
+    callback invert-mask;
+    callback remove-mask;
 
     width: 300px;
     title: "Inspector";
@@ -248,7 +273,7 @@ export component PhotoInspector inherits LoomPanel {
         padding: Theme.tokens.space.md;
 
         LoomSegmentedControl {
-            items: ["Adjust", "Layers", "Export"];
+            items: ["Adjust", "Layers", "Export", "Effects"];
             current <=> root.inspector-tab;
             selected(idx) => { root.inspector-tab = idx; }
         }
@@ -266,6 +291,39 @@ export component PhotoInspector inherits LoomPanel {
 
                 if root.inspector-tab == 0 : VerticalLayout {
                     spacing: Theme.tokens.space.md;
+                    if root.has-histogram : VerticalLayout {
+                        spacing: Theme.tokens.space.xs;
+                        Rectangle {
+                            height: 84px;
+                            border-radius: Theme.tokens.metrics.radius-small;
+                            border-width: 1px;
+                            border-color: Theme.palette().border;
+                            background: Theme.palette().surface-sunken;
+                            clip: true;
+                            Image {
+                                width: parent.width;
+                                height: parent.height;
+                                source: root.histogram-image;
+                                image-fit: fill;
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: Theme.tokens.space.xs;
+                            LoomButton {
+                                label: "Auto Enhance";
+                                size: "sm";
+                                variant: "primary";
+                                enabled: root.active-layer-transform-enabled;
+                                clicked => { root.auto-enhance(); }
+                            }
+                            LoomButton {
+                                label: root.compare-original ? "Edited" : "Compare";
+                                size: "sm";
+                                selected: root.compare-original;
+                                clicked => { root.toggle-compare(); }
+                            }
+                        }
+                    }
                     LoomSectionHeader { title: "Selected Layer"; }
                     Text {
                         text: root.active-layer-id == "" ? "No layer selected" : root.active-layer-id + " · " + root.active-layer-kind;
@@ -372,6 +430,13 @@ export component PhotoInspector inherits LoomPanel {
                     }
 
                     LoomSectionHeader { title: "Color Adjustments"; }
+                    HorizontalLayout {
+                        spacing: 4px;
+                        LoomButton { label: "+Exp"; size: "sm"; clicked => { root.add-typed-adjustment("exposure"); } }
+                        LoomButton { label: "+Temp"; size: "sm"; clicked => { root.add-typed-adjustment("temperature"); } }
+                        LoomButton { label: "+Sepia"; size: "sm"; clicked => { root.add-typed-adjustment("sepia"); } }
+                        LoomButton { label: "+Inv"; size: "sm"; clicked => { root.add-typed-adjustment("invert"); } }
+                    }
                     Text {
                         text: "Select a matching adjustment layer to edit its value.";
                         visible: !root.brightness-enabled && !root.contrast-enabled && !root.saturation-enabled;
@@ -462,6 +527,16 @@ export component PhotoInspector inherits LoomPanel {
                             root.blend-mode-changed(idx == 1 ? "Multiply" : idx == 2 ? "Screen" : idx == 3 ? "Overlay" : "Normal");
                         }
                     }
+                    LoomSegmentedControl {
+                        items: ["Darken", "Lighten", "Diff", "Hard"];
+                        current: root.active-blend-mode == "Darken" ? 0
+                            : root.active-blend-mode == "Lighten" ? 1
+                            : root.active-blend-mode == "Difference" ? 2
+                            : root.active-blend-mode == "Hard Light" ? 3 : -1;
+                        selected(idx) => {
+                            root.blend-mode-changed(idx == 0 ? "Darken" : idx == 1 ? "Lighten" : idx == 2 ? "Difference" : "Hard Light");
+                        }
+                    }
                     PhotoPropertyRow {
                         label: "Opacity";
                         unit: "%";
@@ -495,12 +570,40 @@ export component PhotoInspector inherits LoomPanel {
                         enabled: root.has-preview;
                         clicked => { root.export-png(); }
                     }
+                    PhotoPropertyRow {
+                        label: "JPEG Quality";
+                        unit: "%";
+                        minimum: 10;
+                        maximum: 100;
+                        enabled: root.has-preview;
+                        value <=> root.jpeg-quality;
+                    }
                     LoomButton {
                         icon: "export";
                         label: "Export JPEG...";
                         enabled: root.has-preview;
                         clicked => { root.export-jpeg(); }
                     }
+                }
+
+                if root.inspector-tab == 3 : PhotoEffectsPanel {
+                    active-is-pixel: root.active-layer-transform-enabled;
+                    active-has-mask: root.active-has-mask;
+                    brush-size <=> root.brush-size;
+                    brush-opacity <=> root.brush-opacity;
+                    brush-settings-changed(sz, op) => { root.brush-settings-changed(sz, op); }
+                    flip-horizontal => { root.flip-horizontal(); }
+                    flip-vertical => { root.flip-vertical(); }
+                    rotate-90-cw => { root.rotate-90-cw(); }
+                    apply-blur(r) => { root.apply-blur(r); }
+                    apply-sharpen(a) => { root.apply-sharpen(a); }
+                    apply-vignette(s) => { root.apply-vignette(s); }
+                    apply-grain(g) => { root.apply-grain(g); }
+                    apply-split-toning => { root.apply-split-toning(); }
+                    add-mask => { root.add-mask(); }
+                    add-radial-mask => { root.add-radial-mask(); }
+                    invert-mask => { root.invert-mask(); }
+                    remove-mask => { root.remove-mask(); }
                 }
             }
         }

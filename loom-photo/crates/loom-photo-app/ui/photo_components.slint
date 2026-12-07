@@ -15,7 +15,13 @@ export component PhotoCanvas inherits Rectangle {
     in property <float> selected-layer-bounds-width: 1.0;
     in property <float> selected-layer-bounds-height: 1.0;
     in property <bool> has-selected-layer-bounds: false;
-    in property <bool> show-grid: true;
+    in property <bool> show-grid: false;
+    in property <bool> compare-original: false;
+    in property <bool> has-selection: false;
+    in property <float> selection-norm-x: 0.0;
+    in property <float> selection-norm-y: 0.0;
+    in property <float> selection-norm-w: 0.0;
+    in property <float> selection-norm-h: 0.0;
     in property <int> active-tool: 0;
     in-out property <bool> pan-mode: false;
     in-out property <float> zoom-value: 72.0;
@@ -23,8 +29,13 @@ export component PhotoCanvas inherits Rectangle {
     in-out property <length> viewport-pan-y: 0px;
     out property <bool> panning: canvas-pan.pressed;
     callback import-image;
+    callback canvas-pointer-down(float, float);
+    callback canvas-pointer-move(float, float);
+    callback canvas-pointer-up(float, float);
+    callback canvas-hover(float, float);
+    callback toggle-compare;
 
-    background: Theme.palette().media-stage;
+    background: Theme.is-dark ? #161618 : #e4e4e8;
 
     stage := Rectangle {
         width: parent.width;
@@ -40,16 +51,15 @@ export component PhotoCanvas inherits Rectangle {
         if root.show-grid : Rectangle { y: parent.height * 3 / 4; width: parent.width; height: 1px; background: Theme.palette().grid-minor; }
 
         if root.has-preview : viewport := Rectangle {
-            property <length> scaled-width: max(120px, stage.width * root.zoom-value / 100.0);
-            property <length> scaled-height: max(90px, stage.height * root.zoom-value / 100.0);
             property <float> document-aspect: root.document-height > 0 ? root.document-width / root.document-height : 1.0;
-            // Fit the image inside the scaled viewport. `parent` here is the
-            // larger canvas stage, which clipped the right and bottom edges
-            // whenever zoom made this rectangle smaller than the stage.
-            property <length> image-content-width: min(self.width, self.height * document-aspect);
-            property <length> image-content-height: min(self.height, self.width / document-aspect);
-            property <length> image-content-x: (self.width - image-content-width) / 2;
-            property <length> image-content-y: (self.height - image-content-height) / 2;
+            property <length> max-w: max(120px, stage.width * root.zoom-value / 100.0);
+            property <length> max-h: max(90px, stage.height * root.zoom-value / 100.0);
+            property <length> scaled-width: min(max-w, max-h * document-aspect);
+            property <length> scaled-height: min(max-h, max-w / document-aspect);
+            property <length> image-content-width: self.width;
+            property <length> image-content-height: self.height;
+            property <length> image-content-x: 0px;
+            property <length> image-content-y: 0px;
 
             x: (stage.width - self.scaled-width) / 2 + root.viewport-pan-x;
             y: (stage.height - self.scaled-height) / 2 + root.viewport-pan-y;
@@ -95,6 +105,64 @@ export component PhotoCanvas inherits Rectangle {
                     border-width: 1px;
                     border-color: Theme.palette().accent;
                 }
+            }
+
+            if root.has-selection : Rectangle {
+                x: viewport.image-content-x + viewport.image-content-width * root.selection-norm-x;
+                y: viewport.image-content-y + viewport.image-content-height * root.selection-norm-y;
+                width: max(2px, viewport.image-content-width * root.selection-norm-w);
+                height: max(2px, viewport.image-content-height * root.selection-norm-h);
+                border-width: 1.5px;
+                border-color: Theme.palette().accent;
+                background: #2563eb22;
+            }
+
+            tool-touch := TouchArea {
+                enabled: root.has-preview && !root.pan-mode && viewport.image-content-width > 0px && viewport.image-content-height > 0px;
+                x: viewport.image-content-x;
+                y: viewport.image-content-y;
+                width: viewport.image-content-width;
+                height: viewport.image-content-height;
+                mouse-cursor: root.active-tool == 1 || root.active-tool == 2 || root.active-tool == 3
+                    ? MouseCursor.crosshair : MouseCursor.default;
+                pointer-event(event) => {
+                    let nx = clamp((self.mouse-x / self.width), 0.0, 1.0);
+                    let ny = clamp((self.mouse-y / self.height), 0.0, 1.0);
+                    if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
+                        canvas-focus.focus();
+                        root.canvas-pointer-down(nx, ny);
+                    } else if (event.button == PointerEventButton.left && event.kind == PointerEventKind.up) {
+                        root.canvas-pointer-up(nx, ny);
+                    }
+                }
+                moved => {
+                    let nx = clamp((self.mouse-x / self.width), 0.0, 1.0);
+                    let ny = clamp((self.mouse-y / self.height), 0.0, 1.0);
+                    if (self.pressed) {
+                        root.canvas-pointer-move(nx, ny);
+                    } else {
+                        root.canvas-hover(nx, ny);
+                    }
+                }
+            }
+        }
+
+        if root.compare-original && root.has-preview : Rectangle {
+            x: 16px;
+            y: 16px;
+            width: 84px;
+            height: 24px;
+            border-radius: 12px;
+            background: Theme.palette().overlay;
+            border-width: 1px;
+            border-color: Theme.palette().accent;
+            Text {
+                text: "ORIGINAL";
+                font-size: Theme.tokens.typography.micro;
+                font-weight: 700;
+                color: Theme.palette().accent;
+                horizontal-alignment: center;
+                vertical-alignment: center;
             }
         }
 
@@ -172,6 +240,8 @@ export component PhotoCanvas inherits Rectangle {
 export component PhotoStatusBar inherits LoomStatusBar {
     in property <string> project-name: "";
     in property <string> dimensions: "";
+    in property <string> cursor-readout: "";
+    in property <float> zoom-value: 72.0;
     in property <string> status-left: "Ready";
     in property <string> status-right: "Local";
 
@@ -182,7 +252,13 @@ export component PhotoStatusBar inherits LoomStatusBar {
     if root.dimensions != "" : LoomStatusText {
         text: root.dimensions;
     }
+    if root.cursor-readout != "" : LoomStatusText {
+        text: root.cursor-readout;
+    }
     LoomToolbarSpacer { }
+    LoomStatusText {
+        text: Math.round(root.zoom-value) + "%";
+    }
     if root.project-name != "" : LoomStatusText {
         text: root.project-name;
     }

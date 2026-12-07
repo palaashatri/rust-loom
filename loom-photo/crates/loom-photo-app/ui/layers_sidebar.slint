@@ -1,0 +1,187 @@
+import {
+    LoomPanel, LoomIconButton, LoomButton, LoomToolbarSpacer,
+} from "foundation.slint";
+import { Theme } from "theme.slint";
+
+export struct PhotoLayerItem {
+    id: string,
+    name: string,
+    kind-label: string,
+    visible: bool,
+    has-mask: bool,
+    opacity-text: string,
+    blend-mode: string,
+    thumbnail: image,
+    has-thumbnail: bool,
+}
+
+component PhotoSidebarLayerRow inherits Rectangle {
+    in property <PhotoLayerItem> item;
+    in property <bool> selected: false;
+    callback clicked-row;
+    callback toggle-visibility;
+
+    height: 44px;
+    border-radius: Theme.tokens.metrics.radius-small;
+    background: root.selected ? Theme.palette().selection-soft
+        : row-touch.has-hover ? Theme.palette().surface-raised : transparent;
+    border-width: root.selected ? 1px : 0px;
+    border-color: Theme.palette().selection;
+
+    row-touch := TouchArea { clicked => { root.clicked-row(); } }
+
+    HorizontalLayout {
+        spacing: Theme.tokens.space.xs;
+        padding-left: 4px;
+        padding-right: 4px;
+        cross-axis-alignment: center;
+
+        LoomIconButton {
+            icon: root.item.visible ? "eye" : "eye-off";
+            tooltip: "Toggle layer visibility";
+            clicked => { root.toggle-visibility(); }
+        }
+
+        Rectangle {
+            width: 36px;
+            height: 28px;
+            border-radius: 3px;
+            background: Theme.palette().surface-sunken;
+            border-width: 1px;
+            border-color: Theme.palette().border;
+            clip: true;
+
+            if root.item.has-thumbnail : Image {
+                width: 36px;
+                height: 28px;
+                source: root.item.thumbnail;
+                image-fit: cover;
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 1px;
+            alignment: center;
+
+            Text {
+                text: root.item.name;
+                font-size: Theme.tokens.typography.caption;
+                font-weight: root.selected ? 700 : 500;
+                color: Theme.palette().ink;
+                overflow: elide;
+            }
+            Text {
+                text: root.item.kind-label + (root.item.has-mask ? " · Mask" : "") + " · " + root.item.opacity-text;
+                font-size: Theme.tokens.typography.micro;
+                color: Theme.palette().ink-secondary;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+export component PhotoLayersSidebar inherits LoomPanel {
+    in property <[PhotoLayerItem]> layers: [];
+    in property <int> active-layer-index: 0;
+    in property <bool> can-move-up: false;
+    in property <bool> can-move-down: false;
+    in property <bool> active-has-mask: false;
+
+    callback select-layer(int);
+    callback toggle-layer-visibility(int);
+    callback add-layer;
+    callback add-adjustment;
+    callback duplicate-layer;
+    callback move-layer(int);
+    callback remove-layer;
+    callback add-mask;
+    callback add-radial-mask;
+    callback invert-mask;
+    callback remove-mask;
+
+    width: 224px;
+    title: "Layers";
+
+    Rectangle {
+        x: Theme.rtl ? 0px : parent.width - 1px;
+        width: 1px;
+        height: parent.height;
+        background: Theme.palette().border;
+    }
+
+    VerticalLayout {
+        spacing: Theme.tokens.space.sm;
+        padding: Theme.tokens.space.sm;
+
+        HorizontalLayout {
+            spacing: 2px;
+            LoomIconButton { icon: "plus"; tooltip: "Add Pixel Layer"; clicked => { root.add-layer(); } }
+            LoomIconButton { icon: "slider"; tooltip: "Add Adjustment Layer"; clicked => { root.add-adjustment(); } }
+            LoomIconButton { icon: "layers"; tooltip: "Duplicate Layer"; clicked => { root.duplicate-layer(); } }
+            LoomToolbarSpacer { }
+            LoomIconButton {
+                icon: "chevron-up";
+                tooltip: "Move Layer Up";
+                enabled: root.can-move-up;
+                clicked => { root.move-layer(1); }
+            }
+            LoomIconButton {
+                icon: "chevron-down";
+                tooltip: "Move Layer Down";
+                enabled: root.can-move-down;
+                clicked => { root.move-layer(-1); }
+            }
+            LoomIconButton {
+                icon: "trash";
+                tooltip: "Delete Layer";
+                enabled: root.layers.length > 1;
+                clicked => { root.remove-layer(); }
+            }
+        }
+
+        Flickable {
+            min-height: 80px;
+            max-height: 10000px;
+            vertical-stretch: 1;
+            viewport-width: self.width;
+            viewport-height: max(self.height, layer-list.preferred-height);
+
+            layer-list := VerticalLayout {
+                width: parent.viewport-width;
+                alignment: start;
+                spacing: 4px;
+                for item[idx] in root.layers : PhotoSidebarLayerRow {
+                    item: item;
+                    selected: idx == root.active-layer-index;
+                    clicked-row => { root.select-layer(idx); }
+                    toggle-visibility => { root.toggle-layer-visibility(idx); }
+                }
+            }
+        }
+
+        Rectangle { height: 1px; background: Theme.palette().border; }
+
+        HorizontalLayout {
+            height: 28px;
+            vertical-stretch: 0;
+            spacing: 4px;
+            LoomButton {
+                label: "+ Mask";
+                size: "sm";
+                clicked => { root.add-mask(); }
+            }
+            LoomButton {
+                label: "Radial";
+                size: "sm";
+                clicked => { root.add-radial-mask(); }
+            }
+            LoomButton {
+                label: "Invert";
+                size: "sm";
+                enabled: root.active-has-mask;
+                clicked => { root.invert-mask(); }
+            }
+        }
+    }
+}

@@ -14,7 +14,7 @@ use loom_desktop::{
     NativeFileDialogs, NativeMenuBar, OpenFileRequest, SaveFileRequest, ScriptedFileDialogs,
 };
 use loom_photo_core::{
-    decode_raster, encode_jpeg, encode_png, load_photo, load_photo_canvas, save_photo_canvas,
+    decode_raster, encode_jpeg, encode_png, load_photo_canvas, save_photo_canvas,
     AffineTransform2D, BlendMode, Layer, PhotoCanvas, PhotoDocument, PhotoSession, Rect, RgbaImage,
 };
 use loom_test_support::capture::{set_platform, snapshot_component};
@@ -26,8 +26,18 @@ use slint::{
 
 slint::include_modules!();
 
+mod canvas_tools;
+mod effects;
+mod histogram;
 mod journey;
+mod layer_ops;
+mod macos_chrome;
+mod pro_callbacks;
+mod sample_doc;
 use journey::run_journey;
+use sample_doc::{
+    blank_canvas, initial_canvas, load_project, load_raster_canvas, sample_raster_payload,
+};
 
 const DEFAULT_SIZE: (u32, u32) = (1280, 800);
 const SAVE_FILENAME: &str = "untitled-photo.loomphoto";
@@ -88,116 +98,7 @@ fn parse_args() -> Result<Args, String> {
     Ok(args)
 }
 
-fn blank_canvas() -> Result<PhotoCanvas, String> {
-    let width = 1920;
-    let height = 1080;
-    let mut document = PhotoDocument::new("untitled-photo", "Untitled Photo", width, height);
-    document.dpi = 144;
-    let mut canvas = PhotoCanvas::new(document)?;
-    canvas.set_layer_image("layer-bg", RgbaImage::transparent(width, height)?)?;
-    Ok(canvas)
-}
-
-fn sample_canvas() -> Result<PhotoCanvas, String> {
-    let source = sample_raster_payload()?;
-    let image = decode_raster(&source)?;
-    let width = image.width;
-    let height = image.height;
-    let mut document = PhotoDocument::new("photo-sample", "Copper Light Study", width, height);
-    document.dpi = 144;
-    document.add_layer(Layer::new_adjustment(
-        "adjust-brightness",
-        "Brightness",
-        "brightness",
-        0.0,
-    ));
-    document.add_layer(Layer::new_adjustment(
-        "adjust-contrast",
-        "Contrast",
-        "contrast",
-        0.0,
-    ));
-    document.add_layer(Layer::new_adjustment(
-        "adjust-saturation",
-        "Saturation",
-        "saturation",
-        0.0,
-    ));
-    document.active_layer_index = 0;
-    let mut canvas = PhotoCanvas::new(document)?;
-    canvas.set_layer_image("layer-bg", image)?;
-    Ok(canvas)
-}
-
-/// Encodes the deterministic sample as an actual PNG payload, then exercises the same decode
-/// path as an imported file. The payload is a small still-life card rather than a calibration
-/// gradient, so the primary journey always renders real raster content.
-fn sample_raster_payload() -> Result<Vec<u8>, String> {
-    let width = 480;
-    let height = 300;
-    let mut image = RgbaImage::solid(width, height, [24, 29, 39, 255])?;
-    for y in 34..266 {
-        for x in 28..452 {
-            let edge = !(40..440).contains(&x) || !(46..254).contains(&y);
-            let band = ((x / 28 + y / 24) % 2) == 0;
-            let color = if edge {
-                [194, 113, 66, 255]
-            } else if band {
-                [53, 67, 79, 255]
-            } else {
-                [39, 49, 61, 255]
-            };
-            image.set_pixel(x, y, color);
-        }
-    }
-    for y in 84..216 {
-        for x in 148..332 {
-            let dx = x as i32 - 240;
-            let dy = y as i32 - 150;
-            if dx * dx + dy * dy <= 66 * 66 {
-                image.set_pixel(x, y, [224, 150, 72, 255]);
-            }
-        }
-    }
-    encode_png(&image)
-}
-
-fn load_project(path: &Path) -> Result<PhotoCanvas, String> {
-    let bytes = std::fs::read(path)
-        .map_err(|error| format!("failed to read photo project '{}': {error}", path.display()))?;
-    load_photo_canvas(&bytes).or_else(|_| {
-        let document = load_photo(&bytes).map_err(|error| {
-            format!("failed to load photo project '{}': {error}", path.display())
-        })?;
-        PhotoCanvas::new(document)
-    })
-}
-
-fn load_raster_canvas(path: &Path) -> Result<PhotoCanvas, String> {
-    let bytes = std::fs::read(path)
-        .map_err(|error| format!("failed to read image '{}': {error}", path.display()))?;
-    let image = decode_raster(&bytes)?;
-    let name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("Imported Image");
-    let digest = image.pixel_digest();
-    let layer_id = format!("layer-imported-{digest:016x}");
-    let mut document = PhotoDocument::new("imported-photo", name, image.width, image.height);
-    document.dpi = 144;
-    document.layers[0] = Layer::new_pixel(layer_id.clone(), format!("Imported · {name}"));
-    document.layers[0].source_digest = Some(digest);
-    let mut canvas = PhotoCanvas::new(document)?;
-    canvas.set_layer_image(&layer_id, image)?;
-    Ok(canvas)
-}
-
-fn initial_canvas(args: &Args) -> Result<PhotoCanvas, String> {
-    match args.open.as_deref() {
-        Some(path) => load_project(Path::new(path)),
-        None => sample_canvas(),
-    }
-}
+// Document creation and loading live in `sample_doc.rs`.
 
 fn adjustment_value(document: &PhotoDocument, kind: &str) -> f32 {
     document
@@ -283,39 +184,116 @@ fn slint_image(image: &RgbaImage) -> Image {
 }
 
 fn refresh_photo(app: &PhotoApp, session: &PhotoSession) -> Result<(), String> {
-    let document = &session.canvas.document;
-    app.set_project_name(document.name.as_str().into());
-    app.set_document_width(document.width as f32);
-    app.set_document_height(document.height as f32);
-    app.set_dimensions_text(SharedString::from(format!(
-        "{} × {} · {} DPI · {}",
-        document.width, document.height, document.dpi, document.color_space
-    )));
-    let labels: Vec<SharedString> = document
-        .layers
-        .iter()
-        .map(|layer| SharedString::from(format!("{} · {:?}", layer.name, layer.kind)))
-        .collect();
-    let visibilities: Vec<bool> = document.layers.iter().map(|layer| layer.visible).collect();
-    app.set_layer_labels(ModelRc::new(VecModel::from(labels)));
-    app.set_layer_visibilities(ModelRc::new(VecModel::from(visibilities)));
-    app.set_active_layer_index(document.active_layer_index as i32);
-    let last_layer_index = document.layers.len().saturating_sub(1);
-    app.set_can_move_up(document.active_layer_index < last_layer_index);
-    app.set_can_move_down(document.active_layer_index > 0);
-    app.set_can_undo(session.can_undo());
-    app.set_can_redo(session.can_redo());
-    app.set_brightness_value(adjustment_value(document, "brightness") * 100.0);
-    app.set_contrast_value(adjustment_value(document, "contrast") * 100.0);
-    app.set_saturation_value(adjustment_value(document, "saturation") * 100.0);
-    app.set_brightness_enabled(adjustment_enabled(document, "brightness"));
-    app.set_contrast_enabled(adjustment_enabled(document, "contrast"));
-    app.set_saturation_enabled(adjustment_enabled(document, "saturation"));
+    let (
+        width,
+        height,
+        layers_len,
+        pixel_payloads,
+        has_selection,
+        sel_x,
+        sel_y,
+        sel_w,
+        sel_h,
+        active_has_mask,
+        layer_items,
+    ) = {
+        let document = &session.canvas.document;
+        app.set_project_name(document.name.as_str().into());
+        app.set_document_width(document.width as f32);
+        app.set_document_height(document.height as f32);
+        app.set_dimensions_text(SharedString::from(format!(
+            "{} × {} · {} DPI · {}",
+            document.width, document.height, document.dpi, document.color_space
+        )));
+        let labels: Vec<SharedString> = document
+            .layers
+            .iter()
+            .map(|layer| SharedString::from(format!("{} · {:?}", layer.name, layer.kind)))
+            .collect();
+        let visibilities: Vec<bool> = document.layers.iter().map(|layer| layer.visible).collect();
+        app.set_layer_labels(ModelRc::new(VecModel::from(labels)));
+        app.set_layer_visibilities(ModelRc::new(VecModel::from(visibilities)));
+        let items: Vec<PhotoLayerItem> = document
+            .layers
+            .iter()
+            .map(|layer| {
+                let thumb =
+                    layer_ops::render_layer_thumbnail(layer, session.canvas.layer_image(&layer.id));
+                PhotoLayerItem {
+                    id: layer.id.as_str().into(),
+                    name: layer.name.as_str().into(),
+                    kind_label: layer_kind_label(layer).into(),
+                    visible: layer.visible,
+                    has_mask: session.canvas.layer_mask(&layer.id).is_some(),
+                    opacity_text: SharedString::from(format!(
+                        "{}%",
+                        (layer.opacity * 100.0).round()
+                    )),
+                    blend_mode: match layer.blend_mode {
+                        BlendMode::Normal => "Normal",
+                        BlendMode::Multiply => "Multiply",
+                        BlendMode::Screen => "Screen",
+                        BlendMode::Overlay => "Overlay",
+                        BlendMode::Darken => "Darken",
+                        BlendMode::Lighten => "Lighten",
+                        BlendMode::Difference => "Difference",
+                        BlendMode::HardLight => "Hard Light",
+                    }
+                    .into(),
+                    thumbnail: thumb,
+                    has_thumbnail: true,
+                }
+            })
+            .collect();
+        app.set_active_layer_index(document.active_layer_index as i32);
+        let last_layer_index = document.layers.len().saturating_sub(1);
+        app.set_can_move_up(document.active_layer_index < last_layer_index);
+        app.set_can_move_down(document.active_layer_index > 0);
+        app.set_can_undo(session.can_undo());
+        app.set_can_redo(session.can_redo());
+        app.set_brightness_value(adjustment_value(document, "brightness") * 100.0);
+        app.set_contrast_value(adjustment_value(document, "contrast") * 100.0);
+        app.set_saturation_value(adjustment_value(document, "saturation") * 100.0);
+        app.set_brightness_enabled(adjustment_enabled(document, "brightness"));
+        app.set_contrast_enabled(adjustment_enabled(document, "contrast"));
+        app.set_saturation_enabled(adjustment_enabled(document, "saturation"));
 
-    app.set_selection_geometry(SharedString::from(format_rect(document.selection)));
-    app.set_crop_geometry(SharedString::from(format_rect(document.crop)));
-    app.set_has_selection(document.selection.is_some());
-    app.set_has_crop(document.crop.is_some());
+        app.set_selection_geometry(SharedString::from(format_rect(document.selection)));
+        app.set_crop_geometry(SharedString::from(format_rect(document.crop)));
+        app.set_has_selection(document.selection.is_some());
+        app.set_has_crop(document.crop.is_some());
+
+        let w = document.width.max(1) as f32;
+        let h = document.height.max(1) as f32;
+        let (sx, sy, sw, sh) = document
+            .selection
+            .map(|r| (r.x / w, r.y / h, r.width / w, r.height / h))
+            .unwrap_or((0.0, 0.0, 0.0, 0.0));
+        let active_mask = document
+            .active_layer()
+            .is_some_and(|l| session.canvas.layer_mask(&l.id).is_some());
+        (
+            w,
+            h,
+            document.layers.len(),
+            session.canvas.pixel_payload_count(),
+            document.selection.is_some(),
+            sx,
+            sy,
+            sw,
+            sh,
+            active_mask,
+            items,
+        )
+    };
+    app.set_layer_items(ModelRc::new(VecModel::from(layer_items)));
+    app.set_active_has_mask(active_has_mask);
+    app.set_selection_norm_x(sel_x);
+    app.set_selection_norm_y(sel_y);
+    app.set_selection_norm_w(sel_w);
+    app.set_selection_norm_h(sel_h);
+    let _ = (width, height, has_selection);
+    let document = &session.canvas.document;
 
     if let Some(active) = document.layers.get(document.active_layer_index) {
         let (x, y, scale_x, scale_y, rotation) = transform_components(active.transform);
@@ -385,7 +363,21 @@ fn refresh_photo(app: &PhotoApp, session: &PhotoSession) -> Result<(), String> {
         app.set_active_layer_opacity(100.0);
     }
 
-    let composite = session.canvas.composite()?;
+    let composite = if app.get_compare_original() {
+        let mut base = session.canvas.clone();
+        for layer in &mut base.document.layers {
+            if layer.kind == loom_photo_core::LayerKind::Adjustment {
+                layer.visible = false;
+            }
+        }
+        base.document.crop = None;
+        base.composite()?
+    } else {
+        session.canvas.composite()?
+    };
+    let dark_theme = Theme::get(app).get_is_dark();
+    app.set_histogram_image(histogram::render_histogram_image(&composite, dark_theme));
+    app.set_has_histogram(pixel_payloads > 0);
     let preview = if composite.width > 960 || composite.height > 640 {
         let scale = (960.0 / composite.width as f32)
             .min(640.0 / composite.height as f32)
@@ -398,11 +390,10 @@ fn refresh_photo(app: &PhotoApp, session: &PhotoSession) -> Result<(), String> {
         composite
     };
     app.set_preview_image(slint_image(&preview));
-    app.set_has_preview(session.canvas.pixel_payload_count() > 0);
+    app.set_has_preview(pixel_payloads > 0);
     app.set_status_left(SharedString::from(format!(
         "{} layers · {} pixel payloads · nondestructive preview",
-        document.layers.len(),
-        session.canvas.pixel_payload_count()
+        layers_len, pixel_payloads
     )));
     app.set_status_right("Local compositor".into());
     if let Ok(bytes) = save_photo_canvas(&session.canvas) {
@@ -412,7 +403,7 @@ fn refresh_photo(app: &PhotoApp, session: &PhotoSession) -> Result<(), String> {
 }
 
 fn apply_theme(app: &PhotoApp, theme: &str) {
-    Theme::get(app).set_active_theme(SharedString::from(theme));
+    macos_chrome::apply_theme_name(app, theme);
 }
 
 fn configure_responsive_layout(app: &PhotoApp, size: (u32, u32)) {
@@ -460,7 +451,8 @@ fn photo_tool_state(tool: &str) -> (i32, bool) {
     match tool.trim().to_ascii_lowercase().as_str() {
         "pan" => (0, true),
         "brush" => (1, false),
-        "wand" => (2, false),
+        "wand" | "marquee" => (2, false),
+        "eyedropper" => (3, false),
         _ => (0, false),
     }
 }
@@ -668,6 +660,7 @@ fn rebuild_palette(app: &PhotoApp, query: &str) {
 fn render_headless(args: &Args, output: &str) -> Result<(), String> {
     set_platform();
     let app = PhotoApp::new().map_err(|error| error.to_string())?;
+    macos_chrome::install_macos_app_icon();
     configure_direction(&app, args.rtl);
     apply_theme(&app, &args.theme);
     configure_responsive_layout(&app, args.size);
@@ -695,6 +688,7 @@ struct GuiState {
     png_filter: FileFilter,
     jpeg_filter: FileFilter,
     menu_service: Option<Rc<NativeMenuBar>>,
+    interaction: RefCell<canvas_tools::CanvasInteractionState>,
 }
 
 #[derive(Clone, Copy)]
@@ -845,6 +839,11 @@ fn refresh_photo_with_state(app: &PhotoApp, state: &GuiState) -> Result<(), Stri
         refresh_photo(app, &session)
     };
     refresh_result?;
+    macos_chrome::sync_macos_window(
+        app,
+        photo_is_dirty(state),
+        state.save_path.borrow().as_deref(),
+    );
     if let Some(menu_service) = &state.menu_service {
         sync_menu_state(menu_service, app, state);
     }
@@ -899,6 +898,7 @@ fn new_gui_state(
         jpeg_filter: FileFilter::new("JPEG image", ["jpg", "jpeg"])
             .map_err(|error| error.to_string())?,
         menu_service: None,
+        interaction: RefCell::default(),
     })
 }
 
@@ -1060,7 +1060,10 @@ fn export_current_image(
     let image = state.session.borrow().canvas.composite()?;
     let bytes = match kind {
         ExportKind::Png => encode_png(&image)?,
-        ExportKind::Jpeg => encode_jpeg(&image, 92)?,
+        ExportKind::Jpeg => encode_jpeg(
+            &image,
+            app.get_jpeg_quality().round().clamp(10.0, 100.0) as u8,
+        )?,
     };
     loom_storage::atomic_write(&path, &bytes)
         .map_err(|error| format!("failed to atomic write '{}': {error}", path.display()))?;
@@ -1144,16 +1147,7 @@ fn wire_add_layer_callback(app: &PhotoApp, state: &Rc<GuiState>) {
     app.on_add_layer(move || {
         if let Some(app) = app_ref.upgrade() {
             let mut session = state.session.borrow_mut();
-            let count = session.canvas.document.layers.len() + 1;
-            session.add_pixel_layer(format!("layer-{count}"), format!("Pixel Layer {count}"));
-            if let Ok(image) = RgbaImage::transparent(
-                session.canvas.document.width,
-                session.canvas.document.height,
-            ) {
-                let _ = session
-                    .canvas
-                    .set_layer_image(&format!("layer-{count}"), image);
-            }
+            let _ = layer_ops::add_pixel_layer(&mut session);
             drop(session);
             if let Err(error) = refresh_photo_with_state(&app, &state) {
                 set_status(&app, format!("Operation failed: {error}"));
@@ -1633,6 +1627,7 @@ fn main() -> Result<(), String> {
     }
 
     let app = PhotoApp::new().map_err(|error| error.to_string())?;
+    macos_chrome::install_macos_app_icon();
     configure_direction(&app, args.rtl);
     apply_theme(&app, &args.theme);
     app.window()
@@ -1903,6 +1898,7 @@ fn main() -> Result<(), String> {
     wire_tool_callback(&app);
     wire_import_callback(&app, &state);
     wire_export_callbacks(&app, &state);
+    pro_callbacks::wire_pro_callbacks(&app, &state);
 
     wire_responsive_layout(&app, state.clone());
     wire_add_layer_callback(&app, &state);
@@ -2040,3 +2036,5 @@ fn wire_palette(app: &PhotoApp) {
 mod audit_tests;
 #[cfg(test)]
 mod desktop_tests;
+#[cfg(test)]
+mod parity_tests;

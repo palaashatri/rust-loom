@@ -1,0 +1,113 @@
+import { LoomButton, LoomSectionHeader } from "foundation.slint";
+import { Theme } from "theme.slint";
+
+export component PhotoEffectsPanel inherits VerticalLayout {
+    in property <bool> active-is-pixel: true;
+    in property <bool> active-has-mask: false;
+    in-out property <float> brush-size: 10.0;
+    in-out property <float> brush-opacity: 90.0;
+    in-out property <float> blur-radius: 2.0;
+    in-out property <float> sharpen-amount: 1.0;
+    in-out property <float> vignette-strength: 0.45;
+    in-out property <float> grain-amount: 0.25;
+
+    callback brush-settings-changed(float, float);
+    callback flip-horizontal;
+    callback flip-vertical;
+    callback rotate-90-cw;
+    callback apply-blur(int);
+    callback apply-sharpen(float);
+    callback apply-vignette(float);
+    callback apply-grain(float);
+    callback apply-split-toning;
+    callback add-mask;
+    callback add-radial-mask;
+    callback invert-mask;
+    callback remove-mask;
+
+    spacing: Theme.tokens.space.md;
+
+    LoomSectionHeader { title: "Brush Tool"; }
+    HorizontalLayout {
+        spacing: Theme.tokens.space.sm;
+        LoomButton {
+            label: "Size -";
+            size: "sm";
+            clicked => {
+                root.brush-size = max(2.0, root.brush-size - 4.0);
+                root.brush-settings-changed(root.brush-size, root.brush-opacity);
+            }
+        }
+        Text {
+            text: Math.round(root.brush-size) + " px · " + Math.round(root.brush-opacity) + "%";
+            font-size: Theme.tokens.typography.caption;
+            color: Theme.palette().ink;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            horizontal-alignment: center;
+        }
+        LoomButton {
+            label: "Size +";
+            size: "sm";
+            clicked => {
+                root.brush-size = min(64.0, root.brush-size + 4.0);
+                root.brush-settings-changed(root.brush-size, root.brush-opacity);
+            }
+        }
+    }
+
+    LoomSectionHeader { title: "Layer Geometry"; }
+    HorizontalLayout {
+        spacing: Theme.tokens.space.xs;
+        LoomButton { label: "Flip H"; size: "sm"; enabled: root.active-is-pixel; clicked => { root.flip-horizontal(); } }
+        LoomButton { label: "Flip V"; size: "sm"; enabled: root.active-is-pixel; clicked => { root.flip-vertical(); } }
+        LoomButton { label: "Rotate 90°"; size: "sm"; enabled: root.active-is-pixel; clicked => { root.rotate-90-cw(); } }
+    }
+
+    LoomSectionHeader { title: "Creative Filters"; }
+    HorizontalLayout {
+        spacing: Theme.tokens.space.xs;
+        LoomButton {
+            label: "Gaussian Blur";
+            size: "sm";
+            enabled: root.active-is-pixel;
+            clicked => { root.apply-blur(Math.round(root.blur-radius)); }
+        }
+        LoomButton {
+            label: "Sharpen";
+            size: "sm";
+            enabled: root.active-is-pixel;
+            clicked => { root.apply-sharpen(root.sharpen-amount); }
+        }
+    }
+    HorizontalLayout {
+        spacing: Theme.tokens.space.xs;
+        LoomButton {
+            label: "Vignette";
+            size: "sm";
+            enabled: root.active-is-pixel;
+            clicked => { root.apply-vignette(root.vignette-strength); }
+        }
+        LoomButton {
+            label: "Film Grain";
+            size: "sm";
+            enabled: root.active-is-pixel;
+            clicked => { root.apply-grain(root.grain-amount); }
+        }
+    }
+    LoomButton {
+        label: "Split Toning (Warm/Cool)";
+        size: "sm";
+        enabled: root.active-is-pixel;
+        clicked => { root.apply-split-toning(); }
+    }
+
+    LoomSectionHeader { title: "Layer Mask"; }
+    HorizontalLayout {
+        spacing: Theme.tokens.space.xs;
+        LoomButton { label: "+ Mask"; size: "sm"; clicked => { root.add-mask(); } }
+        LoomButton { label: "Radial"; size: "sm"; clicked => { root.add-radial-mask(); } }
+        LoomButton { label: "Invert"; size: "sm"; enabled: root.active-has-mask; clicked => { root.invert-mask(); } }
+        LoomButton { label: "Remove"; size: "sm"; enabled: root.active-has-mask; clicked => { root.remove-mask(); } }
+    }
+}

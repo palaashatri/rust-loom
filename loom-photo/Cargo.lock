@@ -3073,6 +3073,7 @@ dependencies = [
 name = "loom-photo-app"
 version = "0.1.0"
 dependencies = [
+ "i-slint-backend-winit",
  "loom-desktop",
  "loom-photo-core",
  "loom-production",
@@ -4942,6 +4943,7 @@ dependencies = [
  "num-traits",
  "once_cell",
  "pin-weak",
+ "raw-window-handle",
  "slint-macros",
  "unicode-segmentation",
  "vtable",
