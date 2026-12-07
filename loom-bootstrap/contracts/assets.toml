@@ -12,7 +12,7 @@ prefer_original_or_generated = true
 # Original suite artwork and mechanical platform encodings share one provenance record.
 [[allow]]
 glob = "loom-core/crates/loom-ui/ui/app-icons/*"
-origin = "Original Loom application artwork generated with image_gen on 2026-10-27; prompts and encoding record in app-icons/provenance.json and encoding-manifest.json"
+origin = "Original Loom application artwork generated with image_gen on 2026-10-27 (Writer/Sheets/Present in provenance.json and encoding-manifest.json) and 2026-10-29 (Photo/Motion/Video/Studio/Encode canonical PNG masters in approved-source-sha256.json and app-icons/README.md)"
 license = "MIT OR Apache-2.0 (repository project license)"
 commercial = true
 redistributable = true
