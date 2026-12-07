@@ -1,7 +1,7 @@
 # Loom suite orchestration tasks.
 # Invoke with `just <recipe>`, or run scripts/ directly (just is optional).
 
-REPOS := "loom-core loom-writer loom-sheets loom-present"
+REPOS := "loom-core loom-writer loom-sheets loom-present loom-photo loom-motion loom-video loom-studio loom-encode loom-vision loom-plugin-sdk"
 
 default:
     @just --list

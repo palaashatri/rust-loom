@@ -87,6 +87,13 @@ is_allowed_path() {
     "$PARENT/loom-writer/target"|\
     "$PARENT/loom-sheets/target"|\
     "$PARENT/loom-present/target"|\
+    "$PARENT/loom-photo/target"|\
+    "$PARENT/loom-motion/target"|\
+    "$PARENT/loom-video/target"|\
+    "$PARENT/loom-studio/target"|\
+    "$PARENT/loom-encode/target"|\
+    "$PARENT/loom-vision/target"|\
+    "$PARENT/loom-plugin-sdk/target"|\
     "$WORK/verify-extract"|\
     "$WORK/verify-target"|\
     "$WORK/package-filelist.txt"|\

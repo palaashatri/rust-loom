@@ -13,9 +13,9 @@ fi
 
 # Cargo workspace repos that are part of the suite. Doc/design repos are
 # intentionally excluded (they are not cargo workspaces).
-REPOS="loom-core loom-writer loom-sheets loom-present"
+REPOS="loom-core loom-writer loom-sheets loom-present loom-photo loom-motion loom-video loom-studio loom-encode loom-vision loom-plugin-sdk"
 # Application repos expected to produce a binary named loom-<app>.
-APPS="writer sheets present"
+APPS="writer sheets present photo motion video studio encode"
 
 NAME="$(basename "$0")"
 log() { printf '[%s] %s\n' "$NAME" "$*"; }
