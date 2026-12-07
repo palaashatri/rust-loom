@@ -401,10 +401,15 @@ fn photo_menu_uses_canonical_commands_and_disables_unhandled_items() {
             "missing Photo menu command {id}"
         );
     }
+    for id in ["edit.cut", "edit.copy", "edit.paste"] {
+        if let Some(item) = menu.find_item(id) {
+            assert!(
+                !item.is_enabled(),
+                "unhandled Photo command {id} must be disabled"
+            );
+        }
+    }
     for id in [
-        "edit.cut",
-        "edit.copy",
-        "edit.paste",
         "edit.select_all",
         "view.zoom_in",
         "view.zoom_out",
@@ -413,8 +418,8 @@ fn photo_menu_uses_canonical_commands_and_disables_unhandled_items() {
     ] {
         if let Some(item) = menu.find_item(id) {
             assert!(
-                !item.is_enabled(),
-                "unhandled Photo command {id} must be disabled"
+                item.is_enabled(),
+                "handled Photo command {id} must be enabled"
             );
         }
     }

@@ -1,0 +1,231 @@
+import {
+    LoomButton, LoomNumericField, LoomSegmentedControl, LoomTextField,
+    LoomToastStack, LoomToasts, LoomPerfHud, LocalMenuEntry, LocalMenuPopup,
+} from "foundation.slint";
+import { Theme } from "theme.slint";
+
+export component PhotoToolbarOverflow inherits Rectangle {
+    in property <bool> inspector-visible: false;
+    in property <float> zoom-value: 72.0;
+
+    callback toggle-inspector;
+    callback export-png;
+    callback export-jpeg;
+    callback add-layer;
+    callback add-adjustment;
+    callback import-image;
+    callback zoom-changed(float);
+
+    width: 200px;
+    background: Theme.palette().panel;
+    border-radius: Theme.tokens.metrics.radius-medium;
+    border-width: 1px;
+    border-color: Theme.palette().border;
+    drop-shadow-blur: 12px;
+    drop-shadow-offset-y: 4px;
+    drop-shadow-color: Theme.palette().shadow;
+
+    VerticalLayout {
+        padding: Theme.tokens.space.sm;
+        spacing: Theme.tokens.space.xs;
+        LoomButton { icon: "plus"; label: "Add Pixel Layer"; clicked => { root.add-layer(); } }
+        LoomButton { icon: "wand"; label: "Add Adjustment"; clicked => { root.add-adjustment(); } }
+        LoomButton { icon: "import"; label: "Import Image"; clicked => { root.import-image(); } }
+        LoomButton { icon: "format"; label: root.inspector-visible ? "Hide Inspector" : "Show Inspector"; clicked => { root.toggle-inspector(); } }
+        LoomButton { icon: "export"; label: "Export PNG"; clicked => { root.export-png(); } }
+        LoomButton { icon: "export"; label: "Export JPEG"; clicked => { root.export-jpeg(); } }
+    }
+}
+
+export component PhotoOverlays inherits Rectangle {
+    in-out property <bool> new-doc-open: false;
+    in-out property <string> new-doc-width: "1920";
+    in-out property <string> new-doc-height: "1080";
+    in-out property <string> new-doc-dpi: "144";
+    in-out property <int> new-doc-bg: 0; // 0=Transparent, 1=White, 2=Dark
+
+    in-out property <bool> resize-doc-open: false;
+    in-out property <string> resize-width: "1920";
+    in-out property <string> resize-height: "1080";
+
+    in-out property <bool> rename-layer-open: false;
+    in-out property <string> rename-layer-text: "";
+
+    in-out property <bool> save-changes-open: false;
+    in property <string> save-changes-document: "";
+
+    callback create-new-document(int, int, int, int);
+    callback commit-resize-document(int, int);
+    callback commit-rename-layer(string);
+    callback save-changes-cancel;
+    callback save-changes-discard;
+    callback save-changes-save;
+
+    width: 100%;
+    height: 100%;
+    background: transparent;
+
+    if root.new-doc-open : Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: #00000066;
+        TouchArea { }
+        Rectangle {
+            width: min(440px, parent.width - 48px);
+            height: 310px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: Theme.tokens.metrics.radius-large;
+            border-width: 1px;
+            border-color: Theme.palette().border;
+            background: Theme.palette().surface;
+            VerticalLayout {
+                padding: Theme.tokens.space.xl;
+                spacing: Theme.tokens.space.md;
+                Text { text: "New Document"; font-size: Theme.tokens.typography.heading; font-weight: 700; color: Theme.palette().ink; }
+                HorizontalLayout {
+                    spacing: Theme.tokens.space.xs;
+                    LoomButton { label: "HD 1080p"; size: "sm"; clicked => { root.new-doc-width = "1920"; root.new-doc-height = "1080"; } }
+                    LoomButton { label: "4K"; size: "sm"; clicked => { root.new-doc-width = "3840"; root.new-doc-height = "2160"; } }
+                    LoomButton { label: "Square"; size: "sm"; clicked => { root.new-doc-width = "1080"; root.new-doc-height = "1080"; } }
+                    LoomButton { label: "Print"; size: "sm"; clicked => { root.new-doc-width = "2400"; root.new-doc-height = "3000"; } }
+                }
+                HorizontalLayout {
+                    spacing: Theme.tokens.space.sm;
+                    LoomNumericField { title: "Width"; unit: "px"; value <=> root.new-doc-width; }
+                    LoomNumericField { title: "Height"; unit: "px"; value <=> root.new-doc-height; }
+                    LoomNumericField { title: "DPI"; unit: "dpi"; value <=> root.new-doc-dpi; }
+                }
+                LoomSegmentedControl {
+                    items: ["Transparent", "White", "Dark"];
+                    current <=> root.new-doc-bg;
+                }
+                HorizontalLayout {
+                    spacing: Theme.tokens.space.sm;
+                    alignment: end;
+                    LoomButton { label: "Cancel"; variant: "secondary"; clicked => { root.new-doc-open = false; } }
+                    LoomButton {
+                        label: "Create";
+                        variant: "primary";
+                        clicked => {
+                            root.new-doc-open = false;
+                            root.create-new-document(root.new-doc-width.to-float(), root.new-doc-height.to-float(), root.new-doc-dpi.to-float(), root.new-doc-bg);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.resize-doc-open : Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: #00000066;
+        TouchArea { }
+        Rectangle {
+            width: min(380px, parent.width - 48px);
+            height: 200px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: Theme.tokens.metrics.radius-large;
+            border-width: 1px;
+            border-color: Theme.palette().border;
+            background: Theme.palette().surface;
+            VerticalLayout {
+                padding: Theme.tokens.space.xl;
+                spacing: Theme.tokens.space.md;
+                Text { text: "Resize Canvas"; font-size: Theme.tokens.typography.heading; font-weight: 700; color: Theme.palette().ink; }
+                HorizontalLayout {
+                    spacing: Theme.tokens.space.sm;
+                    LoomNumericField { title: "Width"; unit: "px"; value <=> root.resize-width; }
+                    LoomNumericField { title: "Height"; unit: "px"; value <=> root.resize-height; }
+                }
+                HorizontalLayout {
+                    spacing: Theme.tokens.space.sm;
+                    alignment: end;
+                    LoomButton { label: "Cancel"; variant: "secondary"; clicked => { root.resize-doc-open = false; } }
+                    LoomButton {
+                        label: "Resize";
+                        variant: "primary";
+                        clicked => {
+                            root.resize-doc-open = false;
+                            root.commit-resize-document(root.resize-width.to-float(), root.resize-height.to-float());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.rename-layer-open : Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: #00000066;
+        TouchArea { }
+        Rectangle {
+            width: min(360px, parent.width - 48px);
+            height: 170px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: Theme.tokens.metrics.radius-large;
+            border-width: 1px;
+            border-color: Theme.palette().border;
+            background: Theme.palette().surface;
+            VerticalLayout {
+                padding: Theme.tokens.space.xl;
+                spacing: Theme.tokens.space.md;
+                Text { text: "Rename Layer"; font-size: Theme.tokens.typography.heading; font-weight: 700; color: Theme.palette().ink; }
+                LoomTextField { value <=> root.rename-layer-text; }
+                HorizontalLayout {
+                    spacing: Theme.tokens.space.sm;
+                    alignment: end;
+                    LoomButton { label: "Cancel"; variant: "secondary"; clicked => { root.rename-layer-open = false; } }
+                    LoomButton {
+                        label: "Rename";
+                        variant: "primary";
+                        clicked => {
+                            root.rename-layer-open = false;
+                            root.commit-rename-layer(root.rename-layer-text);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.save-changes-open : Rectangle {
+        width: parent.width; height: parent.height; background: #00000066;
+        TouchArea { clicked => { save-changes-focus.focus(); } }
+        Rectangle {
+            width: min(440px, parent.width - 48px); height: 220px;
+            x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+            border-radius: Theme.tokens.metrics.radius-large; border-width: 1px;
+            border-color: Theme.palette().border; background: Theme.palette().surface;
+            VerticalLayout { spacing: Theme.tokens.space.md; padding: Theme.tokens.space.xl;
+                Text { text: "Save changes?"; font-size: Theme.tokens.typography.heading; font-weight: 700; color: Theme.palette().ink; }
+                Text { text: "Save changes to " + root.save-changes-document + " before replacing it?"; color: Theme.palette().ink-secondary; wrap: word-wrap; vertical-stretch: 1; }
+                HorizontalLayout { spacing: Theme.tokens.space.sm; alignment: end;
+                    LoomButton { label: "Cancel"; variant: "secondary"; clicked => { root.save-changes-cancel(); } }
+                    LoomButton { label: "Discard"; variant: "danger"; clicked => { root.save-changes-discard(); } }
+                    LoomButton { label: "Save"; variant: "primary"; clicked => { root.save-changes-save(); } }
+                }
+            }
+        }
+    }
+    save-changes-focus := FocusScope {
+        enabled: root.save-changes-open;
+        key-pressed(event) => { if (event.text == Key.Escape) { root.save-changes-cancel(); return accept; } return reject; }
+    }
+
+    LocalMenuPopup { }
+
+    if LoomToasts.items.length > 0 : LoomToastStack {
+        x: parent.width - self.width - 16px;
+        y: parent.height - self.height - 40px;
+    }
+
+    LoomPerfHud {
+        x: 16px;
+        y: 52px;
+    }
+}

@@ -1,13 +1,46 @@
-//! Real-time RGB + Luminance histogram rasterizer for Loom Photo.
+//! Real-time 3-bin smoothed RGB + Luminance histogram with optional Tone Curve overlay,
+//! plus transparency checkerboard compositing for the canvas preview.
 
-use loom_photo_core::RgbaImage;
+use loom_photo_core::{RgbaImage, ToneCurveLUT};
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
 pub(crate) const HIST_WIDTH: u32 = 268;
-pub(crate) const HIST_HEIGHT: u32 = 84;
+pub(crate) const HIST_HEIGHT: u32 = 88;
+
+fn smooth_bins(bins: &[u32; 256]) -> [f32; 256] {
+    let mut out = [0.0f32; 256];
+    for i in 0..256 {
+        let prev = if i > 0 {
+            bins[i - 1] as f32
+        } else {
+            bins[i] as f32
+        };
+        let cur = bins[i] as f32;
+        let next = if i < 255 {
+            bins[i + 1] as f32
+        } else {
+            bins[i] as f32
+        };
+        out[i] = (prev + 2.0 * cur + next) * 0.25;
+    }
+    out
+}
 
 pub(crate) fn render_histogram_image(composite: &RgbaImage, dark_theme: bool) -> Image {
+    render_histogram_with_curve(composite, None, dark_theme)
+}
+
+pub(crate) fn render_histogram_with_curve(
+    composite: &RgbaImage,
+    curve: Option<&ToneCurveLUT>,
+    dark_theme: bool,
+) -> Image {
     let hist = composite.compute_histogram();
+    let r_s = smooth_bins(&hist.r);
+    let g_s = smooth_bins(&hist.g);
+    let b_s = smooth_bins(&hist.b);
+    let l_s = smooth_bins(&hist.luma);
+
     let mut buf = SharedPixelBuffer::<Rgba8Pixel>::new(HIST_WIDTH, HIST_HEIGHT);
     let pixels = buf.make_mut_slice();
 
@@ -33,26 +66,17 @@ pub(crate) fn render_histogram_image(composite: &RgbaImage, dark_theme: bool) ->
         }
     }
 
-    // Find 99th-percentile-ish peak across channels for clean vertical scaling.
-    let mut peak = 1u32;
+    let mut peak = 1.0f32;
     for bin in 2..254 {
-        peak = peak
-            .max(hist.r[bin])
-            .max(hist.g[bin])
-            .max(hist.b[bin])
-            .max(hist.luma[bin]);
+        peak = peak.max(r_s[bin]).max(g_s[bin]).max(b_s[bin]).max(l_s[bin]);
     }
-    let peak_f = (peak as f32).max(1.0);
 
     for x in 0..HIST_WIDTH {
-        let bin = ((x as f32 / (HIST_WIDTH - 1) as f32) * 255.0).round() as usize;
-        let bin = bin.min(255);
-
-        let l_h =
-            ((hist.luma[bin] as f32 / peak_f).sqrt().min(1.0) * (HIST_HEIGHT - 4) as f32) as u32;
-        let r_h = ((hist.r[bin] as f32 / peak_f).sqrt().min(1.0) * (HIST_HEIGHT - 4) as f32) as u32;
-        let g_h = ((hist.g[bin] as f32 / peak_f).sqrt().min(1.0) * (HIST_HEIGHT - 4) as f32) as u32;
-        let b_h = ((hist.b[bin] as f32 / peak_f).sqrt().min(1.0) * (HIST_HEIGHT - 4) as f32) as u32;
+        let bin = (((x as f32 / (HIST_WIDTH - 1) as f32) * 255.0).round() as usize).min(255);
+        let l_h = ((l_s[bin] / peak).sqrt().min(1.0) * (HIST_HEIGHT - 4) as f32) as u32;
+        let r_h = ((r_s[bin] / peak).sqrt().min(1.0) * (HIST_HEIGHT - 4) as f32) as u32;
+        let g_h = ((g_s[bin] / peak).sqrt().min(1.0) * (HIST_HEIGHT - 4) as f32) as u32;
+        let b_h = ((b_s[bin] / peak).sqrt().min(1.0) * (HIST_HEIGHT - 4) as f32) as u32;
 
         for y in 0..HIST_HEIGHT {
             let from_bottom = HIST_HEIGHT - 1 - y;
@@ -60,7 +84,7 @@ pub(crate) fn render_histogram_image(composite: &RgbaImage, dark_theme: bool) ->
             let mut cur = [pixels[idx].r, pixels[idx].g, pixels[idx].b];
 
             if from_bottom <= l_h {
-                let luma_fill = if dark_theme { 82.0 } else { 150.0 };
+                let luma_fill = if dark_theme { 88.0 } else { 145.0 };
                 cur[0] = ((cur[0] as f32 * 0.55) + luma_fill * 0.45) as u8;
                 cur[1] = ((cur[1] as f32 * 0.55) + luma_fill * 0.45) as u8;
                 cur[2] = ((cur[2] as f32 * 0.55) + luma_fill * 0.45) as u8;
@@ -78,5 +102,44 @@ pub(crate) fn render_histogram_image(composite: &RgbaImage, dark_theme: bool) ->
         }
     }
 
+    if let Some(lut) = curve {
+        for x in 0..HIST_WIDTH {
+            let bin = (((x as f32 / (HIST_WIDTH - 1) as f32) * 255.0).round() as usize).min(255);
+            let out_v = lut.map[bin] as f32 / 255.0;
+            let cy = ((1.0 - out_v) * (HIST_HEIGHT - 3) as f32).round() as i32 + 1;
+            for dy in -1..=1 {
+                let py = cy + dy;
+                if py >= 0 && py < HIST_HEIGHT as i32 {
+                    let idx = (py as u32 * HIST_WIDTH + x) as usize;
+                    pixels[idx] = Rgba8Pixel::new(248, 224, 160, 255);
+                }
+            }
+        }
+    }
+
+    Image::from_rgba8(buf)
+}
+
+/// Composites `image` over a crisp 8x8 transparency checkerboard for canvas preview.
+pub(crate) fn preview_with_checkerboard(image: &RgbaImage, dark_theme: bool) -> Image {
+    let mut buf = SharedPixelBuffer::<Rgba8Pixel>::new(image.width, image.height);
+    let dst = buf.make_mut_slice();
+    let (c0, c1) = if dark_theme {
+        ([38u8, 40, 46], [50u8, 53, 61])
+    } else {
+        ([216u8, 220, 226], [238u8, 240, 244])
+    };
+    for y in 0..image.height {
+        for x in 0..image.width {
+            let i = (y * image.width + x) as usize;
+            let px = &image.pixels[i * 4..i * 4 + 4];
+            let bg = if ((x / 8) + (y / 8)) % 2 == 0 { c0 } else { c1 };
+            let a = px[3] as f32 / 255.0;
+            let r = (px[0] as f32 * a + bg[0] as f32 * (1.0 - a)).round() as u8;
+            let g = (px[1] as f32 * a + bg[1] as f32 * (1.0 - a)).round() as u8;
+            let b = (px[2] as f32 * a + bg[2] as f32 * (1.0 - a)).round() as u8;
+            dst[i] = Rgba8Pixel::new(r, g, b, 255);
+        }
+    }
     Image::from_rgba8(buf)
 }

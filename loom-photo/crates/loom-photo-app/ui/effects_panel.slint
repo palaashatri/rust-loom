@@ -1,60 +1,115 @@
-import { LoomButton, LoomSectionHeader } from "foundation.slint";
+import {
+    LoomButton, LoomSectionHeader, LoomSegmentedControl, LoomTextField, LoomToggle,
+} from "foundation.slint";
 import { Theme } from "theme.slint";
+import { PhotoPropertyRow } from "inspector_rows.slint";
 
 export component PhotoEffectsPanel inherits VerticalLayout {
     in property <bool> active-is-pixel: true;
     in property <bool> active-has-mask: false;
+    in-out property <bool> edit-mask: false;
     in-out property <float> brush-size: 10.0;
+    in-out property <float> brush-hardness: 75.0;
     in-out property <float> brush-opacity: 90.0;
+    in-out property <float> wand-tolerance: 24.0;
+    in-out property <string> text-draft: "Loom Photo";
+    in-out property <float> text-size: 36.0;
+    in-out property <bool> text-bold: true;
+    in-out property <bool> text-italic: false;
+    in-out property <int> shape-kind: 1;
+    in-out property <float> shape-stroke: 2.0;
+
+    in-out property <float> free-rotate-deg: 0.0;
     in-out property <float> blur-radius: 2.0;
     in-out property <float> sharpen-amount: 1.0;
-    in-out property <float> vignette-strength: 0.45;
-    in-out property <float> grain-amount: 0.25;
+    in-out property <float> highpass-radius: 2.0;
+    in-out property <float> vignette-strength: 45.0;
+    in-out property <float> grain-amount: 25.0;
+    in-out property <bool> grain-colored: false;
+    in-out property <float> lens-distortion: -12.0;
+    in-out property <float> ca-shift: 2.0;
 
-    callback brush-settings-changed(float, float);
+    callback brush-settings-changed(float, float, float);
+    callback wand-tolerance-changed(float);
+    callback add-text-layer(string, float, bool, bool);
+    callback add-vector-layer(int, float);
     callback flip-horizontal;
     callback flip-vertical;
     callback rotate-90-cw;
+    callback rotate-arbitrary(float);
     callback apply-blur(int);
     callback apply-sharpen(float);
+    callback apply-high-pass(int);
     callback apply-vignette(float);
-    callback apply-grain(float);
-    callback apply-split-toning;
+    callback apply-grain(float, bool);
+    callback apply-split-toning(string);
+    callback apply-lens-distortion(float);
+    callback apply-chromatic-aberration(float);
     callback add-mask;
     callback add-radial-mask;
+    callback mask-from-selection;
     callback invert-mask;
     callback remove-mask;
 
     spacing: Theme.tokens.space.md;
 
-    LoomSectionHeader { title: "Brush Tool"; }
-    HorizontalLayout {
-        spacing: Theme.tokens.space.sm;
-        LoomButton {
-            label: "Size -";
-            size: "sm";
-            clicked => {
-                root.brush-size = max(2.0, root.brush-size - 4.0);
-                root.brush-settings-changed(root.brush-size, root.brush-opacity);
-            }
-        }
-        Text {
-            text: Math.round(root.brush-size) + " px · " + Math.round(root.brush-opacity) + "%";
-            font-size: Theme.tokens.typography.caption;
-            color: Theme.palette().ink;
-            vertical-alignment: center;
-            horizontal-stretch: 1;
-            horizontal-alignment: center;
-        }
-        LoomButton {
-            label: "Size +";
-            size: "sm";
-            clicked => {
-                root.brush-size = min(64.0, root.brush-size + 4.0);
-                root.brush-settings-changed(root.brush-size, root.brush-opacity);
-            }
-        }
+    LoomSectionHeader { title: "Brush / Eraser / Clone"; }
+    PhotoPropertyRow {
+        label: "Size";
+        unit: " px";
+        minimum: 2;
+        maximum: 64;
+        value <=> root.brush-size;
+        changed(v) => { root.brush-settings-changed(v, root.brush-hardness, root.brush-opacity); }
     }
+    PhotoPropertyRow {
+        label: "Hardness";
+        unit: "%";
+        minimum: 0;
+        maximum: 100;
+        value <=> root.brush-hardness;
+        changed(v) => { root.brush-settings-changed(root.brush-size, v, root.brush-opacity); }
+    }
+    PhotoPropertyRow {
+        label: "Opacity";
+        unit: "%";
+        minimum: 5;
+        maximum: 100;
+        value <=> root.brush-opacity;
+        changed(v) => { root.brush-settings-changed(root.brush-size, root.brush-hardness, v); }
+    }
+    LoomToggle {
+        label: "Paint on Layer Mask";
+        enabled: root.active-has-mask;
+        checked <=> root.edit-mask;
+    }
+    PhotoPropertyRow {
+        label: "Wand Tolerance";
+        unit: "";
+        minimum: 0;
+        maximum: 128;
+        value <=> root.wand-tolerance;
+        changed(v) => { root.wand-tolerance-changed(v); }
+    }
+
+    LoomSectionHeader { title: "Text & Vector"; }
+    LoomTextField {
+        value <=> root.text-draft;
+        placeholder: "Text content...";
+    }
+    PhotoPropertyRow { label: "Font Size"; unit: " px"; minimum: 12; maximum: 144; value <=> root.text-size; }
+    HorizontalLayout {
+        spacing: Theme.tokens.space.xs;
+        LoomButton { label: "B"; size: "sm"; selected: root.text-bold; clicked => { root.text-bold = !root.text-bold; } }
+        LoomButton { label: "I"; size: "sm"; selected: root.text-italic; clicked => { root.text-italic = !root.text-italic; } }
+        LoomButton { label: "+ Text Layer"; size: "sm"; variant: "primary"; clicked => { root.add-text-layer(root.text-draft, root.text-size, root.text-bold, root.text-italic); } }
+    }
+    LoomSegmentedControl {
+        items: ["Rect", "Round", "Ellipse", "Line"];
+        current <=> root.shape-kind;
+    }
+    PhotoPropertyRow { label: "Stroke"; unit: " px"; minimum: 0; maximum: 16; value <=> root.shape-stroke; }
+    LoomButton { label: "+ Shape Layer"; size: "sm"; clicked => { root.add-vector-layer(root.shape-kind, root.shape-stroke); } }
 
     LoomSectionHeader { title: "Layer Geometry"; }
     HorizontalLayout {
@@ -63,50 +118,43 @@ export component PhotoEffectsPanel inherits VerticalLayout {
         LoomButton { label: "Flip V"; size: "sm"; enabled: root.active-is-pixel; clicked => { root.flip-vertical(); } }
         LoomButton { label: "Rotate 90°"; size: "sm"; enabled: root.active-is-pixel; clicked => { root.rotate-90-cw(); } }
     }
+    PhotoPropertyRow { label: "Free Rotate"; unit: "°"; minimum: -45; maximum: 45; enabled: root.active-is-pixel; value <=> root.free-rotate-deg; }
+    LoomButton { label: "Apply Rotate"; size: "sm"; enabled: root.active-is-pixel; clicked => { root.rotate-arbitrary(root.free-rotate-deg); } }
 
-    LoomSectionHeader { title: "Creative Filters"; }
+    LoomSectionHeader { title: "Creative & Optical Filters"; }
+    PhotoPropertyRow { label: "Blur Radius"; unit: " px"; minimum: 1; maximum: 12; enabled: root.active-is-pixel; value <=> root.blur-radius; }
+    LoomButton { label: "Apply Gaussian Blur"; size: "sm"; enabled: root.active-is-pixel; clicked => { root.apply-blur(Math.round(root.blur-radius)); } }
+    PhotoPropertyRow { label: "Sharpen"; unit: "x"; minimum: 1; maximum: 3; enabled: root.active-is-pixel; value <=> root.sharpen-amount; }
+    LoomButton { label: "Apply Unsharp Mask"; size: "sm"; enabled: root.active-is-pixel; clicked => { root.apply-sharpen(root.sharpen-amount); } }
+    PhotoPropertyRow { label: "High Pass"; unit: " px"; minimum: 1; maximum: 8; enabled: root.active-is-pixel; value <=> root.highpass-radius; }
+    LoomButton { label: "Apply High Pass"; size: "sm"; enabled: root.active-is-pixel; clicked => { root.apply-high-pass(Math.round(root.highpass-radius)); } }
+    PhotoPropertyRow { label: "Vignette"; unit: "%"; minimum: 0; maximum: 100; enabled: root.active-is-pixel; value <=> root.vignette-strength; }
+    LoomButton { label: "Apply Vignette"; size: "sm"; enabled: root.active-is-pixel; clicked => { root.apply-vignette(root.vignette-strength / 100.0); } }
+    PhotoPropertyRow { label: "Film Grain"; unit: "%"; minimum: 0; maximum: 100; enabled: root.active-is-pixel; value <=> root.grain-amount; }
     HorizontalLayout {
         spacing: Theme.tokens.space.xs;
-        LoomButton {
-            label: "Gaussian Blur";
-            size: "sm";
-            enabled: root.active-is-pixel;
-            clicked => { root.apply-blur(Math.round(root.blur-radius)); }
-        }
-        LoomButton {
-            label: "Sharpen";
-            size: "sm";
-            enabled: root.active-is-pixel;
-            clicked => { root.apply-sharpen(root.sharpen-amount); }
-        }
+        LoomButton { label: "Apply Grain"; size: "sm"; enabled: root.active-is-pixel; clicked => { root.apply-grain(root.grain-amount / 100.0, root.grain-colored); } }
+        LoomButton { label: root.grain-colored ? "Color" : "Mono"; size: "sm"; selected: root.grain-colored; clicked => { root.grain-colored = !root.grain-colored; } }
     }
     HorizontalLayout {
         spacing: Theme.tokens.space.xs;
-        LoomButton {
-            label: "Vignette";
-            size: "sm";
-            enabled: root.active-is-pixel;
-            clicked => { root.apply-vignette(root.vignette-strength); }
-        }
-        LoomButton {
-            label: "Film Grain";
-            size: "sm";
-            enabled: root.active-is-pixel;
-            clicked => { root.apply-grain(root.grain-amount); }
-        }
+        LoomButton { label: "Warm/Cool"; size: "sm"; enabled: root.active-is-pixel; clicked => { root.apply-split-toning("warm-cool"); } }
+        LoomButton { label: "Teal/Amber"; size: "sm"; enabled: root.active-is-pixel; clicked => { root.apply-split-toning("teal-amber"); } }
     }
-    LoomButton {
-        label: "Split Toning (Warm/Cool)";
-        size: "sm";
-        enabled: root.active-is-pixel;
-        clicked => { root.apply-split-toning(); }
-    }
+    PhotoPropertyRow { label: "Lens Distortion"; unit: "%"; minimum: -50; maximum: 50; enabled: root.active-is-pixel; value <=> root.lens-distortion; }
+    LoomButton { label: "Apply Lens"; size: "sm"; enabled: root.active-is-pixel; clicked => { root.apply-lens-distortion(root.lens-distortion / 100.0); } }
+    PhotoPropertyRow { label: "Chromatic Shift"; unit: " px"; minimum: 0; maximum: 8; enabled: root.active-is-pixel; value <=> root.ca-shift; }
+    LoomButton { label: "Apply Chromatic"; size: "sm"; enabled: root.active-is-pixel; clicked => { root.apply-chromatic-aberration(root.ca-shift); } }
 
     LoomSectionHeader { title: "Layer Mask"; }
     HorizontalLayout {
         spacing: Theme.tokens.space.xs;
-        LoomButton { label: "+ Mask"; size: "sm"; clicked => { root.add-mask(); } }
+        LoomButton { label: "+ White"; size: "sm"; clicked => { root.add-mask(); } }
         LoomButton { label: "Radial"; size: "sm"; clicked => { root.add-radial-mask(); } }
+        LoomButton { label: "From Sel"; size: "sm"; clicked => { root.mask-from-selection(); } }
+    }
+    HorizontalLayout {
+        spacing: Theme.tokens.space.xs;
         LoomButton { label: "Invert"; size: "sm"; enabled: root.active-has-mask; clicked => { root.invert-mask(); } }
         LoomButton { label: "Remove"; size: "sm"; enabled: root.active-has-mask; clicked => { root.remove-mask(); } }
     }

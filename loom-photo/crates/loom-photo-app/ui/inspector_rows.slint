@@ -1,0 +1,174 @@
+import { Theme } from "theme.slint";
+
+export component PhotoRangeSlider inherits Rectangle {
+    in property <string> label: "Value";
+    in-out property <float> value: 0.0;
+    in property <float> minimum: 0.0;
+    in property <float> maximum: 100.0;
+    in property <bool> enabled: true;
+    callback changed(float);
+
+    height: Theme.tokens.metrics.control-height;
+    min-width: 120px;
+    background: transparent;
+    accessible-role: slider;
+    accessible-label: root.label;
+    accessible-value: root.value;
+    accessible-value-minimum: root.minimum;
+    accessible-value-maximum: root.maximum;
+
+    focus := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (!root.enabled) { return reject; }
+            if (event.text == Key.LeftArrow || event.text == Key.DownArrow) {
+                root.value = max(root.minimum, root.value - (root.maximum - root.minimum) / 20.0);
+                root.changed(root.value);
+                return accept;
+            }
+            if (event.text == Key.RightArrow || event.text == Key.UpArrow) {
+                root.value = min(root.maximum, root.value + (root.maximum - root.minimum) / 20.0);
+                root.changed(root.value);
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    Rectangle {
+        x: 0px;
+        y: (parent.height - 4px) / 2;
+        width: root.width;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.palette().surface-sunken;
+        border-width: 1px;
+        border-color: Theme.palette().border;
+
+        Rectangle {
+            width: root.maximum > root.minimum
+                ? clamp((root.value - root.minimum) / (root.maximum - root.minimum) * parent.width, 0px, parent.width)
+                : 0px;
+            height: parent.height;
+            border-radius: 2px;
+            background: root.enabled ? Theme.palette().accent : Theme.palette().ink-disabled;
+        }
+    }
+
+    Rectangle {
+        x: root.maximum > root.minimum
+            ? clamp((root.value - root.minimum) / (root.maximum - root.minimum) * (root.width - 16px), 0px, root.width - 16px)
+            : 0px;
+        y: (parent.height - 16px) / 2;
+        width: 16px;
+        height: 16px;
+        border-radius: 8px;
+        background: Theme.palette().surface-raised;
+        border-width: focus.has-focus ? 2px : 1px;
+        border-color: focus.has-focus ? Theme.palette().focus : Theme.palette().accent;
+        drop-shadow-blur: 2px;
+        drop-shadow-offset-y: 1px;
+        drop-shadow-color: Theme.palette().shadow;
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        moved => {
+            if (self.pressed) {
+                focus.focus();
+                root.value = root.minimum + max(0.0, min(1.0, self.mouse-x / root.width)) * (root.maximum - root.minimum);
+                root.changed(root.value);
+            }
+        }
+        clicked => {
+            focus.focus();
+            root.value = root.minimum + max(0.0, min(1.0, self.mouse-x / root.width)) * (root.maximum - root.minimum);
+            root.changed(root.value);
+        }
+    }
+}
+
+export component PhotoPropertyRow inherits Rectangle {
+    in property <string> label: "";
+    in property <bool> enabled: true;
+    in-out property <float> value: 0.0;
+    in property <float> minimum: 0.0;
+    in property <float> maximum: 100.0;
+    in property <string> unit: "";
+    callback changed(float);
+
+    height: 44px;
+    background: transparent;
+
+    VerticalLayout {
+        spacing: 2px;
+        HorizontalLayout {
+            Text {
+                text: root.label;
+                font-size: Theme.tokens.typography.caption;
+                color: root.enabled ? Theme.palette().ink-secondary : Theme.palette().ink-disabled;
+            }
+            Rectangle { horizontal-stretch: 1; background: transparent; }
+            Text {
+                text: Math.round(root.value) + root.unit;
+                font-size: Theme.tokens.typography.caption;
+                font-weight: 600;
+                color: root.enabled ? Theme.palette().ink : Theme.palette().ink-disabled;
+            }
+        }
+        PhotoRangeSlider {
+            label: root.label;
+            enabled: root.enabled;
+            value <=> root.value;
+            minimum: root.minimum;
+            maximum: root.maximum;
+            changed(v) => { root.changed(v); }
+        }
+    }
+}
+
+export component PhotoLayerRow inherits Rectangle {
+    in property <string> label: "Layer";
+    in property <bool> selected: false;
+    in property <bool> layer-visible: true;
+    callback selected-layer;
+    callback toggle-visibility;
+
+    height: 36px;
+    border-radius: Theme.tokens.metrics.radius-small;
+    background: root.selected ? Theme.palette().selection-soft
+        : touch.has-hover ? Theme.palette().surface-raised : transparent;
+    border-width: root.selected ? 1px : 0px;
+    border-color: Theme.palette().selection;
+
+    touch := TouchArea {
+        clicked => { root.selected-layer(); }
+    }
+
+    HorizontalLayout {
+        padding-left: Theme.tokens.space.sm;
+        padding-right: Theme.tokens.space.sm;
+        spacing: Theme.tokens.space.sm;
+
+        Text {
+            text: root.layer-visible ? "●" : "○";
+            font-size: 13px;
+            color: root.layer-visible ? Theme.palette().accent : Theme.palette().ink-disabled;
+            vertical-alignment: center;
+            TouchArea {
+                width: 24px;
+                height: 24px;
+                clicked => { root.toggle-visibility(); }
+            }
+        }
+        Text {
+            text: root.label;
+            font-size: Theme.tokens.typography.body;
+            font-weight: root.selected ? 600 : 400;
+            color: Theme.palette().ink;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+    }
+}

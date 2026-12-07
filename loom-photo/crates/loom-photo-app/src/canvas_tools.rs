@@ -1,6 +1,10 @@
-//! Direct-manipulation canvas tools: Brush, Marquee Select, Move, Eyedropper, and cursor readout.
+//! Direct-manipulation canvas tools: Brush, Eraser, Clone Stamp, Magic Wand,
+//! Marquee Select, Move, Corner Scale, Eyedropper, Mask Paint, and cursor readout.
 
-use loom_photo_core::{paint_stroke, BrushConfig, LayerKind, PhotoSession, Rect};
+use loom_photo_core::{
+    clone_stamp, erase_stroke, magic_wand_select, paint_mask_stroke, paint_stroke, BrushConfig,
+    LayerKind, PhotoSession, Rect,
+};
 
 #[derive(Debug, Clone)]
 pub(crate) struct CanvasInteractionState {
@@ -9,6 +13,11 @@ pub(crate) struct CanvasInteractionState {
     pub brush_hardness: f32,
     pub brush_opacity: f32,
     pub brush_color: [u8; 4],
+    pub bg_color: [u8; 4],
+    pub wand_tolerance: u8,
+    pub edit_mask: bool,
+    pub clone_source: Option<(f32, f32)>,
+    pub wand_mask: Option<Vec<u8>>,
 }
 
 impl Default for CanvasInteractionState {
@@ -19,6 +28,11 @@ impl Default for CanvasInteractionState {
             brush_hardness: 0.75,
             brush_opacity: 0.9,
             brush_color: [248, 247, 244, 255],
+            bg_color: [24, 24, 27, 255],
+            wand_tolerance: 24,
+            edit_mask: false,
+            clone_source: None,
+            wand_mask: None,
         }
     }
 }
@@ -29,6 +43,16 @@ pub(crate) enum ActiveGesture {
         last_x: f32,
         last_y: f32,
     },
+    Eraser {
+        last_x: f32,
+        last_y: f32,
+    },
+    Clone {
+        last_x: f32,
+        last_y: f32,
+        offset_x: f32,
+        offset_y: f32,
+    },
     Marquee {
         start_x: f32,
         start_y: f32,
@@ -38,6 +62,12 @@ pub(crate) enum ActiveGesture {
         start_y: f32,
         orig_tx: f32,
         orig_ty: f32,
+    },
+    HandleScale {
+        start_x: f32,
+        start_y: f32,
+        orig_sx: f32,
+        orig_sy: f32,
     },
 }
 
@@ -60,10 +90,37 @@ pub(crate) fn paint_segment_on_active_layer(
         .document
         .active_layer()
         .ok_or_else(|| "no active layer".to_string())?;
+    if active.locked {
+        return Err("Active layer is locked".into());
+    }
+    let layer_id = active.id.clone();
+
+    if state.edit_mask {
+        if let Some(existing) = session.canvas.layer_mask(&layer_id) {
+            let mut mask = existing.to_vec();
+            let w = session.canvas.document.width;
+            let h = session.canvas.document.height;
+            let r = state.brush_radius.clamp(1.0, 128.0);
+            paint_mask_stroke(
+                &mut mask,
+                w,
+                h,
+                (x0, y0),
+                (x1, y1),
+                (r * 0.25).max(1.0),
+                r,
+                state.brush_hardness.clamp(0.0, 1.0),
+                state.brush_opacity.clamp(0.05, 1.0),
+                255,
+            );
+            session.canvas.set_layer_mask(&layer_id, mask)?;
+            return Ok(());
+        }
+    }
+
     if active.kind != LayerKind::Pixel {
         return Err("select a pixel layer to paint".into());
     }
-    let layer_id = active.id.clone();
     let mut img = session
         .canvas
         .layer_image(&layer_id)
@@ -84,6 +141,128 @@ pub(crate) fn paint_segment_on_active_layer(
     );
     session.canvas.set_layer_image(&layer_id, img)?;
     Ok(())
+}
+
+pub(crate) fn erase_segment_on_active_layer(
+    session: &mut PhotoSession,
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+    state: &CanvasInteractionState,
+) -> Result<(), String> {
+    let active = session
+        .canvas
+        .document
+        .active_layer()
+        .ok_or_else(|| "no active layer".to_string())?;
+    if active.locked {
+        return Err("Active layer is locked".into());
+    }
+    let layer_id = active.id.clone();
+
+    if state.edit_mask {
+        if let Some(existing) = session.canvas.layer_mask(&layer_id) {
+            let mut mask = existing.to_vec();
+            let w = session.canvas.document.width;
+            let h = session.canvas.document.height;
+            let r = state.brush_radius.clamp(1.0, 128.0);
+            paint_mask_stroke(
+                &mut mask,
+                w,
+                h,
+                (x0, y0),
+                (x1, y1),
+                (r * 0.25).max(1.0),
+                r,
+                state.brush_hardness.clamp(0.0, 1.0),
+                state.brush_opacity.clamp(0.05, 1.0),
+                0,
+            );
+            session.canvas.set_layer_mask(&layer_id, mask)?;
+            return Ok(());
+        }
+    }
+
+    if active.kind != LayerKind::Pixel {
+        return Err("select a pixel layer to erase".into());
+    }
+    let mut img = session
+        .canvas
+        .layer_image(&layer_id)
+        .ok_or_else(|| "active pixel layer has no raster payload".to_string())?
+        .clone();
+    let r = state.brush_radius.clamp(1.0, 128.0);
+    erase_stroke(
+        &mut img,
+        (x0, y0),
+        (x1, y1),
+        (r * 0.25).max(1.0),
+        r,
+        state.brush_hardness.clamp(0.0, 1.0),
+        state.brush_opacity.clamp(0.05, 1.0),
+    );
+    session.canvas.set_layer_image(&layer_id, img)?;
+    Ok(())
+}
+
+pub(crate) fn clone_segment_on_active_layer(
+    session: &mut PhotoSession,
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+    offset: (f32, f32),
+    state: &CanvasInteractionState,
+) -> Result<(), String> {
+    let active = session
+        .canvas
+        .document
+        .active_layer()
+        .ok_or_else(|| "no active layer".to_string())?;
+    if active.locked {
+        return Err("Active layer is locked".into());
+    }
+    if active.kind != LayerKind::Pixel {
+        return Err("select a pixel layer to clone".into());
+    }
+    let layer_id = active.id.clone();
+    let mut img = session
+        .canvas
+        .layer_image(&layer_id)
+        .ok_or_else(|| "active pixel layer has no raster payload".to_string())?
+        .clone();
+    let cfg = BrushConfig {
+        radius: state.brush_radius.clamp(1.0, 128.0),
+        hardness: state.brush_hardness.clamp(0.0, 1.0),
+        opacity: state.brush_opacity.clamp(0.05, 1.0),
+        color: state.brush_color,
+    };
+    clone_stamp(
+        &mut img,
+        (x0, y0),
+        (x1, y1),
+        offset,
+        (cfg.radius * 0.25).max(1.0),
+        &cfg,
+    );
+    session.canvas.set_layer_image(&layer_id, img)?;
+    Ok(())
+}
+
+pub(crate) fn run_magic_wand(
+    session: &mut PhotoSession,
+    dx: f32,
+    dy: f32,
+    tolerance: u8,
+) -> Result<(Vec<u8>, Option<Rect>), String> {
+    let composite = session.canvas.composite()?;
+    let sx = (dx.floor() as u32).min(composite.width.saturating_sub(1));
+    let sy = (dy.floor() as u32).min(composite.height.saturating_sub(1));
+    let (mask, bounds) = magic_wand_select(&composite, sx, sy, tolerance);
+    session.checkpoint();
+    session.canvas.document.set_selection(bounds)?;
+    Ok((mask, bounds))
 }
 
 pub(crate) fn marquee_rect(

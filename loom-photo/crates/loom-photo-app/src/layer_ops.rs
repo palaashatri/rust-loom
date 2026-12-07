@@ -1,7 +1,8 @@
 //! Collision-proof layer management, masks, and layer thumbnail rendering.
 
 use loom_photo_core::{
-    generate_radial_gradient, Layer, LayerKind, PhotoDocument, PhotoSession, RgbaImage,
+    generate_radial_gradient, rasterize_text_layer, rasterize_vector_layer, Layer, LayerKind,
+    PhotoDocument, PhotoSession, Rect, RgbaImage, TextLayerSpec, VectorLayerSpec, VectorShapeKind,
 };
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
@@ -136,6 +137,162 @@ pub(crate) fn invert_active_mask(session: &mut PhotoSession) -> Result<(), Strin
     session.canvas.invert_layer_mask(&id)
 }
 
+pub(crate) fn add_text_layer(
+    session: &mut PhotoSession,
+    text: &str,
+    font_size: f32,
+    bold: bool,
+    italic: bool,
+    color: [u8; 4],
+    x: f32,
+    y: f32,
+) -> String {
+    let id = next_unique_layer_id(&session.canvas.document, "text");
+    let label = if text.trim().is_empty() {
+        "Text Layer".to_string()
+    } else {
+        text.lines()
+            .next()
+            .unwrap_or("Text")
+            .chars()
+            .take(18)
+            .collect()
+    };
+    let spec = TextLayerSpec {
+        text: if text.trim().is_empty() {
+            "Loom Photo".into()
+        } else {
+            text.into()
+        },
+        font_size: font_size.clamp(8.0, 256.0),
+        color,
+        bold,
+        italic,
+        x,
+        y,
+    };
+    session.checkpoint();
+    session
+        .canvas
+        .document
+        .add_layer(Layer::new_text(id.clone(), label, spec));
+    let idx = session.canvas.document.layers.len().saturating_sub(1);
+    session.canvas.document.select_layer(idx);
+    id
+}
+
+pub(crate) fn add_vector_layer(
+    session: &mut PhotoSession,
+    shape_idx: i32,
+    rect: Rect,
+    fill: [u8; 4],
+    stroke: [u8; 4],
+    stroke_width: f32,
+) -> String {
+    let shape = match shape_idx {
+        0 => VectorShapeKind::Rectangle,
+        2 => VectorShapeKind::Ellipse,
+        3 => VectorShapeKind::Line,
+        _ => VectorShapeKind::RoundedRect,
+    };
+    let id = next_unique_layer_id(&session.canvas.document, "shape");
+    let spec = VectorLayerSpec {
+        shape,
+        rect,
+        fill: Some(fill),
+        stroke: if stroke_width > 0.0 {
+            Some(stroke)
+        } else {
+            None
+        },
+        stroke_width,
+        corner_radius: 12.0,
+    };
+    session.checkpoint();
+    session
+        .canvas
+        .document
+        .add_layer(Layer::new_vector(id.clone(), format!("{shape:?}"), spec));
+    let idx = session.canvas.document.layers.len().saturating_sub(1);
+    session.canvas.document.select_layer(idx);
+    id
+}
+
+pub(crate) fn toggle_active_layer_lock(session: &mut PhotoSession) -> Result<bool, String> {
+    if session.canvas.document.active_layer().is_none() {
+        return Err("no active layer".into());
+    }
+    session.checkpoint();
+    let layer = session
+        .canvas
+        .document
+        .active_layer_mut()
+        .ok_or_else(|| "no active layer".to_string())?;
+    layer.locked = !layer.locked;
+    Ok(layer.locked)
+}
+
+pub(crate) fn rename_active_layer(session: &mut PhotoSession, name: &str) -> Result<(), String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err("layer name cannot be empty".into());
+    }
+    session.checkpoint();
+    let layer = session
+        .canvas
+        .document
+        .active_layer_mut()
+        .ok_or_else(|| "no active layer".to_string())?;
+    layer.name = trimmed.to_string();
+    Ok(())
+}
+
+pub(crate) fn merge_down_active(session: &mut PhotoSession) -> Result<(), String> {
+    let idx = session.canvas.document.active_layer_index;
+    if idx == 0 {
+        return Err("no layer below to merge into".into());
+    }
+    session.checkpoint();
+    session.canvas.merge_down(idx)?;
+    Ok(())
+}
+
+pub(crate) fn flatten_all_layers(session: &mut PhotoSession) -> Result<(), String> {
+    session.checkpoint();
+    session.canvas.flatten_image()
+}
+
+pub(crate) fn mask_from_selection(
+    session: &mut PhotoSession,
+    wand_mask: Option<&[u8]>,
+) -> Result<(), String> {
+    let active = session
+        .canvas
+        .document
+        .active_layer()
+        .ok_or_else(|| "no active layer".to_string())?;
+    let id = active.id.clone();
+    let w = session.canvas.document.width;
+    let h = session.canvas.document.height;
+    let mask = if let Some(wm) = wand_mask.filter(|m| m.len() == w as usize * h as usize) {
+        wm.to_vec()
+    } else if let Some(sel) = session.canvas.document.selection {
+        let mut m = vec![0u8; w as usize * h as usize];
+        for y in 0..h {
+            for x in 0..w {
+                if sel.contains(x as f32 + 0.5, y as f32 + 0.5) {
+                    m[y as usize * w as usize + x as usize] = 255;
+                }
+            }
+        }
+        m
+    } else {
+        return Err("create a selection first".into());
+    };
+    session.checkpoint();
+    session.canvas.set_layer_mask(&id, mask)
+}
+
 pub(crate) fn remove_active_mask(session: &mut PhotoSession) -> Result<(), String> {
     let active = session
         .canvas
@@ -158,7 +315,24 @@ pub(crate) fn render_layer_thumbnail(layer: &Layer, image: Option<&RgbaImage>) -
     let mut buf = SharedPixelBuffer::<Rgba8Pixel>::new(TW, TH);
     let dst = buf.make_mut_slice();
 
-    if let Some(img) = image {
+    let raster_fallback = if image.is_none() {
+        match layer.kind {
+            LayerKind::Text => layer
+                .text_spec
+                .as_ref()
+                .and_then(|s| rasterize_text_layer(s, 120, 90).ok()),
+            LayerKind::Vector => layer
+                .vector_spec
+                .as_ref()
+                .and_then(|s| rasterize_vector_layer(s, 120, 90).ok()),
+            _ => None,
+        }
+    } else {
+        None
+    };
+    let effective_image = image.or(raster_fallback.as_ref());
+
+    if let Some(img) = effective_image {
         for ty in 0..TH {
             let sy = ((ty as f32 + 0.5) / TH as f32 * img.height as f32) as u32;
             let sy = sy.min(img.height.saturating_sub(1));

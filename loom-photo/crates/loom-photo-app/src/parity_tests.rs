@@ -70,7 +70,7 @@ fn brush_stroke_paints_active_pixel_layer_and_undoes_cleanly() {
         .unwrap()
         .pixel_digest();
     app.invoke_select_tool("brush".into());
-    app.invoke_canvas_pointer_down(0.25, 0.25);
+    app.invoke_canvas_pointer_down(0.25, 0.25, false);
     app.invoke_canvas_pointer_move(0.75, 0.75);
     app.invoke_canvas_pointer_up(0.75, 0.75);
     let painted = state
@@ -96,7 +96,7 @@ fn brush_stroke_paints_active_pixel_layer_and_undoes_cleanly() {
 fn marquee_drag_creates_undoable_selection() {
     let (app, state) = test_photo_app();
     app.invoke_select_tool("marquee".into());
-    app.invoke_canvas_pointer_down(0.1, 0.1);
+    app.invoke_canvas_pointer_down(0.1, 0.1, false);
     app.invoke_canvas_pointer_move(0.6, 0.6);
     app.invoke_canvas_pointer_up(0.6, 0.6);
     assert!(app.get_has_selection());
@@ -125,8 +125,8 @@ fn auto_enhance_and_creative_filters_mutate_pixels_and_undo() {
     app.invoke_apply_blur(2);
     app.invoke_apply_sharpen(0.8);
     app.invoke_apply_vignette(0.4);
-    app.invoke_apply_grain(0.2);
-    app.invoke_apply_split_toning();
+    app.invoke_apply_grain(0.2, false);
+    app.invoke_apply_split_toning("warm-cool".into());
     assert_ne!(
         enhanced,
         state

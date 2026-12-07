@@ -9,13 +9,13 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use loom_desktop::{
-    build_standard_menu_bar, CommandAction, CommandStateProjection, DesktopError,
-    FileDialogService, FileFilter, Menu, MenuBar, MenuBarService, MenuItem, MenuShortcut,
-    NativeFileDialogs, NativeMenuBar, OpenFileRequest, SaveFileRequest, ScriptedFileDialogs,
+    CommandAction, FileDialogService, FileFilter, MenuBarService, MenuItem, NativeFileDialogs,
+    NativeMenuBar, OpenFileRequest, SaveFileRequest, ScriptedFileDialogs,
 };
 use loom_photo_core::{
-    decode_raster, encode_jpeg, encode_png, load_photo_canvas, save_photo_canvas,
+    decode_raster, encode_jpeg, encode_png, load_photo_canvas, resize_bilinear, save_photo_canvas,
     AffineTransform2D, BlendMode, Layer, PhotoCanvas, PhotoDocument, PhotoSession, Rect, RgbaImage,
+    ToneCurveLUT,
 };
 use loom_test_support::capture::{set_platform, snapshot_component};
 use loom_test_support::journey::{record_keyboard_palette_journey, PaletteProbe};
@@ -27,14 +27,19 @@ use slint::{
 slint::include_modules!();
 
 mod canvas_tools;
+mod desktop_polish;
 mod effects;
 mod histogram;
 mod journey;
 mod layer_ops;
 mod macos_chrome;
+mod menus;
+mod palette;
 mod pro_callbacks;
 mod sample_doc;
 use journey::run_journey;
+use menus::*;
+use palette::*;
 use sample_doc::{
     blank_canvas, initial_canvas, load_project, load_raster_canvas, sample_raster_payload,
 };
@@ -55,6 +60,11 @@ struct Args {
     theme: String,
     rtl: bool,
     open: Option<String>,
+    tab: Option<String>,
+    compare: bool,
+    modal: Option<String>,
+    perf_hud: bool,
+    text_scale: Option<f32>,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -67,6 +77,11 @@ fn parse_args() -> Result<Args, String> {
         theme: "dark".to_string(),
         rtl: false,
         open: None,
+        tab: None,
+        compare: false,
+        modal: None,
+        perf_hud: false,
+        text_scale: None,
     };
     let mut it = std::env::args().skip(1);
     while let Some(argument) = it.next() {
@@ -88,6 +103,14 @@ fn parse_args() -> Result<Args, String> {
             "--theme" => args.theme = it.next().ok_or("--theme needs a name")?,
             "--rtl" => args.rtl = true,
             "--open" => args.open = Some(it.next().ok_or("--open needs a path")?),
+            "--tab" => args.tab = Some(it.next().ok_or("--tab needs a name")?),
+            "--compare" => args.compare = true,
+            "--modal" => args.modal = Some(it.next().ok_or("--modal needs a name")?),
+            "--perf-hud" => args.perf_hud = true,
+            "--text-scale" => {
+                let val = it.next().ok_or("--text-scale needs a float")?;
+                args.text_scale = Some(val.parse().map_err(|_| "bad text-scale")?);
+            }
             other if !other.starts_with('-') && args.open.is_none() => {
                 args.open = Some(other.to_string());
             }
@@ -224,6 +247,7 @@ fn refresh_photo(app: &PhotoApp, session: &PhotoSession) -> Result<(), String> {
                     name: layer.name.as_str().into(),
                     kind_label: layer_kind_label(layer).into(),
                     visible: layer.visible,
+                    locked: layer.locked,
                     has_mask: session.canvas.layer_mask(&layer.id).is_some(),
                     opacity_text: SharedString::from(format!(
                         "{}%",
@@ -257,6 +281,63 @@ fn refresh_photo(app: &PhotoApp, session: &PhotoSession) -> Result<(), String> {
         app.set_brightness_enabled(adjustment_enabled(document, "brightness"));
         app.set_contrast_enabled(adjustment_enabled(document, "contrast"));
         app.set_saturation_enabled(adjustment_enabled(document, "saturation"));
+
+        if let Some(active) = document.active_layer() {
+            let adj_kind = active.adjustment_type.as_deref().unwrap_or("");
+            match adj_kind {
+                "exposure" => {
+                    app.set_active_adj_enabled(true);
+                    app.set_active_adj_label("Exposure".into());
+                    app.set_active_adj_unit(" EV".into());
+                    app.set_active_adj_min(-4.0);
+                    app.set_active_adj_max(4.0);
+                    app.set_active_adj_value(active.adjustment_value);
+                }
+                "temperature" => {
+                    app.set_active_adj_enabled(true);
+                    app.set_active_adj_label("Temperature".into());
+                    app.set_active_adj_unit("%".into());
+                    app.set_active_adj_min(-100.0);
+                    app.set_active_adj_max(100.0);
+                    app.set_active_adj_value(active.adjustment_value * 100.0);
+                }
+                "tint" => {
+                    app.set_active_adj_enabled(true);
+                    app.set_active_adj_label("Tint".into());
+                    app.set_active_adj_unit("%".into());
+                    app.set_active_adj_min(-100.0);
+                    app.set_active_adj_max(100.0);
+                    app.set_active_adj_value(active.adjustment_value * 100.0);
+                }
+                "gamma" => {
+                    app.set_active_adj_enabled(true);
+                    app.set_active_adj_label("Gamma".into());
+                    app.set_active_adj_unit("%".into());
+                    app.set_active_adj_min(20.0);
+                    app.set_active_adj_max(300.0);
+                    app.set_active_adj_value(active.adjustment_value * 100.0);
+                }
+                "sepia" => {
+                    app.set_active_adj_enabled(true);
+                    app.set_active_adj_label("Sepia".into());
+                    app.set_active_adj_unit("%".into());
+                    app.set_active_adj_min(0.0);
+                    app.set_active_adj_max(100.0);
+                    app.set_active_adj_value(active.adjustment_value * 100.0);
+                }
+                "invert" => {
+                    app.set_active_adj_enabled(true);
+                    app.set_active_adj_label("Invert".into());
+                    app.set_active_adj_unit("%".into());
+                    app.set_active_adj_min(0.0);
+                    app.set_active_adj_max(100.0);
+                    app.set_active_adj_value(active.adjustment_value * 100.0);
+                }
+                _ => app.set_active_adj_enabled(false),
+            }
+        } else {
+            app.set_active_adj_enabled(false);
+        }
 
         app.set_selection_geometry(SharedString::from(format_rect(document.selection)));
         app.set_crop_geometry(SharedString::from(format_rect(document.crop)));
@@ -299,6 +380,7 @@ fn refresh_photo(app: &PhotoApp, session: &PhotoSession) -> Result<(), String> {
         let (x, y, scale_x, scale_y, rotation) = transform_components(active.transform);
         app.set_active_layer_id(active.id.as_str().into());
         app.set_active_layer_kind(layer_kind_label(active).into());
+        app.set_active_layer_locked(active.locked);
         app.set_active_layer_transform_enabled(matches!(
             active.kind,
             loom_photo_core::LayerKind::Pixel
@@ -344,6 +426,7 @@ fn refresh_photo(app: &PhotoApp, session: &PhotoSession) -> Result<(), String> {
     } else {
         app.set_active_layer_id("".into());
         app.set_active_layer_kind("None".into());
+        app.set_active_layer_locked(false);
         app.set_active_layer_transform_enabled(false);
         app.set_active_layer_crop_enabled(false);
         app.set_active_layer_bounds("—".into());
@@ -363,6 +446,8 @@ fn refresh_photo(app: &PhotoApp, session: &PhotoSession) -> Result<(), String> {
         app.set_active_layer_opacity(100.0);
     }
 
+    let perf_start = desktop_polish::perf_frame_start();
+    desktop_polish::record_perf_rebuild();
     let composite = if app.get_compare_original() {
         let mut base = session.canvas.clone();
         for layer in &mut base.document.layers {
@@ -376,20 +461,29 @@ fn refresh_photo(app: &PhotoApp, session: &PhotoSession) -> Result<(), String> {
         session.canvas.composite()?
     };
     let dark_theme = Theme::get(app).get_is_dark();
-    app.set_histogram_image(histogram::render_histogram_image(&composite, dark_theme));
+    let curve_strength = app.get_curve_strength();
+    let lut = (curve_strength > 0.5)
+        .then(|| ToneCurveLUT::s_curve((curve_strength / 100.0).clamp(0.0, 2.0)));
+    app.set_histogram_image(histogram::render_histogram_with_curve(
+        &composite,
+        lut.as_ref(),
+        dark_theme,
+    ));
     app.set_has_histogram(pixel_payloads > 0);
     let preview = if composite.width > 960 || composite.height > 640 {
         let scale = (960.0 / composite.width as f32)
             .min(640.0 / composite.height as f32)
             .min(1.0);
-        composite.resize_nearest(
+        resize_bilinear(
+            &composite,
             (composite.width as f32 * scale).max(1.0).round() as u32,
             (composite.height as f32 * scale).max(1.0).round() as u32,
         )?
     } else {
         composite
     };
-    app.set_preview_image(slint_image(&preview));
+    app.set_preview_image(histogram::preview_with_checkerboard(&preview, dark_theme));
+    desktop_polish::finish_perf_frame(perf_start);
     app.set_has_preview(pixel_payloads > 0);
     app.set_status_left(SharedString::from(format!(
         "{} layers · {} pixel payloads · nondestructive preview",
@@ -451,8 +545,13 @@ fn photo_tool_state(tool: &str) -> (i32, bool) {
     match tool.trim().to_ascii_lowercase().as_str() {
         "pan" => (0, true),
         "brush" => (1, false),
-        "wand" | "marquee" => (2, false),
+        "marquee" | "crop" => (6, false),
         "eyedropper" => (3, false),
+        "eraser" => (4, false),
+        "clone" | "stamp" => (5, false),
+        "wand" => (2, false),
+        "text" => (7, false),
+        "shape" | "vector" => (8, false),
         _ => (0, false),
     }
 }
@@ -499,164 +598,6 @@ struct PaletteCommand {
     shortcut: &'static str,
 }
 
-fn palette_action_enabled(app: &PhotoApp, action: &PaletteAction) -> bool {
-    match action {
-        PaletteAction::Undo => app.get_can_undo(),
-        PaletteAction::Redo => app.get_can_redo(),
-        PaletteAction::MoveLayer(direction) => {
-            if *direction > 0 {
-                app.get_can_move_up()
-            } else {
-                app.get_can_move_down()
-            }
-        }
-        PaletteAction::ToggleInspector => app.get_inspector_available(),
-        _ => true,
-    }
-}
-
-fn master_palette(app: &PhotoApp) -> Vec<PaletteCommand> {
-    vec![
-        PaletteCommand {
-            action: PaletteAction::NewProject,
-            id: "photo.new",
-            label: "New Project",
-            shortcut: "Ctrl+N",
-        },
-        PaletteCommand {
-            action: PaletteAction::OpenProject,
-            id: "photo.open",
-            label: "Open Project",
-            shortcut: "Ctrl+O",
-        },
-        PaletteCommand {
-            action: PaletteAction::SaveProject,
-            id: "photo.save",
-            label: "Save Project",
-            shortcut: "Ctrl+S",
-        },
-        PaletteCommand {
-            action: PaletteAction::SaveAsProject,
-            id: "photo.save-as",
-            label: "Save Project As",
-            shortcut: "Ctrl+Shift+S",
-        },
-        PaletteCommand {
-            action: PaletteAction::ImportImage,
-            id: "photo.import-image",
-            label: "Import PNG or JPEG",
-            shortcut: "Ctrl+I",
-        },
-        PaletteCommand {
-            action: PaletteAction::Undo,
-            id: "photo.undo",
-            label: "Undo",
-            shortcut: "Ctrl+Z",
-        },
-        PaletteCommand {
-            action: PaletteAction::Redo,
-            id: "photo.redo",
-            label: "Redo",
-            shortcut: "Ctrl+Shift+Z",
-        },
-        PaletteCommand {
-            action: PaletteAction::AddLayer,
-            id: "photo.layer.add",
-            label: "Add Pixel Layer",
-            shortcut: "",
-        },
-        PaletteCommand {
-            action: PaletteAction::AddAdjustment,
-            id: "photo.layer.adjustment",
-            label: "Add Adjustment Layer",
-            shortcut: "",
-        },
-        PaletteCommand {
-            action: PaletteAction::RemoveLayer,
-            id: "photo.layer.remove",
-            label: "Remove Selected Layer",
-            shortcut: "",
-        },
-        PaletteCommand {
-            action: PaletteAction::MoveLayer(1),
-            id: "photo.layer.move-up",
-            label: "Move Layer Up",
-            shortcut: "",
-        },
-        PaletteCommand {
-            action: PaletteAction::MoveLayer(-1),
-            id: "photo.layer.move-down",
-            label: "Move Layer Down",
-            shortcut: "",
-        },
-        PaletteCommand {
-            action: PaletteAction::SelectTool("Select"),
-            id: "photo.tool.select",
-            label: "Tool: Select",
-            shortcut: "V",
-        },
-        PaletteCommand {
-            action: PaletteAction::SelectTool("Pan"),
-            id: "photo.tool.pan",
-            label: "Tool: Pan",
-            shortcut: "H",
-        },
-        PaletteCommand {
-            action: PaletteAction::Zoom,
-            id: "photo.zoom",
-            label: "Zoom",
-            shortcut: "",
-        },
-        PaletteCommand {
-            action: PaletteAction::ToggleInspector,
-            id: "photo.inspector",
-            label: "Inspector",
-            shortcut: "",
-        },
-        PaletteCommand {
-            action: PaletteAction::ExportPng,
-            id: "photo.export-png",
-            label: "Export PNG",
-            shortcut: "Ctrl+E",
-        },
-        PaletteCommand {
-            action: PaletteAction::ExportJpeg,
-            id: "photo.export-jpeg",
-            label: "Export JPEG",
-            shortcut: "",
-        },
-    ]
-    .into_iter()
-    .filter(|command| palette_action_enabled(app, &command.action))
-    .collect()
-}
-
-fn rebuild_palette(app: &PhotoApp, query: &str) {
-    let query_lower = query.trim().to_lowercase();
-    let items: Vec<CommandPaletteItem> = master_palette(app)
-        .into_iter()
-        .filter(|c| {
-            query_lower.is_empty()
-                || c.label.to_lowercase().contains(&query_lower)
-                || c.id.to_lowercase().contains(&query_lower)
-        })
-        .map(|c| CommandPaletteItem {
-            id: c.id.into(),
-            label: c.label.into(),
-            shortcut: c.shortcut.into(),
-            enabled: true,
-        })
-        .collect();
-    app.set_palette_commands(Rc::new(VecModel::from(items)).into());
-    let count = app.get_palette_commands().row_count() as i32;
-    let selected = app.get_palette_selected();
-    if selected >= count && count > 0 {
-        app.set_palette_selected(count - 1);
-    } else if count == 0 {
-        app.set_palette_selected(0);
-    }
-}
-
 fn render_headless(args: &Args, output: &str) -> Result<(), String> {
     set_platform();
     let app = PhotoApp::new().map_err(|error| error.to_string())?;
@@ -665,6 +606,32 @@ fn render_headless(args: &Args, output: &str) -> Result<(), String> {
     apply_theme(&app, &args.theme);
     configure_responsive_layout(&app, args.size);
     let session = PhotoSession::new(initial_canvas(args)?);
+    if let Some(tab) = args.tab.as_deref() {
+        let idx = match tab.trim().to_ascii_lowercase().as_str() {
+            "layers" => 1,
+            "export" => 2,
+            "effects" => 3,
+            _ => 0,
+        };
+        app.set_inspector_tab(idx);
+    }
+    if args.compare {
+        app.set_compare_original(true);
+    }
+    if let Some(modal) = args.modal.as_deref() {
+        match modal.trim().to_ascii_lowercase().as_str() {
+            "new" => app.set_new_doc_open(true),
+            "resize" => app.set_resize_doc_open(true),
+            "rename" => app.set_rename_layer_open(true),
+            _ => {}
+        }
+    }
+    if args.perf_hud {
+        desktop_polish::enable_perf_hud(&app, true);
+    }
+    if let Some(scale) = args.text_scale {
+        Theme::get(&app).set_text_scale(scale.clamp(0.8, 2.0));
+    }
     refresh_photo(&app, &session)?;
     if args.palette {
         app.set_palette_query(SharedString::from("ex"));
@@ -700,137 +667,6 @@ enum PendingReplacement {
 fn photo_is_dirty(state: &GuiState) -> bool {
     let current = save_photo_canvas(&state.session.borrow().canvas).ok();
     current.as_deref() != Some(state.last_saved.borrow().as_slice())
-}
-
-fn build_photo_menu_bar(app: &PhotoApp) -> MenuBar {
-    let mut menu_bar = build_standard_menu_bar(
-        "Loom Photo",
-        vec![
-            MenuItem::action_with_shortcut(
-                "file.import_image",
-                "Import Image...",
-                MenuShortcut::primary("I"),
-            ),
-            MenuItem::action_with_shortcut(
-                "file.export_png",
-                "Export as PNG...",
-                MenuShortcut::primary("E"),
-            ),
-            MenuItem::action("file.export_jpeg", "Export as JPEG..."),
-        ],
-        vec![],
-        vec![MenuItem::check(
-            "view.inspector",
-            "Inspector",
-            app.get_show_inspector(),
-        )],
-        vec![Menu::new(
-            "Layer",
-            vec![
-                MenuItem::action_with_shortcut(
-                    "layer.new",
-                    "New Layer",
-                    MenuShortcut::primary_shift("N"),
-                ),
-                MenuItem::action("layer.adjustment", "New Adjustment Layer"),
-                MenuItem::action("layer.delete", "Delete Layer"),
-                MenuItem::Separator,
-                MenuItem::action("layer.move_up", "Move Layer Up"),
-                MenuItem::action("layer.move_down", "Move Layer Down"),
-            ],
-        )],
-    );
-    menu_bar.disable_items_except([
-        "file.new",
-        "file.open",
-        "file.save",
-        "file.save_as",
-        "file.import_image",
-        "file.export_png",
-        "file.export_jpeg",
-        "edit.undo",
-        "edit.redo",
-        "layer.new",
-        "layer.adjustment",
-        "layer.delete",
-        "layer.move_up",
-        "layer.move_down",
-        "view.inspector",
-        "app.palette",
-    ]);
-    menu_bar
-}
-
-fn menu_projection(
-    menu_service: &NativeMenuBar,
-    app: &PhotoApp,
-    state: &GuiState,
-) -> Result<CommandStateProjection, DesktopError> {
-    let menu_bar = menu_service
-        .installed_menu_bar()
-        .ok_or_else(|| DesktopError::InvalidRequest("Photo menu bar is not installed".into()))?;
-    let mut projection = menu_bar.command_state_projection();
-    let session = state.session.borrow();
-    let layer_count = session.canvas.document.layers.len();
-    let active_layer_index = session.canvas.document.active_layer_index;
-
-    let mut undo = projection
-        .get("edit.undo")
-        .cloned()
-        .ok_or_else(|| DesktopError::InvalidRequest("Photo menu is missing edit.undo".into()))?;
-    undo.enabled = session.can_undo();
-    projection.insert(undo);
-
-    let mut redo = projection
-        .get("edit.redo")
-        .cloned()
-        .ok_or_else(|| DesktopError::InvalidRequest("Photo menu is missing edit.redo".into()))?;
-    redo.enabled = session.can_redo();
-    projection.insert(redo);
-
-    let mut inspector = projection.get("view.inspector").cloned().ok_or_else(|| {
-        DesktopError::InvalidRequest("Photo menu is missing view.inspector".into())
-    })?;
-    inspector.enabled = app.get_inspector_available();
-    inspector.checked = Some(app.get_show_inspector());
-    projection.insert(inspector);
-
-    let mut delete = projection
-        .get("layer.delete")
-        .cloned()
-        .ok_or_else(|| DesktopError::InvalidRequest("Photo menu is missing layer.delete".into()))?;
-    delete.enabled = layer_count > 1;
-    projection.insert(delete);
-
-    let mut move_up = projection.get("layer.move_up").cloned().ok_or_else(|| {
-        DesktopError::InvalidRequest("Photo menu is missing layer.move_up".into())
-    })?;
-    move_up.enabled = active_layer_index < layer_count.saturating_sub(1);
-    projection.insert(move_up);
-
-    let mut move_down = projection.get("layer.move_down").cloned().ok_or_else(|| {
-        DesktopError::InvalidRequest("Photo menu is missing layer.move_down".into())
-    })?;
-    move_down.enabled = active_layer_index > 0;
-    projection.insert(move_down);
-
-    Ok(projection)
-}
-
-fn sync_menu_state_result(
-    menu_service: &NativeMenuBar,
-    app: &PhotoApp,
-    state: &GuiState,
-) -> Result<(), DesktopError> {
-    rebuild_palette(app, app.get_palette_query().as_str());
-    let projection = menu_projection(menu_service, app, state)?;
-    menu_service.sync_command_states(&projection)
-}
-
-fn sync_menu_state(menu_service: &NativeMenuBar, app: &PhotoApp, state: &GuiState) {
-    if let Err(error) = sync_menu_state_result(menu_service, app, state) {
-        set_status(app, format!("Menu update failed: {error}"));
-    }
 }
 
 fn refresh_photo_with_state(app: &PhotoApp, state: &GuiState) -> Result<(), String> {
@@ -1069,76 +905,6 @@ fn export_current_image(
         .map_err(|error| format!("failed to atomic write '{}': {error}", path.display()))?;
     set_status(app, format!("Exported {}", path.display()));
     Ok(true)
-}
-
-fn dispatch_command(app: &PhotoApp, id: &str) -> bool {
-    match id {
-        "file.new" => app.invoke_new_project(),
-        "file.open" => app.invoke_open_project(),
-        "file.save" => app.invoke_save_project(),
-        "file.save_as" => app.invoke_save_as_project(),
-        "file.import_image" => app.invoke_import_image(),
-        "file.export_png" => app.invoke_export_png(),
-        "file.export_jpeg" => app.invoke_export_jpeg(),
-        "edit.undo" => app.invoke_undo(),
-        "edit.redo" => app.invoke_redo(),
-        "layer.new" => app.invoke_add_layer(),
-        "layer.adjustment" => app.invoke_add_adjustment(),
-        "layer.delete" => app.invoke_remove_layer(),
-        "layer.move_up" => app.invoke_move_layer(1),
-        "layer.move_down" => app.invoke_move_layer(-1),
-        "view.inspector" => app.invoke_toggle_inspector(),
-        "app.palette" => app.invoke_open_palette(),
-        _ => return false,
-    }
-    true
-}
-
-fn is_photo_menu_command(id: &str) -> bool {
-    matches!(
-        id,
-        "file.new"
-            | "file.open"
-            | "file.save"
-            | "file.save_as"
-            | "file.import_image"
-            | "file.export_png"
-            | "file.export_jpeg"
-            | "edit.undo"
-            | "edit.redo"
-            | "layer.new"
-            | "layer.adjustment"
-            | "layer.delete"
-            | "layer.move_up"
-            | "layer.move_down"
-            | "view.inspector"
-            | "app.palette"
-    )
-}
-
-fn schedule_menu_action(
-    app_ref: &slint::Weak<PhotoApp>,
-    action: CommandAction,
-) -> Result<(), DesktopError> {
-    if !is_photo_menu_command(&action.id) {
-        return Err(DesktopError::InvalidRequest(format!(
-            "unsupported Photo menu command {}",
-            action.id
-        )));
-    }
-    let id = action.id;
-    let error_id = id.clone();
-    app_ref
-        .upgrade_in_event_loop(move |app| {
-            if !dispatch_command(&app, &id) {
-                set_status(&app, format!("Unsupported menu command: {id}"));
-            }
-        })
-        .map_err(|error| {
-            DesktopError::InvalidRequest(format!(
-                "failed to schedule Photo menu command {error_id}: {error}"
-            ))
-        })
 }
 
 fn wire_add_layer_callback(app: &PhotoApp, state: &Rc<GuiState>) {
@@ -1898,6 +1664,10 @@ fn main() -> Result<(), String> {
     wire_tool_callback(&app);
     wire_import_callback(&app, &state);
     wire_export_callbacks(&app, &state);
+    desktop_polish::wire_desktop_polish(&app);
+    if args.perf_hud {
+        desktop_polish::enable_perf_hud(&app, true);
+    }
     pro_callbacks::wire_pro_callbacks(&app, &state);
 
     wire_responsive_layout(&app, state.clone());
@@ -1925,111 +1695,6 @@ fn main() -> Result<(), String> {
     }
     app.show().map_err(|error| error.to_string())?;
     slint::run_event_loop().map_err(|error| error.to_string())
-}
-
-/// Connect the command-palette callbacks. Invocation dispatches through the
-/// same application callbacks as the toolbar, so palette and toolbar behave
-/// identically, and the query model stays in Rust for testability.
-fn wire_palette(app: &PhotoApp) {
-    {
-        let app_ref = app.as_weak();
-        app.on_palette_query_changed(move |query| {
-            if let Some(app) = app_ref.upgrade() {
-                rebuild_palette(&app, query.as_str());
-                app.set_palette_selected(0);
-            }
-        });
-    }
-    {
-        let app_ref = app.as_weak();
-        app.on_palette_move(move |delta| {
-            if let Some(app) = app_ref.upgrade() {
-                let count = app.get_palette_commands().row_count() as i32;
-                if count == 0 {
-                    return;
-                }
-                let next = (app.get_palette_selected() + delta).clamp(0, count - 1);
-                app.set_palette_selected(next);
-            }
-        });
-    }
-    {
-        let app_ref = app.as_weak();
-        app.on_palette_key_text(move |text| {
-            if let Some(app) = app_ref.upgrade() {
-                let mut query = app.get_palette_query().to_string();
-                query.push_str(text.as_str());
-                let query = SharedString::from(query.as_str());
-                app.set_palette_query(query.clone());
-                rebuild_palette(&app, query.as_str());
-                app.set_palette_selected(0);
-            }
-        });
-    }
-    {
-        let app_ref = app.as_weak();
-        app.on_palette_backspace(move || {
-            if let Some(app) = app_ref.upgrade() {
-                let mut query = app.get_palette_query().to_string();
-                query.pop();
-                let query = SharedString::from(query.as_str());
-                app.set_palette_query(query.clone());
-                rebuild_palette(&app, query.as_str());
-                app.set_palette_selected(0);
-            }
-        });
-    }
-    {
-        let app_ref = app.as_weak();
-        app.on_palette_close(move || {
-            if let Some(app) = app_ref.upgrade() {
-                app.set_palette_open(false);
-            }
-        });
-    }
-    {
-        let app_ref = app.as_weak();
-        app.on_palette_invoked(move |index| {
-            if let Some(app) = app_ref.upgrade() {
-                let Some(item) = app.get_palette_commands().row_data(index as usize) else {
-                    return;
-                };
-                if !item.enabled {
-                    return;
-                }
-                let command = master_palette(&app)
-                    .into_iter()
-                    .find(|command| command.id == item.id.as_str())
-                    .filter(|command| palette_action_enabled(&app, &command.action));
-                if let Some(command) = command {
-                    app.set_palette_open(false);
-                    match command.action {
-                        PaletteAction::NewProject => app.invoke_new_project(),
-                        PaletteAction::OpenProject => app.invoke_open_project(),
-                        PaletteAction::SaveProject => app.invoke_save_project(),
-                        PaletteAction::SaveAsProject => app.invoke_save_as_project(),
-                        PaletteAction::ImportImage => app.invoke_import_image(),
-                        PaletteAction::Undo => app.invoke_undo(),
-                        PaletteAction::Redo => app.invoke_redo(),
-                        PaletteAction::AddLayer => app.invoke_add_layer(),
-                        PaletteAction::AddAdjustment => app.invoke_add_adjustment(),
-                        PaletteAction::RemoveLayer => app.invoke_remove_layer(),
-                        PaletteAction::MoveLayer(direction) => app.invoke_move_layer(direction),
-                        PaletteAction::SelectTool(tool) => {
-                            app.invoke_select_tool(SharedString::from(tool))
-                        }
-                        PaletteAction::Zoom => {
-                            let zoom = app.get_zoom_value();
-                            app.set_zoom_value(if zoom >= 150.0 { 100.0 } else { zoom + 25.0 });
-                        }
-                        PaletteAction::ToggleInspector => app.invoke_toggle_inspector(),
-                        PaletteAction::ExportPng => app.invoke_export_png(),
-                        PaletteAction::ExportJpeg => app.invoke_export_jpeg(),
-                    }
-                }
-            }
-        });
-    }
 }
 
 #[cfg(test)]

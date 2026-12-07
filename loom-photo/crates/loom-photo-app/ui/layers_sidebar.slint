@@ -1,6 +1,7 @@
 import {
     LoomPanel, LoomIconButton, LoomButton, LoomToolbarSpacer,
 } from "foundation.slint";
+import { Icon } from "icons.slint";
 import { Theme } from "theme.slint";
 
 export struct PhotoLayerItem {
@@ -8,6 +9,7 @@ export struct PhotoLayerItem {
     name: string,
     kind-label: string,
     visible: bool,
+    locked: bool,
     has-mask: bool,
     opacity-text: string,
     blend-mode: string,
@@ -18,8 +20,10 @@ export struct PhotoLayerItem {
 component PhotoSidebarLayerRow inherits Rectangle {
     in property <PhotoLayerItem> item;
     in property <bool> selected: false;
+    in property <bool> edit-mask: false;
     callback clicked-row;
     callback toggle-visibility;
+    callback context-menu(length, length);
 
     height: 44px;
     border-radius: Theme.tokens.metrics.radius-small;
@@ -28,7 +32,15 @@ component PhotoSidebarLayerRow inherits Rectangle {
     border-width: root.selected ? 1px : 0px;
     border-color: Theme.palette().selection;
 
-    row-touch := TouchArea { clicked => { root.clicked-row(); } }
+    row-touch := TouchArea {
+        pointer-event(event) => {
+            if (event.button == PointerEventButton.right && event.kind == PointerEventKind.down) {
+                root.context-menu(self.mouse-x, self.mouse-y);
+            } else if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
+                root.clicked-row();
+            }
+        }
+    }
 
     HorizontalLayout {
         spacing: Theme.tokens.space.xs;
@@ -64,15 +76,26 @@ component PhotoSidebarLayerRow inherits Rectangle {
             spacing: 1px;
             alignment: center;
 
-            Text {
-                text: root.item.name;
-                font-size: Theme.tokens.typography.caption;
-                font-weight: root.selected ? 700 : 500;
-                color: Theme.palette().ink;
-                overflow: elide;
+            HorizontalLayout {
+                spacing: 3px;
+                Text {
+                    text: root.item.name;
+                    font-size: Theme.tokens.typography.caption;
+                    font-weight: root.selected ? 700 : 500;
+                    color: Theme.palette().ink;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                if root.item.locked : Icon {
+                    icon: "lock";
+                    size: 12px;
+                    tint: Theme.palette().warning;
+                }
             }
             Text {
-                text: root.item.kind-label + (root.item.has-mask ? " · Mask" : "") + " · " + root.item.opacity-text;
+                text: root.item.kind-label
+                    + (root.item.has-mask ? (root.selected && root.edit-mask ? " · Edit Mask" : " · Mask") : "")
+                    + " · " + root.item.opacity-text;
                 font-size: Theme.tokens.typography.micro;
                 color: Theme.palette().ink-secondary;
                 overflow: elide;
@@ -87,9 +110,11 @@ export component PhotoLayersSidebar inherits LoomPanel {
     in property <bool> can-move-up: false;
     in property <bool> can-move-down: false;
     in property <bool> active-has-mask: false;
+    in property <bool> edit-mask: false;
 
     callback select-layer(int);
     callback toggle-layer-visibility(int);
+    callback layer-context-menu(int, length, length);
     callback add-layer;
     callback add-adjustment;
     callback duplicate-layer;
@@ -98,7 +123,8 @@ export component PhotoLayersSidebar inherits LoomPanel {
     callback add-mask;
     callback add-radial-mask;
     callback invert-mask;
-    callback remove-mask;
+    callback merge-down;
+    callback flatten-image;
 
     width: 224px;
     title: "Layers";
@@ -120,24 +146,9 @@ export component PhotoLayersSidebar inherits LoomPanel {
             LoomIconButton { icon: "slider"; tooltip: "Add Adjustment Layer"; clicked => { root.add-adjustment(); } }
             LoomIconButton { icon: "layers"; tooltip: "Duplicate Layer"; clicked => { root.duplicate-layer(); } }
             LoomToolbarSpacer { }
-            LoomIconButton {
-                icon: "chevron-up";
-                tooltip: "Move Layer Up";
-                enabled: root.can-move-up;
-                clicked => { root.move-layer(1); }
-            }
-            LoomIconButton {
-                icon: "chevron-down";
-                tooltip: "Move Layer Down";
-                enabled: root.can-move-down;
-                clicked => { root.move-layer(-1); }
-            }
-            LoomIconButton {
-                icon: "trash";
-                tooltip: "Delete Layer";
-                enabled: root.layers.length > 1;
-                clicked => { root.remove-layer(); }
-            }
+            LoomIconButton { icon: "chevron-up"; tooltip: "Move Layer Up"; enabled: root.can-move-up; clicked => { root.move-layer(1); } }
+            LoomIconButton { icon: "chevron-down"; tooltip: "Move Layer Down"; enabled: root.can-move-down; clicked => { root.move-layer(-1); } }
+            LoomIconButton { icon: "trash"; tooltip: "Delete Layer"; enabled: root.layers.length > 1; clicked => { root.remove-layer(); } }
         }
 
         Flickable {
@@ -154,8 +165,10 @@ export component PhotoLayersSidebar inherits LoomPanel {
                 for item[idx] in root.layers : PhotoSidebarLayerRow {
                     item: item;
                     selected: idx == root.active-layer-index;
+                    edit-mask: root.edit-mask;
                     clicked-row => { root.select-layer(idx); }
                     toggle-visibility => { root.toggle-layer-visibility(idx); }
+                    context-menu(mx, my) => { root.layer-context-menu(idx, mx, my + idx * 48px); }
                 }
             }
         }
@@ -166,22 +179,9 @@ export component PhotoLayersSidebar inherits LoomPanel {
             height: 28px;
             vertical-stretch: 0;
             spacing: 4px;
-            LoomButton {
-                label: "+ Mask";
-                size: "sm";
-                clicked => { root.add-mask(); }
-            }
-            LoomButton {
-                label: "Radial";
-                size: "sm";
-                clicked => { root.add-radial-mask(); }
-            }
-            LoomButton {
-                label: "Invert";
-                size: "sm";
-                enabled: root.active-has-mask;
-                clicked => { root.invert-mask(); }
-            }
+            LoomButton { label: "+ Mask"; size: "sm"; clicked => { root.add-mask(); } }
+            LoomButton { label: "Radial"; size: "sm"; clicked => { root.add-radial-mask(); } }
+            LoomButton { label: "Merge"; size: "sm"; enabled: root.can-move-down; clicked => { root.merge-down(); } }
         }
     }
 }

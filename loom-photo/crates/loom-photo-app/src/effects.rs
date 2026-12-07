@@ -1,8 +1,9 @@
-//! Nondestructive/undoable creative filters, auto-enhance, and geometry transforms for Loom Photo.
+//! Nondestructive/undoable creative filters, tone curve, levels, 3-way grading, and geometry transforms.
 
 use loom_photo_core::{
-    apply_levels, auto_contrast_levels, FilmGrainConfig, LayerKind, PhotoSession, RgbaImage,
-    SplitToningConfig, VignetteConfig,
+    apply_levels, auto_contrast_levels, rotate_image_arbitrary, ChromaticAberrationConfig,
+    FilmGrainConfig, LayerKind, LensDistortionConfig, LevelsConfig, LiftGammaGain, PhotoSession,
+    RgbaImage, SplitToningConfig, ToneCurveLUT, VignetteConfig,
 };
 
 fn mutate_active_pixel_layer<F>(session: &mut PhotoSession, op: F) -> Result<(), String>
@@ -14,6 +15,9 @@ where
         .document
         .active_layer()
         .ok_or_else(|| "no active layer".to_string())?;
+    if active.locked {
+        return Err("Active layer is locked".into());
+    }
     if active.kind != LayerKind::Pixel {
         return Err("select a pixel layer first".into());
     }
@@ -36,6 +40,91 @@ pub(crate) fn apply_auto_enhance(session: &mut PhotoSession) -> Result<(), Strin
     })
 }
 
+pub(crate) fn apply_auto_levels(session: &mut PhotoSession) -> Result<(), String> {
+    mutate_active_pixel_layer(session, |img| img.auto_contrast(0.005))
+}
+
+pub(crate) fn apply_tone_curve_filter(
+    session: &mut PhotoSession,
+    strength_pct: f32,
+) -> Result<(), String> {
+    let lut = ToneCurveLUT::s_curve((strength_pct / 100.0).clamp(0.0, 2.0));
+    mutate_active_pixel_layer(session, |img| {
+        let mut out = img.clone();
+        out.apply_tone_curve(&lut);
+        Ok(out)
+    })
+}
+
+pub(crate) fn apply_invert_curve_filter(session: &mut PhotoSession) -> Result<(), String> {
+    let lut = ToneCurveLUT::inverted();
+    mutate_active_pixel_layer(session, |img| {
+        let mut out = img.clone();
+        out.apply_tone_curve(&lut);
+        Ok(out)
+    })
+}
+
+pub(crate) fn apply_levels_filter(
+    session: &mut PhotoSession,
+    in_black: f32,
+    gamma_pct: f32,
+    in_white: f32,
+) -> Result<(), String> {
+    let black = in_black.clamp(0.0, 240.0);
+    let white = in_white.clamp(black + 1.0, 255.0);
+    let cfg = LevelsConfig {
+        in_black: black,
+        in_white: white,
+        gamma: (gamma_pct / 100.0).clamp(0.2, 3.0),
+        out_black: 0.0,
+        out_white: 255.0,
+    };
+    mutate_active_pixel_layer(session, |img| apply_levels(img, &cfg))
+}
+
+pub(crate) fn apply_color_grade_filter(
+    session: &mut PhotoSession,
+    lift_pct: f32,
+    gamma_pct: f32,
+    gain_pct: f32,
+) -> Result<(), String> {
+    let l = (lift_pct / 100.0).clamp(-0.5, 0.5);
+    let g = (gamma_pct / 100.0).clamp(0.5, 1.8);
+    let gn = (gain_pct / 100.0).clamp(0.5, 1.8);
+    let lgg = LiftGammaGain {
+        lift: (l, l, l),
+        gamma: (g, g, g),
+        gain: (gn, gn, gn),
+    };
+    mutate_active_pixel_layer(session, |img| {
+        let mut out = img.clone();
+        out.apply_lift_gamma_gain(&lgg);
+        Ok(out)
+    })
+}
+
+pub(crate) fn apply_grade_preset(session: &mut PhotoSession, preset: &str) -> Result<(), String> {
+    let lgg = if preset == "warm" {
+        LiftGammaGain {
+            lift: (0.02, 0.0, -0.02),
+            gamma: (1.04, 1.0, 0.94),
+            gain: (1.06, 1.01, 0.92),
+        }
+    } else {
+        LiftGammaGain {
+            lift: (-0.02, 0.0, 0.03),
+            gamma: (0.95, 1.0, 1.06),
+            gain: (0.94, 1.0, 1.08),
+        }
+    };
+    mutate_active_pixel_layer(session, |img| {
+        let mut out = img.clone();
+        out.apply_lift_gamma_gain(&lgg);
+        Ok(out)
+    })
+}
+
 pub(crate) fn apply_gaussian_blur_filter(
     session: &mut PhotoSession,
     radius: u32,
@@ -48,6 +137,16 @@ pub(crate) fn apply_gaussian_blur_filter(
 pub(crate) fn apply_sharpen_filter(session: &mut PhotoSession, amount: f32) -> Result<(), String> {
     let amt = amount.clamp(0.1, 3.0);
     mutate_active_pixel_layer(session, |img| img.unsharp_mask(1, 1.0, amt, 0))
+}
+
+pub(crate) fn apply_high_pass_filter(
+    session: &mut PhotoSession,
+    radius: u32,
+) -> Result<(), String> {
+    let r = radius.clamp(1, 8);
+    mutate_active_pixel_layer(session, |img| {
+        img.high_pass_filter(r, (r as f32 * 0.6).max(0.5))
+    })
 }
 
 pub(crate) fn apply_vignette_filter(
@@ -70,24 +169,63 @@ pub(crate) fn apply_vignette_filter(
 pub(crate) fn apply_film_grain_filter(
     session: &mut PhotoSession,
     amount: f32,
+    is_colored: bool,
 ) -> Result<(), String> {
     let cfg = FilmGrainConfig {
         amount: amount.clamp(0.0, 1.0),
-        is_colored: false,
+        is_colored,
         seed: 42,
     };
     mutate_active_pixel_layer(session, |img| img.apply_film_grain(&cfg))
 }
 
-pub(crate) fn apply_split_toning_filter(session: &mut PhotoSession) -> Result<(), String> {
-    let cfg = SplitToningConfig {
-        shadows_hue_deg: 215.0,
-        shadows_saturation: 0.30,
-        highlights_hue_deg: 38.0,
-        highlights_saturation: 0.35,
-        balance: 0.0,
+pub(crate) fn apply_split_toning_filter(
+    session: &mut PhotoSession,
+    preset: &str,
+) -> Result<(), String> {
+    let cfg = if preset == "teal-amber" {
+        SplitToningConfig {
+            shadows_hue_deg: 190.0,
+            shadows_saturation: 0.32,
+            highlights_hue_deg: 42.0,
+            highlights_saturation: 0.36,
+            balance: 0.0,
+        }
+    } else {
+        SplitToningConfig {
+            shadows_hue_deg: 215.0,
+            shadows_saturation: 0.30,
+            highlights_hue_deg: 38.0,
+            highlights_saturation: 0.35,
+            balance: 0.0,
+        }
     };
     mutate_active_pixel_layer(session, |img| img.apply_split_toning(&cfg))
+}
+
+pub(crate) fn apply_lens_distortion_filter(
+    session: &mut PhotoSession,
+    k1: f32,
+) -> Result<(), String> {
+    let cfg = LensDistortionConfig {
+        k1: k1.clamp(-0.5, 0.5),
+        k2: 0.0,
+        scale: 1.0,
+    };
+    mutate_active_pixel_layer(session, |img| img.apply_lens_distortion(&cfg))
+}
+
+pub(crate) fn apply_chromatic_aberration_filter(
+    session: &mut PhotoSession,
+    shift_px: f32,
+) -> Result<(), String> {
+    let s = shift_px.clamp(0.0, 8.0);
+    let cfg = ChromaticAberrationConfig {
+        red_shift: (s, 0.0),
+        blue_shift: (-s, 0.0),
+        radial_fringe: s * 0.15,
+    };
+    mutate_active_pixel_layer(session, |img| img.apply_chromatic_aberration(&cfg))
 }
 
 pub(crate) fn flip_active_horizontal(session: &mut PhotoSession) -> Result<(), String> {
@@ -98,12 +236,39 @@ pub(crate) fn flip_active_vertical(session: &mut PhotoSession) -> Result<(), Str
     mutate_active_pixel_layer(session, |img| img.flip_vertical())
 }
 
+pub(crate) fn rotate_arbitrary_filter(
+    session: &mut PhotoSession,
+    degrees: f32,
+) -> Result<(), String> {
+    mutate_active_pixel_layer(session, |img| {
+        let rotated = rotate_image_arbitrary(img, f64::from(degrees))?;
+        let mut fitted = RgbaImage::transparent(img.width, img.height)?;
+        let ox = (img.width as i32 - rotated.width as i32) / 2;
+        let oy = (img.height as i32 - rotated.height as i32) / 2;
+        for y in 0..rotated.height {
+            for x in 0..rotated.width {
+                let dx = x as i32 + ox;
+                let dy = y as i32 + oy;
+                if dx >= 0 && dy >= 0 && dx < img.width as i32 && dy < img.height as i32 {
+                    if let Some(px) = rotated.pixel(x, y) {
+                        fitted.set_pixel(dx as u32, dy as u32, px);
+                    }
+                }
+            }
+        }
+        Ok(fitted)
+    })
+}
+
 pub(crate) fn rotate_active_90_cw(session: &mut PhotoSession) -> Result<(), String> {
     let active = session
         .canvas
         .document
         .active_layer()
         .ok_or_else(|| "no active layer".to_string())?;
+    if active.locked {
+        return Err("Active layer is locked".into());
+    }
     if active.kind != LayerKind::Pixel {
         return Err("select a pixel layer first".into());
     }

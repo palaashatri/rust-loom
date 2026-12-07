@@ -21,3 +21,6 @@ i-slint-backend-winit = { version = "=1.17.1", default-features = false }
 
 [build-dependencies]
 slint-build = "1.17.1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+slint = { version = "1.17.1", features = ["renderer-skia"] }

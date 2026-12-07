@@ -1,0 +1,328 @@
+import {
+    LoomButton, LoomNumericField, LoomSectionHeader, LoomSegmentedControl,
+} from "foundation.slint";
+import { Theme } from "theme.slint";
+import { PhotoPropertyRow } from "inspector_rows.slint";
+
+export component PhotoAdjustPanel inherits VerticalLayout {
+    in property <bool> has-histogram: false;
+    in property <image> histogram-image;
+    in property <bool> compare-original: false;
+    in property <string> active-layer-id: "";
+    in property <string> active-layer-kind: "Pixel";
+    in property <bool> active-layer-transform-enabled: true;
+    in property <bool> active-layer-crop-enabled: true;
+    in property <bool> active-layer-locked: false;
+    in property <string> active-layer-bounds: "—";
+    in-out property <float> active-layer-x: 0.0;
+    in-out property <float> active-layer-y: 0.0;
+    in-out property <float> active-layer-scale-x: 100.0;
+    in-out property <float> active-layer-scale-y: 100.0;
+    in-out property <float> active-layer-rotation: 0.0;
+    in property <bool> has-selected-layer-bounds: false;
+    in property <bool> has-selection: false;
+    in property <bool> has-crop: false;
+    in property <bool> has-active-layer-crop: false;
+
+    in property <bool> brightness-enabled: false;
+    in property <bool> contrast-enabled: false;
+    in property <bool> saturation-enabled: false;
+    in-out property <float> brightness-value: 0.0;
+    in-out property <float> contrast-value: 0.0;
+    in-out property <float> saturation-value: 0.0;
+
+    // Active typed adjustment (exposure, temperature, tint, gamma, sepia, invert)
+    in property <bool> active-adj-enabled: false;
+    in property <string> active-adj-label: "Adjustment";
+    in property <string> active-adj-unit: "";
+    in property <float> active-adj-min: -100.0;
+    in property <float> active-adj-max: 100.0;
+    in-out property <float> active-adj-value: 0.0;
+
+    // Tone Curve, Levels, 3-Way Color Grading
+    in-out property <float> curve-strength: 35.0;
+    in-out property <float> levels-black: 0.0;
+    in-out property <float> levels-gamma: 100.0;
+    in-out property <float> levels-white: 255.0;
+    in-out property <float> grade-lift: 0.0;
+    in-out property <float> grade-gamma: 100.0;
+    in-out property <float> grade-gain: 100.0;
+
+    callback auto-enhance;
+    callback auto-levels;
+    callback toggle-compare;
+    callback layer-transform-changed(float, float, float, float, float);
+    callback select-layer-bounds;
+    callback apply-aspect-preset(string);
+    callback crop-to-selection;
+    callback crop-active-layer-to-selection;
+    callback clear-selection;
+    callback clear-crop;
+    callback clear-active-layer-crop;
+    callback add-typed-adjustment(string);
+    callback brightness-changed(float);
+    callback contrast-changed(float);
+    callback saturation-changed(float);
+    callback active-adjustment-changed(float);
+    callback curve-preview-changed(float);
+    callback apply-tone-curve(float);
+    callback apply-invert-curve;
+    callback apply-levels(float, float, float);
+    callback apply-color-grade(float, float, float);
+    callback apply-grade-preset(string);
+
+    spacing: Theme.tokens.space.md;
+
+    if root.has-histogram : VerticalLayout {
+        spacing: Theme.tokens.space.xs;
+        Rectangle {
+            height: 92px;
+            border-radius: Theme.tokens.metrics.radius-small;
+            border-width: 1px;
+            border-color: Theme.palette().border;
+            background: Theme.palette().surface-sunken;
+            clip: true;
+            Image {
+                width: parent.width;
+                height: parent.height;
+                source: root.histogram-image;
+                image-fit: fill;
+            }
+        }
+        HorizontalLayout {
+            spacing: Theme.tokens.space.xs;
+            LoomButton {
+                label: "Auto Enhance";
+                size: "sm";
+                variant: "primary";
+                enabled: root.active-layer-transform-enabled;
+                clicked => { root.auto-enhance(); }
+            }
+            LoomButton {
+                label: "Auto Levels";
+                size: "sm";
+                enabled: root.active-layer-transform-enabled;
+                clicked => { root.auto-levels(); }
+            }
+            LoomButton {
+                label: root.compare-original ? "Edited" : "Compare";
+                size: "sm";
+                selected: root.compare-original;
+                clicked => { root.toggle-compare(); }
+            }
+        }
+    }
+
+    LoomSectionHeader { title: "Selected Layer"; }
+    Text {
+        text: (root.active-layer-id == "" ? "No layer selected" : root.active-layer-id + " · " + root.active-layer-kind)
+            + (root.active-layer-locked ? " · Locked" : "");
+        font-size: Theme.tokens.typography.caption;
+        color: root.active-layer-locked ? Theme.palette().warning : Theme.palette().ink-secondary;
+        overflow: elide;
+    }
+    if !root.active-layer-transform-enabled : Text {
+        text: "Transforms apply to pixel layers only.";
+        font-size: Theme.tokens.typography.caption;
+        color: Theme.palette().ink-disabled;
+        wrap: word-wrap;
+    }
+    PhotoPropertyRow {
+        label: "Position X";
+        unit: " px";
+        minimum: -200;
+        maximum: 200;
+        enabled: root.active-layer-transform-enabled && !root.active-layer-locked;
+        value <=> root.active-layer-x;
+        changed(v) => { root.layer-transform-changed(v, root.active-layer-y, root.active-layer-scale-x, root.active-layer-scale-y, root.active-layer-rotation); }
+    }
+    PhotoPropertyRow {
+        label: "Position Y";
+        unit: " px";
+        minimum: -200;
+        maximum: 200;
+        enabled: root.active-layer-transform-enabled && !root.active-layer-locked;
+        value <=> root.active-layer-y;
+        changed(v) => { root.layer-transform-changed(root.active-layer-x, v, root.active-layer-scale-x, root.active-layer-scale-y, root.active-layer-rotation); }
+    }
+    PhotoPropertyRow {
+        label: "Scale X";
+        unit: "%";
+        minimum: 25;
+        maximum: 200;
+        enabled: root.active-layer-transform-enabled && !root.active-layer-locked;
+        value <=> root.active-layer-scale-x;
+        changed(v) => { root.layer-transform-changed(root.active-layer-x, root.active-layer-y, v, root.active-layer-scale-y, root.active-layer-rotation); }
+    }
+    PhotoPropertyRow {
+        label: "Scale Y";
+        unit: "%";
+        minimum: 25;
+        maximum: 200;
+        enabled: root.active-layer-transform-enabled && !root.active-layer-locked;
+        value <=> root.active-layer-scale-y;
+        changed(v) => { root.layer-transform-changed(root.active-layer-x, root.active-layer-y, root.active-layer-scale-x, v, root.active-layer-rotation); }
+    }
+    PhotoPropertyRow {
+        label: "Rotation";
+        unit: "°";
+        minimum: -180;
+        maximum: 180;
+        enabled: root.active-layer-transform-enabled && !root.active-layer-locked;
+        value <=> root.active-layer-rotation;
+        changed(v) => { root.layer-transform-changed(root.active-layer-x, root.active-layer-y, root.active-layer-scale-x, root.active-layer-scale-y, v); }
+    }
+    HorizontalLayout {
+        spacing: Theme.tokens.space.xs;
+        LoomNumericField {
+            title: "X";
+            unit: "px";
+            field-min-width: 64px;
+            enabled: root.active-layer-transform-enabled && !root.active-layer-locked;
+            value: Math.round(root.active-layer-x);
+            accepted(t) => {
+                root.active-layer-x = clamp(t.to-float(), -200.0, 200.0);
+                root.layer-transform-changed(root.active-layer-x, root.active-layer-y, root.active-layer-scale-x, root.active-layer-scale-y, root.active-layer-rotation);
+            }
+        }
+        LoomNumericField {
+            title: "Y";
+            unit: "px";
+            field-min-width: 64px;
+            enabled: root.active-layer-transform-enabled && !root.active-layer-locked;
+            value: Math.round(root.active-layer-y);
+            accepted(t) => {
+                root.active-layer-y = clamp(t.to-float(), -200.0, 200.0);
+                root.layer-transform-changed(root.active-layer-x, root.active-layer-y, root.active-layer-scale-x, root.active-layer-scale-y, root.active-layer-rotation);
+            }
+        }
+        LoomNumericField {
+            title: "Rot";
+            unit: "°";
+            field-min-width: 64px;
+            enabled: root.active-layer-transform-enabled && !root.active-layer-locked;
+            value: Math.round(root.active-layer-rotation);
+            accepted(t) => {
+                root.active-layer-rotation = clamp(t.to-float(), -180.0, 180.0);
+                root.layer-transform-changed(root.active-layer-x, root.active-layer-y, root.active-layer-scale-x, root.active-layer-scale-y, root.active-layer-rotation);
+            }
+        }
+    }
+    HorizontalLayout {
+        Text { text: "Bounds: "; font-size: Theme.tokens.typography.caption; color: Theme.palette().ink-secondary; }
+        Text { text: root.active-layer-bounds; font-size: Theme.tokens.typography.caption; font-weight: 600; color: Theme.palette().ink; overflow: elide; }
+    }
+
+    LoomSectionHeader { title: "Selection & Crop"; }
+    HorizontalLayout {
+        spacing: 4px;
+        LoomButton { label: "1:1"; size: "sm"; clicked => { root.apply-aspect-preset("1:1"); } }
+        LoomButton { label: "4:3"; size: "sm"; clicked => { root.apply-aspect-preset("4:3"); } }
+        LoomButton { label: "3:2"; size: "sm"; clicked => { root.apply-aspect-preset("3:2"); } }
+        LoomButton { label: "16:9"; size: "sm"; clicked => { root.apply-aspect-preset("16:9"); } }
+    }
+    HorizontalLayout {
+        spacing: Theme.tokens.space.sm;
+        LoomButton { label: "Select Bounds"; enabled: root.has-selected-layer-bounds; clicked => { root.select-layer-bounds(); } }
+        LoomButton { label: "Clear"; enabled: root.has-selection; clicked => { root.clear-selection(); } }
+    }
+    HorizontalLayout {
+        spacing: Theme.tokens.space.sm;
+        LoomButton { label: "Crop Canvas"; variant: "primary"; enabled: root.has-selection; clicked => { root.crop-to-selection(); } }
+        LoomButton { label: "Clear Crop"; enabled: root.has-crop; clicked => { root.clear-crop(); } }
+    }
+    HorizontalLayout {
+        spacing: Theme.tokens.space.sm;
+        LoomButton { label: "Crop Layer"; enabled: root.has-selection && root.active-layer-crop-enabled; clicked => { root.crop-active-layer-to-selection(); } }
+        LoomButton { label: "Clear Layer Crop"; enabled: root.has-active-layer-crop; clicked => { root.clear-active-layer-crop(); } }
+    }
+
+    LoomSectionHeader { title: "Color Adjustments"; }
+    HorizontalLayout {
+        spacing: 4px;
+        LoomButton { label: "+Exp"; size: "sm"; clicked => { root.add-typed-adjustment("exposure"); } }
+        LoomButton { label: "+Temp"; size: "sm"; clicked => { root.add-typed-adjustment("temperature"); } }
+        LoomButton { label: "+Tint"; size: "sm"; clicked => { root.add-typed-adjustment("tint"); } }
+    }
+    HorizontalLayout {
+        spacing: 4px;
+        LoomButton { label: "+Gamma"; size: "sm"; clicked => { root.add-typed-adjustment("gamma"); } }
+        LoomButton { label: "+Sepia"; size: "sm"; clicked => { root.add-typed-adjustment("sepia"); } }
+        LoomButton { label: "+Inv"; size: "sm"; clicked => { root.add-typed-adjustment("invert"); } }
+    }
+    if root.active-adj-enabled : PhotoPropertyRow {
+        label: root.active-adj-label;
+        unit: root.active-adj-unit;
+        minimum: root.active-adj-min;
+        maximum: root.active-adj-max;
+        enabled: true;
+        value <=> root.active-adj-value;
+        changed(v) => { root.active-adjustment-changed(v); }
+    }
+    if !root.brightness-enabled && !root.contrast-enabled && !root.saturation-enabled && !root.active-adj-enabled : Text {
+        text: "Select a matching adjustment layer to edit its value.";
+        font-size: Theme.tokens.typography.caption;
+        color: Theme.palette().ink-disabled;
+        wrap: word-wrap;
+    }
+    PhotoPropertyRow {
+        label: "Brightness";
+        unit: "%";
+        minimum: -100;
+        maximum: 100;
+        enabled: root.brightness-enabled;
+        value: root.brightness-value;
+        changed(v) => { root.brightness-changed(v); }
+    }
+    PhotoPropertyRow {
+        label: "Contrast";
+        unit: "%";
+        minimum: -100;
+        maximum: 100;
+        enabled: root.contrast-enabled;
+        value: root.contrast-value;
+        changed(v) => { root.contrast-changed(v); }
+    }
+    PhotoPropertyRow {
+        label: "Saturation";
+        unit: "%";
+        minimum: -100;
+        maximum: 100;
+        enabled: root.saturation-enabled;
+        value: root.saturation-value;
+        changed(v) => { root.saturation-changed(v); }
+    }
+
+    LoomSectionHeader { title: "Tone Curve"; }
+    PhotoPropertyRow {
+        label: "S-Curve";
+        unit: "%";
+        minimum: 0;
+        maximum: 200;
+        enabled: root.active-layer-transform-enabled;
+        value <=> root.curve-strength;
+        changed(v) => { root.curve-preview-changed(v); }
+    }
+    HorizontalLayout {
+        spacing: Theme.tokens.space.xs;
+        LoomButton { label: "Apply Curve"; size: "sm"; variant: "primary"; enabled: root.active-layer-transform-enabled; clicked => { root.apply-tone-curve(root.curve-strength); } }
+        LoomButton { label: "Invert"; size: "sm"; enabled: root.active-layer-transform-enabled; clicked => { root.apply-invert-curve(); } }
+    }
+
+    LoomSectionHeader { title: "Levels"; }
+    PhotoPropertyRow { label: "Black Point"; unit: ""; minimum: 0; maximum: 240; enabled: root.active-layer-transform-enabled; value <=> root.levels-black; }
+    PhotoPropertyRow { label: "Midtone Gamma"; unit: "%"; minimum: 20; maximum: 300; enabled: root.active-layer-transform-enabled; value <=> root.levels-gamma; }
+    PhotoPropertyRow { label: "White Point"; unit: ""; minimum: 15; maximum: 255; enabled: root.active-layer-transform-enabled; value <=> root.levels-white; }
+    LoomButton { label: "Apply Levels"; size: "sm"; enabled: root.active-layer-transform-enabled; clicked => { root.apply-levels(root.levels-black, root.levels-gamma, root.levels-white); } }
+
+    LoomSectionHeader { title: "3-Way Color Grading"; }
+    PhotoPropertyRow { label: "Shadows (Lift)"; unit: "%"; minimum: -50; maximum: 50; enabled: root.active-layer-transform-enabled; value <=> root.grade-lift; }
+    PhotoPropertyRow { label: "Midtones (Gamma)"; unit: "%"; minimum: 50; maximum: 180; enabled: root.active-layer-transform-enabled; value <=> root.grade-gamma; }
+    PhotoPropertyRow { label: "Highlights (Gain)"; unit: "%"; minimum: 50; maximum: 180; enabled: root.active-layer-transform-enabled; value <=> root.grade-gain; }
+    HorizontalLayout {
+        spacing: Theme.tokens.space.xs;
+        LoomButton { label: "Apply Grade"; size: "sm"; enabled: root.active-layer-transform-enabled; clicked => { root.apply-color-grade(root.grade-lift, root.grade-gamma, root.grade-gain); } }
+        LoomButton { label: "Warm"; size: "sm"; enabled: root.active-layer-transform-enabled; clicked => { root.apply-grade-preset("warm"); } }
+        LoomButton { label: "Cool"; size: "sm"; enabled: root.active-layer-transform-enabled; clicked => { root.apply-grade-preset("cool"); } }
+    }
+}

@@ -1,0 +1,380 @@
+//! Native menu bar construction, command state projection, and dispatch for Loom Photo.
+
+use slint::{ComponentHandle, Global};
+
+use crate::{rebuild_palette, set_status, GuiState, PhotoApp};
+use loom_desktop::{
+    build_standard_menu_bar, CommandAction, CommandStateProjection, DesktopError, Menu, MenuBar,
+    MenuBarService, MenuItem, MenuShortcut, NativeMenuBar,
+};
+
+pub(crate) fn build_photo_menu_bar(app: &PhotoApp) -> MenuBar {
+    let mut menu_bar = build_standard_menu_bar(
+        "Loom Photo",
+        vec![
+            MenuItem::action_with_shortcut(
+                "file.import_image",
+                "Import Image...",
+                MenuShortcut::primary("I"),
+            ),
+            MenuItem::action_with_shortcut(
+                "file.export_png",
+                "Export as PNG...",
+                MenuShortcut::primary("E"),
+            ),
+            MenuItem::action("file.export_jpeg", "Export as JPEG..."),
+            MenuItem::action("file.export_ora", "Export OpenRaster (.ora)..."),
+        ],
+        vec![
+            MenuItem::action("edit.deselect", "Deselect"),
+            MenuItem::action("edit.delete_selection", "Clear Selection Pixels"),
+        ],
+        vec![
+            MenuItem::check("view.inspector", "Inspector", app.get_show_inspector()),
+            MenuItem::check("view.layers", "Layers Sidebar", app.get_show_layers()),
+            MenuItem::check(
+                "view.compare",
+                "Compare Original",
+                app.get_compare_original(),
+            ),
+            MenuItem::check("view.grid", "Canvas Grid", app.get_show_grid()),
+            MenuItem::check("view.perf_hud", "Performance HUD", false),
+            MenuItem::Separator,
+            MenuItem::action("theme.dark", "Theme: Dark"),
+            MenuItem::action("theme.light", "Theme: Light"),
+            MenuItem::action("theme.high-contrast", "Theme: High Contrast Dark"),
+            MenuItem::action("theme.high-contrast-light", "Theme: High Contrast Light"),
+            MenuItem::action("theme.nord", "Theme: Nord"),
+            MenuItem::action("theme.catppuccin-mocha", "Theme: Catppuccin Mocha"),
+            MenuItem::action("theme.catppuccin-latte", "Theme: Catppuccin Latte"),
+            MenuItem::action("theme.monokai-dark", "Theme: Monokai Dark"),
+            MenuItem::action("theme.monokai-light", "Theme: Monokai Light"),
+            MenuItem::action("theme.solarized-dark", "Theme: Solarized Dark"),
+            MenuItem::action("theme.solarized-light", "Theme: Solarized Light"),
+            MenuItem::action("theme.system", "Theme: System"),
+        ],
+        vec![
+            Menu::new(
+                "Image",
+                vec![
+                    MenuItem::action("image.auto_enhance", "Auto Enhance"),
+                    MenuItem::action("image.auto_levels", "Auto Levels"),
+                    MenuItem::Separator,
+                    MenuItem::action("image.flip_h", "Flip Horizontal"),
+                    MenuItem::action("image.flip_v", "Flip Vertical"),
+                    MenuItem::action("image.rotate_90", "Rotate 90° CW"),
+                    MenuItem::Separator,
+                    MenuItem::action("image.flatten", "Flatten Image"),
+                ],
+            ),
+            Menu::new(
+                "Layer",
+                vec![
+                    MenuItem::action_with_shortcut(
+                        "layer.new",
+                        "New Layer",
+                        MenuShortcut::primary_shift("N"),
+                    ),
+                    MenuItem::action("layer.adjustment", "New Adjustment Layer"),
+                    MenuItem::action("layer.duplicate", "Duplicate Layer"),
+                    MenuItem::action("layer.rename", "Rename Layer..."),
+                    MenuItem::action("layer.lock", "Lock / Unlock Layer"),
+                    MenuItem::action("layer.merge_down", "Merge Down"),
+                    MenuItem::action("layer.delete", "Delete Layer"),
+                    MenuItem::Separator,
+                    MenuItem::action("layer.move_up", "Move Layer Up"),
+                    MenuItem::action("layer.move_down", "Move Layer Down"),
+                ],
+            ),
+            Menu::new(
+                "Filter",
+                vec![
+                    MenuItem::action("filter.blur", "Gaussian Blur"),
+                    MenuItem::action("filter.sharpen", "Unsharp Mask"),
+                    MenuItem::action("filter.high_pass", "High Pass"),
+                    MenuItem::action("filter.vignette", "Vignette"),
+                    MenuItem::action("filter.grain", "Film Grain"),
+                    MenuItem::action("filter.split_toning", "Split Toning"),
+                ],
+            ),
+        ],
+    );
+    menu_bar.disable_items_except([
+        "file.new",
+        "file.open",
+        "file.save",
+        "file.save_as",
+        "file.import_image",
+        "file.export_png",
+        "file.export_jpeg",
+        "file.export_ora",
+        "edit.undo",
+        "edit.redo",
+        "edit.select_all",
+        "edit.deselect",
+        "edit.delete_selection",
+        "image.auto_enhance",
+        "image.auto_levels",
+        "image.flip_h",
+        "image.flip_v",
+        "image.rotate_90",
+        "image.flatten",
+        "layer.new",
+        "layer.adjustment",
+        "layer.duplicate",
+        "layer.rename",
+        "layer.lock",
+        "layer.merge_down",
+        "layer.delete",
+        "layer.move_up",
+        "layer.move_down",
+        "filter.blur",
+        "filter.sharpen",
+        "filter.high_pass",
+        "filter.vignette",
+        "filter.grain",
+        "filter.split_toning",
+        "view.inspector",
+        "view.layers",
+        "view.compare",
+        "view.grid",
+        "view.perf_hud",
+        "view.zoom_in",
+        "view.zoom_out",
+        "view.zoom_actual",
+        "theme.dark",
+        "theme.light",
+        "theme.high-contrast",
+        "theme.high-contrast-light",
+        "theme.nord",
+        "theme.catppuccin-mocha",
+        "theme.catppuccin-latte",
+        "theme.monokai-dark",
+        "theme.monokai-light",
+        "theme.solarized-dark",
+        "theme.solarized-light",
+        "theme.system",
+        "app.palette",
+    ]);
+    menu_bar
+}
+
+pub(crate) fn menu_projection(
+    menu_service: &NativeMenuBar,
+    app: &PhotoApp,
+    state: &GuiState,
+) -> Result<CommandStateProjection, DesktopError> {
+    let menu_bar = menu_service
+        .installed_menu_bar()
+        .ok_or_else(|| DesktopError::InvalidRequest("Photo menu bar is not installed".into()))?;
+    let mut projection = menu_bar.command_state_projection();
+    let session = state.session.borrow();
+    let layer_count = session.canvas.document.layers.len();
+    let active_layer_index = session.canvas.document.active_layer_index;
+
+    let mut undo = projection
+        .get("edit.undo")
+        .cloned()
+        .ok_or_else(|| DesktopError::InvalidRequest("Photo menu is missing edit.undo".into()))?;
+    undo.enabled = session.can_undo();
+    projection.insert(undo);
+
+    let mut redo = projection
+        .get("edit.redo")
+        .cloned()
+        .ok_or_else(|| DesktopError::InvalidRequest("Photo menu is missing edit.redo".into()))?;
+    redo.enabled = session.can_redo();
+    projection.insert(redo);
+
+    let mut inspector = projection.get("view.inspector").cloned().ok_or_else(|| {
+        DesktopError::InvalidRequest("Photo menu is missing view.inspector".into())
+    })?;
+    inspector.enabled = app.get_inspector_available();
+    inspector.checked = Some(app.get_show_inspector());
+    projection.insert(inspector);
+
+    let mut delete = projection
+        .get("layer.delete")
+        .cloned()
+        .ok_or_else(|| DesktopError::InvalidRequest("Photo menu is missing layer.delete".into()))?;
+    delete.enabled = layer_count > 1;
+    projection.insert(delete);
+
+    let mut move_up = projection.get("layer.move_up").cloned().ok_or_else(|| {
+        DesktopError::InvalidRequest("Photo menu is missing layer.move_up".into())
+    })?;
+    move_up.enabled = active_layer_index < layer_count.saturating_sub(1);
+    projection.insert(move_up);
+
+    let mut move_down = projection.get("layer.move_down").cloned().ok_or_else(|| {
+        DesktopError::InvalidRequest("Photo menu is missing layer.move_down".into())
+    })?;
+    move_down.enabled = active_layer_index > 0;
+    projection.insert(move_down);
+
+    Ok(projection)
+}
+
+pub(crate) fn sync_menu_state_result(
+    menu_service: &NativeMenuBar,
+    app: &PhotoApp,
+    state: &GuiState,
+) -> Result<(), DesktopError> {
+    rebuild_palette(app, app.get_palette_query().as_str());
+    let projection = menu_projection(menu_service, app, state)?;
+    menu_service.sync_command_states(&projection)
+}
+
+pub(crate) fn sync_menu_state(menu_service: &NativeMenuBar, app: &PhotoApp, state: &GuiState) {
+    if let Err(error) = sync_menu_state_result(menu_service, app, state) {
+        set_status(app, format!("Menu update failed: {error}"));
+    }
+}
+
+pub(crate) fn dispatch_command(app: &PhotoApp, id: &str) -> bool {
+    match id {
+        "file.new" => app.invoke_new_project(),
+        "file.open" => app.invoke_open_project(),
+        "file.save" => app.invoke_save_project(),
+        "file.save_as" => app.invoke_save_as_project(),
+        "file.import_image" => app.invoke_import_image(),
+        "file.export_png" => app.invoke_export_png(),
+        "file.export_jpeg" => app.invoke_export_jpeg(),
+        "file.export_ora" => app.invoke_export_ora(),
+        "edit.undo" => app.invoke_undo(),
+        "edit.redo" => app.invoke_redo(),
+        "edit.select_all" => app.invoke_select_all_canvas(),
+        "edit.deselect" => app.invoke_clear_selection(),
+        "edit.delete_selection" => app.invoke_delete_selection(),
+        "image.auto_enhance" => app.invoke_auto_enhance(),
+        "image.auto_levels" => app.invoke_auto_levels(),
+        "image.flip_h" => app.invoke_flip_horizontal(),
+        "image.flip_v" => app.invoke_flip_vertical(),
+        "image.rotate_90" => app.invoke_rotate_90_cw(),
+        "image.flatten" => app.invoke_flatten_image(),
+        "layer.new" => app.invoke_add_layer(),
+        "layer.adjustment" => app.invoke_add_adjustment(),
+        "layer.duplicate" => app.invoke_duplicate_layer(),
+        "layer.rename" => app.set_rename_layer_open(true),
+        "layer.lock" => app.invoke_toggle_layer_lock(),
+        "layer.merge_down" => app.invoke_merge_down(),
+        "layer.delete" => app.invoke_remove_layer(),
+        "layer.move_up" => app.invoke_move_layer(1),
+        "layer.move_down" => app.invoke_move_layer(-1),
+        "filter.blur" => app.invoke_apply_blur(2),
+        "filter.sharpen" => app.invoke_apply_sharpen(1.0),
+        "filter.high_pass" => app.invoke_apply_high_pass(2),
+        "filter.vignette" => app.invoke_apply_vignette(0.45),
+        "filter.grain" => app.invoke_apply_grain(0.25, false),
+        "filter.split_toning" => app.invoke_apply_split_toning("warm-cool".into()),
+        "view.inspector" => app.invoke_toggle_inspector(),
+        "view.layers" => app.set_show_layers(!app.get_show_layers()),
+        "view.compare" => app.invoke_toggle_compare(),
+        "view.grid" => app.set_show_grid(!app.get_show_grid()),
+        "view.perf_hud" => {
+            let hud = app.global::<crate::LoomPerfHudState>();
+            crate::desktop_polish::enable_perf_hud(app, !hud.get_enabled());
+        }
+        "view.zoom_in" => {
+            let z = app.get_zoom_value();
+            app.set_zoom_value((z + 25.0).min(400.0));
+        }
+        "view.zoom_out" => {
+            let z = app.get_zoom_value();
+            app.set_zoom_value((z - 25.0).max(25.0));
+        }
+        "view.zoom_actual" => app.set_zoom_value(100.0),
+        id if id.starts_with("theme.") => {
+            crate::macos_chrome::apply_theme_name(app, &id["theme.".len()..]);
+        }
+        "app.palette" => app.invoke_open_palette(),
+        _ => return false,
+    }
+    true
+}
+
+pub(crate) fn is_photo_menu_command(id: &str) -> bool {
+    matches!(
+        id,
+        "file.new"
+            | "file.open"
+            | "file.save"
+            | "file.save_as"
+            | "file.import_image"
+            | "file.export_png"
+            | "file.export_jpeg"
+            | "file.export_ora"
+            | "edit.undo"
+            | "edit.redo"
+            | "edit.select_all"
+            | "edit.deselect"
+            | "edit.delete_selection"
+            | "image.auto_enhance"
+            | "image.auto_levels"
+            | "image.flip_h"
+            | "image.flip_v"
+            | "image.rotate_90"
+            | "image.flatten"
+            | "layer.new"
+            | "layer.adjustment"
+            | "layer.duplicate"
+            | "layer.rename"
+            | "layer.lock"
+            | "layer.merge_down"
+            | "layer.delete"
+            | "layer.move_up"
+            | "layer.move_down"
+            | "filter.blur"
+            | "filter.sharpen"
+            | "filter.high_pass"
+            | "filter.vignette"
+            | "filter.grain"
+            | "filter.split_toning"
+            | "view.inspector"
+            | "view.layers"
+            | "view.compare"
+            | "view.grid"
+            | "view.perf_hud"
+            | "view.zoom_in"
+            | "view.zoom_out"
+            | "view.zoom_actual"
+            | "theme.dark"
+            | "theme.light"
+            | "theme.high-contrast"
+            | "theme.high-contrast-light"
+            | "theme.nord"
+            | "theme.catppuccin-mocha"
+            | "theme.catppuccin-latte"
+            | "theme.monokai-dark"
+            | "theme.monokai-light"
+            | "theme.solarized-dark"
+            | "theme.solarized-light"
+            | "theme.system"
+            | "app.palette"
+    )
+}
+
+pub(crate) fn schedule_menu_action(
+    app_ref: &slint::Weak<PhotoApp>,
+    action: CommandAction,
+) -> Result<(), DesktopError> {
+    if !is_photo_menu_command(&action.id) {
+        return Err(DesktopError::InvalidRequest(format!(
+            "unsupported Photo menu command {}",
+            action.id
+        )));
+    }
+    let id = action.id;
+    let error_id = id.clone();
+    app_ref
+        .upgrade_in_event_loop(move |app| {
+            if !dispatch_command(&app, &id) {
+                set_status(&app, format!("Unsupported menu command: {id}"));
+            }
+        })
+        .map_err(|error| {
+            DesktopError::InvalidRequest(format!(
+                "failed to schedule Photo menu command {error_id}: {error}"
+            ))
+        })
+}

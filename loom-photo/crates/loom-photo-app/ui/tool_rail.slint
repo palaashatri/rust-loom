@@ -1,14 +1,43 @@
 import { LoomIconButton, LoomToolbarSpacer } from "foundation.slint";
+import { PhotoToolIcon } from "photo_icons.slint";
 import { Theme } from "theme.slint";
+
+component RailToolButton inherits Rectangle {
+    in property <string> icon: "hand";
+    in property <string> tooltip: "";
+    in property <bool> selected: false;
+    callback clicked;
+
+    width: 34px;
+    height: 30px;
+    border-radius: Theme.tokens.metrics.radius-small;
+    background: root.selected ? Theme.palette().selection-soft
+        : touch.has-hover ? Theme.palette().surface-raised : transparent;
+    border-width: root.selected ? 1px : 0px;
+    border-color: Theme.palette().selection;
+    accessible-role: button;
+    accessible-label: root.tooltip;
+
+    touch := TouchArea { clicked => { root.clicked(); } }
+    PhotoToolIcon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        icon: root.icon;
+        size: 18px;
+        tint: root.selected ? Theme.palette().accent : Theme.palette().ink;
+    }
+}
 
 export component PhotoToolRail inherits Rectangle {
     in property <int> active-tool: 0;
     in property <bool> pan-mode: false;
     in-out property <color> brush-color: #f8f7f4;
+    in-out property <color> bg-color: #18181b;
     in-out property <bool> swatch-open: false;
 
     callback select-tool(string);
     callback brush-color-selected(string);
+    callback swap-colors;
 
     width: 44px;
     background: Theme.palette().chrome;
@@ -25,67 +54,60 @@ export component PhotoToolRail inherits Rectangle {
         padding-bottom: Theme.tokens.space.sm;
         padding-left: 4px;
         padding-right: 4px;
-        spacing: 4px;
+        spacing: 2px;
         alignment: start;
 
-        LoomIconButton {
-            icon: "cursor";
-            tooltip: "Select / Move (V)";
-            selected: root.active-tool == 0 && !root.pan-mode;
-            clicked => { root.select-tool("select"); }
-        }
-        LoomIconButton {
-            icon: "crop";
-            tooltip: "Marquee Select (M)";
-            selected: root.active-tool == 2 && !root.pan-mode;
-            clicked => { root.select-tool("marquee"); }
-        }
-        LoomIconButton {
-            icon: "brush";
-            tooltip: "Brush (B)";
-            selected: root.active-tool == 1 && !root.pan-mode;
-            clicked => { root.select-tool("brush"); }
-        }
-        LoomIconButton {
-            icon: "wand";
-            tooltip: "Eyedropper (I)";
-            selected: root.active-tool == 3 && !root.pan-mode;
-            clicked => { root.select-tool("eyedropper"); }
-        }
-        LoomIconButton {
-            icon: "hand";
-            tooltip: "Pan (H)";
-            selected: root.pan-mode;
-            clicked => { root.select-tool("pan"); }
-        }
+        LoomIconButton { icon: "cursor"; tooltip: "Select / Move (V)"; selected: root.active-tool == 0 && !root.pan-mode; clicked => { root.select-tool("select"); } }
+        RailToolButton { icon: "marquee"; tooltip: "Marquee / Crop (M)"; selected: root.active-tool == 6 && !root.pan-mode; clicked => { root.select-tool("marquee"); } }
+        LoomIconButton { icon: "wand"; tooltip: "Magic Wand (W)"; selected: root.active-tool == 2 && !root.pan-mode; clicked => { root.select-tool("wand"); } }
+        LoomIconButton { icon: "brush"; tooltip: "Brush (B)"; selected: root.active-tool == 1 && !root.pan-mode; clicked => { root.select-tool("brush"); } }
+        RailToolButton { icon: "eraser"; tooltip: "Eraser (E)"; selected: root.active-tool == 4 && !root.pan-mode; clicked => { root.select-tool("eraser"); } }
+        RailToolButton { icon: "stamp"; tooltip: "Clone Stamp (S)"; selected: root.active-tool == 5 && !root.pan-mode; clicked => { root.select-tool("clone"); } }
+        RailToolButton { icon: "eyedropper"; tooltip: "Eyedropper (I)"; selected: root.active-tool == 3 && !root.pan-mode; clicked => { root.select-tool("eyedropper"); } }
+        LoomIconButton { icon: "text"; tooltip: "Text Tool (T)"; selected: root.active-tool == 7 && !root.pan-mode; clicked => { root.select-tool("text"); } }
+        LoomIconButton { icon: "shape"; tooltip: "Shape Tool (U)"; selected: root.active-tool == 8 && !root.pan-mode; clicked => { root.select-tool("shape"); } }
+        RailToolButton { icon: "hand"; tooltip: "Pan (H)"; selected: root.pan-mode; clicked => { root.select-tool("pan"); } }
 
+        Rectangle { height: 1px; background: Theme.palette().border; }
+
+        // Dual Foreground / Background color wells
         Rectangle {
-            height: 1px;
-            background: Theme.palette().border;
-        }
+            width: 34px;
+            height: 34px;
+            background: transparent;
 
-        // Foreground brush color well
-        Rectangle {
-            width: 28px;
-            height: 28px;
-            border-radius: Theme.tokens.metrics.radius-small;
-            background: root.brush-color;
-            border-width: 2px;
-            border-color: root.swatch-open ? Theme.palette().accent : Theme.palette().border-strong;
-
-            TouchArea {
-                clicked => { root.swatch-open = !root.swatch-open; }
+            Rectangle {
+                x: 10px;
+                y: 10px;
+                width: 20px;
+                height: 20px;
+                border-radius: 3px;
+                background: root.bg-color;
+                border-width: 1.5px;
+                border-color: Theme.palette().border-strong;
+                TouchArea { clicked => { root.swap-colors(); } }
+            }
+            Rectangle {
+                x: 2px;
+                y: 2px;
+                width: 22px;
+                height: 22px;
+                border-radius: 4px;
+                background: root.brush-color;
+                border-width: 2px;
+                border-color: root.swatch-open ? Theme.palette().accent : Theme.palette().border-strong;
+                TouchArea { clicked => { root.swatch-open = !root.swatch-open; } }
             }
         }
 
         if root.swatch-open : VerticalLayout {
-            spacing: 3px;
+            spacing: 2px;
             for hex in [
                 "#F8F7F4", "#18181B", "#E05A47", "#E69F3E",
                 "#1E9E76", "#2563EB", "#7C3AED", "#DB2777"
             ] : Rectangle {
-                width: 24px;
-                height: 16px;
+                width: 28px;
+                height: 14px;
                 border-radius: 3px;
                 border-width: 1px;
                 border-color: Theme.palette().border-strong;
