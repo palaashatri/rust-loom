@@ -77,7 +77,7 @@ export component PhotoActionToolbar inherits LoomToolbar {
             tooltip: "Add Pixel Layer";
             clicked => { root.add-layer(); }
         }
-        if !root.overflow : LoomIconButton {
+        LoomIconButton {
             icon: "slider";
             tooltip: "Add Adjustment Layer";
             clicked => { root.add-adjustment(); }
@@ -93,25 +93,25 @@ export component PhotoActionToolbar inherits LoomToolbar {
 
     // View & Inspector Group (Format inspector and Zoom always accessible)
     LoomToolbarGroup {
-        if !root.overflow : LoomIconButton {
+        LoomIconButton {
             icon: "undo";
             tooltip: "Undo";
             enabled: root.can-undo;
             clicked => { root.undo(); }
         }
-        if !root.overflow : LoomIconButton {
+        LoomIconButton {
             icon: "redo";
             tooltip: "Redo";
             enabled: root.can-redo;
             clicked => { root.redo(); }
         }
-        if !root.overflow : LoomIconButton {
+        LoomIconButton {
             icon: "layers";
             tooltip: "Toggle Layers Sidebar";
             selected: root.layers-visible;
             clicked => { root.toggle-layers(); }
         }
-        if !root.overflow : LoomIconButton {
+        LoomIconButton {
             icon: "eye";
             tooltip: "Before / After Compare (\\)";
             selected: root.compare-original;

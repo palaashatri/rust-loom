@@ -934,9 +934,11 @@ fn wire_add_layer_callback(app: &PhotoApp, state: &Rc<GuiState>) {
     let app_ref = app.as_weak();
     app.on_add_layer(move || {
         if let Some(app) = app_ref.upgrade() {
-            let mut session = state.session.borrow_mut();
-            let _ = layer_ops::add_pixel_layer(&mut session);
-            drop(session);
+            {
+                let mut session = state.session.borrow_mut();
+                let _ = layer_ops::add_pixel_layer(&mut session);
+            }
+            mark_mutated(&state);
             if let Err(error) = refresh_photo_with_state(&app, &state) {
                 set_status(&app, format!("Operation failed: {error}"));
             }
@@ -944,7 +946,7 @@ fn wire_add_layer_callback(app: &PhotoApp, state: &Rc<GuiState>) {
     });
 }
 
-fn add_adjustment_layer(state: &GuiState, app: &PhotoApp) -> Result<(), String> {
+fn add_adjustment_layer(state: &Rc<GuiState>, app: &PhotoApp) -> Result<(), String> {
     {
         let mut session = state.session.borrow_mut();
         let count = session.canvas.document.layers.len() + 1;
@@ -955,6 +957,7 @@ fn add_adjustment_layer(state: &GuiState, app: &PhotoApp) -> Result<(), String> 
             0.0,
         );
     }
+    mark_mutated(state);
     refresh_photo_with_state(app, state)
 }
 
@@ -977,15 +980,19 @@ fn wire_move_layer_callback(app: &PhotoApp, state: &Rc<GuiState>) {
     let app_ref = app.as_weak();
     app.on_move_layer(move |direction| {
         if let Some(app) = app_ref.upgrade() {
-            let mut session = state.session.borrow_mut();
-            let from = session.canvas.document.active_layer_index;
-            let to = if direction < 0 {
-                from.saturating_sub(1)
-            } else {
-                (from + 1).min(session.canvas.document.layers.len().saturating_sub(1))
+            let moved = {
+                let mut session = state.session.borrow_mut();
+                let from = session.canvas.document.active_layer_index;
+                let to = if direction < 0 {
+                    from.saturating_sub(1)
+                } else {
+                    (from + 1).min(session.canvas.document.layers.len().saturating_sub(1))
+                };
+                session.move_layer(from, to)
             };
-            session.move_layer(from, to);
-            drop(session);
+            if moved {
+                mark_mutated(&state);
+            }
             let _ = refresh_photo_with_state(&app, &state);
         }
     });
@@ -1142,7 +1149,7 @@ fn clamp_rect_to_canvas(rect: Rect, width: u32, height: u32) -> Option<Rect> {
     (x1 > x0 && y1 > y0).then(|| Rect::new(x0, y0, x1 - x0, y1 - y0))
 }
 
-fn select_active_layer_bounds(state: &GuiState, app: &PhotoApp) -> Result<bool, String> {
+fn select_active_layer_bounds(state: &Rc<GuiState>, app: &PhotoApp) -> Result<bool, String> {
     let selection = {
         let session = state.session.borrow();
         let bounds = session.canvas.active_layer_bounds();
@@ -1159,18 +1166,20 @@ fn select_active_layer_bounds(state: &GuiState, app: &PhotoApp) -> Result<bool, 
     };
     let changed = state.session.borrow_mut().set_selection(Some(selection))?;
     if changed {
+        mark_mutated(state);
         refresh_photo_with_state(app, state)?;
     }
     Ok(changed)
 }
 
-fn crop_to_selection(state: &GuiState, app: &PhotoApp) -> Result<bool, String> {
+fn crop_to_selection(state: &Rc<GuiState>, app: &PhotoApp) -> Result<bool, String> {
     let selection = state.session.borrow().canvas.document.selection;
     let Some(selection) = selection else {
         return Err("select a layer region before cropping".into());
     };
     let changed = state.session.borrow_mut().set_crop(Some(selection))?;
     if changed {
+        mark_mutated(state);
         refresh_photo_with_state(app, state)?;
     }
     Ok(changed)
@@ -1205,7 +1214,7 @@ fn layer_crop_for_document_selection(
         .ok_or_else(|| "selection does not intersect the active layer pixels".to_string())
 }
 
-fn crop_active_layer_to_selection(state: &GuiState, app: &PhotoApp) -> Result<bool, String> {
+fn crop_active_layer_to_selection(state: &Rc<GuiState>, app: &PhotoApp) -> Result<bool, String> {
     let (index, crop) = {
         let session = state.session.borrow();
         let Some(selection) = session.canvas.document.selection else {
@@ -1220,31 +1229,35 @@ fn crop_active_layer_to_selection(state: &GuiState, app: &PhotoApp) -> Result<bo
         .borrow_mut()
         .set_layer_crop(index, Some(crop))?;
     if changed {
+        mark_mutated(state);
         refresh_photo_with_state(app, state)?;
     }
     Ok(changed)
 }
 
-fn clear_active_layer_crop(state: &GuiState, app: &PhotoApp) -> Result<bool, String> {
+fn clear_active_layer_crop(state: &Rc<GuiState>, app: &PhotoApp) -> Result<bool, String> {
     let index = state.session.borrow().canvas.document.active_layer_index;
     let changed = state.session.borrow_mut().set_layer_crop(index, None)?;
     if changed {
+        mark_mutated(state);
         refresh_photo_with_state(app, state)?;
     }
     Ok(changed)
 }
 
-fn clear_selection(state: &GuiState, app: &PhotoApp) -> Result<bool, String> {
+fn clear_selection(state: &Rc<GuiState>, app: &PhotoApp) -> Result<bool, String> {
     let changed = state.session.borrow_mut().set_selection(None)?;
     if changed {
+        mark_mutated(state);
         refresh_photo_with_state(app, state)?;
     }
     Ok(changed)
 }
 
-fn clear_crop(state: &GuiState, app: &PhotoApp) -> Result<bool, String> {
+fn clear_crop(state: &Rc<GuiState>, app: &PhotoApp) -> Result<bool, String> {
     let changed = state.session.borrow_mut().set_crop(None)?;
     if changed {
+        mark_mutated(state);
         refresh_photo_with_state(app, state)?;
     }
     Ok(changed)
@@ -1394,6 +1407,7 @@ fn wire_import_callback(app: &PhotoApp, state: &Rc<GuiState>) {
                             .unwrap_or_else(|| "unknown".into());
                         *state.session.borrow_mut() = PhotoSession::new(canvas);
                         *state.save_path.borrow_mut() = None;
+                        mark_mutated(&state);
                         if let Err(error) = refresh_photo_with_state(&app, &state) {
                             set_status(&app, format!("Import preview failed: {error}"));
                         } else {
@@ -1703,13 +1717,20 @@ fn wire_all_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
         app.on_toggle_layer_visibility(move |index| {
             if let Some(app) = app_ref.upgrade() {
                 if index >= 0 {
-                    let mut session = state.session.borrow_mut();
-                    if (index as usize) < session.canvas.document.layers.len() {
-                        session.checkpoint();
-                        session.canvas.document.layers[index as usize].visible =
-                            !session.canvas.document.layers[index as usize].visible;
+                    let toggled = {
+                        let mut session = state.session.borrow_mut();
+                        if (index as usize) < session.canvas.document.layers.len() {
+                            session.checkpoint();
+                            session.canvas.document.layers[index as usize].visible =
+                                !session.canvas.document.layers[index as usize].visible;
+                            true
+                        } else {
+                            false
+                        }
+                    };
+                    if toggled {
+                        mark_mutated(&state);
                     }
-                    drop(session);
                     let _ = refresh_photo_with_state(&app, &state);
                 }
             }
@@ -1832,22 +1853,29 @@ fn wire_all_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
         let app_ref = app.as_weak();
         app.on_blend_mode_changed(move |value| {
             if let Some(app) = app_ref.upgrade() {
-                let mut session = state.session.borrow_mut();
-                let index = session.canvas.document.active_layer_index;
-                if index < session.canvas.document.layers.len() {
-                    session.checkpoint();
-                    session.canvas.document.layers[index].blend_mode = match value.as_str() {
-                        "Multiply" => BlendMode::Multiply,
-                        "Screen" => BlendMode::Screen,
-                        "Overlay" => BlendMode::Overlay,
-                        "Darken" => BlendMode::Darken,
-                        "Lighten" => BlendMode::Lighten,
-                        "Difference" => BlendMode::Difference,
-                        "Hard Light" => BlendMode::HardLight,
-                        _ => BlendMode::Normal,
-                    };
+                let changed = {
+                    let mut session = state.session.borrow_mut();
+                    let index = session.canvas.document.active_layer_index;
+                    if index < session.canvas.document.layers.len() {
+                        session.checkpoint();
+                        session.canvas.document.layers[index].blend_mode = match value.as_str() {
+                            "Multiply" => BlendMode::Multiply,
+                            "Screen" => BlendMode::Screen,
+                            "Overlay" => BlendMode::Overlay,
+                            "Darken" => BlendMode::Darken,
+                            "Lighten" => BlendMode::Lighten,
+                            "Difference" => BlendMode::Difference,
+                            "Hard Light" => BlendMode::HardLight,
+                            _ => BlendMode::Normal,
+                        };
+                        true
+                    } else {
+                        false
+                    }
+                };
+                if changed {
+                    mark_mutated(&state);
                 }
-                drop(session);
                 let _ = refresh_photo_with_state(&app, &state);
             }
         });
