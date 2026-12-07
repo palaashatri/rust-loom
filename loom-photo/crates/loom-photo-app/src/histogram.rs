@@ -1,7 +1,7 @@
 //! Real-time 3-bin smoothed RGB + Luminance histogram with optional Tone Curve overlay,
 //! plus transparency checkerboard compositing for the canvas preview.
 
-use loom_photo_core::{RgbaImage, ToneCurveLUT};
+use loom_photo_core::{ImageHistogram, RgbaImage, ToneCurveLUT};
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
 pub(crate) const HIST_WIDTH: u32 = 268;
@@ -26,16 +26,20 @@ fn smooth_bins(bins: &[u32; 256]) -> [f32; 256] {
     out
 }
 
-pub(crate) fn render_histogram_image(composite: &RgbaImage, dark_theme: bool) -> Image {
-    render_histogram_with_curve(composite, None, dark_theme)
-}
-
 pub(crate) fn render_histogram_with_curve(
     composite: &RgbaImage,
     curve: Option<&ToneCurveLUT>,
     dark_theme: bool,
 ) -> Image {
     let hist = composite.compute_histogram();
+    render_histogram_from_bins(&hist, curve, dark_theme)
+}
+
+pub(crate) fn render_histogram_from_bins(
+    hist: &ImageHistogram,
+    curve: Option<&ToneCurveLUT>,
+    dark_theme: bool,
+) -> Image {
     let r_s = smooth_bins(&hist.r);
     let g_s = smooth_bins(&hist.g);
     let b_s = smooth_bins(&hist.b);
@@ -129,15 +133,36 @@ pub(crate) fn preview_with_checkerboard(image: &RgbaImage, dark_theme: bool) -> 
     } else {
         ([216u8, 220, 226], [238u8, 240, 244])
     };
-    for y in 0..image.height {
-        for x in 0..image.width {
-            let i = (y * image.width + x) as usize;
-            let px = &image.pixels[i * 4..i * 4 + 4];
-            let bg = if ((x / 8) + (y / 8)) % 2 == 0 { c0 } else { c1 };
-            let a = px[3] as f32 / 255.0;
-            let r = (px[0] as f32 * a + bg[0] as f32 * (1.0 - a)).round() as u8;
-            let g = (px[1] as f32 * a + bg[1] as f32 * (1.0 - a)).round() as u8;
-            let b = (px[2] as f32 * a + bg[2] as f32 * (1.0 - a)).round() as u8;
+    let w = image.width as usize;
+    for y in 0..image.height as usize {
+        let row = y * w;
+        let ty = (y >> 3) & 1;
+        for x in 0..w {
+            let i = row + x;
+            let si = i * 4;
+            let a = image.pixels[si + 3];
+            if a == 255 {
+                dst[i] = Rgba8Pixel::new(
+                    image.pixels[si],
+                    image.pixels[si + 1],
+                    image.pixels[si + 2],
+                    255,
+                );
+                continue;
+            }
+            let bg = if ((x >> 3) & 1) == ty { c0 } else { c1 };
+            if a == 0 {
+                dst[i] = Rgba8Pixel::new(bg[0], bg[1], bg[2], 255);
+                continue;
+            }
+            let a32 = u32::from(a);
+            let inv = 255 - a32;
+            let r =
+                ((u32::from(image.pixels[si]) * a32 + u32::from(bg[0]) * inv + 127) / 255) as u8;
+            let g = ((u32::from(image.pixels[si + 1]) * a32 + u32::from(bg[1]) * inv + 127) / 255)
+                as u8;
+            let b = ((u32::from(image.pixels[si + 2]) * a32 + u32::from(bg[2]) * inv + 127) / 255)
+                as u8;
             dst[i] = Rgba8Pixel::new(r, g, b, 255);
         }
     }

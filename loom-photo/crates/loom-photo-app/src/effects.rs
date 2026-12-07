@@ -272,20 +272,54 @@ pub(crate) fn rotate_active_90_cw(session: &mut PhotoSession) -> Result<(), Stri
     if active.kind != LayerKind::Pixel {
         return Err("select a pixel layer first".into());
     }
-    let layer_id = active.id.clone();
-    let current = session
-        .canvas
-        .layer_image(&layer_id)
-        .ok_or_else(|| "active pixel layer has no raster payload".to_string())?
-        .clone();
-    let rotated = current.rotate_90_cw()?;
+    let old_w = session.canvas.document.width;
+    let old_h = session.canvas.document.height;
+    let new_w = old_h;
+    let new_h = old_w;
     session.checkpoint();
-    if rotated.width != session.canvas.document.width
-        || rotated.height != session.canvas.document.height
-    {
-        session.canvas.document.width = rotated.width;
-        session.canvas.document.height = rotated.height;
+    session.canvas.document.width = new_w;
+    session.canvas.document.height = new_h;
+
+    if let Some(sel) = session.canvas.document.selection.as_mut() {
+        *sel = loom_photo_core::Rect::new(
+            (old_h as f32 - sel.bottom()).max(0.0),
+            sel.x,
+            sel.height,
+            sel.width,
+        );
     }
-    session.canvas.set_layer_image(&layer_id, rotated)?;
+    if let Some(crop) = session.canvas.document.crop.as_mut() {
+        *crop = loom_photo_core::Rect::new(
+            (old_h as f32 - crop.bottom()).max(0.0),
+            crop.x,
+            crop.height,
+            crop.width,
+        );
+    }
+
+    let ids: Vec<String> = session
+        .canvas
+        .document
+        .layers
+        .iter()
+        .map(|l| l.id.clone())
+        .collect();
+    for id in ids {
+        if let Some(img) = session.canvas.layer_image(&id).cloned() {
+            let rotated = img.rotate_90_cw()?;
+            session.canvas.set_layer_image(&id, rotated)?;
+        }
+        if let Some(mask) = session.canvas.layer_mask(&id).map(|m| m.to_vec()) {
+            let mut rot_mask = vec![0u8; new_w as usize * new_h as usize];
+            for y in 0..old_h as usize {
+                for x in 0..old_w as usize {
+                    let nx = (old_h as usize - 1) - y;
+                    let ny = x;
+                    rot_mask[ny * new_w as usize + nx] = mask[y * old_w as usize + x];
+                }
+            }
+            session.canvas.set_layer_mask(&id, rot_mask)?;
+        }
+    }
     Ok(())
 }

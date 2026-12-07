@@ -1,5 +1,5 @@
 use super::*;
-use loom_desktop::ScriptedFileDialogs;
+use loom_desktop::{MenuItem, ScriptedFileDialogs};
 
 fn scripted_state() -> GuiState {
     new_gui_state(

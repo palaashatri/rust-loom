@@ -7,6 +7,8 @@ export component PhotoRangeSlider inherits Rectangle {
     in property <float> maximum: 100.0;
     in property <bool> enabled: true;
     callback changed(float);
+    callback drag-started;
+    callback drag-ended;
 
     height: Theme.tokens.metrics.control-height;
     min-width: 120px;
@@ -73,17 +75,21 @@ export component PhotoRangeSlider inherits Rectangle {
 
     touch := TouchArea {
         enabled: root.enabled;
+        pointer-event(event) => {
+            if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
+                focus.focus();
+                root.drag-started();
+                root.value = root.minimum + max(0.0, min(1.0, self.mouse-x / root.width)) * (root.maximum - root.minimum);
+                root.changed(root.value);
+            } else if (event.button == PointerEventButton.left && event.kind == PointerEventKind.up) {
+                root.drag-ended();
+            }
+        }
         moved => {
             if (self.pressed) {
-                focus.focus();
                 root.value = root.minimum + max(0.0, min(1.0, self.mouse-x / root.width)) * (root.maximum - root.minimum);
                 root.changed(root.value);
             }
-        }
-        clicked => {
-            focus.focus();
-            root.value = root.minimum + max(0.0, min(1.0, self.mouse-x / root.width)) * (root.maximum - root.minimum);
-            root.changed(root.value);
         }
     }
 }
@@ -96,6 +102,8 @@ export component PhotoPropertyRow inherits Rectangle {
     in property <float> maximum: 100.0;
     in property <string> unit: "";
     callback changed(float);
+    callback drag-started;
+    callback drag-ended;
 
     height: 44px;
     background: transparent;
@@ -123,6 +131,8 @@ export component PhotoPropertyRow inherits Rectangle {
             minimum: root.minimum;
             maximum: root.maximum;
             changed(v) => { root.changed(v); }
+            drag-started => { root.drag-started(); }
+            drag-ended => { root.drag-ended(); }
         }
     }
 }

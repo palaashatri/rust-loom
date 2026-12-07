@@ -137,21 +137,24 @@ pub(crate) fn invert_active_mask(session: &mut PhotoSession) -> Result<(), Strin
     session.canvas.invert_layer_mask(&id)
 }
 
-pub(crate) fn add_text_layer(
-    session: &mut PhotoSession,
-    text: &str,
-    font_size: f32,
-    bold: bool,
-    italic: bool,
-    color: [u8; 4],
-    x: f32,
-    y: f32,
-) -> String {
+pub(crate) struct TextLayerParams<'a> {
+    pub text: &'a str,
+    pub font_size: f32,
+    pub bold: bool,
+    pub italic: bool,
+    pub color: [u8; 4],
+    pub x: f32,
+    pub y: f32,
+}
+
+pub(crate) fn add_text_layer(session: &mut PhotoSession, params: TextLayerParams<'_>) -> String {
     let id = next_unique_layer_id(&session.canvas.document, "text");
-    let label = if text.trim().is_empty() {
+    let label = if params.text.trim().is_empty() {
         "Text Layer".to_string()
     } else {
-        text.lines()
+        params
+            .text
+            .lines()
             .next()
             .unwrap_or("Text")
             .chars()
@@ -159,17 +162,17 @@ pub(crate) fn add_text_layer(
             .collect()
     };
     let spec = TextLayerSpec {
-        text: if text.trim().is_empty() {
+        text: if params.text.trim().is_empty() {
             "Loom Photo".into()
         } else {
-            text.into()
+            params.text.into()
         },
-        font_size: font_size.clamp(8.0, 256.0),
-        color,
-        bold,
-        italic,
-        x,
-        y,
+        font_size: params.font_size.clamp(8.0, 256.0),
+        color: params.color,
+        bold: params.bold,
+        italic: params.italic,
+        x: params.x,
+        y: params.y,
     };
     session.checkpoint();
     session

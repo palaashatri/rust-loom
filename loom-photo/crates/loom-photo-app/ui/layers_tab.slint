@@ -11,7 +11,7 @@ export component PhotoLayersTab inherits VerticalLayout {
     in property <bool> can-move-up: false;
     in property <bool> can-move-down: false;
     in property <string> active-blend-mode: "Normal";
-    in property <float> active-layer-opacity: 100.0;
+    in-out property <float> active-layer-opacity: 100.0;
     in property <bool> active-layer-locked: false;
 
     callback select-layer(int);
@@ -27,6 +27,8 @@ export component PhotoLayersTab inherits VerticalLayout {
     callback remove-layer;
     callback blend-mode-changed(string);
     callback opacity-changed(float);
+    callback slider-drag-started;
+    callback slider-drag-ended;
 
     spacing: Theme.tokens.space.md;
     LoomSectionHeader { title: "Layers"; }
@@ -88,7 +90,9 @@ export component PhotoLayersTab inherits VerticalLayout {
         unit: "%";
         minimum: 0;
         maximum: 100;
-        value: root.active-layer-opacity;
+        value <=> root.active-layer-opacity;
+        drag-started => { root.slider-drag-started(); }
+        drag-ended => { root.slider-drag-ended(); }
         changed(v) => { root.opacity-changed(v); }
     }
 }

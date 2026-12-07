@@ -14,6 +14,27 @@ thread_local! {
     static PHOTO_PERF_HUD: RefCell<loom_desktop::perf_hud::PerfHudSampler> =
         RefCell::new(loom_desktop::perf_hud::PerfHudSampler::new(60));
     static PHOTO_PERF_TIMER: slint::Timer = slint::Timer::default();
+    static PHOTO_RECOVERY_TIMER: slint::Timer = slint::Timer::default();
+}
+
+pub(crate) fn schedule_debounced_recovery(state: std::rc::Rc<crate::GuiState>) {
+    PHOTO_RECOVERY_TIMER.with(|timer| {
+        timer.stop();
+        timer.start(
+            slint::TimerMode::SingleShot,
+            std::time::Duration::from_millis(2000),
+            move || {
+                if !state.recovery_enabled.get() {
+                    return;
+                }
+                if let Ok(bytes) =
+                    loom_photo_core::save_photo_canvas(&state.session.borrow().canvas)
+                {
+                    let _ = crate::record_snapshot_recovery("photo state", bytes);
+                }
+            },
+        );
+    });
 }
 
 static PHOTO_PERF_ENABLED: AtomicBool = AtomicBool::new(false);

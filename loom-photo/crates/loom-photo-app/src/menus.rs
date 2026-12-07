@@ -1,6 +1,6 @@
 //! Native menu bar construction, command state projection, and dispatch for Loom Photo.
 
-use slint::{ComponentHandle, Global};
+use slint::ComponentHandle;
 
 use crate::{rebuild_palette, set_status, GuiState, PhotoApp};
 use loom_desktop::{
@@ -212,6 +212,29 @@ pub(crate) fn menu_projection(
     move_down.enabled = active_layer_index > 0;
     projection.insert(move_down);
 
+    for (id, enabled, checked) in [
+        ("view.layers", true, Some(app.get_show_layers())),
+        ("view.compare", true, Some(app.get_compare_original())),
+        ("view.grid", true, Some(app.get_show_grid())),
+        (
+            "view.perf_hud",
+            true,
+            Some(app.global::<crate::LoomPerfHudState>().get_enabled()),
+        ),
+        ("layer.merge_down", active_layer_index > 0, None),
+        ("image.flatten", layer_count > 1, None),
+        ("edit.deselect", app.get_has_selection(), None),
+        ("edit.delete_selection", app.get_has_selection(), None),
+    ] {
+        if let Some(mut item) = projection.get(id).cloned() {
+            item.enabled = enabled;
+            if let Some(c) = checked {
+                item.checked = Some(c);
+            }
+            projection.insert(item);
+        }
+    }
+
     Ok(projection)
 }
 
@@ -268,13 +291,10 @@ pub(crate) fn dispatch_command(app: &PhotoApp, id: &str) -> bool {
         "filter.grain" => app.invoke_apply_grain(0.25, false),
         "filter.split_toning" => app.invoke_apply_split_toning("warm-cool".into()),
         "view.inspector" => app.invoke_toggle_inspector(),
-        "view.layers" => app.set_show_layers(!app.get_show_layers()),
+        "view.layers" => app.invoke_toggle_layers(),
         "view.compare" => app.invoke_toggle_compare(),
-        "view.grid" => app.set_show_grid(!app.get_show_grid()),
-        "view.perf_hud" => {
-            let hud = app.global::<crate::LoomPerfHudState>();
-            crate::desktop_polish::enable_perf_hud(app, !hud.get_enabled());
-        }
+        "view.grid" => app.invoke_toggle_grid(),
+        "view.perf_hud" => app.invoke_toggle_perf_hud(),
         "view.zoom_in" => {
             let z = app.get_zoom_value();
             app.set_zoom_value((z + 25.0).min(400.0));
@@ -285,7 +305,7 @@ pub(crate) fn dispatch_command(app: &PhotoApp, id: &str) -> bool {
         }
         "view.zoom_actual" => app.set_zoom_value(100.0),
         id if id.starts_with("theme.") => {
-            crate::macos_chrome::apply_theme_name(app, &id["theme.".len()..]);
+            app.invoke_apply_theme((&id["theme.".len()..]).into());
         }
         "app.palette" => app.invoke_open_palette(),
         _ => return false,

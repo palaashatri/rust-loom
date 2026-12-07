@@ -1,5 +1,9 @@
 //! Rasterization for `LayerKind::Text` (via `loom-fonts`) and `LayerKind::Vector` (2x2 SDF).
 
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::sync::{Arc, Mutex, OnceLock};
+
 use loom_fonts::raster::{rasterize_glyph_tile, RasterLimits, RasterRun, RasterTileBounds};
 use loom_fonts::{FontCatalog, LoadedFace, ShapeSettings};
 use serde::{Deserialize, Serialize};
@@ -62,7 +66,7 @@ impl Default for VectorLayerSpec {
     }
 }
 
-fn pick_bundled_face(bold: bool, italic: bool) -> Result<std::sync::Arc<LoadedFace>, String> {
+fn load_bundled_face(bold: bool, italic: bool) -> Result<Arc<LoadedFace>, String> {
     let catalog = FontCatalog::bundled_only();
     let weight = if bold { 700 } else { 400 };
     let font_ref = catalog
@@ -77,16 +81,71 @@ fn pick_bundled_face(bold: bool, italic: bool) -> Result<std::sync::Arc<LoadedFa
         .map_err(|e| format!("failed to load bundled Inter font: {e}"))
 }
 
+fn pick_bundled_face(bold: bool, italic: bool) -> Result<Arc<LoadedFace>, String> {
+    static REG: OnceLock<Result<Arc<LoadedFace>, String>> = OnceLock::new();
+    static BOLD: OnceLock<Result<Arc<LoadedFace>, String>> = OnceLock::new();
+    static ITALIC: OnceLock<Result<Arc<LoadedFace>, String>> = OnceLock::new();
+    static BOLD_ITALIC: OnceLock<Result<Arc<LoadedFace>, String>> = OnceLock::new();
+    let slot = match (bold, italic) {
+        (false, false) => &REG,
+        (true, false) => &BOLD,
+        (false, true) => &ITALIC,
+        (true, true) => &BOLD_ITALIC,
+    };
+    slot.get_or_init(|| load_bundled_face(bold, italic)).clone()
+}
+
+fn raster_cache() -> &'static Mutex<Vec<(u64, RgbaImage)>> {
+    static CACHE: OnceLock<Mutex<Vec<(u64, RgbaImage)>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn cache_lookup(key: u64) -> Option<RgbaImage> {
+    let mut guard = raster_cache().lock().ok()?;
+    let pos = guard.iter().position(|(k, _)| *k == key)?;
+    let item = guard.remove(pos);
+    let img = item.1.clone();
+    guard.push(item);
+    Some(img)
+}
+
+fn cache_insert(key: u64, image: &RgbaImage) {
+    if let Ok(mut guard) = raster_cache().lock() {
+        if guard.len() >= 16 {
+            guard.remove(0);
+        }
+        guard.push((key, image.clone()));
+    }
+}
+
 /// Rasterizes a `TextLayerSpec` into a straight-alpha `RgbaImage` of size `doc_w x doc_h`.
 pub fn rasterize_text_layer(
     spec: &TextLayerSpec,
     doc_w: u32,
     doc_h: u32,
 ) -> Result<RgbaImage, String> {
-    let mut out = RgbaImage::transparent(doc_w.max(1), doc_h.max(1))?;
+    let w = doc_w.max(1);
+    let h = doc_h.max(1);
     if spec.text.trim().is_empty() || spec.font_size <= 0.0 {
-        return Ok(out);
+        return RgbaImage::transparent(w, h);
     }
+    let mut hasher = DefaultHasher::new();
+    0u8.hash(&mut hasher);
+    w.hash(&mut hasher);
+    h.hash(&mut hasher);
+    spec.text.hash(&mut hasher);
+    spec.font_size.to_bits().hash(&mut hasher);
+    spec.color.hash(&mut hasher);
+    spec.bold.hash(&mut hasher);
+    spec.italic.hash(&mut hasher);
+    spec.x.to_bits().hash(&mut hasher);
+    spec.y.to_bits().hash(&mut hasher);
+    let cache_key = hasher.finish();
+    if let Some(cached) = cache_lookup(cache_key) {
+        return Ok(cached);
+    }
+
+    let mut out = RgbaImage::transparent(w, h)?;
     let face = pick_bundled_face(spec.bold, spec.italic)?;
     let font_size = spec.font_size.clamp(6.0, 512.0);
     let line_height = font_size * 1.25;
@@ -151,6 +210,7 @@ pub fn rasterize_text_layer(
             dst[3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
         }
     }
+    cache_insert(cache_key, &out);
     Ok(out)
 }
 
@@ -200,7 +260,27 @@ pub fn rasterize_vector_layer(
     doc_w: u32,
     doc_h: u32,
 ) -> Result<RgbaImage, String> {
-    let mut out = RgbaImage::transparent(doc_w.max(1), doc_h.max(1))?;
+    let w = doc_w.max(1);
+    let h = doc_h.max(1);
+    let mut hasher = DefaultHasher::new();
+    1u8.hash(&mut hasher);
+    w.hash(&mut hasher);
+    h.hash(&mut hasher);
+    (spec.shape as u8).hash(&mut hasher);
+    spec.rect.x.to_bits().hash(&mut hasher);
+    spec.rect.y.to_bits().hash(&mut hasher);
+    spec.rect.width.to_bits().hash(&mut hasher);
+    spec.rect.height.to_bits().hash(&mut hasher);
+    spec.fill.hash(&mut hasher);
+    spec.stroke.hash(&mut hasher);
+    spec.stroke_width.to_bits().hash(&mut hasher);
+    spec.corner_radius.to_bits().hash(&mut hasher);
+    let cache_key = hasher.finish();
+    if let Some(cached) = cache_lookup(cache_key) {
+        return Ok(cached);
+    }
+
+    let mut out = RgbaImage::transparent(w, h)?;
     let stroke_half = (spec.stroke_width.max(0.0)) * 0.5;
     let min_x = ((spec.rect.x - stroke_half - 2.0).floor() as i32).max(0) as u32;
     let min_y = ((spec.rect.y - stroke_half - 2.0).floor() as i32).max(0) as u32;
@@ -284,5 +364,6 @@ pub fn rasterize_vector_layer(
             }
         }
     }
+    cache_insert(cache_key, &out);
     Ok(out)
 }

@@ -10,6 +10,66 @@ pub(crate) fn blend_transformed_image(
     canvas_transform: &AffineTransform2D,
 ) -> Result<(), String> {
     let transform = canvas_transform.compose(layer.transform);
+    if transform == AffineTransform2D::identity()
+        && layer.crop.is_none()
+        && source.width == destination.width
+        && source.height == destination.height
+    {
+        if mask.is_none()
+            && layer.blend_mode == BlendMode::Normal
+            && (layer.opacity - 1.0).abs() < 1e-6
+        {
+            for (dst, src) in destination
+                .pixels
+                .chunks_exact_mut(4)
+                .zip(source.pixels.chunks_exact(4))
+            {
+                let sa = src[3];
+                if sa == 0 {
+                    continue;
+                }
+                if sa == 255 || dst[3] == 0 {
+                    dst.copy_from_slice(src);
+                } else {
+                    blend_pixel(
+                        dst,
+                        [src[0], src[1], src[2], sa],
+                        1.0,
+                        1.0,
+                        &BlendMode::Normal,
+                    );
+                }
+            }
+            return Ok(());
+        }
+        let w = destination.width as usize;
+        for (idx, (dst, src)) in destination
+            .pixels
+            .chunks_exact_mut(4)
+            .zip(source.pixels.chunks_exact(4))
+            .enumerate()
+        {
+            if src[3] == 0 {
+                continue;
+            }
+            let mask_alpha = mask
+                .and_then(|m| m.get(idx).copied())
+                .map(|v| v as f32 / 255.0)
+                .unwrap_or(1.0);
+            if mask_alpha <= 0.0 {
+                continue;
+            }
+            let _ = w;
+            blend_pixel(
+                dst,
+                [src[0], src[1], src[2], src[3]],
+                mask_alpha,
+                layer.opacity,
+                &layer.blend_mode,
+            );
+        }
+        return Ok(());
+    }
     let inverse = transform
         .inverse()
         .ok_or_else(|| format!("layer '{}' transform has no finite inverse", layer.id))?;
@@ -32,6 +92,9 @@ pub(crate) fn blend_transformed_image(
             }
             let source_pixel =
                 bilinear_sample(source, f64::from(source_point.0), f64::from(source_point.1));
+            if source_pixel[3] == 0 {
+                continue;
+            }
             let mask_alpha = mask
                 .and_then(|mask| {
                     let sx = source_point.0.floor() as u32;
@@ -147,12 +210,48 @@ pub(crate) fn apply_adjustment(
     opacity: f32,
     mask: Option<&Vec<u8>>,
 ) {
+    let opacity = opacity.clamp(0.0, 1.0);
+    if opacity <= 0.0 {
+        return;
+    }
     let normalized_name = adjustment_type.trim().to_ascii_lowercase();
+    let is_noop = match normalized_name.as_str() {
+        "gamma" => (value - 1.0).abs() < 1e-6,
+        "invert" => value <= 0.0,
+        "exposure" | "contrast" | "saturation" | "temperature" | "tint" | "sepia" => {
+            value.abs() < 1e-6
+        }
+        _ => value.abs() < 1e-6,
+    };
+    if is_noop {
+        return;
+    }
+
+    let exposure_mult = 2.0_f32.powf(value.clamp(-8.0, 8.0));
+    let contrast_factor = 1.0 + value.clamp(-1.0, 4.0);
+    let sat_factor = 1.0 + value.clamp(-1.0, 4.0);
+    let invert_t = value.clamp(0.0, 1.0);
+    let temp_warm = value.clamp(-1.0, 1.0) * 50.0;
+    let tint_delta = value.clamp(-1.0, 1.0) * 50.0;
+    let sepia_t = value.clamp(0.0, 1.0);
+    let brightness_offset = value.clamp(-1.0, 1.0) * 255.0;
+    let gamma_lut: Option<[f32; 256]> = if normalized_name == "gamma" {
+        let exponent = 1.0 / value.clamp(0.1, 10.0);
+        let mut lut = [0.0f32; 256];
+        for (i, entry) in lut.iter_mut().enumerate() {
+            *entry = ((i as f32 / 255.0).powf(exponent)) * 255.0;
+        }
+        Some(lut)
+    } else {
+        None
+    };
+
     for (pixel_index, pixel) in image.pixels.chunks_exact_mut(4).enumerate() {
         let mask_alpha = mask
-            .map(|mask| mask[pixel_index] as f32 / 255.0)
+            .and_then(|m| m.get(pixel_index).copied())
+            .map(|v| v as f32 / 255.0)
             .unwrap_or(1.0);
-        let strength = opacity.clamp(0.0, 1.0) * mask_alpha;
+        let strength = opacity * mask_alpha;
         if strength <= 0.0 {
             continue;
         }
@@ -160,43 +259,40 @@ pub(crate) fn apply_adjustment(
         let mut adjusted = original;
         match normalized_name.as_str() {
             "exposure" => {
-                let multiplier = 2.0_f32.powf(value.clamp(-8.0, 8.0));
                 for channel in &mut adjusted {
-                    *channel *= multiplier;
+                    *channel *= exposure_mult;
                 }
             }
             "contrast" => {
-                let factor = 1.0 + value.clamp(-1.0, 4.0);
                 for channel in &mut adjusted {
-                    *channel = ((*channel / 255.0 - 0.5) * factor + 0.5) * 255.0;
+                    *channel = ((*channel / 255.0 - 0.5) * contrast_factor + 0.5) * 255.0;
                 }
             }
             "saturation" => {
                 let luma = 0.299 * original[0] + 0.587 * original[1] + 0.114 * original[2];
-                let factor = 1.0 + value.clamp(-1.0, 4.0);
                 for channel in &mut adjusted {
-                    *channel = luma + (*channel - luma) * factor;
+                    *channel = luma + (*channel - luma) * sat_factor;
                 }
             }
             "invert" => {
                 for channel in &mut adjusted {
-                    *channel = 255.0 - *channel;
+                    let inv = 255.0 - *channel;
+                    *channel += (inv - *channel) * invert_t;
                 }
             }
             "gamma" => {
-                let exponent = 1.0 / value.clamp(0.1, 10.0);
-                for channel in &mut adjusted {
-                    *channel = ((*channel / 255.0).powf(exponent)) * 255.0;
+                if let Some(lut) = &gamma_lut {
+                    adjusted[0] = lut[pixel[0] as usize];
+                    adjusted[1] = lut[pixel[1] as usize];
+                    adjusted[2] = lut[pixel[2] as usize];
                 }
             }
             "temperature" => {
-                let warm = value.clamp(-1.0, 1.0) * 50.0;
-                adjusted[0] += warm;
-                adjusted[2] -= warm;
+                adjusted[0] += temp_warm;
+                adjusted[2] -= temp_warm;
             }
             "tint" => {
-                let tint = value.clamp(-1.0, 1.0) * 50.0;
-                adjusted[1] += tint;
+                adjusted[1] += tint_delta;
             }
             "sepia" => {
                 let r = original[0];
@@ -205,15 +301,13 @@ pub(crate) fn apply_adjustment(
                 let sepia_r = (0.393 * r + 0.769 * g + 0.189 * b).min(255.0);
                 let sepia_g = (0.349 * r + 0.686 * g + 0.168 * b).min(255.0);
                 let sepia_b = (0.272 * r + 0.534 * g + 0.131 * b).min(255.0);
-                let t = value.clamp(0.0, 1.0);
-                adjusted[0] = r + (sepia_r - r) * t;
-                adjusted[1] = g + (sepia_g - g) * t;
-                adjusted[2] = b + (sepia_b - b) * t;
+                adjusted[0] = r + (sepia_r - r) * sepia_t;
+                adjusted[1] = g + (sepia_g - g) * sepia_t;
+                adjusted[2] = b + (sepia_b - b) * sepia_t;
             }
             _ => {
-                let offset = value.clamp(-1.0, 1.0) * 255.0;
                 for channel in &mut adjusted {
-                    *channel += offset;
+                    *channel += brightness_offset;
                 }
             }
         }

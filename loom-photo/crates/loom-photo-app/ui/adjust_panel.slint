@@ -19,6 +19,9 @@ export component PhotoAdjustPanel inherits VerticalLayout {
     in-out property <float> active-layer-scale-x: 100.0;
     in-out property <float> active-layer-scale-y: 100.0;
     in-out property <float> active-layer-rotation: 0.0;
+    in-out property <string> active-layer-x-text: "0";
+    in-out property <string> active-layer-y-text: "0";
+    in-out property <string> active-layer-rot-text: "0";
     in property <bool> has-selected-layer-bounds: false;
     in property <bool> has-selection: false;
     in property <bool> has-crop: false;
@@ -70,6 +73,8 @@ export component PhotoAdjustPanel inherits VerticalLayout {
     callback apply-levels(float, float, float);
     callback apply-color-grade(float, float, float);
     callback apply-grade-preset(string);
+    callback slider-drag-started;
+    callback slider-drag-ended;
 
     spacing: Theme.tokens.space.md;
 
@@ -134,6 +139,8 @@ export component PhotoAdjustPanel inherits VerticalLayout {
         maximum: 200;
         enabled: root.active-layer-transform-enabled && !root.active-layer-locked;
         value <=> root.active-layer-x;
+        drag-started => { root.slider-drag-started(); }
+        drag-ended => { root.slider-drag-ended(); }
         changed(v) => { root.layer-transform-changed(v, root.active-layer-y, root.active-layer-scale-x, root.active-layer-scale-y, root.active-layer-rotation); }
     }
     PhotoPropertyRow {
@@ -143,6 +150,8 @@ export component PhotoAdjustPanel inherits VerticalLayout {
         maximum: 200;
         enabled: root.active-layer-transform-enabled && !root.active-layer-locked;
         value <=> root.active-layer-y;
+        drag-started => { root.slider-drag-started(); }
+        drag-ended => { root.slider-drag-ended(); }
         changed(v) => { root.layer-transform-changed(root.active-layer-x, v, root.active-layer-scale-x, root.active-layer-scale-y, root.active-layer-rotation); }
     }
     PhotoPropertyRow {
@@ -152,6 +161,8 @@ export component PhotoAdjustPanel inherits VerticalLayout {
         maximum: 200;
         enabled: root.active-layer-transform-enabled && !root.active-layer-locked;
         value <=> root.active-layer-scale-x;
+        drag-started => { root.slider-drag-started(); }
+        drag-ended => { root.slider-drag-ended(); }
         changed(v) => { root.layer-transform-changed(root.active-layer-x, root.active-layer-y, v, root.active-layer-scale-y, root.active-layer-rotation); }
     }
     PhotoPropertyRow {
@@ -161,6 +172,8 @@ export component PhotoAdjustPanel inherits VerticalLayout {
         maximum: 200;
         enabled: root.active-layer-transform-enabled && !root.active-layer-locked;
         value <=> root.active-layer-scale-y;
+        drag-started => { root.slider-drag-started(); }
+        drag-ended => { root.slider-drag-ended(); }
         changed(v) => { root.layer-transform-changed(root.active-layer-x, root.active-layer-y, root.active-layer-scale-x, v, root.active-layer-rotation); }
     }
     PhotoPropertyRow {
@@ -170,6 +183,8 @@ export component PhotoAdjustPanel inherits VerticalLayout {
         maximum: 180;
         enabled: root.active-layer-transform-enabled && !root.active-layer-locked;
         value <=> root.active-layer-rotation;
+        drag-started => { root.slider-drag-started(); }
+        drag-ended => { root.slider-drag-ended(); }
         changed(v) => { root.layer-transform-changed(root.active-layer-x, root.active-layer-y, root.active-layer-scale-x, root.active-layer-scale-y, v); }
     }
     HorizontalLayout {
@@ -179,7 +194,7 @@ export component PhotoAdjustPanel inherits VerticalLayout {
             unit: "px";
             field-min-width: 64px;
             enabled: root.active-layer-transform-enabled && !root.active-layer-locked;
-            value: Math.round(root.active-layer-x);
+            value <=> root.active-layer-x-text;
             accepted(t) => {
                 root.active-layer-x = clamp(t.to-float(), -200.0, 200.0);
                 root.layer-transform-changed(root.active-layer-x, root.active-layer-y, root.active-layer-scale-x, root.active-layer-scale-y, root.active-layer-rotation);
@@ -190,7 +205,7 @@ export component PhotoAdjustPanel inherits VerticalLayout {
             unit: "px";
             field-min-width: 64px;
             enabled: root.active-layer-transform-enabled && !root.active-layer-locked;
-            value: Math.round(root.active-layer-y);
+            value <=> root.active-layer-y-text;
             accepted(t) => {
                 root.active-layer-y = clamp(t.to-float(), -200.0, 200.0);
                 root.layer-transform-changed(root.active-layer-x, root.active-layer-y, root.active-layer-scale-x, root.active-layer-scale-y, root.active-layer-rotation);
@@ -201,7 +216,7 @@ export component PhotoAdjustPanel inherits VerticalLayout {
             unit: "°";
             field-min-width: 64px;
             enabled: root.active-layer-transform-enabled && !root.active-layer-locked;
-            value: Math.round(root.active-layer-rotation);
+            value <=> root.active-layer-rot-text;
             accepted(t) => {
                 root.active-layer-rotation = clamp(t.to-float(), -180.0, 180.0);
                 root.layer-transform-changed(root.active-layer-x, root.active-layer-y, root.active-layer-scale-x, root.active-layer-scale-y, root.active-layer-rotation);
@@ -240,6 +255,12 @@ export component PhotoAdjustPanel inherits VerticalLayout {
     LoomSectionHeader { title: "Color Adjustments"; }
     HorizontalLayout {
         spacing: 4px;
+        LoomButton { label: "+Bright"; size: "sm"; selected: root.brightness-enabled; clicked => { root.add-typed-adjustment("brightness"); } }
+        LoomButton { label: "+Cont"; size: "sm"; selected: root.contrast-enabled; clicked => { root.add-typed-adjustment("contrast"); } }
+        LoomButton { label: "+Sat"; size: "sm"; selected: root.saturation-enabled; clicked => { root.add-typed-adjustment("saturation"); } }
+    }
+    HorizontalLayout {
+        spacing: 4px;
         LoomButton { label: "+Exp"; size: "sm"; clicked => { root.add-typed-adjustment("exposure"); } }
         LoomButton { label: "+Temp"; size: "sm"; clicked => { root.add-typed-adjustment("temperature"); } }
         LoomButton { label: "+Tint"; size: "sm"; clicked => { root.add-typed-adjustment("tint"); } }
@@ -257,10 +278,12 @@ export component PhotoAdjustPanel inherits VerticalLayout {
         maximum: root.active-adj-max;
         enabled: true;
         value <=> root.active-adj-value;
+        drag-started => { root.slider-drag-started(); }
+        drag-ended => { root.slider-drag-ended(); }
         changed(v) => { root.active-adjustment-changed(v); }
     }
     if !root.brightness-enabled && !root.contrast-enabled && !root.saturation-enabled && !root.active-adj-enabled : Text {
-        text: "Select a matching adjustment layer to edit its value.";
+        text: "Click +Bright / +Cont / +Sat or select an adjustment layer to edit.";
         font-size: Theme.tokens.typography.caption;
         color: Theme.palette().ink-disabled;
         wrap: word-wrap;
@@ -271,7 +294,9 @@ export component PhotoAdjustPanel inherits VerticalLayout {
         minimum: -100;
         maximum: 100;
         enabled: root.brightness-enabled;
-        value: root.brightness-value;
+        value <=> root.brightness-value;
+        drag-started => { root.slider-drag-started(); }
+        drag-ended => { root.slider-drag-ended(); }
         changed(v) => { root.brightness-changed(v); }
     }
     PhotoPropertyRow {
@@ -280,7 +305,9 @@ export component PhotoAdjustPanel inherits VerticalLayout {
         minimum: -100;
         maximum: 100;
         enabled: root.contrast-enabled;
-        value: root.contrast-value;
+        value <=> root.contrast-value;
+        drag-started => { root.slider-drag-started(); }
+        drag-ended => { root.slider-drag-ended(); }
         changed(v) => { root.contrast-changed(v); }
     }
     PhotoPropertyRow {
@@ -289,7 +316,9 @@ export component PhotoAdjustPanel inherits VerticalLayout {
         minimum: -100;
         maximum: 100;
         enabled: root.saturation-enabled;
-        value: root.saturation-value;
+        value <=> root.saturation-value;
+        drag-started => { root.slider-drag-started(); }
+        drag-ended => { root.slider-drag-ended(); }
         changed(v) => { root.saturation-changed(v); }
     }
 

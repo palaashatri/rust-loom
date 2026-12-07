@@ -6,9 +6,13 @@ import { Theme } from "theme.slint";
 
 export component PhotoToolbarOverflow inherits Rectangle {
     in property <bool> inspector-visible: false;
+    in property <bool> layers-visible: true;
+    in property <bool> compare-original: false;
     in property <float> zoom-value: 72.0;
 
     callback toggle-inspector;
+    callback toggle-layers;
+    callback toggle-compare;
     callback export-png;
     callback export-jpeg;
     callback add-layer;
@@ -31,6 +35,8 @@ export component PhotoToolbarOverflow inherits Rectangle {
         LoomButton { icon: "plus"; label: "Add Pixel Layer"; clicked => { root.add-layer(); } }
         LoomButton { icon: "wand"; label: "Add Adjustment"; clicked => { root.add-adjustment(); } }
         LoomButton { icon: "import"; label: "Import Image"; clicked => { root.import-image(); } }
+        LoomButton { icon: "layers"; label: root.layers-visible ? "Hide Layers" : "Show Layers"; clicked => { root.toggle-layers(); } }
+        LoomButton { icon: "eye"; label: root.compare-original ? "Show Edited" : "Compare Original"; clicked => { root.toggle-compare(); } }
         LoomButton { icon: "format"; label: root.inspector-visible ? "Hide Inspector" : "Show Inspector"; clicked => { root.toggle-inspector(); } }
         LoomButton { icon: "export"; label: "Export PNG"; clicked => { root.export-png(); } }
         LoomButton { icon: "export"; label: "Export JPEG"; clicked => { root.export-jpeg(); } }
@@ -61,9 +67,44 @@ export component PhotoOverlays inherits Rectangle {
     callback save-changes-discard;
     callback save-changes-save;
 
+    in-out property <bool> toolbar-overflow-open: false;
+    in property <bool> inspector-visible: true;
+    in property <bool> layers-visible: true;
+    in property <bool> compare-original: false;
+    callback overflow-add-layer;
+    callback overflow-add-adjustment;
+    callback overflow-import-image;
+    callback overflow-toggle-layers;
+    callback overflow-toggle-compare;
+    callback overflow-toggle-inspector;
+    callback overflow-export-png;
+    callback overflow-export-jpeg;
+
     width: 100%;
     height: 100%;
     background: transparent;
+
+    if root.toolbar-overflow-open : Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: transparent;
+        TouchArea { clicked => { root.toolbar-overflow-open = false; } }
+        PhotoToolbarOverflow {
+            x: Theme.rtl ? 12px : parent.width - self.width - 12px;
+            y: 44px;
+            inspector-visible: root.inspector-visible;
+            layers-visible: root.layers-visible;
+            compare-original: root.compare-original;
+            add-layer => { root.toolbar-overflow-open = false; root.overflow-add-layer(); }
+            add-adjustment => { root.toolbar-overflow-open = false; root.overflow-add-adjustment(); }
+            import-image => { root.toolbar-overflow-open = false; root.overflow-import-image(); }
+            toggle-layers => { root.toolbar-overflow-open = false; root.overflow-toggle-layers(); }
+            toggle-compare => { root.toolbar-overflow-open = false; root.overflow-toggle-compare(); }
+            toggle-inspector => { root.toolbar-overflow-open = false; root.overflow-toggle-inspector(); }
+            export-png => { root.toolbar-overflow-open = false; root.overflow-export-png(); }
+            export-jpeg => { root.toolbar-overflow-open = false; root.overflow-export-jpeg(); }
+        }
+    }
 
     if root.new-doc-open : Rectangle {
         width: parent.width;
@@ -175,7 +216,14 @@ export component PhotoOverlays inherits Rectangle {
                 padding: Theme.tokens.space.xl;
                 spacing: Theme.tokens.space.md;
                 Text { text: "Rename Layer"; font-size: Theme.tokens.typography.heading; font-weight: 700; color: Theme.palette().ink; }
-                LoomTextField { value <=> root.rename-layer-text; }
+                LoomTextField {
+                    value <=> root.rename-layer-text;
+                    accepted(t) => {
+                        root.rename-layer-open = false;
+                        root.commit-rename-layer(t);
+                    }
+                    cancelled => { root.rename-layer-open = false; }
+                }
                 HorizontalLayout {
                     spacing: Theme.tokens.space.sm;
                     alignment: end;
@@ -214,6 +262,7 @@ export component PhotoOverlays inherits Rectangle {
     }
     save-changes-focus := FocusScope {
         enabled: root.save-changes-open;
+        focus-on-click: false;
         key-pressed(event) => { if (event.text == Key.Escape) { root.save-changes-cancel(); return accept; } return reject; }
     }
 

@@ -4,15 +4,15 @@
 use std::rc::Rc;
 
 use loom_photo_core::{
-    export_openraster, CropAspectRatio, LayerKind, PhotoDocument, PhotoSession, Rect, RgbaImage,
-    ToneCurveLUT,
+    export_openraster, CropAspectRatio, LayerKind, PhotoDocument, PhotoSession, Rect, ToneCurveLUT,
 };
-use slint::{Color, ComponentHandle, Global};
+use slint::{Color, ComponentHandle};
 
 use crate::{
     canvas_tools::{self, ActiveGesture},
-    desktop_polish, effects, histogram, layer_ops, refresh_photo_with_state, set_status, GuiState,
-    PhotoApp, Theme,
+    desktop_polish, effects, histogram, layer_ops, mark_clean, mark_mutated, refresh_photo_mode,
+    refresh_photo_with_state, set_status, should_checkpoint_slider, GuiState, PhotoApp,
+    RefreshMode, Theme,
 };
 
 macro_rules! wire_session_op {
@@ -27,6 +27,7 @@ macro_rules! wire_session_op {
                 };
                 match res {
                     Ok(_) => {
+                        mark_mutated(&state);
                         let _ = refresh_photo_with_state(&app, &state);
                         set_status(&app, $ok_msg);
                         desktop_polish::push_toast(&app, $ok_msg, "success");
@@ -147,12 +148,13 @@ pub(crate) fn wire_pro_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
         app.on_mask_from_selection(move || {
             if let Some(app) = app_ref.upgrade() {
                 let wand = state.interaction.borrow().wand_mask.clone();
-                let res = layer_ops::mask_from_selection(
-                    &mut state.session.borrow_mut(),
-                    wand.as_deref(),
-                );
+                let res = {
+                    let mut session = state.session.borrow_mut();
+                    layer_ops::mask_from_selection(&mut session, wand.as_deref())
+                };
                 match res {
                     Ok(()) => {
+                        mark_mutated(&state);
                         let _ = refresh_photo_with_state(&app, &state);
                         desktop_polish::push_toast(&app, "Created mask from selection", "success");
                     }
@@ -174,21 +176,50 @@ pub(crate) fn wire_pro_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
                     "gamma" => ("Gamma", 1.15),
                     "sepia" => ("Sepia", 0.65),
                     "invert" => ("Invert", 1.0),
-                    "contrast" => ("Contrast", 0.15),
-                    "saturation" => ("Saturation", 0.15),
+                    "contrast" => ("Contrast", 0.0),
+                    "saturation" => ("Saturation", 0.0),
                     _ => ("Brightness", 0.0),
                 };
-                {
+                let selected_existing = {
                     let mut session = state.session.borrow_mut();
-                    let _ = layer_ops::add_typed_adjustment(
-                        &mut session,
-                        kind.as_str(),
-                        display,
-                        default_val,
-                    );
+                    if matches!(kind.as_str(), "brightness" | "contrast" | "saturation") {
+                        if let Some(idx) = session.canvas.document.layers.iter().position(|l| {
+                            l.kind == LayerKind::Adjustment
+                                && l.adjustment_type.as_deref() == Some(kind.as_str())
+                        }) {
+                            session.canvas.document.select_layer(idx);
+                            true
+                        } else {
+                            let _ = layer_ops::add_typed_adjustment(
+                                &mut session,
+                                kind.as_str(),
+                                display,
+                                default_val,
+                            );
+                            false
+                        }
+                    } else {
+                        let _ = layer_ops::add_typed_adjustment(
+                            &mut session,
+                            kind.as_str(),
+                            display,
+                            default_val,
+                        );
+                        false
+                    }
+                };
+                if !selected_existing {
+                    mark_mutated(&state);
                 }
                 let _ = refresh_photo_with_state(&app, &state);
-                set_status(&app, format!("Added {display} adjustment"));
+                set_status(
+                    &app,
+                    if selected_existing {
+                        format!("Selected {display} adjustment")
+                    } else {
+                        format!("Added {display} adjustment")
+                    },
+                );
             }
         });
     }
@@ -198,26 +229,35 @@ pub(crate) fn wire_pro_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
         let app_ref = app.as_weak();
         app.on_active_adjustment_changed(move |ui_val| {
             if let Some(app) = app_ref.upgrade() {
-                let mut session = state.session.borrow_mut();
-                let kind = session
-                    .canvas
-                    .document
-                    .active_layer()
-                    .and_then(|l| l.adjustment_type.clone())
-                    .unwrap_or_default();
-                let core_val = match kind.as_str() {
-                    "exposure" => ui_val.clamp(-4.0, 4.0),
-                    "temperature" | "tint" => (ui_val / 100.0).clamp(-1.0, 1.0),
-                    "gamma" => (ui_val / 100.0).clamp(0.2, 3.0),
-                    "sepia" | "invert" => (ui_val / 100.0).clamp(0.0, 1.0),
-                    _ => (ui_val / 100.0).clamp(-1.0, 1.0),
-                };
-                session.checkpoint();
-                if let Some(layer) = session.canvas.document.active_layer_mut() {
-                    layer.adjustment_value = core_val;
+                {
+                    let mut session = state.session.borrow_mut();
+                    let kind = session
+                        .canvas
+                        .document
+                        .active_layer()
+                        .and_then(|l| l.adjustment_type.clone())
+                        .unwrap_or_default();
+                    let core_val = match kind.as_str() {
+                        "exposure" => ui_val.clamp(-4.0, 4.0),
+                        "temperature" | "tint" => (ui_val / 100.0).clamp(-1.0, 1.0),
+                        "gamma" => (ui_val / 100.0).clamp(0.2, 3.0),
+                        "sepia" | "invert" => (ui_val / 100.0).clamp(0.0, 1.0),
+                        _ => (ui_val / 100.0).clamp(-1.0, 1.0),
+                    };
+                    if should_checkpoint_slider(&state) {
+                        session.checkpoint();
+                    }
+                    if let Some(layer) = session.canvas.document.active_layer_mut() {
+                        layer.adjustment_value = core_val;
+                    }
                 }
-                drop(session);
-                let _ = refresh_photo_with_state(&app, &state);
+                mark_mutated(&state);
+                let mode = if state.in_slider_drag.get() {
+                    RefreshMode::InteractiveCanvas
+                } else {
+                    RefreshMode::Full
+                };
+                let _ = refresh_photo_mode(&app, &state, mode);
             }
         });
     }
@@ -227,10 +267,15 @@ pub(crate) fn wire_pro_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
         let app_ref = app.as_weak();
         app.on_curve_preview_changed(move |strength| {
             if let Some(app) = app_ref.upgrade() {
-                let session = state.session.borrow();
-                if let Ok(comp) = session.canvas.composite() {
-                    let lut = ToneCurveLUT::s_curve((strength / 100.0).clamp(0.0, 2.0));
-                    let dark = Theme::get(&app).get_is_dark();
+                let lut = ToneCurveLUT::s_curve((strength / 100.0).clamp(0.0, 2.0));
+                let dark = app.global::<Theme>().get_is_dark();
+                if let Some(bins) = state.cached_histogram_bins.borrow().as_ref() {
+                    app.set_histogram_image(histogram::render_histogram_from_bins(
+                        bins,
+                        Some(&lut),
+                        dark,
+                    ));
+                } else if let Ok(comp) = state.session.borrow().canvas.composite() {
                     app.set_histogram_image(histogram::render_histogram_with_curve(
                         &comp,
                         Some(&lut),
@@ -331,15 +376,15 @@ pub(crate) fn wire_pro_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
                     "16:9" => CropAspectRatio::Widescreen16x9,
                     _ => CropAspectRatio::Free,
                 };
-                let mut session = state.session.borrow_mut();
-                let w = session.canvas.document.width;
-                let h = session.canvas.document.height;
-                if let Ok(dummy) = RgbaImage::transparent(w, h) {
-                    let (x, y, cw, ch) = dummy.aspect_crop_bounds(ratio);
+                {
+                    let mut session = state.session.borrow_mut();
+                    let w = session.canvas.document.width;
+                    let h = session.canvas.document.height;
+                    let (x, y, cw, ch) = loom_photo_core::aspect_crop_bounds_for_size(w, h, ratio);
                     let _ = session
                         .set_selection(Some(Rect::new(x as f32, y as f32, cw as f32, ch as f32)));
                 }
-                drop(session);
+                mark_mutated(&state);
                 let _ = refresh_photo_with_state(&app, &state);
                 set_status(&app, format!("Applied {preset} selection"));
             }
@@ -351,21 +396,29 @@ pub(crate) fn wire_pro_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
         let app_ref = app.as_weak();
         app.on_delete_selection(move || {
             if let Some(app) = app_ref.upgrade() {
-                let mut session = state.session.borrow_mut();
-                session.checkpoint();
-                match session.canvas.delete_selection_pixels() {
+                let res = {
+                    let mut session = state.session.borrow_mut();
+                    session.checkpoint();
+                    match session.canvas.delete_selection_pixels() {
+                        Ok(true) => Ok(true),
+                        Ok(false) => {
+                            let _ = session.undo();
+                            Ok(false)
+                        }
+                        Err(e) => {
+                            let _ = session.undo();
+                            Err(e)
+                        }
+                    }
+                };
+                match res {
                     Ok(true) => {
-                        drop(session);
+                        mark_mutated(&state);
                         let _ = refresh_photo_with_state(&app, &state);
                         desktop_polish::push_toast(&app, "Cleared selected pixels", "info");
                     }
-                    Ok(false) => {
-                        let _ = session.undo();
-                    }
-                    Err(e) => {
-                        let _ = session.undo();
-                        desktop_polish::push_toast(&app, e, "warning");
-                    }
+                    Ok(false) => {}
+                    Err(e) => desktop_polish::push_toast(&app, e, "warning"),
                 }
             }
         });
@@ -421,15 +474,18 @@ pub(crate) fn wire_pro_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
                     let y = (session.canvas.document.height as f32 * 0.15).round();
                     let _ = layer_ops::add_text_layer(
                         &mut session,
-                        text.as_str(),
-                        size,
-                        bold,
-                        italic,
-                        fg,
-                        x,
-                        y,
+                        layer_ops::TextLayerParams {
+                            text: text.as_str(),
+                            font_size: size,
+                            bold,
+                            italic,
+                            color: fg,
+                            x,
+                            y,
+                        },
                     );
                 }
+                mark_mutated(&state);
                 let _ = refresh_photo_with_state(&app, &state);
                 desktop_polish::push_toast(&app, "Added Text layer", "success");
             }
@@ -471,15 +527,16 @@ pub(crate) fn wire_pro_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
                 doc.dpi = dpi;
                 if let Ok(mut canvas) = loom_photo_core::PhotoCanvas::new(doc) {
                     let img = match bg_kind {
-                        1 => RgbaImage::solid(w, h, [255, 255, 255, 255]),
-                        2 => RgbaImage::solid(w, h, [24, 26, 32, 255]),
-                        _ => RgbaImage::transparent(w, h),
+                        1 => loom_photo_core::RgbaImage::solid(w, h, [255, 255, 255, 255]),
+                        2 => loom_photo_core::RgbaImage::solid(w, h, [24, 26, 32, 255]),
+                        _ => loom_photo_core::RgbaImage::transparent(w, h),
                     };
                     if let Ok(img) = img {
                         let _ = canvas.set_layer_image("layer-bg", img);
                     }
                     *state.session.borrow_mut() = PhotoSession::new(canvas);
                     *state.save_path.borrow_mut() = None;
+                    mark_clean(&state);
                     let _ = refresh_photo_with_state(&app, &state);
                     desktop_polish::push_toast(
                         &app,
@@ -498,11 +555,20 @@ pub(crate) fn wire_pro_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
             if let Some(app) = app_ref.upgrade() {
                 let w = (w.max(16) as u32).min(8192);
                 let h = (h.max(16) as u32).min(8192);
-                let mut session = state.session.borrow_mut();
-                session.checkpoint();
-                match session.canvas.resize_document(w, h) {
+                let res = {
+                    let mut session = state.session.borrow_mut();
+                    session.checkpoint();
+                    match session.canvas.resize_document(w, h) {
+                        Ok(()) => Ok(()),
+                        Err(e) => {
+                            let _ = session.undo();
+                            Err(e)
+                        }
+                    }
+                };
+                match res {
                     Ok(()) => {
-                        drop(session);
+                        mark_mutated(&state);
                         let _ = refresh_photo_with_state(&app, &state);
                         desktop_polish::push_toast(
                             &app,
@@ -510,10 +576,7 @@ pub(crate) fn wire_pro_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
                             "success",
                         );
                     }
-                    Err(e) => {
-                        let _ = session.undo();
-                        desktop_polish::push_toast(&app, e, "warning");
-                    }
+                    Err(e) => desktop_polish::push_toast(&app, e, "warning"),
                 }
             }
         });
@@ -806,21 +869,32 @@ fn wire_canvas_pointer_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
             };
             let tool = app.get_active_tool();
             state.interaction.borrow_mut().edit_mask = app.get_edit_mask();
-            let mut session = state.session.borrow_mut();
-            let (dx, dy) = canvas_tools::norm_to_doc(&session, nx, ny);
+            let (dx, dy) = {
+                let session = state.session.borrow();
+                canvas_tools::norm_to_doc(&session, nx, ny)
+            };
             match tool {
                 1 => {
-                    session.checkpoint();
-                    let inter = state.interaction.borrow().clone();
-                    if let Err(e) = canvas_tools::paint_segment_on_active_layer(
-                        &mut session,
-                        dx,
-                        dy,
-                        dx,
-                        dy,
-                        &inter,
-                    ) {
-                        session.undo();
+                    let err_opt = {
+                        let mut session = state.session.borrow_mut();
+                        session.checkpoint();
+                        let inter = state.interaction.borrow().clone();
+                        match canvas_tools::paint_segment_on_active_layer(
+                            &mut session,
+                            dx,
+                            dy,
+                            dx,
+                            dy,
+                            &inter,
+                        ) {
+                            Ok(()) => None,
+                            Err(e) => {
+                                let _ = session.undo();
+                                Some(e)
+                            }
+                        }
+                    };
+                    if let Some(e) = err_opt {
                         set_status(&app, e);
                         return;
                     }
@@ -828,17 +902,28 @@ fn wire_canvas_pointer_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
                         last_x: dx,
                         last_y: dy,
                     });
-                    drop(session);
-                    let _ = refresh_photo_with_state(&app, &state);
+                    mark_mutated(&state);
+                    let _ = refresh_photo_mode(&app, &state, RefreshMode::InteractiveCanvas);
                 }
                 2 => {
-                    state.interaction.borrow_mut().active_gesture = Some(ActiveGesture::Marquee {
-                        start_x: dx,
-                        start_y: dy,
-                    });
+                    let tol = state.interaction.borrow().wand_tolerance;
+                    let wand_res = {
+                        let mut session = state.session.borrow_mut();
+                        canvas_tools::run_magic_wand(&mut session, dx, dy, tol)
+                    };
+                    if let Ok((mask, _)) = wand_res {
+                        state.interaction.borrow_mut().wand_mask = Some(mask);
+                        mark_mutated(&state);
+                        let _ = refresh_photo_mode(&app, &state, RefreshMode::SelectionOnly);
+                        set_status(&app, format!("Magic Wand selected (tol {tol})"));
+                    }
                 }
                 3 => {
-                    if let Some(rgba) = canvas_tools::sample_eyedropper(&session, nx, ny) {
+                    let sampled = {
+                        let session = state.session.borrow();
+                        canvas_tools::sample_eyedropper(&session, nx, ny)
+                    };
+                    if let Some(rgba) = sampled {
                         state.interaction.borrow_mut().brush_color = rgba;
                         app.set_brush_color(Color::from_argb_u8(
                             rgba[3], rgba[0], rgba[1], rgba[2],
@@ -853,17 +938,26 @@ fn wire_canvas_pointer_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
                     }
                 }
                 4 => {
-                    session.checkpoint();
-                    let inter = state.interaction.borrow().clone();
-                    if let Err(e) = canvas_tools::erase_segment_on_active_layer(
-                        &mut session,
-                        dx,
-                        dy,
-                        dx,
-                        dy,
-                        &inter,
-                    ) {
-                        session.undo();
+                    let err_opt = {
+                        let mut session = state.session.borrow_mut();
+                        session.checkpoint();
+                        let inter = state.interaction.borrow().clone();
+                        match canvas_tools::erase_segment_on_active_layer(
+                            &mut session,
+                            dx,
+                            dy,
+                            dx,
+                            dy,
+                            &inter,
+                        ) {
+                            Ok(()) => None,
+                            Err(e) => {
+                                let _ = session.undo();
+                                Some(e)
+                            }
+                        }
+                    };
+                    if let Some(e) = err_opt {
                         set_status(&app, e);
                         return;
                     }
@@ -871,8 +965,8 @@ fn wire_canvas_pointer_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
                         last_x: dx,
                         last_y: dy,
                     });
-                    drop(session);
-                    let _ = refresh_photo_with_state(&app, &state);
+                    mark_mutated(&state);
+                    let _ = refresh_photo_mode(&app, &state, RefreshMode::InteractiveCanvas);
                 }
                 5 => {
                     if alt {
@@ -883,18 +977,27 @@ fn wire_canvas_pointer_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
                         set_status(&app, format!("Clone source set at ({:.0}, {:.0})", dx, dy));
                     } else if let Some((sx, sy)) = state.interaction.borrow().clone_source {
                         let offset = (sx - dx, sy - dy);
-                        session.checkpoint();
-                        let inter = state.interaction.borrow().clone();
-                        if let Err(e) = canvas_tools::clone_segment_on_active_layer(
-                            &mut session,
-                            dx,
-                            dy,
-                            dx,
-                            dy,
-                            offset,
-                            &inter,
-                        ) {
-                            let _ = session.undo();
+                        let err_opt = {
+                            let mut session = state.session.borrow_mut();
+                            session.checkpoint();
+                            let inter = state.interaction.borrow().clone();
+                            match canvas_tools::clone_segment_on_active_layer(
+                                &mut session,
+                                dx,
+                                dy,
+                                dx,
+                                dy,
+                                offset,
+                                &inter,
+                            ) {
+                                Ok(()) => None,
+                                Err(e) => {
+                                    let _ = session.undo();
+                                    Some(e)
+                                }
+                            }
+                        };
+                        if let Some(e) = err_opt {
                             set_status(&app, e);
                             return;
                         }
@@ -905,34 +1008,36 @@ fn wire_canvas_pointer_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
                                 offset_x: offset.0,
                                 offset_y: offset.1,
                             });
-                        drop(session);
-                        let _ = refresh_photo_with_state(&app, &state);
+                        mark_mutated(&state);
+                        let _ = refresh_photo_mode(&app, &state, RefreshMode::InteractiveCanvas);
                     } else {
                         set_status(&app, "Alt+Click to set Clone Stamp source");
                     }
                 }
                 6 => {
-                    let tol = state.interaction.borrow().wand_tolerance;
-                    if let Ok((mask, _)) = canvas_tools::run_magic_wand(&mut session, dx, dy, tol) {
-                        state.interaction.borrow_mut().wand_mask = Some(mask);
-                        drop(session);
-                        let _ = refresh_photo_with_state(&app, &state);
-                        set_status(&app, format!("Magic Wand selected (tol {tol})"));
-                    }
+                    state.interaction.borrow_mut().active_gesture = Some(ActiveGesture::Marquee {
+                        start_x: dx,
+                        start_y: dy,
+                    });
                 }
                 7 => {
                     let fg = state.interaction.borrow().brush_color;
-                    let _ = layer_ops::add_text_layer(
-                        &mut session,
-                        "Loom Photo",
-                        36.0,
-                        true,
-                        false,
-                        fg,
-                        dx,
-                        dy,
-                    );
-                    drop(session);
+                    {
+                        let mut session = state.session.borrow_mut();
+                        let _ = layer_ops::add_text_layer(
+                            &mut session,
+                            layer_ops::TextLayerParams {
+                                text: "Loom Photo",
+                                font_size: 36.0,
+                                bold: true,
+                                italic: false,
+                                color: fg,
+                                x: dx,
+                                y: dy,
+                            },
+                        );
+                    }
+                    mark_mutated(&state);
                     let _ = refresh_photo_with_state(&app, &state);
                 }
                 8 => {
@@ -940,46 +1045,59 @@ fn wire_canvas_pointer_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
                         let i = state.interaction.borrow();
                         (i.brush_color, i.bg_color)
                     };
-                    let rect = Rect::new(dx - 60.0, dy - 40.0, 120.0, 80.0);
-                    let _ = layer_ops::add_vector_layer(&mut session, 1, rect, fg, bg, 2.0);
-                    drop(session);
+                    {
+                        let mut session = state.session.borrow_mut();
+                        let rect = Rect::new(dx - 60.0, dy - 40.0, 120.0, 80.0);
+                        let _ = layer_ops::add_vector_layer(&mut session, 1, rect, fg, bg, 2.0);
+                    }
+                    mark_mutated(&state);
                     let _ = refresh_photo_with_state(&app, &state);
                 }
                 _ => {
-                    if session
-                        .canvas
-                        .document
-                        .active_layer()
-                        .is_some_and(|l| l.locked)
-                    {
-                        set_status(&app, "Active layer is locked");
-                        return;
+                    let lock_or_orig = {
+                        let mut session = state.session.borrow_mut();
+                        if session
+                            .canvas
+                            .document
+                            .active_layer()
+                            .is_some_and(|l| l.locked)
+                        {
+                            Err("Active layer is locked")
+                        } else {
+                            let (orig_tx, orig_ty) = session
+                                .canvas
+                                .document
+                                .active_layer()
+                                .map(|l| match l.kind {
+                                    LayerKind::Text => l
+                                        .text_spec
+                                        .as_ref()
+                                        .map(|s| (s.x, s.y))
+                                        .unwrap_or((0.0, 0.0)),
+                                    LayerKind::Vector => l
+                                        .vector_spec
+                                        .as_ref()
+                                        .map(|s| (s.rect.x, s.rect.y))
+                                        .unwrap_or((0.0, 0.0)),
+                                    _ => (l.transform.tx, l.transform.ty),
+                                })
+                                .unwrap_or((0.0, 0.0));
+                            session.checkpoint();
+                            Ok((orig_tx, orig_ty))
+                        }
+                    };
+                    match lock_or_orig {
+                        Err(msg) => set_status(&app, msg),
+                        Ok((orig_tx, orig_ty)) => {
+                            state.interaction.borrow_mut().active_gesture =
+                                Some(ActiveGesture::Move {
+                                    start_x: dx,
+                                    start_y: dy,
+                                    orig_tx,
+                                    orig_ty,
+                                });
+                        }
                     }
-                    let (orig_tx, orig_ty) = session
-                        .canvas
-                        .document
-                        .active_layer()
-                        .map(|l| match l.kind {
-                            LayerKind::Text => l
-                                .text_spec
-                                .as_ref()
-                                .map(|s| (s.x, s.y))
-                                .unwrap_or((0.0, 0.0)),
-                            LayerKind::Vector => l
-                                .vector_spec
-                                .as_ref()
-                                .map(|s| (s.rect.x, s.rect.y))
-                                .unwrap_or((0.0, 0.0)),
-                            _ => (l.transform.tx, l.transform.ty),
-                        })
-                        .unwrap_or((0.0, 0.0));
-                    session.checkpoint();
-                    state.interaction.borrow_mut().active_gesture = Some(ActiveGesture::Move {
-                        start_x: dx,
-                        start_y: dy,
-                        orig_tx,
-                        orig_ty,
-                    });
                 }
             }
         });
@@ -989,128 +1107,25 @@ fn wire_canvas_pointer_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
         let state = state.clone();
         let app_ref = app.as_weak();
         app.on_canvas_pointer_move(move |nx, ny| {
-            let Some(app) = app_ref.upgrade() else {
-                return;
-            };
-            let Some(gesture) = state.interaction.borrow().active_gesture.clone() else {
-                return;
-            };
-            let mut session = state.session.borrow_mut();
-            let (dx, dy) = canvas_tools::norm_to_doc(&session, nx, ny);
-            app.set_cursor_readout(format!("X: {:.0}  Y: {:.0}", dx, dy).into());
-            match gesture {
-                ActiveGesture::Brush { last_x, last_y } => {
-                    let inter = state.interaction.borrow().clone();
-                    let _ = canvas_tools::paint_segment_on_active_layer(
-                        &mut session,
-                        last_x,
-                        last_y,
-                        dx,
-                        dy,
-                        &inter,
-                    );
-                    state.interaction.borrow_mut().active_gesture = Some(ActiveGesture::Brush {
-                        last_x: dx,
-                        last_y: dy,
-                    });
-                    drop(session);
-                    let _ = refresh_photo_with_state(&app, &state);
-                }
-                ActiveGesture::Eraser { last_x, last_y } => {
-                    let inter = state.interaction.borrow().clone();
-                    let _ = canvas_tools::erase_segment_on_active_layer(
-                        &mut session,
-                        last_x,
-                        last_y,
-                        dx,
-                        dy,
-                        &inter,
-                    );
-                    state.interaction.borrow_mut().active_gesture = Some(ActiveGesture::Eraser {
-                        last_x: dx,
-                        last_y: dy,
-                    });
-                    drop(session);
-                    let _ = refresh_photo_with_state(&app, &state);
-                }
-                ActiveGesture::Clone {
-                    last_x,
-                    last_y,
-                    offset_x,
-                    offset_y,
-                } => {
-                    let inter = state.interaction.borrow().clone();
-                    let _ = canvas_tools::clone_segment_on_active_layer(
-                        &mut session,
-                        last_x,
-                        last_y,
-                        dx,
-                        dy,
-                        (offset_x, offset_y),
-                        &inter,
-                    );
-                    state.interaction.borrow_mut().active_gesture = Some(ActiveGesture::Clone {
-                        last_x: dx,
-                        last_y: dy,
-                        offset_x,
-                        offset_y,
-                    });
-                    drop(session);
-                    let _ = refresh_photo_with_state(&app, &state);
-                }
-                ActiveGesture::Marquee { start_x, start_y } => {
-                    if let Some(rect) =
-                        canvas_tools::marquee_rect(&session, start_x, start_y, dx, dy)
-                    {
-                        let _ = session.canvas.document.set_selection(Some(rect));
-                        drop(session);
-                        let _ = refresh_photo_with_state(&app, &state);
-                    }
-                }
-                ActiveGesture::Move {
-                    start_x,
-                    start_y,
-                    orig_tx,
-                    orig_ty,
-                } => {
-                    let delta_x = dx - start_x;
-                    let delta_y = dy - start_y;
-                    if let Some(active) = session.canvas.document.active_layer_mut() {
-                        match active.kind {
-                            LayerKind::Text => {
-                                if let Some(spec) = active.text_spec.as_mut() {
-                                    spec.x = orig_tx + delta_x;
-                                    spec.y = orig_ty + delta_y;
-                                }
-                            }
-                            LayerKind::Vector => {
-                                if let Some(spec) = active.vector_spec.as_mut() {
-                                    spec.rect.x = orig_tx + delta_x;
-                                    spec.rect.y = orig_ty + delta_y;
-                                }
-                            }
-                            _ => {
-                                active.transform.tx = orig_tx + delta_x;
-                                active.transform.ty = orig_ty + delta_y;
-                            }
-                        }
-                    }
-                    drop(session);
-                    let _ = refresh_photo_with_state(&app, &state);
-                }
-                ActiveGesture::HandleScale {
-                    start_x,
-                    start_y,
-                    orig_sx,
-                    orig_sy,
-                } => {
-                    let sx = (orig_sx + (dx - start_x) * 0.005).clamp(0.25, 2.0);
-                    let sy = (orig_sy + (dy - start_y) * 0.005).clamp(0.25, 2.0);
-                    if let Some(active) = session.canvas.document.active_layer_mut() {
-                        active.transform.a = sx;
-                        active.transform.d = sy;
-                    }
-                    drop(session);
+            if let Some(app) = app_ref.upgrade() {
+                handle_canvas_drag_move(&app, &state, nx, ny);
+            }
+        });
+    }
+
+    {
+        let state = state.clone();
+        let app_ref = app.as_weak();
+        app.on_canvas_pointer_up(move |_nx, _ny| {
+            let had_gesture = state
+                .interaction
+                .borrow_mut()
+                .active_gesture
+                .take()
+                .is_some();
+            if had_gesture {
+                if let Some(app) = app_ref.upgrade() {
+                    mark_mutated(&state);
                     let _ = refresh_photo_with_state(&app, &state);
                 }
             }
@@ -1119,29 +1134,48 @@ fn wire_canvas_pointer_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
 
     {
         let state = state.clone();
-        app.on_canvas_pointer_up(move |_nx, _ny| {
-            state.interaction.borrow_mut().active_gesture = None;
-        });
-    }
-
-    {
-        let state = state.clone();
-        app.on_layer_handle_drag_start(move |_corner, nx, ny| {
-            let mut session = state.session.borrow_mut();
-            let (dx, dy) = canvas_tools::norm_to_doc(&session, nx, ny);
-            let (sx, sy) = session
-                .canvas
-                .document
-                .active_layer()
-                .map(|l| (l.transform.a, l.transform.d))
-                .unwrap_or((1.0, 1.0));
-            session.checkpoint();
-            state.interaction.borrow_mut().active_gesture = Some(ActiveGesture::HandleScale {
-                start_x: dx,
-                start_y: dy,
-                orig_sx: sx,
-                orig_sy: sy,
-            });
+        let app_ref = app.as_weak();
+        app.on_layer_handle_drag_start(move |corner, nx, ny| {
+            let Some(app) = app_ref.upgrade() else {
+                return;
+            };
+            let lock_or_scale = {
+                let mut session = state.session.borrow_mut();
+                if session
+                    .canvas
+                    .document
+                    .active_layer()
+                    .is_some_and(|l| l.locked)
+                {
+                    Err("Active layer is locked")
+                } else {
+                    let (dx, dy) = canvas_tools::norm_to_doc(&session, nx, ny);
+                    let (sx, sy) = session
+                        .canvas
+                        .document
+                        .active_layer()
+                        .map(|l| {
+                            let (_, _, sx, sy, _) = crate::transform_components(l.transform);
+                            (sx / 100.0, sy / 100.0)
+                        })
+                        .unwrap_or((1.0, 1.0));
+                    session.checkpoint();
+                    Ok((dx, dy, sx, sy))
+                }
+            };
+            match lock_or_scale {
+                Err(msg) => set_status(&app, msg),
+                Ok((dx, dy, sx, sy)) => {
+                    state.interaction.borrow_mut().active_gesture =
+                        Some(ActiveGesture::HandleScale {
+                            corner,
+                            start_x: dx,
+                            start_y: dy,
+                            orig_sx: sx,
+                            orig_sy: sy,
+                        });
+                }
+            }
         });
     }
     {
@@ -1149,15 +1183,186 @@ fn wire_canvas_pointer_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
         let app_ref = app.as_weak();
         app.on_layer_handle_drag_move(move |_corner, nx, ny| {
             if let Some(app) = app_ref.upgrade() {
-                app.invoke_canvas_pointer_move(nx, ny);
+                handle_canvas_drag_move(&app, &state, nx, ny);
             }
-            let _ = &state;
         });
     }
     {
         let state = state.clone();
+        let app_ref = app.as_weak();
         app.on_layer_handle_drag_end(move || {
-            state.interaction.borrow_mut().active_gesture = None;
+            let had_gesture = state
+                .interaction
+                .borrow_mut()
+                .active_gesture
+                .take()
+                .is_some();
+            if had_gesture {
+                if let Some(app) = app_ref.upgrade() {
+                    mark_mutated(&state);
+                    let _ = refresh_photo_with_state(&app, &state);
+                }
+            }
         });
+    }
+}
+
+fn handle_canvas_drag_move(app: &PhotoApp, state: &Rc<GuiState>, nx: f32, ny: f32) {
+    let Some(gesture) = state.interaction.borrow().active_gesture.clone() else {
+        return;
+    };
+    let (dx, dy) = {
+        let session = state.session.borrow();
+        canvas_tools::norm_to_doc(&session, nx, ny)
+    };
+    app.set_cursor_readout(format!("X: {:.0}  Y: {:.0}", dx, dy).into());
+    match gesture {
+        ActiveGesture::Brush { last_x, last_y } => {
+            let inter = state.interaction.borrow().clone();
+            {
+                let mut session = state.session.borrow_mut();
+                let _ = canvas_tools::paint_segment_on_active_layer(
+                    &mut session,
+                    last_x,
+                    last_y,
+                    dx,
+                    dy,
+                    &inter,
+                );
+            }
+            state.interaction.borrow_mut().active_gesture = Some(ActiveGesture::Brush {
+                last_x: dx,
+                last_y: dy,
+            });
+            mark_mutated(state);
+            let _ = refresh_photo_mode(app, state, RefreshMode::InteractiveCanvas);
+        }
+        ActiveGesture::Eraser { last_x, last_y } => {
+            let inter = state.interaction.borrow().clone();
+            {
+                let mut session = state.session.borrow_mut();
+                let _ = canvas_tools::erase_segment_on_active_layer(
+                    &mut session,
+                    last_x,
+                    last_y,
+                    dx,
+                    dy,
+                    &inter,
+                );
+            }
+            state.interaction.borrow_mut().active_gesture = Some(ActiveGesture::Eraser {
+                last_x: dx,
+                last_y: dy,
+            });
+            mark_mutated(state);
+            let _ = refresh_photo_mode(app, state, RefreshMode::InteractiveCanvas);
+        }
+        ActiveGesture::Clone {
+            last_x,
+            last_y,
+            offset_x,
+            offset_y,
+        } => {
+            let inter = state.interaction.borrow().clone();
+            {
+                let mut session = state.session.borrow_mut();
+                let _ = canvas_tools::clone_segment_on_active_layer(
+                    &mut session,
+                    last_x,
+                    last_y,
+                    dx,
+                    dy,
+                    (offset_x, offset_y),
+                    &inter,
+                );
+            }
+            state.interaction.borrow_mut().active_gesture = Some(ActiveGesture::Clone {
+                last_x: dx,
+                last_y: dy,
+                offset_x,
+                offset_y,
+            });
+            mark_mutated(state);
+            let _ = refresh_photo_mode(app, state, RefreshMode::InteractiveCanvas);
+        }
+        ActiveGesture::Marquee { start_x, start_y } => {
+            let updated = {
+                let mut session = state.session.borrow_mut();
+                if let Some(rect) = canvas_tools::marquee_rect(&session, start_x, start_y, dx, dy) {
+                    let _ = session.canvas.document.set_selection(Some(rect));
+                    true
+                } else {
+                    false
+                }
+            };
+            if updated {
+                mark_mutated(state);
+                let _ = refresh_photo_mode(app, state, RefreshMode::SelectionOnly);
+            }
+        }
+        ActiveGesture::Move {
+            start_x,
+            start_y,
+            orig_tx,
+            orig_ty,
+        } => {
+            let delta_x = dx - start_x;
+            let delta_y = dy - start_y;
+            {
+                let mut session = state.session.borrow_mut();
+                if let Some(active) = session.canvas.document.active_layer_mut() {
+                    match active.kind {
+                        LayerKind::Text => {
+                            if let Some(spec) = active.text_spec.as_mut() {
+                                spec.x = orig_tx + delta_x;
+                                spec.y = orig_ty + delta_y;
+                            }
+                        }
+                        LayerKind::Vector => {
+                            if let Some(spec) = active.vector_spec.as_mut() {
+                                spec.rect.x = orig_tx + delta_x;
+                                spec.rect.y = orig_ty + delta_y;
+                            }
+                        }
+                        _ => {
+                            active.transform.tx = orig_tx + delta_x;
+                            active.transform.ty = orig_ty + delta_y;
+                        }
+                    }
+                }
+            }
+            mark_mutated(state);
+            let _ = refresh_photo_mode(app, state, RefreshMode::InteractiveCanvas);
+        }
+        ActiveGesture::HandleScale {
+            corner,
+            start_x,
+            start_y,
+            orig_sx,
+            orig_sy,
+        } => {
+            let sign_x = if corner == 0 || corner == 2 {
+                -1.0
+            } else {
+                1.0
+            };
+            let sign_y = if corner == 0 || corner == 1 {
+                -1.0
+            } else {
+                1.0
+            };
+            let sx = (orig_sx + sign_x * (dx - start_x) * 0.005).clamp(0.25, 2.0);
+            let sy = (orig_sy + sign_y * (dy - start_y) * 0.005).clamp(0.25, 2.0);
+            {
+                let mut session = state.session.borrow_mut();
+                if let Some(active) = session.canvas.document.active_layer_mut() {
+                    let (tx, ty, _, _, rot) = crate::transform_components(active.transform);
+                    active.transform =
+                        crate::transform_from_components(tx, ty, sx * 100.0, sy * 100.0, rot);
+                }
+            }
+            mark_mutated(state);
+            let _ = refresh_photo_mode(app, state, RefreshMode::InteractiveCanvas);
+        }
     }
 }

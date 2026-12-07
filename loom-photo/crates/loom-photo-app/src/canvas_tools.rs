@@ -64,6 +64,7 @@ pub(crate) enum ActiveGesture {
         orig_ty: f32,
     },
     HandleScale {
+        corner: i32,
         start_x: f32,
         start_y: f32,
         orig_sx: f32,
@@ -85,24 +86,25 @@ pub(crate) fn paint_segment_on_active_layer(
     y1: f32,
     state: &CanvasInteractionState,
 ) -> Result<(), String> {
-    let active = session
-        .canvas
-        .document
-        .active_layer()
-        .ok_or_else(|| "no active layer".to_string())?;
-    if active.locked {
+    let (locked, kind, layer_id) = {
+        let active = session
+            .canvas
+            .document
+            .active_layer()
+            .ok_or_else(|| "no active layer".to_string())?;
+        (active.locked, active.kind.clone(), active.id.clone())
+    };
+    if locked {
         return Err("Active layer is locked".into());
     }
-    let layer_id = active.id.clone();
 
     if state.edit_mask {
-        if let Some(existing) = session.canvas.layer_mask(&layer_id) {
-            let mut mask = existing.to_vec();
-            let w = session.canvas.document.width;
-            let h = session.canvas.document.height;
+        let w = session.canvas.document.width;
+        let h = session.canvas.document.height;
+        if let Some(mask) = session.canvas.layer_mask_mut(&layer_id) {
             let r = state.brush_radius.clamp(1.0, 128.0);
             paint_mask_stroke(
-                &mut mask,
+                mask,
                 w,
                 h,
                 (x0, y0),
@@ -113,33 +115,24 @@ pub(crate) fn paint_segment_on_active_layer(
                 state.brush_opacity.clamp(0.05, 1.0),
                 255,
             );
-            session.canvas.set_layer_mask(&layer_id, mask)?;
             return Ok(());
         }
     }
 
-    if active.kind != LayerKind::Pixel {
+    if kind != LayerKind::Pixel {
         return Err("select a pixel layer to paint".into());
     }
-    let mut img = session
+    let img = session
         .canvas
-        .layer_image(&layer_id)
-        .ok_or_else(|| "active pixel layer has no raster payload".to_string())?
-        .clone();
+        .layer_image_mut(&layer_id)
+        .ok_or_else(|| "active pixel layer has no raster payload".to_string())?;
     let cfg = BrushConfig {
         radius: state.brush_radius.clamp(1.0, 128.0),
         hardness: state.brush_hardness.clamp(0.0, 1.0),
         opacity: state.brush_opacity.clamp(0.05, 1.0),
         color: state.brush_color,
     };
-    paint_stroke(
-        &mut img,
-        (x0, y0),
-        (x1, y1),
-        (cfg.radius * 0.25).max(1.0),
-        &cfg,
-    );
-    session.canvas.set_layer_image(&layer_id, img)?;
+    paint_stroke(img, (x0, y0), (x1, y1), (cfg.radius * 0.25).max(1.0), &cfg);
     Ok(())
 }
 
@@ -151,24 +144,25 @@ pub(crate) fn erase_segment_on_active_layer(
     y1: f32,
     state: &CanvasInteractionState,
 ) -> Result<(), String> {
-    let active = session
-        .canvas
-        .document
-        .active_layer()
-        .ok_or_else(|| "no active layer".to_string())?;
-    if active.locked {
+    let (locked, kind, layer_id) = {
+        let active = session
+            .canvas
+            .document
+            .active_layer()
+            .ok_or_else(|| "no active layer".to_string())?;
+        (active.locked, active.kind.clone(), active.id.clone())
+    };
+    if locked {
         return Err("Active layer is locked".into());
     }
-    let layer_id = active.id.clone();
 
     if state.edit_mask {
-        if let Some(existing) = session.canvas.layer_mask(&layer_id) {
-            let mut mask = existing.to_vec();
-            let w = session.canvas.document.width;
-            let h = session.canvas.document.height;
+        let w = session.canvas.document.width;
+        let h = session.canvas.document.height;
+        if let Some(mask) = session.canvas.layer_mask_mut(&layer_id) {
             let r = state.brush_radius.clamp(1.0, 128.0);
             paint_mask_stroke(
-                &mut mask,
+                mask,
                 w,
                 h,
                 (x0, y0),
@@ -179,22 +173,20 @@ pub(crate) fn erase_segment_on_active_layer(
                 state.brush_opacity.clamp(0.05, 1.0),
                 0,
             );
-            session.canvas.set_layer_mask(&layer_id, mask)?;
             return Ok(());
         }
     }
 
-    if active.kind != LayerKind::Pixel {
+    if kind != LayerKind::Pixel {
         return Err("select a pixel layer to erase".into());
     }
-    let mut img = session
+    let img = session
         .canvas
-        .layer_image(&layer_id)
-        .ok_or_else(|| "active pixel layer has no raster payload".to_string())?
-        .clone();
+        .layer_image_mut(&layer_id)
+        .ok_or_else(|| "active pixel layer has no raster payload".to_string())?;
     let r = state.brush_radius.clamp(1.0, 128.0);
     erase_stroke(
-        &mut img,
+        img,
         (x0, y0),
         (x1, y1),
         (r * 0.25).max(1.0),
@@ -202,7 +194,6 @@ pub(crate) fn erase_segment_on_active_layer(
         state.brush_hardness.clamp(0.0, 1.0),
         state.brush_opacity.clamp(0.05, 1.0),
     );
-    session.canvas.set_layer_image(&layer_id, img)?;
     Ok(())
 }
 
@@ -215,23 +206,24 @@ pub(crate) fn clone_segment_on_active_layer(
     offset: (f32, f32),
     state: &CanvasInteractionState,
 ) -> Result<(), String> {
-    let active = session
-        .canvas
-        .document
-        .active_layer()
-        .ok_or_else(|| "no active layer".to_string())?;
-    if active.locked {
+    let (locked, kind, layer_id) = {
+        let active = session
+            .canvas
+            .document
+            .active_layer()
+            .ok_or_else(|| "no active layer".to_string())?;
+        (active.locked, active.kind.clone(), active.id.clone())
+    };
+    if locked {
         return Err("Active layer is locked".into());
     }
-    if active.kind != LayerKind::Pixel {
+    if kind != LayerKind::Pixel {
         return Err("select a pixel layer to clone".into());
     }
-    let layer_id = active.id.clone();
-    let mut img = session
+    let img = session
         .canvas
-        .layer_image(&layer_id)
-        .ok_or_else(|| "active pixel layer has no raster payload".to_string())?
-        .clone();
+        .layer_image_mut(&layer_id)
+        .ok_or_else(|| "active pixel layer has no raster payload".to_string())?;
     let cfg = BrushConfig {
         radius: state.brush_radius.clamp(1.0, 128.0),
         hardness: state.brush_hardness.clamp(0.0, 1.0),
@@ -239,14 +231,13 @@ pub(crate) fn clone_segment_on_active_layer(
         color: state.brush_color,
     };
     clone_stamp(
-        &mut img,
+        img,
         (x0, y0),
         (x1, y1),
         offset,
         (cfg.radius * 0.25).max(1.0),
         &cfg,
     );
-    session.canvas.set_layer_image(&layer_id, img)?;
     Ok(())
 }
 

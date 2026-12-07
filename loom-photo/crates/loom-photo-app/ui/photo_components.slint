@@ -60,6 +60,18 @@ export component PhotoCanvas inherits Rectangle {
         if root.show-grid : Rectangle { y: parent.height / 4; width: parent.width; height: 1px; background: Theme.palette().grid-minor; }
         if root.show-grid : Rectangle { y: parent.height * 3 / 4; width: parent.width; height: 1px; background: Theme.palette().grid-minor; }
 
+        canvas-focus := FocusScope {
+            enabled: root.has-preview;
+            focus-on-click: false;
+            key-pressed(event) => {
+                if (event.text == Key.LeftArrow) { root.viewport-pan-x -= 1px; return accept; }
+                if (event.text == Key.RightArrow) { root.viewport-pan-x += 1px; return accept; }
+                if (event.text == Key.UpArrow) { root.viewport-pan-y -= 1px; return accept; }
+                if (event.text == Key.DownArrow) { root.viewport-pan-y += 1px; return accept; }
+                return reject;
+            }
+        }
+
         if root.has-preview : viewport := Rectangle {
             property <float> document-aspect: root.document-height > 0 ? root.document-width / root.document-height : 1.0;
             property <length> max-w: max(120px, stage.width * root.zoom-value / 100.0);
@@ -269,17 +281,6 @@ export component PhotoCanvas inherits Rectangle {
             HorizontalLayout {
                 alignment: center;
                 LoomButton { icon: "import"; label: "Import Image..."; variant: "primary"; clicked => { root.import-image(); } }
-            }
-        }
-
-        canvas-focus := FocusScope {
-            enabled: root.has-preview;
-            key-pressed(event) => {
-                if (event.text == Key.LeftArrow) { root.viewport-pan-x -= 1px; return accept; }
-                if (event.text == Key.RightArrow) { root.viewport-pan-x += 1px; return accept; }
-                if (event.text == Key.UpArrow) { root.viewport-pan-y -= 1px; return accept; }
-                if (event.text == Key.DownArrow) { root.viewport-pan-y += 1px; return accept; }
-                return reject;
             }
         }
 

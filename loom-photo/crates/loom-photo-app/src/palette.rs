@@ -132,6 +132,54 @@ pub(crate) fn master_palette(app: &PhotoApp) -> Vec<PaletteCommand> {
             label: "Export JPEG",
             shortcut: "",
         },
+        PaletteCommand {
+            action: PaletteAction::SelectTool("Brush"),
+            id: "photo.tool.brush",
+            label: "Tool: Brush",
+            shortcut: "B",
+        },
+        PaletteCommand {
+            action: PaletteAction::SelectTool("Eraser"),
+            id: "photo.tool.eraser",
+            label: "Tool: Eraser",
+            shortcut: "E",
+        },
+        PaletteCommand {
+            action: PaletteAction::SelectTool("Clone"),
+            id: "photo.tool.clone",
+            label: "Tool: Clone Stamp",
+            shortcut: "S",
+        },
+        PaletteCommand {
+            action: PaletteAction::SelectTool("Wand"),
+            id: "photo.tool.wand",
+            label: "Tool: Magic Wand",
+            shortcut: "W",
+        },
+        PaletteCommand {
+            action: PaletteAction::SelectTool("Marquee"),
+            id: "photo.tool.marquee",
+            label: "Tool: Marquee",
+            shortcut: "M",
+        },
+        PaletteCommand {
+            action: PaletteAction::SelectTool("Eyedropper"),
+            id: "photo.tool.eyedropper",
+            label: "Tool: Eyedropper",
+            shortcut: "I",
+        },
+        PaletteCommand {
+            action: PaletteAction::SelectTool("Text"),
+            id: "photo.tool.text",
+            label: "Tool: Text",
+            shortcut: "T",
+        },
+        PaletteCommand {
+            action: PaletteAction::SelectTool("Shape"),
+            id: "photo.tool.shape",
+            label: "Tool: Shape",
+            shortcut: "U",
+        },
     ]
     .into_iter()
     .filter(|command| palette_action_enabled(app, &command.action))

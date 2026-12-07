@@ -1852,17 +1852,47 @@ impl PhotoCanvas {
             .layers
             .iter()
             .find(|layer| layer.id == layer_id)?;
-        if layer.kind != LayerKind::Pixel || !self.layer_images.contains_key(layer_id) {
-            return None;
+        match layer.kind {
+            LayerKind::Pixel => {
+                let image = self.layer_images.get(layer_id)?;
+                let source = layer.crop.unwrap_or(Rect::new(
+                    0.0,
+                    0.0,
+                    image.width as f32,
+                    image.height as f32,
+                ));
+                let transform = self.document.canvas_transform.compose(layer.transform);
+                transform.validate().ok()?;
+                source.transformed_bounds(transform)
+            }
+            LayerKind::Vector => {
+                let spec = layer.vector_spec.as_ref()?;
+                let transform = self.document.canvas_transform.compose(layer.transform);
+                transform.validate().ok()?;
+                spec.rect.transformed_bounds(transform)
+            }
+            LayerKind::Text => {
+                let spec = layer.text_spec.as_ref()?;
+                let max_chars = spec
+                    .text
+                    .split('\n')
+                    .map(|l| l.chars().count())
+                    .max()
+                    .unwrap_or(1)
+                    .max(1) as f32;
+                let lines = spec.text.split('\n').count().max(1) as f32;
+                let rect = Rect::new(
+                    spec.x,
+                    spec.y,
+                    (max_chars * spec.font_size * 0.6).max(24.0),
+                    (lines * spec.font_size * 1.25).max(16.0),
+                );
+                let transform = self.document.canvas_transform.compose(layer.transform);
+                transform.validate().ok()?;
+                rect.transformed_bounds(transform)
+            }
+            LayerKind::Adjustment => None,
         }
-        let image = self.layer_images.get(layer_id)?;
-        let source =
-            layer
-                .crop
-                .unwrap_or(Rect::new(0.0, 0.0, image.width as f32, image.height as f32));
-        let transform = self.document.canvas_transform.compose(layer.transform);
-        transform.validate().ok()?;
-        source.transformed_bounds(transform)
     }
 
     /// Returns the transformed bounds of the active layer in document coordinates.

@@ -3,10 +3,10 @@
 use image::ImageEncoder;
 use loom_package::zip::PackageArchive;
 
-use crate::compositing::bilinear_sample;
+use crate::compositing::{apply_adjustment, blend_transformed_image};
 use crate::{
-    encode_png, rasterize_text_layer, rasterize_vector_layer, Layer, LayerKind, PhotoCanvas, Rect,
-    RgbaImage,
+    encode_png, rasterize_text_layer, rasterize_vector_layer, CropAspectRatio, Layer, LayerKind,
+    PhotoCanvas, Rect, RgbaImage,
 };
 
 /// Smoothly resamples `image` to `width x height` using bilinear interpolation.
@@ -15,17 +15,118 @@ pub fn resize_bilinear(image: &RgbaImage, width: u32, height: u32) -> Result<Rgb
     if width == 0 || height == 0 {
         return Err("target dimensions must be positive".into());
     }
+    if width == image.width && height == image.height {
+        return Ok(image.clone());
+    }
     let mut out = RgbaImage::transparent(width, height)?;
-    let sx_scale = image.width as f64 / width as f64;
-    let sy_scale = image.height as f64 / height as f64;
+    let sx_scale = image.width as f32 / width as f32;
+    let sy_scale = image.height as f32 / height as f32;
+    let max_x = image.width.saturating_sub(1) as usize;
+    let max_y = image.height.saturating_sub(1) as usize;
+    let src_w = image.width as usize;
+
+    let mut x_map = Vec::with_capacity(width as usize);
+    for x in 0..width {
+        let gx = (x as f32 + 0.5) * sx_scale - 0.5;
+        let x0 = (gx.floor() as isize).clamp(0, max_x as isize) as usize;
+        let x1 = (x0 + 1).min(max_x);
+        let tx = (gx - x0 as f32).clamp(0.0, 1.0);
+        x_map.push((x0, x1, tx, 1.0 - tx));
+    }
+
     for y in 0..height {
-        let sy = (y as f64 + 0.5) * sy_scale;
-        for x in 0..width {
-            let sx = (x as f64 + 0.5) * sx_scale;
-            out.set_pixel(x, y, bilinear_sample(image, sx, sy));
+        let gy = (y as f32 + 0.5) * sy_scale - 0.5;
+        let y0 = (gy.floor() as isize).clamp(0, max_y as isize) as usize;
+        let y1 = (y0 + 1).min(max_y);
+        let ty = (gy - y0 as f32).clamp(0.0, 1.0);
+        let wy0 = 1.0 - ty;
+        let row0 = y0 * src_w;
+        let row1 = y1 * src_w;
+        let dst_row = y as usize * width as usize;
+
+        for (x, &(x0, x1, tx, wx0)) in x_map.iter().enumerate() {
+            let i00 = (row0 + x0) * 4;
+            let i10 = (row0 + x1) * 4;
+            let i01 = (row1 + x0) * 4;
+            let i11 = (row1 + x1) * 4;
+            let w00 = wx0 * wy0;
+            let w10 = tx * wy0;
+            let w01 = wx0 * ty;
+            let w11 = tx * ty;
+            let di = (dst_row + x) * 4;
+            for c in 0..4 {
+                let v = image.pixels[i00 + c] as f32 * w00
+                    + image.pixels[i10 + c] as f32 * w10
+                    + image.pixels[i01 + c] as f32 * w01
+                    + image.pixels[i11 + c] as f32 * w11;
+                out.pixels[di + c] = v.round().clamp(0.0, 255.0) as u8;
+            }
         }
     }
     Ok(out)
+}
+
+/// Fast nearest-neighbor downsample for 60 FPS interactive canvas previews.
+pub fn resize_fast_preview(
+    image: &RgbaImage,
+    width: u32,
+    height: u32,
+) -> Result<RgbaImage, String> {
+    image.validate()?;
+    if width == 0 || height == 0 {
+        return Err("target dimensions must be positive".into());
+    }
+    if width == image.width && height == image.height {
+        return Ok(image.clone());
+    }
+    let mut out = RgbaImage::transparent(width, height)?;
+    let src_w = image.width as usize;
+    let dst_w = width as usize;
+    let x_lut: Vec<usize> = (0..width)
+        .map(|x| {
+            (((x as f32 + 0.5) * image.width as f32 / width as f32) as usize)
+                .min(image.width.saturating_sub(1) as usize)
+        })
+        .collect();
+    for y in 0..height {
+        let sy = (((y as f32 + 0.5) * image.height as f32 / height as f32) as usize)
+            .min(image.height.saturating_sub(1) as usize);
+        let src_row = sy * src_w;
+        let dst_row = y as usize * dst_w;
+        for (x, &sx) in x_lut.iter().enumerate() {
+            let si = (src_row + sx) * 4;
+            let di = (dst_row + x) * 4;
+            out.pixels[di..di + 4].copy_from_slice(&image.pixels[si..si + 4]);
+        }
+    }
+    Ok(out)
+}
+
+/// Computes centered aspect-ratio crop bounds for `(width, height)` without allocating an image.
+pub fn aspect_crop_bounds_for_size(
+    width: u32,
+    height: u32,
+    ratio: CropAspectRatio,
+) -> (u32, u32, u32, u32) {
+    let w = width.max(1);
+    let h = height.max(1);
+    let Some((rw, rh)) = (match ratio {
+        CropAspectRatio::Free => None,
+        CropAspectRatio::Square1x1 => Some((1.0f32, 1.0f32)),
+        CropAspectRatio::Standard4x3 => Some((4.0, 3.0)),
+        CropAspectRatio::Photo3x2 => Some((3.0, 2.0)),
+        CropAspectRatio::Widescreen16x9 => Some((16.0, 9.0)),
+    }) else {
+        return (0, 0, w, h);
+    };
+    let target_aspect = rw / rh;
+    let cur_aspect = w as f32 / h as f32;
+    let (cw, ch) = if cur_aspect > target_aspect {
+        (((h as f32 * target_aspect).round() as u32).clamp(1, w), h)
+    } else {
+        (w, ((w as f32 / target_aspect).round() as u32).clamp(1, h))
+    };
+    ((w - cw) / 2, (h - ch) / 2, cw, ch)
 }
 
 fn resample_mask(mask: &[u8], old_w: u32, old_h: u32, new_w: u32, new_h: u32) -> Vec<u8> {
@@ -44,6 +145,74 @@ fn resample_mask(mask: &[u8], old_w: u32, old_h: u32, new_w: u32, new_h: u32) ->
 }
 
 impl PhotoCanvas {
+    /// Returns mutable access to attached pixels for a layer.
+    pub fn layer_image_mut(&mut self, layer_id: &str) -> Option<&mut RgbaImage> {
+        self.layer_images.get_mut(layer_id)
+    }
+
+    /// Returns mutable access to an attached mask for a layer.
+    pub fn layer_mask_mut(&mut self, layer_id: &str) -> Option<&mut Vec<u8>> {
+        self.layer_masks.get_mut(layer_id)
+    }
+
+    /// Composites visible non-adjustment layers without document crop (fast Compare Original).
+    pub fn composite_without_adjustments(&self) -> Result<RgbaImage, String> {
+        self.document.validate()?;
+        let mut output = RgbaImage::transparent(self.document.width, self.document.height)?;
+        for layer in &self.document.layers {
+            if !layer.visible || layer.opacity <= 0.0 || layer.kind == LayerKind::Adjustment {
+                continue;
+            }
+            match layer.kind {
+                LayerKind::Pixel => {
+                    let Some(source) = self.layer_images.get(&layer.id) else {
+                        continue;
+                    };
+                    blend_transformed_image(
+                        &mut output,
+                        source,
+                        self.layer_masks.get(&layer.id),
+                        layer,
+                        &self.document.canvas_transform,
+                    )?;
+                }
+                LayerKind::Text => {
+                    if let Some(spec) = &layer.text_spec {
+                        let source =
+                            rasterize_text_layer(spec, self.document.width, self.document.height)?;
+                        blend_transformed_image(
+                            &mut output,
+                            &source,
+                            self.layer_masks.get(&layer.id),
+                            layer,
+                            &self.document.canvas_transform,
+                        )?;
+                    }
+                }
+                LayerKind::Vector => {
+                    if let Some(spec) = &layer.vector_spec {
+                        let source = rasterize_vector_layer(
+                            spec,
+                            self.document.width,
+                            self.document.height,
+                        )?;
+                        blend_transformed_image(
+                            &mut output,
+                            &source,
+                            self.layer_masks.get(&layer.id),
+                            layer,
+                            &self.document.canvas_transform,
+                        )?;
+                    }
+                }
+                LayerKind::Adjustment => {
+                    let _ = apply_adjustment;
+                }
+            }
+        }
+        Ok(output)
+    }
+
     /// Resizes the document, bilinear-resampling all pixel payloads and masks.
     pub fn resize_document(&mut self, width: u32, height: u32) -> Result<(), String> {
         if width == 0 || height == 0 {

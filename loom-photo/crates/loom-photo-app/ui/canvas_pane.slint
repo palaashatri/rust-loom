@@ -1,0 +1,184 @@
+import { LoomSplitHandle, LoomPanelLayout } from "foundation.slint";
+import { PhotoCanvas } from "photo_components.slint";
+import { PhotoToolRail } from "tool_rail.slint";
+import { PhotoLayersSidebar, PhotoLayerItem } from "layers_sidebar.slint";
+import { Theme } from "theme.slint";
+
+export component PhotoWorkspacePane inherits Rectangle {
+    in property <bool> rail-visible: true;
+    in property <bool> layers-visible: true;
+    in property <bool> inspector-visible: true;
+    in-out property <length> layers-width: 224px;
+    in-out property <length> inspector-width: 300px;
+
+    in property <int> active-tool: 0;
+    in-out property <bool> pan-mode: false;
+    in-out property <color> brush-color: #f8f7f4;
+    in-out property <color> bg-color: #18181b;
+
+    in property <[PhotoLayerItem]> layer-items: [];
+    in property <int> active-layer-index: 0;
+    in property <bool> can-move-up: false;
+    in property <bool> can-move-down: false;
+    in property <bool> active-has-mask: false;
+    in property <bool> edit-mask: false;
+
+    in property <bool> has-preview: false;
+    in property <image> preview-image;
+    in property <float> document-width: 1.0;
+    in property <float> document-height: 1.0;
+    in property <float> selected-layer-bounds-x: 0.0;
+    in property <float> selected-layer-bounds-y: 0.0;
+    in property <float> selected-layer-bounds-width: 1.0;
+    in property <float> selected-layer-bounds-height: 1.0;
+    in property <bool> has-selected-layer-bounds: false;
+    in property <bool> show-grid: false;
+    in property <bool> compare-original: false;
+    in property <bool> has-selection: false;
+    in property <float> selection-norm-x: 0.0;
+    in property <float> selection-norm-y: 0.0;
+    in property <float> selection-norm-w: 0.0;
+    in property <float> selection-norm-h: 0.0;
+    in property <float> brush-size: 10.0;
+    in property <bool> has-clone-source: false;
+    in property <float> clone-src-norm-x: 0.0;
+    in property <float> clone-src-norm-y: 0.0;
+    in-out property <float> zoom-value: 72.0;
+    in-out property <length> viewport-pan-x: 0px;
+    in-out property <length> viewport-pan-y: 0px;
+
+    callback select-tool(string);
+    callback brush-color-selected(string);
+    callback swap-colors;
+    callback select-layer(int);
+    callback toggle-layer-visibility(int);
+    callback layer-context-menu(int, length, length);
+    callback add-layer;
+    callback add-adjustment;
+    callback duplicate-layer;
+    callback move-layer(int);
+    callback remove-layer;
+    callback add-mask;
+    callback add-radial-mask;
+    callback invert-mask;
+    callback merge-down;
+    callback flatten-image;
+    callback import-image;
+    callback canvas-pointer-down(float, float, bool);
+    callback canvas-pointer-move(float, float);
+    callback canvas-pointer-up(float, float);
+    callback canvas-hover(float, float);
+    callback canvas-context-menu(length, length);
+    callback layer-handle-drag-start(int, float, float);
+    callback layer-handle-drag-move(int, float, float);
+    callback layer-handle-drag-end;
+    callback toggle-compare;
+
+    property <length> rail-w: root.rail-visible ? 44px : 0px;
+    property <length> layers-w: root.layers-visible ? root.layers-width : 0px;
+    property <length> insp-w: root.inspector-visible ? root.inspector-width : 0px;
+
+    PhotoCanvas {
+        x: Theme.rtl ? insp-w : rail-w + layers-w;
+        width: max(120px, parent.width - rail-w - layers-w - insp-w);
+        height: parent.height;
+        has-preview: root.has-preview;
+        preview-image: root.preview-image;
+        document-width: root.document-width;
+        document-height: root.document-height;
+        selected-layer-bounds-x: root.selected-layer-bounds-x;
+        selected-layer-bounds-y: root.selected-layer-bounds-y;
+        selected-layer-bounds-width: root.selected-layer-bounds-width;
+        selected-layer-bounds-height: root.selected-layer-bounds-height;
+        has-selected-layer-bounds: root.has-selected-layer-bounds;
+        show-grid: root.show-grid;
+        compare-original: root.compare-original;
+        has-selection: root.has-selection;
+        selection-norm-x: root.selection-norm-x;
+        selection-norm-y: root.selection-norm-y;
+        selection-norm-w: root.selection-norm-w;
+        selection-norm-h: root.selection-norm-h;
+        active-tool: root.active-tool;
+        brush-size: root.brush-size;
+        has-clone-source: root.has-clone-source;
+        clone-src-norm-x: root.clone-src-norm-x;
+        clone-src-norm-y: root.clone-src-norm-y;
+        pan-mode <=> root.pan-mode;
+        zoom-value <=> root.zoom-value;
+        viewport-pan-x <=> root.viewport-pan-x;
+        viewport-pan-y <=> root.viewport-pan-y;
+        import-image => { root.import-image(); }
+        canvas-pointer-down(nx, ny, alt) => { root.canvas-pointer-down(nx, ny, alt); }
+        canvas-pointer-move(nx, ny) => { root.canvas-pointer-move(nx, ny); }
+        canvas-pointer-up(nx, ny) => { root.canvas-pointer-up(nx, ny); }
+        canvas-hover(nx, ny) => { root.canvas-hover(nx, ny); }
+        canvas-context-menu(cx, cy) => { root.canvas-context-menu(cx + (Theme.rtl ? insp-w : rail-w + layers-w), cy + 44px); }
+        layer-handle-drag-start(c, nx, ny) => { root.layer-handle-drag-start(c, nx, ny); }
+        layer-handle-drag-move(c, nx, ny) => { root.layer-handle-drag-move(c, nx, ny); }
+        layer-handle-drag-end => { root.layer-handle-drag-end(); }
+        toggle-compare => { root.toggle-compare(); }
+    }
+
+    if root.layers-visible : LoomSplitHandle {
+        x: Theme.rtl ? parent.width - rail-w - layers-w - 4px : rail-w + layers-w;
+        height: parent.height;
+        target-width <=> root.layers-width;
+        default-width: 224px;
+        min-width-limit: 180px;
+        max-width-limit: 320px;
+        direction: Theme.rtl ? -1.0 : 1.0;
+        width-committed(w) => { LoomPanelLayout.left-width-committed(w); }
+    }
+
+    if root.inspector-visible : LoomSplitHandle {
+        x: Theme.rtl ? insp-w : parent.width - insp-w - 4px;
+        height: parent.height;
+        target-width <=> root.inspector-width;
+        default-width: 300px;
+        min-width-limit: 260px;
+        max-width-limit: 380px;
+        direction: Theme.rtl ? 1.0 : -1.0;
+        width-committed(w) => { LoomPanelLayout.right-width-committed(w); }
+    }
+
+    if root.rail-visible : PhotoToolRail {
+        x: Theme.rtl ? parent.width - rail-w : 0px;
+        width: rail-w;
+        height: parent.height;
+        active-tool: root.active-tool;
+        pan-mode: root.pan-mode;
+        brush-color <=> root.brush-color;
+        bg-color <=> root.bg-color;
+        select-tool(tool) => {
+            if (tool == "pan") { root.pan-mode = !root.pan-mode; }
+            else { root.pan-mode = false; root.select-tool(tool); }
+        }
+        brush-color-selected(hex) => { root.brush-color-selected(hex); }
+        swap-colors => { root.swap-colors(); }
+    }
+
+    if root.layers-visible : PhotoLayersSidebar {
+        x: Theme.rtl ? parent.width - rail-w - layers-w : rail-w;
+        width: layers-w;
+        height: parent.height;
+        layers: root.layer-items;
+        active-layer-index: root.active-layer-index;
+        can-move-up: root.can-move-up;
+        can-move-down: root.can-move-down;
+        active-has-mask: root.active-has-mask;
+        edit-mask: root.edit-mask;
+        select-layer(idx) => { root.select-layer(idx); }
+        toggle-layer-visibility(idx) => { root.toggle-layer-visibility(idx); }
+        layer-context-menu(idx, mx, my) => { root.layer-context-menu(idx, mx + (Theme.rtl ? parent.width - rail-w - layers-w : rail-w), my + 84px); }
+        add-layer => { root.add-layer(); }
+        add-adjustment => { root.add-adjustment(); }
+        duplicate-layer => { root.duplicate-layer(); }
+        move-layer(dir) => { root.move-layer(dir); }
+        remove-layer => { root.remove-layer(); }
+        add-mask => { root.add-mask(); }
+        add-radial-mask => { root.add-radial-mask(); }
+        invert-mask => { root.invert-mask(); }
+        merge-down => { root.merge-down(); }
+        flatten-image => { root.flatten-image(); }
+    }
+}
