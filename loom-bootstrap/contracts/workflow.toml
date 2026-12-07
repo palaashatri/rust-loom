@@ -1,11 +1,11 @@
 schema_version = 1
-phase = "office-v1"
+phase = "creative-v1"
 foundation_status = "ACCEPTED"
 application_development_locked = false
 consumer_imports_allowed = true
 next_application = "photo"
-# Keep already-migrated UI compiling; this is not permission for new adoption.
-existing_foundation_consumers = ["sheets", "writer", "present", "photo", "motion"]
+# Keep already-migrated UI compiling; creative-v1 unlocks all 8 applications on apps/later.
+existing_foundation_consumers = ["sheets", "writer", "present", "photo", "motion", "video", "studio", "encode"]
 
 application_order = [
   "sheets",
@@ -32,6 +32,13 @@ allowed_active_prefixes = [
   "loom-sheets/",
   "loom-writer/",
   "loom-present/",
+  "loom-photo/",
+  "loom-motion/",
+  "loom-video/",
+  "loom-studio/",
+  "loom-encode/",
+  "loom-vision/",
+  "loom-plugin-sdk/",
   # UI-42 authorizes this exact responsive contract file only.
   "loom-design-bible/contracts/desktop-ui.toml",
   # Owner 2026-10-27: shared per-app accent schemes, with contrast review.
@@ -54,8 +61,8 @@ directions = ["ltr", "rtl"]
 sheets = "IN_PROGRESS"
 writer = "IN_PROGRESS"
 present = "IN_PROGRESS"
-photo = "LOCKED"
-motion = "LOCKED"
-video = "LOCKED"
-studio = "LOCKED"
-encode = "LOCKED"
+photo = "IN_PROGRESS"
+motion = "IN_PROGRESS"
+video = "IN_PROGRESS"
+studio = "IN_PROGRESS"
+encode = "IN_PROGRESS"

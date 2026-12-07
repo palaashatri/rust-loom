@@ -574,8 +574,13 @@ else:
     if baseline_root.exists() and any(path.is_file() for path in baseline_root.rglob("*")):
         errors.append("foundation baselines exist before human visual acceptance")
 
+workflow_phase = None
+workflow_path = ROOT / "loom-bootstrap/contracts/workflow.toml"
+if workflow_path.is_file():
+    workflow_phase = tomllib.loads(workflow_path.read_text(encoding="utf-8")).get("phase")
+
 for app in APPS:
-    if app in ("sheets", "writer", "present", "photo", "motion") and status == "ACCEPTED":
+    if (app in ("sheets", "writer", "present", "photo", "motion") or workflow_phase == "creative-v1") and status == "ACCEPTED":
         continue
     ui_root = ROOT / f"loom-{app}" / "crates" / f"loom-{app}-app" / "ui"
     if not ui_root.exists():

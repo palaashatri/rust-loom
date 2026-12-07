@@ -141,6 +141,37 @@ else:
                 or len(prefixes) != len(set(prefixes))
                 or set(prefixes) != office_prefixes):
             fail("office-v1 allowed_active_prefixes changed beyond approved scope")
+    elif phase == "creative-v1":
+        if foundation_status != "ACCEPTED":
+            fail("creative-v1 phase requires accepted foundation")
+        if workflow.get("foundation_gate", {}).get("status") != "ACCEPTED":
+            fail("creative-v1 foundation gate must remain ACCEPTED")
+        if workflow.get("application_development_locked") is not False:
+            fail("application development should be unlocked for creative-v1")
+        if workflow.get("consumer_imports_allowed") is not True:
+            fail("consumer imports should be allowed for creative-v1")
+        if workflow.get("next_application") not in ("photo", "motion", "video", "studio", "encode"):
+            fail("creative-v1 next_application must be one of the pending creative apps")
+        if workflow.get("existing_foundation_consumers") != list(APPS):
+            fail("creative-v1 existing foundation consumer list must include all apps")
+        for app in APPS:
+            if workflow.get("application_status", {}).get(app) != "IN_PROGRESS":
+                fail(f"{app} status must be IN_PROGRESS in creative-v1 phase")
+        creative_prefixes = {
+            ".agents/", ".github/", "AGENTS.md", "README.md",
+            "docs/",
+            "loom-bootstrap/", "loom-core/", "loom-sheets/", "loom-writer/",
+            "loom-present/", "loom-photo/", "loom-motion/", "loom-video/",
+            "loom-studio/", "loom-encode/", "loom-vision/", "loom-plugin-sdk/",
+            "loom-design-bible/contracts/desktop-ui.toml",
+            "loom-design-bible/tokens/loom.toml",
+        }
+        prefixes = workflow.get("allowed_active_prefixes")
+        if (not isinstance(prefixes, list)
+                or any(not isinstance(prefix, str) for prefix in prefixes)
+                or len(prefixes) != len(set(prefixes))
+                or set(prefixes) != creative_prefixes):
+            fail("creative-v1 allowed_active_prefixes changed beyond approved scope")
     elif phase == "photo":
         if foundation_status != "ACCEPTED":
             fail("photo phase requires accepted foundation")
@@ -273,6 +304,15 @@ elif phase == "office-v1":
         "ACTIVE APPLICATIONS: SHEETS, WRITER, PRESENT",
         "NEXT APPLICATION: PHOTO",
     )
+elif phase == "creative-v1":
+    truth_phrases = (
+        "ACTIVE PHASE: CREATIVE-V1",
+        "FOUNDATION STATUS: ACCEPTED",
+        "SUITE STATUS: ACCEPTANCE_BLOCKED",
+        "APPLICATION DEVELOPMENT: UNLOCKED",
+        "ACTIVE APPLICATIONS: SHEETS, WRITER, PRESENT, PHOTO, MOTION, VIDEO, STUDIO, ENCODE",
+        f"NEXT APPLICATION: {str(workflow.get('next_application', '')).upper()}",
+    )
 elif phase == "photo":
     truth_phrases = (
         "ACTIVE PHASE: PHOTO",
@@ -303,7 +343,7 @@ if phase:
     if [value.strip() for value in foundations] != [workflow.get("foundation_status")]:
         fail("docs/workflow/current.md current truth foundation status disagrees with workflow")
 
-if phase in ("audit-repair", "office-v1"):
+if phase in ("audit-repair", "office-v1", "creative-v1"):
     if phase == "audit-repair":
         gate_fields = {
             "APPLICATION DEVELOPMENT": "LOCKED",
@@ -312,6 +352,14 @@ if phase in ("audit-repair", "office-v1"):
             "NEXT APPLICATION": str(workflow.get("next_application", "")).upper(),
         }
         table_status_context = "during shared-recovery"
+    elif phase == "creative-v1":
+        gate_fields = {
+            "APPLICATION DEVELOPMENT": "UNLOCKED",
+            "SUITE STATUS": "ACCEPTANCE_BLOCKED",
+            "ACTIVE APPLICATIONS": "SHEETS, WRITER, PRESENT, PHOTO, MOTION, VIDEO, STUDIO, ENCODE",
+            "NEXT APPLICATION": str(workflow.get("next_application", "")).upper(),
+        }
+        table_status_context = "during creative-v1"
     else:
         gate_fields = {
             "APPLICATION DEVELOPMENT": "UNLOCKED",
@@ -358,6 +406,8 @@ if phase in ("audit-repair", "office-v1"):
 
 for app in APPS:
     if phase == "audit-repair" and app in workflow.get("existing_foundation_consumers", []):
+        continue
+    if phase == "creative-v1":
         continue
     if app in ("sheets", "writer", "present", "photo", "motion") and phase in (
         "sheets", "writer", "present", "photo", "motion", "office-v1",

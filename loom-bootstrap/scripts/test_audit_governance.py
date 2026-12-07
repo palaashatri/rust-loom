@@ -107,9 +107,8 @@ class GovernanceTests(unittest.TestCase):
 ]''',
             workflow, count=1, flags=re.DOTALL,
         )
-        workflow = workflow.replace('sheets = "IN_PROGRESS"', 'sheets = "LOCKED"', 1)
-        workflow = workflow.replace('writer = "IN_PROGRESS"', 'writer = "LOCKED"', 1)
-        workflow = workflow.replace('present = "IN_PROGRESS"', 'present = "LOCKED"', 1)
+        for app in ("sheets", "writer", "present", "photo", "motion", "video", "studio", "encode"):
+            workflow = re.sub(rf'^{app} = "[A-Z_]+"$', f'{app} = "LOCKED"', workflow, count=1, flags=re.MULTILINE)
         workflow_path.write_text(workflow, encoding="utf-8")
 
         truth = self.truth_text()
@@ -121,12 +120,12 @@ class GovernanceTests(unittest.TestCase):
             'APPLICATION DEVELOPMENT: LOCKED\nACTIVE REPAIR: SHARED-RECOVERY\nNEXT APPLICATION: SHEETS',
             truth, count=1,
         )
-        truth = truth.replace('| 1 | Sheets | ACCEPTANCE_BLOCKED | IN_PROGRESS |',
-                              '| 1 | Sheets | ACCEPTANCE_BLOCKED | LOCKED |', 1)
-        truth = truth.replace('| 2 | Writer | ACCEPTANCE_BLOCKED | IN_PROGRESS |',
-                              '| 2 | Writer | ACCEPTANCE_BLOCKED | LOCKED |', 1)
-        truth = truth.replace('| 3 | Present | ACCEPTANCE_BLOCKED | IN_PROGRESS |',
-                              '| 3 | Present | ACCEPTANCE_BLOCKED | LOCKED |', 1)
+        for order, name in ((1, "Sheets"), (2, "Writer"), (3, "Present"), (4, "Photo"), (5, "Motion"), (6, "Video"), (7, "Studio"), (8, "Encode")):
+            truth = re.sub(
+                rf"^\| {order} \| {name} \| [A-Z_]+ \| [A-Z_]+ \|",
+                f"| {order} | {name} | ACCEPTANCE_BLOCKED | LOCKED |",
+                truth, count=1, flags=re.MULTILINE,
+            )
         self.write_truth(truth)
         self.set_sheets_capability_status("ACCEPTANCE_BLOCKED")
 
@@ -158,12 +157,32 @@ class GovernanceTests(unittest.TestCase):
             workflow = re.sub(rf'^{app} = "[A-Z_]+"$',
                               f'{app} = "{status}"', workflow,
                               count=1, flags=re.MULTILINE)
-        if '"loom-writer/"' not in workflow:
-            workflow = workflow.replace(
-                '  "loom-sheets/",\n',
-                '  "loom-sheets/",\n  "loom-writer/",\n  "loom-present/",\n',
-                1,
-            )
+        workflow = re.sub(
+            r'existing_foundation_consumers = \[[^\]]+\]',
+            'existing_foundation_consumers = ["sheets", "writer", "present", "photo", "motion"]',
+            workflow,
+            count=1,
+        )
+        workflow = re.sub(
+            r'allowed_active_prefixes = \[.*?\n\]',
+            '''allowed_active_prefixes = [
+  ".agents/",
+  ".github/",
+  "AGENTS.md",
+  "README.md",
+  "docs/",
+  "loom-bootstrap/",
+  "loom-core/",
+  "loom-sheets/",
+  "loom-writer/",
+  "loom-present/",
+  "loom-design-bible/contracts/desktop-ui.toml",
+  "loom-design-bible/tokens/loom.toml",
+]''',
+            workflow,
+            count=1,
+            flags=re.DOTALL,
+        )
         workflow_path.write_text(workflow, encoding="utf-8")
 
         truth = self.truth_text()
@@ -192,6 +211,14 @@ class GovernanceTests(unittest.TestCase):
             count=1,
             flags=re.MULTILINE,
         )
+        for order, name in ((4, "Photo"), (5, "Motion"), (6, "Video"), (7, "Studio"), (8, "Encode")):
+            updated = re.sub(
+                rf"^\| {order} \| {name} \| [A-Z_]+ \| [A-Z_]+ \|",
+                f"| {order} | {name} | ACCEPTANCE_BLOCKED | LOCKED |",
+                updated,
+                count=1,
+                flags=re.MULTILINE,
+            )
         self.write_truth(updated)
         self.set_sheets_capability_status("ACCEPTANCE_BLOCKED")
 
@@ -515,6 +542,28 @@ class GovernanceTests(unittest.TestCase):
         path = self.root / "AGENTS.md"
         path.write_text(path.read_text() + "x" * 5120)
         self.rejects("AGENTS.md entrypoint exceeds")
+
+    def test_creative_v1_live_gate_passes(self):
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "loom-bootstrap/scripts/audit-governance.py")],
+            capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_creative_v1_cannot_promote_product_status_to_accepted(self):
+        for name in ("loom-bootstrap/contracts/workflow.toml", "loom-bootstrap/contracts/documentation.toml",
+                     "docs/workflow/current.md", "loom-bootstrap/scripts/audit-governance.py"):
+            shutil.copyfile(ROOT / name, self.root / name)
+        self.replace("current_truth", "| 4 | Photo | ACCEPTANCE_BLOCKED | IN_PROGRESS |",
+                     "| 4 | Photo | ACCEPTED | IN_PROGRESS |")
+        self.rejects("Photo product status must remain ACCEPTANCE_BLOCKED during creative-v1")
+
+    def test_creative_v1_rejects_unapproved_prefix(self):
+        shutil.copyfile(ROOT / "loom-bootstrap/contracts/workflow.toml", self.root / "loom-bootstrap/contracts/workflow.toml")
+        shutil.copyfile(ROOT / "docs/workflow/current.md", self.root / "docs/workflow/current.md")
+        shutil.copyfile(ROOT / "loom-bootstrap/scripts/audit-governance.py", self.root / "loom-bootstrap/scripts/audit-governance.py")
+        self.replace("loom-bootstrap/contracts/workflow.toml", '  "loom-photo/",', '  "loom-photo/",\n  "loom-unapproved/",')
+        self.rejects("creative-v1 allowed_active_prefixes changed beyond approved scope")
 
 
 if __name__ == "__main__":

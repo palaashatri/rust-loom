@@ -8,11 +8,11 @@ This file alone owns the current workflow gate and ordered quality/work table. R
 ## Active gate — read this before choosing a card
 
 ```text
-ACTIVE PHASE: OFFICE-V1
+ACTIVE PHASE: CREATIVE-V1
 FOUNDATION STATUS: ACCEPTED
 SUITE STATUS: ACCEPTANCE_BLOCKED
 APPLICATION DEVELOPMENT: UNLOCKED
-ACTIVE APPLICATIONS: SHEETS, WRITER, PRESENT
+ACTIVE APPLICATIONS: SHEETS, WRITER, PRESENT, PHOTO, MOTION, VIDEO, STUDIO, ENCODE
 NEXT APPLICATION: PHOTO
 ```
 
@@ -35,11 +35,11 @@ Quality and permission to work are different. The office-v1 owner grant permits 
 | 1 | Sheets | ACCEPTANCE_BLOCKED | IN_PROGRESS | 2026-12-01 GPUI-Kit Wave A–C & CI fix (`#49`–`#53`, tracked `#54`): macOS `cargo fmt --check`, strict Clippy (`-D warnings`), all 4 repo audits + 58 Python tests, `loom-sheets` **680/680** app + core tests, and `LOOM_FRAME_BENCH=enforce` (`--release --locked -- --test-threads=1`) **2/2 PASS** (`300k` scroll `p95=1.03 ms`, `16-image` scroll `p95=2.65 ms` — down from `17.87 ms`). Includes `renderer-skia` macOS Metal compositing (live RSS `159,744 KB` / ~156 MiB), `LoomSplitHandle` + persisted inspector width, `LoomToastStack`/`ToastQueue`, folder-variant `LoomTabStrip`, `ShapeKeyCache` chart geometry, `cache-rendering-hint`, and live `--perf-hud`. Open (`#54`): `PERF-01` (`NEEDS_REVIEW`: cross-platform native scroll/edit/reprojection & RSS), Linux/Windows final-tree re-runs, Gate 9 spoken speech (owner-deferred), `REC-02` full-volume disk-full. |
 | 2 | Writer | ACCEPTANCE_BLOCKED | IN_PROGRESS | 2026-12-01 GPUI-Kit Wave A–C (`#50`–`#52`, tracked `#54`): macOS `cargo fmt --check`, strict Clippy (`-D warnings`), all 4 repo audits + 58 Python tests, `loom-writer` **766/766** app + core tests, and `LOOM_FRAME_BENCH=enforce` (`--release --locked -- --test-threads=1`) **7/7 PASS** (`20p` keystroke `p95=8.73 ms`, `100p` keystroke `p95=16.43 ms`, `100x20` table `p95=13.73 ms`, `400p` scroll `p95=14.76 ms`). Includes `renderer-skia` macOS Metal compositing (live RSS `158,048 KB` / ~154 MiB), `LoomSplitHandle` + persisted outline/inspector widths, `LoomToastStack`/`ToastQueue`, segmented `LoomTabStrip`, virtualized outline list, and live `--perf-hud`. Open (`#54`): Linux/Windows final-tree re-runs, complex-script per-run modeling, Gate 9 spoken speech (owner-deferred), `REC-02` full-volume disk-full. |
 | 3 | Present | ACCEPTANCE_BLOCKED | IN_PROGRESS | 2026-12-01 GPUI-Kit Wave A–C & CI fix (`#49`–`#52`, tracked `#54`): macOS `cargo fmt --check`, strict Clippy (`-D warnings`), all 4 repo audits + 58 Python tests, `loom-present` **371/371** app + core tests, and `LOOM_FRAME_BENCH=enforce` (`--release --locked -- --test-threads=1`) **5/5 PASS** (`300 slides` `editor_render_ms p95=3.68 ms`, `transition_render_ms p95=2.23 ms`, `peak_rss_mb=124`, `render_panics=0/30`). Includes `renderer-skia` macOS Metal compositing (live RSS `173,136 KB` / ~169 MiB), `LoomSplitHandle` + persisted navigator/inspector widths, `LoomToastStack`/`ToastQueue`, segmented `LoomTabStrip`, `ShapeKeyCache` dynamic background, revision-gated `ObjectParts`, `cache-rendering-hint` on `MiniSlide`, and live `--perf-hud`. Open (`#54`): Windows/Linux final-tree re-runs, `GOV-09` per-run rich-text semantics, Gate 9 spoken speech (owner-deferred). |
-| 4 | Photo | ACCEPTANCE_BLOCKED | LOCKED | CODE-04/UI-16 repaired; CODE-14, UI-14/18 and visual checks remain |
-| 5 | Motion | ACCEPTANCE_BLOCKED | LOCKED | UI-17 still-frame parity verified; UI-14/18 and full video-render acceptance remain |
-| 6 | Video | ACCEPTANCE_BLOCKED | LOCKED | UI-25 repaired in code; UI-19/20 and real-media checks remain |
-| 7 | Studio | ACCEPTANCE_BLOCKED | LOCKED | CODE-10 repaired in code; audio and visual acceptance checks remain |
-| 8 | Encode | ACCEPTANCE_BLOCKED | LOCKED | CODE-09/UI-23 repaired in code; filesystem/media checks remain |
+| 4 | Photo | ACCEPTANCE_BLOCKED | IN_PROGRESS | CODE-04/UI-16 repaired; CODE-14, UI-14/18 and visual checks remain |
+| 5 | Motion | ACCEPTANCE_BLOCKED | IN_PROGRESS | UI-17 still-frame parity verified; UI-14/18 and full video-render acceptance remain |
+| 6 | Video | ACCEPTANCE_BLOCKED | IN_PROGRESS | UI-25 repaired in code; UI-19/20 and real-media checks remain |
+| 7 | Studio | ACCEPTANCE_BLOCKED | IN_PROGRESS | CODE-10 repaired in code; audio and visual acceptance checks remain |
+| 8 | Encode | ACCEPTANCE_BLOCKED | IN_PROGRESS | CODE-09/UI-23 repaired in code; filesystem/media checks remain |
 
 
 ## Done and pending by application — 2026-11-14
@@ -99,5 +99,7 @@ The latest recorded icon checkpoint includes Writer Clippy errors and incomplete
 **Owner scope — 2026-11-24.** The owner authorized addressing all open PR #28 audit items across Sheets, Writer, Present, and shared governance/core on a separate branch (`office-v1-audit-completion`), performing a live macOS visual and functional audit of all three applications with comparative parity ratings against Apple iWork and Microsoft Office, and **skipping human visual sign-off for Gate 2**. `ACCEPTANCE_BLOCKED` and `IN_PROGRESS` remain enforced under `office-v1` until remaining cross-platform, accessibility, and performance gates pass.
 
 **Owner scope — 2026-12-01.** The owner authorized autonomous sign-off handling for the GPUI-Kit-inspired UI/UX and performance polish pass (Waves A, B, and C), including refreshing `loom-core/crates/loom-ui/baselines/foundation/*.png` after visual inspection and full mechanical/audit verification. Wave A (`loom-ui` foundation polish: `LoomButton` size/variant/loading/open/caret/flat-base, `LoomButtonGroup`, `LoomInputGroup`, harmonized `input-border`/`input-border-hover` tokens, clearable `LoomSearchField`, `LoomKbd` + `LoomTooltip` on `LoomIconButton`, and refreshed `baselines/foundation/*.png`), Wave B (`LoomSplitHandle`, `LoomToast`/`LoomToastStack`/`LoomToasts`, multi-variant `LoomTabStrip`, and windowed virtualization for `LoomFontPicker`, Writer `PageThumbnailsPane`, and Present `SlideSorterGrid`), and Wave C (`LoomPerfHud`/`PerfHudSampler`, `ShapeKeyCache`, and selective `cache-rendering-hint: true` on virtualized thumbnail cards) passed all 3 repository audits, `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and workspace tests.
+
+**Owner scope — 2026-12-08 (`apps/later` creative suite).** The owner authorized unlocking `creative-v1` on `apps/later` to build out the five pending applications (`loom-photo`, `loom-motion`, `loom-video`, `loom-studio`, `loom-encode`) in serial order starting with **Loom Photo** (`#4`), using Apple alternatives and ArtCraft (`storytold`) as comparative QA references without waiving any acceptance gates. All applications remain `ACCEPTANCE_BLOCKED` until their applicable gates are independently proven.
 
 <!-- CURRENT TRUTH END -->
