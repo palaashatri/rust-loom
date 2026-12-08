@@ -331,16 +331,16 @@ impl PhotoCanvas {
         self.document.width = width;
         self.document.height = height;
         if let Some(sel) = self.document.selection.as_mut() {
-            sel.x *= sx;
-            sel.y *= sy;
-            sel.width *= sx;
-            sel.height *= sy;
+            sel.x = (sel.x * sx).clamp(0.0, (width - 1) as f32);
+            sel.y = (sel.y * sy).clamp(0.0, (height - 1) as f32);
+            sel.width = (sel.width * sx).clamp(1.0, (width as f32 - sel.x).max(1.0));
+            sel.height = (sel.height * sy).clamp(1.0, (height as f32 - sel.y).max(1.0));
         }
         if let Some(crop) = self.document.crop.as_mut() {
-            crop.x *= sx;
-            crop.y *= sy;
-            crop.width *= sx;
-            crop.height *= sy;
+            crop.x = (crop.x * sx).clamp(0.0, (width - 1) as f32);
+            crop.y = (crop.y * sy).clamp(0.0, (height - 1) as f32);
+            crop.width = (crop.width * sx).clamp(1.0, (width as f32 - crop.x).max(1.0));
+            crop.height = (crop.height * sy).clamp(1.0, (height as f32 - crop.y).max(1.0));
         }
         for layer in &mut self.document.layers {
             layer.transform = scale_fwd.compose(layer.transform).compose(scale_inv);
@@ -391,6 +391,9 @@ impl PhotoCanvas {
         }
         let upper = self.document.layers[index].clone();
         let lower = self.document.layers[index - 1].clone();
+        if upper.locked || lower.locked {
+            return Err("cannot merge locked layer".into());
+        }
         if index >= 2
             && (upper.kind == LayerKind::Adjustment
                 || upper.blend_mode != BlendMode::Normal
@@ -428,6 +431,8 @@ impl PhotoCanvas {
         dst.visible = upper.visible || lower.visible;
         dst.text_spec = None;
         dst.vector_spec = None;
+        dst.adjustment_type = None;
+        dst.adjustment_value = 0.0;
         self.set_layer_image(&lower.id, merged)?;
         self.document.active_layer_index = index - 1;
         Ok(true)

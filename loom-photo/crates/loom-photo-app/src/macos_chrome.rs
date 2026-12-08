@@ -30,14 +30,19 @@ pub(crate) fn apply_theme_name(app: &PhotoApp, theme: &str) {
     };
     let theme_global = app.global::<Theme>();
     theme_global.set_appearance(SharedString::from(normalized));
-    if normalized != "system" {
-        theme_global.set_active_theme(SharedString::from(normalized));
-    }
+    let resolved = if normalized == "system" {
+        loom_desktop::appearance::Appearance::System.resolve(theme_global.get_is_dark())
+    } else {
+        normalized
+    };
+    theme_global.set_active_theme(SharedString::from(resolved));
     if cfg!(target_os = "macos") {
         let handle = app.window().window_handle();
         loom_desktop::macos_window::apply(&handle, theme_global.get_active_theme().as_str());
     }
 }
+
+loom_desktop::ui_font_bindings!(PhotoApp, crate::Theme);
 
 pub(crate) fn sync_macos_window(app: &PhotoApp, dirty: bool, save_path: Option<&Path>) {
     if cfg!(target_os = "macos") {

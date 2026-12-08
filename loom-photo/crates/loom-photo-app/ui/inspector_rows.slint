@@ -123,8 +123,11 @@ export component PhotoPropertyRow inherits Rectangle {
             }
             Rectangle { horizontal-stretch: 1; background: transparent; }
             Text {
+                property <int> scaled-abs: Math.round(Math.abs(root.value) * 100.0);
+                property <int> whole-part: Math.floor(scaled-abs / 100.0);
+                property <int> frac-part: Math.mod(scaled-abs, 100);
                 text: (root.decimals > 0
-                    ? (Math.floor(root.value) + "." + (Math.mod(Math.round(root.value * 100.0), 100) < 10 ? "0" : "") + Math.mod(Math.round(root.value * 100.0), 100))
+                    ? ((root.value < 0 && scaled-abs > 0 ? "-" : "") + whole-part + "." + (frac-part < 10 ? "0" : "") + frac-part)
                     : Math.round(root.value)) + root.unit;
                 font-size: Theme.tokens.typography.caption;
                 font-weight: 600;

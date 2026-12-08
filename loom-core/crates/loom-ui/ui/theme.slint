@@ -157,7 +157,7 @@ export global Theme {
             : active-theme == "catppuccin-mocha" ? ThemeCatppuccinMocha.tokens
             : active-theme == "catppuccin-latte" ? ThemeCatppuccinLatte.tokens
             : light-tokens;
-        if ((active-theme == "light" || active-theme == "dark") && (application == "writer" || application == "sheets" || application == "present")) {
+        if ((active-theme == "light" || active-theme == "dark") && (application == "writer" || application == "sheets" || application == "present" || application == "photo")) {
             let accent = AppAccents.for-application(application, active-theme == "dark");
             tokens.palette.accent = accent.accent;
             tokens.palette.accent-hover = accent.accent-hover;

@@ -231,12 +231,17 @@ pub(crate) fn wire_pro_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
             if let Some(app) = app_ref.upgrade() {
                 {
                     let mut session = state.session.borrow_mut();
-                    let kind = session
-                        .canvas
-                        .document
-                        .active_layer()
-                        .and_then(|l| l.adjustment_type.clone())
-                        .unwrap_or_default();
+                    let kind = {
+                        let active = session.canvas.document.active_layer();
+                        if active.map_or(true, |l| l.locked || l.kind != LayerKind::Adjustment) {
+                            None
+                        } else {
+                            active.and_then(|l| l.adjustment_type.clone())
+                        }
+                    };
+                    let Some(kind) = kind else {
+                        return;
+                    };
                     let core_val = match kind.as_str() {
                         "exposure" => ui_val.clamp(-4.0, 4.0),
                         "temperature" | "tint" => (ui_val / 100.0).clamp(-1.0, 1.0),

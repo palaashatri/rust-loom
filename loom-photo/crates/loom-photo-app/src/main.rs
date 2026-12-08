@@ -46,7 +46,7 @@ const SAVE_FILENAME: &str = "untitled-photo.loomphoto";
 const PNG_EXPORT_FILENAME: &str = "loom-photo-export.png";
 const JPEG_EXPORT_FILENAME: &str = "loom-photo-export.jpg";
 
-loom_production::define_snapshot_recovery!(PHOTO_RECOVERY, "org.loom.photo", "loom.photo/1");
+// Recovery state is owned thread-safely in desktop_polish::PHOTO_RECOVERY.
 
 struct Args {
     screenshot: Option<String>,
@@ -460,22 +460,13 @@ fn refresh_photo_with_cache(
         session.canvas.composite()?
     };
     let dark_theme = Theme::get(app).get_is_dark();
-    let preview = if composite.width > 960 || composite.height > 640 {
-        let scale = (960.0 / composite.width as f32)
-            .min(640.0 / composite.height as f32)
-            .min(1.0);
-        let tw = (composite.width as f32 * scale).max(1.0).round() as u32;
-        let th = (composite.height as f32 * scale).max(1.0).round() as u32;
-        if mode == RefreshMode::InteractiveCanvas {
-            resize_fast_preview(&composite, tw, th)?
-        } else {
-            resize_bilinear(&composite, tw, th)?
-        }
+    let (max_w, max_h) = if mode == RefreshMode::InteractiveCanvas {
+        (960u32, 640u32)
     } else {
-        composite
+        (1920u32, 1280u32)
     };
     if mode == RefreshMode::Full {
-        let hist = preview.compute_histogram();
+        let hist = composite.compute_histogram();
         let curve_strength = app.get_curve_strength();
         let lut = (curve_strength > 0.5)
             .then(|| ToneCurveLUT::s_curve((curve_strength / 100.0).clamp(0.0, 2.0)));
@@ -489,6 +480,20 @@ fn refresh_photo_with_cache(
         }
         app.set_has_histogram(pixel_payloads > 0);
     }
+    let preview = if composite.width > max_w || composite.height > max_h {
+        let scale = (max_w as f32 / composite.width as f32)
+            .min(max_h as f32 / composite.height as f32)
+            .min(1.0);
+        let tw = (composite.width as f32 * scale).max(1.0).round() as u32;
+        let th = (composite.height as f32 * scale).max(1.0).round() as u32;
+        if mode == RefreshMode::InteractiveCanvas {
+            resize_fast_preview(&composite, tw, th)?
+        } else {
+            resize_bilinear(&composite, tw, th)?
+        }
+    } else {
+        composite
+    };
     app.set_preview_image(histogram::preview_with_checkerboard(&preview, dark_theme));
     desktop_polish::finish_perf_frame(perf_start);
     let has_renderable_content = pixel_payloads > 0
@@ -618,6 +623,7 @@ fn render_headless(args: &Args, output: &str) -> Result<(), String> {
     let app = PhotoApp::new().map_err(|error| error.to_string())?;
     app.set_local_menu_visible(!cfg!(target_os = "macos"));
     configure_direction(&app, args.rtl);
+    macos_chrome::apply_ui_font(&app, true);
     apply_theme(&app, &args.theme);
     configure_responsive_layout(&app, args.size);
     let session = PhotoSession::new(initial_canvas(args)?);
@@ -877,7 +883,7 @@ fn save_current_project(
         .map_err(|error| format!("failed to atomic write '{}': {error}", path.display()))?;
     *state.save_path.borrow_mut() = Some(path.clone());
     mark_clean(state);
-    match checkpoint_snapshot_recovery(bytes) {
+    match desktop_polish::checkpoint_recovery_bytes(bytes) {
         Ok(()) => set_status(app, format!("Saved {}", path.display())),
         Err(error) => set_status(
             app,
@@ -1421,44 +1427,25 @@ fn wire_tool_callback(app: &PhotoApp) {
     });
 }
 
-fn import_image_from_picker(app: &PhotoApp, state: &GuiState) {
-    match state.dialogs.open_file(&import_image_request(state)) {
-        Ok(Some(path)) => match load_raster_canvas(&path) {
-            Ok(canvas) => {
-                let layer_id = canvas
-                    .document
-                    .active_layer()
-                    .map(|layer| layer.id.clone())
-                    .unwrap_or_else(|| "unknown".into());
-                let mut session = PhotoSession::new(canvas);
-                session.bump_revision();
-                *state.session.borrow_mut() = session;
-                *state.save_path.borrow_mut() = None;
-                state.interaction.borrow_mut().wand_mask = None;
-                if let Err(error) = refresh_photo_with_state(app, state) {
-                    set_status(app, format!("Import preview failed: {error}"));
-                } else {
-                    set_status(
-                        app,
-                        format!(
-                            "Imported real raster layer {layer_id}; save as a Loom Photo project to preserve edits"
-                        ),
-                    );
-                }
-            }
-            Err(error) => set_status(app, format!("Import failed: {error}")),
-        },
-        Ok(None) => set_status(app, "Import cancelled"),
-        Err(error) => set_status(app, format!("Import dialog failed: {error}")),
-    }
-}
-
 fn wire_import_callback(app: &PhotoApp, state: &Rc<GuiState>) {
-    let state = state.clone();
-    let app_ref = app.as_weak();
+    let (state, app_ref) = (state.clone(), app.as_weak());
     app.on_import_image(move || {
-        if let Some(app) = app_ref.upgrade() {
-            import_image_from_picker(&app, &state);
+        let Some(app) = app_ref.upgrade() else { return };
+        match state.dialogs.open_file(&import_image_request(&state)) {
+            Ok(Some(path)) => match load_raster_canvas(&path) {
+                Ok(canvas) => {
+                    let mut session = PhotoSession::new(canvas);
+                    session.bump_revision();
+                    *state.session.borrow_mut() = session;
+                    *state.save_path.borrow_mut() = None;
+                    state.interaction.borrow_mut().wand_mask = None;
+                    let _ = refresh_photo_with_state(&app, &state);
+                    set_status(&app, format!("Imported {}", path.display()));
+                }
+                Err(error) => set_status(&app, format!("Import failed: {error}")),
+            },
+            Ok(None) => set_status(&app, "Import cancelled"),
+            Err(error) => set_status(&app, format!("Import dialog failed: {error}")),
         }
     });
 }
@@ -1512,11 +1499,12 @@ fn main() -> Result<(), String> {
     macos_chrome::install_macos_app_icon();
     app.set_local_menu_visible(!cfg!(target_os = "macos"));
     configure_direction(&app, args.rtl);
+    macos_chrome::apply_ui_font(&app, true);
     apply_theme(&app, &args.theme);
     app.window()
         .set_size(PhysicalSize::new(args.size.0, args.size.1));
     configure_responsive_layout(&app, args.size);
-    let recovered = initialize_snapshot_recovery()?;
+    let recovered = desktop_polish::initialize_recovery()?;
     let mut restored_from_recovery = false;
     let initial = if args.open.is_some() {
         initial_canvas(&args)?
@@ -1576,6 +1564,24 @@ fn main() -> Result<(), String> {
     {
         let state = state.clone();
         let app_ref = app.as_weak();
+        app.on_request_quit(move || {
+            if let Some(app) = app_ref.upgrade() {
+                if photo_is_dirty(&state) {
+                    state
+                        .pending_replacement
+                        .set(Some(PendingReplacement::Close));
+                    app.set_save_changes_document(SharedString::from("current photo"));
+                    app.set_save_changes_open(true);
+                    return;
+                }
+            }
+            desktop_polish::clear_recovery_on_clean_exit();
+            let _ = slint::quit_event_loop();
+        });
+    }
+    {
+        let state = state.clone();
+        let app_ref = app.as_weak();
         app.window().on_close_requested(move || {
             if let Some(app) = app_ref.upgrade() {
                 if photo_is_dirty(&state) {
@@ -1587,12 +1593,13 @@ fn main() -> Result<(), String> {
                     return slint::CloseRequestResponse::KeepWindowShown;
                 }
             }
+            desktop_polish::clear_recovery_on_clean_exit();
             slint::CloseRequestResponse::HideWindow
         });
     }
     app.show().map_err(|error| error.to_string())?;
     let res = slint::run_event_loop().map_err(|error| error.to_string());
-    let _ = checkpoint_snapshot_recovery(Vec::new());
+    desktop_polish::clear_recovery_on_clean_exit();
     res
 }
 

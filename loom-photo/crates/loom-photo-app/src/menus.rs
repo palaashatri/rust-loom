@@ -51,6 +51,8 @@ pub(crate) const SUPPORTED_COMMANDS: &[&str] = &[
     "view.zoom_in",
     "view.zoom_out",
     "view.zoom_actual",
+    "view.zoom_fit",
+    "app.quit",
     "theme.dark",
     "theme.light",
     "theme.high-contrast",
@@ -316,11 +318,13 @@ pub(crate) fn dispatch_command(app: &PhotoApp, id: &str) -> bool {
             let z = app.get_zoom_value();
             app.set_zoom_value((z - 25.0).max(25.0));
         }
-        "view.zoom_actual" => {
+        "view.zoom_actual" => app.set_zoom_value(100.0),
+        "view.zoom_fit" => {
             app.set_zoom_value(72.0);
             app.set_viewport_pan_x(0.0);
             app.set_viewport_pan_y(0.0);
         }
+        "app.quit" => app.invoke_request_quit(),
         id if id.starts_with("theme.") => {
             app.invoke_apply_theme((&id["theme.".len()..]).into());
         }
@@ -375,6 +379,8 @@ pub(crate) fn is_photo_menu_command(id: &str) -> bool {
             | "view.zoom_in"
             | "view.zoom_out"
             | "view.zoom_actual"
+            | "view.zoom_fit"
+            | "app.quit"
             | "theme.dark"
             | "theme.light"
             | "theme.high-contrast"

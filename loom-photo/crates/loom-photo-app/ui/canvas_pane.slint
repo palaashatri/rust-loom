@@ -119,28 +119,6 @@ export component PhotoWorkspacePane inherits Rectangle {
         toggle-compare => { root.toggle-compare(); }
     }
 
-    if root.layers-visible : LoomSplitHandle {
-        x: Theme.rtl ? parent.width - rail-w - layers-w - 4px : rail-w + layers-w;
-        height: parent.height;
-        target-width <=> root.layers-width;
-        default-width: 224px;
-        min-width-limit: 180px;
-        max-width-limit: 320px;
-        direction: Theme.rtl ? -1.0 : 1.0;
-        width-committed(w) => { LoomPanelLayout.left-width-committed(w); }
-    }
-
-    if root.inspector-visible : LoomSplitHandle {
-        x: Theme.rtl ? insp-w : parent.width - insp-w - 4px;
-        height: parent.height;
-        target-width <=> root.inspector-width;
-        default-width: 300px;
-        min-width-limit: 260px;
-        max-width-limit: 380px;
-        direction: Theme.rtl ? 1.0 : -1.0;
-        width-committed(w) => { LoomPanelLayout.right-width-committed(w); }
-    }
-
     if root.rail-visible : PhotoToolRail {
         x: Theme.rtl ? parent.width - rail-w : 0px;
         width: rail-w;
@@ -180,5 +158,27 @@ export component PhotoWorkspacePane inherits Rectangle {
         invert-mask => { root.invert-mask(); }
         merge-down => { root.merge-down(); }
         flatten-image => { root.flatten-image(); }
+    }
+
+    if root.layers-visible : LoomSplitHandle {
+        x: Theme.rtl ? parent.width - rail-w - layers-w - 4px : rail-w + layers-w;
+        height: parent.height;
+        target-width <=> root.layers-width;
+        default-width: 224px;
+        min-width-limit: 180px;
+        max-width-limit: 320px;
+        direction: Theme.rtl ? -1.0 : 1.0;
+        width-committed(w) => { LoomPanelLayout.left-width-committed(w); }
+    }
+
+    if root.inspector-visible : LoomSplitHandle {
+        x: Theme.rtl ? insp-w : parent.width - insp-w - 4px;
+        height: parent.height;
+        target-width <=> root.inspector-width;
+        default-width: 300px;
+        min-width-limit: 260px;
+        max-width-limit: 380px;
+        direction: Theme.rtl ? 1.0 : -1.0;
+        width-committed(w) => { LoomPanelLayout.right-width-committed(w); }
     }
 }

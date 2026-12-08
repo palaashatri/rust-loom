@@ -358,6 +358,29 @@ impl PhotoDocument {
                     layer.id
                 ));
             }
+            if let Some(s) = &layer.text_spec {
+                if !s.x.is_finite()
+                    || !s.y.is_finite()
+                    || !s.font_size.is_finite()
+                    || s.font_size <= 0.0
+                {
+                    return Err(format!("text layer '{}' has invalid spec", layer.id));
+                }
+            }
+            if let Some(s) = &layer.vector_spec {
+                if !s.rect.x.is_finite()
+                    || !s.rect.y.is_finite()
+                    || !s.rect.width.is_finite()
+                    || !s.rect.height.is_finite()
+                    || s.rect.width <= 0.0
+                    || s.rect.height <= 0.0
+                    || !s.stroke_width.is_finite()
+                    || s.stroke_width < 0.0
+                    || !s.corner_radius.is_finite()
+                {
+                    return Err(format!("vector layer '{}' has invalid spec", layer.id));
+                }
+            }
             layer.transform.validate()?;
             self.canvas_transform.compose(layer.transform).validate()?;
             layer
@@ -1944,8 +1967,11 @@ impl PhotoCanvas {
                 ),
                 LayerKind::Text => {
                     if let Some(spec) = &layer.text_spec {
-                        let source =
-                            rasterize_text_layer(spec, self.document.width, self.document.height)?;
+                        let source = rasterize_text_layer_cached(
+                            spec,
+                            self.document.width,
+                            self.document.height,
+                        )?;
                         let mask = self.layer_masks.get(&layer.id);
                         blend_transformed_image(
                             &mut output,
@@ -1958,7 +1984,7 @@ impl PhotoCanvas {
                 }
                 LayerKind::Vector => {
                     if let Some(spec) = &layer.vector_spec {
-                        let source = rasterize_vector_layer(
+                        let source = rasterize_vector_layer_cached(
                             spec,
                             self.document.width,
                             self.document.height,
@@ -3173,10 +3199,13 @@ impl PhotoDocument {
             let opacity = layer.opacity;
             let adjustment_value = layer.adjustment_value;
             feed.push_str(&format!(
-                "layer:{id}:{name}:{kind}:{visible}:opacity:{opacity}:blend:{blend}:adj:{adjustment}:{adjustment_value}:transform:{:?}:crop:{:?}:source:{:?}\n",
+                "layer:{id}:{name}:{kind}:{visible}:locked:{}:opacity:{opacity}:blend:{blend}:adj:{adjustment}:{adjustment_value}:transform:{:?}:crop:{:?}:source:{:?}:text:{:?}:vec:{:?}\n",
+                layer.locked,
                 layer.transform,
                 layer.crop,
                 layer.source_digest,
+                layer.text_spec,
+                layer.vector_spec,
             ));
         }
         let active = self.active_layer_index;

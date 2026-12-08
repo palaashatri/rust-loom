@@ -321,11 +321,11 @@ export component PhotoOverlays inherits Rectangle {
         width: parent.width; height: parent.height; background: #00000066;
         TouchArea { clicked => { save-changes-focus.focus(); } }
         Rectangle {
-            width: min(440px, parent.width - 48px); height: 220px;
+            width: min(440px, parent.width - 48px); height: save-changes-layout.preferred-height;
             x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
             border-radius: Theme.tokens.metrics.radius-large; border-width: 1px;
             border-color: Theme.palette().border; background: Theme.palette().surface;
-            VerticalLayout { spacing: Theme.tokens.space.md; padding: Theme.tokens.space.xl;
+            save-changes-layout := VerticalLayout { spacing: Theme.tokens.space.md; padding: Theme.tokens.space.xl;
                 Text { text: "Save changes?"; font-size: Theme.tokens.typography.heading; font-weight: 700; color: Theme.palette().ink; }
                 Text { text: "Save changes to " + root.save-changes-document + " before replacing it?"; color: Theme.palette().ink-secondary; wrap: word-wrap; vertical-stretch: 1; }
                 HorizontalLayout { spacing: Theme.tokens.space.sm; alignment: end;
@@ -365,6 +365,6 @@ export component PhotoOverlays inherits Rectangle {
 
     LoomPerfHud {
         x: 16px;
-        y: 52px;
+        y: 88px;
     }
 }

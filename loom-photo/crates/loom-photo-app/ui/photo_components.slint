@@ -121,7 +121,7 @@ export component PhotoCanvas inherits Rectangle {
                     } else if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
                         canvas-focus.focus();
                         root.canvas-pointer-down(nx, ny, event.modifiers.alt);
-                    } else if (event.button == PointerEventButton.left && event.kind == PointerEventKind.up) {
+                    } else if ((event.button == PointerEventButton.left && event.kind == PointerEventKind.up) || event.kind == PointerEventKind.cancel) {
                         root.canvas-pointer-up(nx, ny);
                     }
                 }
@@ -137,9 +137,15 @@ export component PhotoCanvas inherits Rectangle {
                     }
                 }
                 scroll-event(event) => {
-                    if (event.delta-y != 0px) {
-                        let step = event.delta-y > 0px ? 10.0 : -10.0;
-                        root.zoom-value = clamp(root.zoom-value + step, 25.0, 400.0);
+                    if (event.modifiers.control || event.modifiers.meta) {
+                        if (event.delta-y != 0px) {
+                            let step = event.delta-y > 0px ? 10.0 : -10.0;
+                            root.zoom-value = clamp(root.zoom-value + step, 25.0, 400.0);
+                            return accept;
+                        }
+                    } else if (event.delta-x != 0px || event.delta-y != 0px) {
+                        root.viewport-pan-x += event.delta-x;
+                        root.viewport-pan-y += event.delta-y;
                         return accept;
                     }
                     return reject;
@@ -183,7 +189,7 @@ export component PhotoCanvas inherits Rectangle {
                             let ny = (viewport.y + bounds-y + parent.y + self.mouse-y - viewport.y) / max(1px, viewport.height);
                             if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
                                 root.layer-handle-drag-start(corner, nx, ny);
-                            } else if (event.button == PointerEventButton.left && event.kind == PointerEventKind.up) {
+                            } else if ((event.button == PointerEventButton.left && event.kind == PointerEventKind.up) || event.kind == PointerEventKind.cancel) {
                                 root.layer-handle-drag-end();
                             }
                         }

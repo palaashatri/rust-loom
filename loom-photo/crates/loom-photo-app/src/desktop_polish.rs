@@ -20,6 +20,54 @@ thread_local! {
     static PHOTO_RECOVERY_PENDING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+static PHOTO_RECOVERY: std::sync::Mutex<Option<loom_production::snapshot::SnapshotRecovery>> =
+    std::sync::Mutex::new(None);
+
+pub(crate) fn initialize_recovery() -> Result<Option<Vec<u8>>, String> {
+    let mut recovery = loom_production::snapshot::SnapshotRecovery::open("org.loom.photo")
+        .map_err(|e| e.to_string())?;
+    let restored = recovery.take_restored_payload();
+    if let Ok(mut guard) = PHOTO_RECOVERY.lock() {
+        *guard = Some(recovery);
+    }
+    Ok(restored)
+}
+
+pub(crate) fn record_recovery_bytes(bytes: Vec<u8>) -> Result<(), String> {
+    let mut guard = PHOTO_RECOVERY
+        .lock()
+        .map_err(|_| "recovery lock poisoned".to_string())?;
+    if let Some(recovery) = guard.as_mut() {
+        recovery
+            .record("photo state", bytes)
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    } else {
+        Ok(())
+    }
+}
+
+pub(crate) fn checkpoint_recovery_bytes(bytes: Vec<u8>) -> Result<(), String> {
+    let mut guard = PHOTO_RECOVERY
+        .lock()
+        .map_err(|_| "recovery lock poisoned".to_string())?;
+    if let Some(recovery) = guard.as_mut() {
+        recovery
+            .checkpoint("loom-photo-package/v1", bytes)
+            .map_err(|e| e.to_string())
+    } else {
+        Ok(())
+    }
+}
+
+pub(crate) fn clear_recovery_on_clean_exit() {
+    if let Ok(mut guard) = PHOTO_RECOVERY.lock() {
+        if let Some(recovery) = guard.take() {
+            let _ = recovery.clear();
+        }
+    }
+}
+
 struct RecoveryWorkerState {
     pending: Option<loom_photo_core::PhotoCanvas>,
 }
@@ -49,7 +97,7 @@ fn recovery_worker_queue() -> &'static (std::sync::Mutex<RecoveryWorkerState>, s
                     };
                     if let Some(canvas) = canvas {
                         let ok = loom_photo_core::save_photo_canvas(&canvas)
-                            .and_then(|bytes| crate::record_snapshot_recovery("photo state", bytes))
+                            .and_then(record_recovery_bytes)
                             .is_ok();
                         if ok {
                             backoff_ms = 500;
