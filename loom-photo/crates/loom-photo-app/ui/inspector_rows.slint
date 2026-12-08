@@ -109,9 +109,11 @@ export component PhotoPropertyRow inherits Rectangle {
     callback drag-started;
     callback drag-ended;
 
+    vertical-stretch: 0;
+    height: row-layout.preferred-height;
     background: transparent;
 
-    VerticalLayout {
+    row-layout := VerticalLayout {
         spacing: Theme.tokens.space.xs;
         HorizontalLayout {
             Text {
@@ -177,6 +179,7 @@ export component PhotoLayerRow inherits Rectangle {
         padding-left: Theme.tokens.space.sm;
         padding-right: Theme.tokens.space.sm;
         spacing: Theme.tokens.space.sm;
+        cross-axis-alignment: center;
 
         Rectangle {
             width: 24px;

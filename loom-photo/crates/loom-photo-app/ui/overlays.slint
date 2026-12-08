@@ -124,14 +124,14 @@ export component PhotoOverlays inherits Rectangle {
         TouchArea { }
         Rectangle {
             width: min(440px, parent.width - 48px);
-            height: 310px;
+            height: new-doc-layout.preferred-height;
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             border-radius: Theme.tokens.metrics.radius-large;
             border-width: 1px;
             border-color: Theme.palette().border;
             background: Theme.palette().surface;
-            VerticalLayout {
+            new-doc-layout := VerticalLayout {
                 padding: Theme.tokens.space.xl;
                 spacing: Theme.tokens.space.md;
                 Text { text: "New Document"; font-size: Theme.tokens.typography.heading; font-weight: 700; color: Theme.palette().ink; }
@@ -213,14 +213,14 @@ export component PhotoOverlays inherits Rectangle {
         TouchArea { }
         Rectangle {
             width: min(380px, parent.width - 48px);
-            height: 200px;
+            height: resize-doc-layout.preferred-height;
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             border-radius: Theme.tokens.metrics.radius-large;
             border-width: 1px;
             border-color: Theme.palette().border;
             background: Theme.palette().surface;
-            VerticalLayout {
+            resize-doc-layout := VerticalLayout {
                 padding: Theme.tokens.space.xl;
                 spacing: Theme.tokens.space.md;
                 Text { text: "Resize Canvas"; font-size: Theme.tokens.typography.heading; font-weight: 700; color: Theme.palette().ink; }
@@ -281,14 +281,14 @@ export component PhotoOverlays inherits Rectangle {
         TouchArea { }
         Rectangle {
             width: min(360px, parent.width - 48px);
-            height: 170px;
+            height: rename-layer-layout.preferred-height;
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             border-radius: Theme.tokens.metrics.radius-large;
             border-width: 1px;
             border-color: Theme.palette().border;
             background: Theme.palette().surface;
-            VerticalLayout {
+            rename-layer-layout := VerticalLayout {
                 padding: Theme.tokens.space.xl;
                 spacing: Theme.tokens.space.md;
                 Text { text: "Rename Layer"; font-size: Theme.tokens.typography.heading; font-weight: 700; color: Theme.palette().ink; }
