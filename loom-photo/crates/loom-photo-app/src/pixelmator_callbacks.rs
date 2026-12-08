@@ -49,13 +49,20 @@ pub(crate) fn wire(app: &PhotoApp, state: &Rc<GuiState>) {
                         l.kind == LayerKind::Adjustment
                             && l.adjustment_type.as_deref() == Some(kind_str.as_str())
                     });
+                    if let Some(idx) = existing_idx {
+                        if session.canvas.document.layers[idx].locked
+                            || (session.canvas.document.layers[idx].adjustment_value - core_val)
+                                .abs()
+                                < f32::EPSILON
+                        {
+                            return;
+                        }
+                    }
                     if should_checkpoint_slider(&state) {
                         session.checkpoint();
                     }
                     if let Some(idx) = existing_idx {
-                        if !session.canvas.document.layers[idx].locked {
-                            session.canvas.document.layers[idx].adjustment_value = core_val;
-                        }
+                        session.canvas.document.layers[idx].adjustment_value = core_val;
                     } else {
                         let id = (1..)
                             .map(|n| format!("adj-{kind_str}-{n}"))
@@ -238,11 +245,6 @@ pub(crate) fn wire(app: &PhotoApp, state: &Rc<GuiState>) {
         let app_ref = app.as_weak();
         studio.on_feather_mask(move |radius| {
             if let Some(app) = app_ref.upgrade() {
-                let has_selection = state.session.borrow().canvas.document.selection.is_some();
-                if !has_selection {
-                    app.invoke_duplicate_layer();
-                    return;
-                }
                 let res = {
                     let mut session = state.session.borrow_mut();
                     let active = session.canvas.document.active_layer().cloned();
@@ -432,11 +434,13 @@ pub(crate) fn sync_studio_state(
         studio.set_sidebar_blend_mode(app.get_active_blend_mode());
         studio.set_sidebar_opacity((active.opacity * 100.0).clamp(0.0, 100.0));
         studio.set_sidebar_locked(active.locked);
-        if let Some(spec) = &active.text_spec {
-            studio.set_text_draft(SharedString::from(spec.text.as_str()));
-            studio.set_text_size(spec.font_size);
-            studio.set_text_bold(spec.bold);
-            studio.set_text_italic(spec.italic);
+        if mode == RefreshMode::Full {
+            if let Some(spec) = &active.text_spec {
+                studio.set_text_draft(SharedString::from(spec.text.as_str()));
+                studio.set_text_size(spec.font_size);
+                studio.set_text_bold(spec.bold);
+                studio.set_text_italic(spec.italic);
+            }
         }
         if let Some(spec) = &active.vector_spec {
             studio.set_shape_kind(match spec.shape {

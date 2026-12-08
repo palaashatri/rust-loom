@@ -92,7 +92,9 @@ export component PhotoWorkspacePane inherits Rectangle {
         flip-horizontal => { root.canvas-context-menu(0px, 0px); }
         crop-to-selection => { }
         zoom-fit => { root.zoom-value = 72.0; root.viewport-pan-x = 0px; root.viewport-pan-y = 0px; }
-        zoom-actual => { root.zoom-value = 100.0; }
+        zoom-actual => {
+            root.zoom-value = clamp(max(root.document-width * 1px / max(1px, root.width - rail-w - layers-w - insp-w), root.document-height * 1px / max(1px, root.height - 36px)) * 100.0, 25.0, 400.0);
+        }
     }
 
     PhotoCanvas {
@@ -130,7 +132,7 @@ export component PhotoWorkspacePane inherits Rectangle {
         canvas-pointer-move(nx, ny) => { root.canvas-pointer-move(nx, ny); }
         canvas-pointer-up(nx, ny) => { root.canvas-pointer-up(nx, ny); }
         canvas-hover(nx, ny) => { root.canvas-hover(nx, ny); }
-        canvas-context-menu(cx, cy) => { root.canvas-context-menu(cx + (Theme.rtl ? insp-w : rail-w + layers-w), cy + 44px); }
+        canvas-context-menu(cx, cy) => { root.canvas-context-menu(cx + (Theme.rtl ? insp-w : rail-w + layers-w), cy + 80px); }
         layer-handle-drag-start(c, nx, ny) => { root.layer-handle-drag-start(c, nx, ny); }
         layer-handle-drag-move(c, nx, ny) => { root.layer-handle-drag-move(c, nx, ny); }
         layer-handle-drag-end => { root.layer-handle-drag-end(); }

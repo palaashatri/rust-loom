@@ -207,13 +207,29 @@ export component PhotoCanvas inherits Rectangle {
                         vertical-alignment: center;
                     }
                 }
-                TouchArea {
+                split_scope := FocusScope {
                     x: -13px;
                     width: 28px;
-                    mouse-cursor: MouseCursor.ew-resize;
-                    moved => {
-                        if (self.pressed) {
-                            PhotoStudioState.split-position = clamp((parent.x + self.x + self.mouse-x - viewport.image-content-x) / max(1px, viewport.image-content-width), 0.05, 0.95);
+                    key-pressed(event) => {
+                        if (event.text == Key.LeftArrow) {
+                            PhotoStudioState.split-position = clamp(PhotoStudioState.split-position - 0.05, 0.05, 0.95);
+                            return accept;
+                        }
+                        if (event.text == Key.RightArrow) {
+                            PhotoStudioState.split-position = clamp(PhotoStudioState.split-position + 0.05, 0.05, 0.95);
+                            return accept;
+                        }
+                        reject
+                    }
+                    TouchArea {
+                        width: 100%;
+                        height: 100%;
+                        mouse-cursor: MouseCursor.ew-resize;
+                        clicked => { split_scope.focus(); }
+                        moved => {
+                            if (self.pressed) {
+                                PhotoStudioState.split-position = clamp((viewport.image-content-x + viewport.image-content-width * PhotoStudioState.split-position + split_scope.x + self.mouse-x - viewport.image-content-x) / max(1px, viewport.image-content-width), 0.05, 0.95);
+                            }
                         }
                     }
                 }

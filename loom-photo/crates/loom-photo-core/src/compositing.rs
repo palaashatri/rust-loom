@@ -451,38 +451,65 @@ pub fn gaussian_blur_premultiplied(image: &RgbaImage, radius: u32) -> RgbaImage 
     let mut tmp = vec![0.0f32; w * h * 4];
     for _pass in 0..3 {
         for y in 0..h {
-            for x in 0..w {
-                let x0 = x.saturating_sub(r);
-                let x1 = (x + r).min(w - 1);
-                let count = (x1 - x0 + 1) as f32;
-                let mut acc = [0.0f32; 4];
-                for sx in x0..=x1 {
-                    let idx = (y * w + sx) * 4;
-                    for c in 0..4 {
-                        acc[c] += premul[idx + c];
-                    }
+            let row = y * w;
+            let init_end = r.min(w - 1);
+            let mut acc = [0.0f32; 4];
+            for sx in 0..=init_end {
+                let idx = (row + sx) * 4;
+                for c in 0..4 {
+                    acc[c] += premul[idx + c];
                 }
-                let dst = (y * w + x) * 4;
+            }
+            let mut count = (init_end + 1) as f32;
+            for x in 0..w {
+                let dst = (row + x) * 4;
                 for c in 0..4 {
                     tmp[dst + c] = acc[c] / count;
                 }
+                if x >= r {
+                    let sub = (row + x - r) * 4;
+                    for c in 0..4 {
+                        acc[c] -= premul[sub + c];
+                    }
+                    count -= 1.0;
+                }
+                if x + r + 1 < w {
+                    let add = (row + x + r + 1) * 4;
+                    for c in 0..4 {
+                        acc[c] += premul[add + c];
+                    }
+                    count += 1.0;
+                }
             }
         }
-        for y in 0..h {
-            for x in 0..w {
-                let y0 = y.saturating_sub(r);
-                let y1 = (y + r).min(h - 1);
-                let count = (y1 - y0 + 1) as f32;
-                let mut acc = [0.0f32; 4];
-                for sy in y0..=y1 {
-                    let idx = (sy * w + x) * 4;
-                    for c in 0..4 {
-                        acc[c] += tmp[idx + c];
-                    }
+        for x in 0..w {
+            let init_end = r.min(h - 1);
+            let mut acc = [0.0f32; 4];
+            for sy in 0..=init_end {
+                let idx = (sy * w + x) * 4;
+                for c in 0..4 {
+                    acc[c] += tmp[idx + c];
                 }
+            }
+            let mut count = (init_end + 1) as f32;
+            for y in 0..h {
                 let dst = (y * w + x) * 4;
                 for c in 0..4 {
                     premul[dst + c] = acc[c] / count;
+                }
+                if y >= r {
+                    let sub = ((y - r) * w + x) * 4;
+                    for c in 0..4 {
+                        acc[c] -= tmp[sub + c];
+                    }
+                    count -= 1.0;
+                }
+                if y + r + 1 < h {
+                    let add = ((y + r + 1) * w + x) * 4;
+                    for c in 0..4 {
+                        acc[c] += tmp[add + c];
+                    }
+                    count += 1.0;
                 }
             }
         }
@@ -493,7 +520,7 @@ pub fn gaussian_blur_premultiplied(image: &RgbaImage, radius: u32) -> RgbaImage 
         if a_byte == 0 {
             px.copy_from_slice(&[0, 0, 0, 0]);
         } else {
-            let a = a_byte as f32 / 255.0;
+            let a = premul[i * 4 + 3] / 255.0;
             px[0] = (premul[i * 4] / a).round().clamp(0.0, 255.0) as u8;
             px[1] = (premul[i * 4 + 1] / a).round().clamp(0.0, 255.0) as u8;
             px[2] = (premul[i * 4 + 2] / a).round().clamp(0.0, 255.0) as u8;

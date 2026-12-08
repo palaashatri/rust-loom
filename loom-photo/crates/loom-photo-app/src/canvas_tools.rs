@@ -76,7 +76,7 @@ pub(crate) enum ActiveGesture {
         last_y: f32,
         offset_x: f32,
         offset_y: f32,
-        snapshot: loom_photo_core::RgbaImage,
+        snapshot: std::rc::Rc<loom_photo_core::RgbaImage>,
     },
     Marquee {
         start_x: f32,

@@ -172,6 +172,10 @@ impl PhotoCanvas {
             .get(&active.id)
             .ok_or_else(|| "active layer has no pixels".to_string())?
             .clone();
+        let composed = self.document.canvas_transform.compose(active.transform);
+        let inv = composed
+            .inverse()
+            .ok_or_else(|| "singular layer transform".to_string())?;
         let w = self.document.width;
         let h = self.document.height;
         let mut out = RgbaImage::transparent(w, h)?;
@@ -186,8 +190,14 @@ impl PhotoCanvas {
                     .and_then(|m| m.get(idx).copied())
                     .map_or(true, |v| v > 0);
                 if selected {
-                    if let Some(px) = src.pixel(x, y) {
-                        let _ = out.set_pixel(x, y, px);
+                    let dx = x as f32 + 0.5;
+                    let dy = y as f32 + 0.5;
+                    let lx = (inv.a * dx + inv.c * dy + inv.tx).floor() as i32;
+                    let ly = (inv.b * dx + inv.d * dy + inv.ty).floor() as i32;
+                    if lx >= 0 && ly >= 0 && (lx as u32) < src.width && (ly as u32) < src.height {
+                        if let Some(px) = src.pixel(lx as u32, ly as u32) {
+                            let _ = out.set_pixel(x, y, px);
+                        }
                     }
                 }
             }
@@ -217,15 +227,38 @@ impl PhotoCanvas {
             .min(1.0);
         let tw = (dw as f32 * scale).max(1.0).round() as u32;
         let th = (dh as f32 * scale).max(1.0).round() as u32;
+        let inv = self
+            .document
+            .layers
+            .iter()
+            .find(|l| l.id == layer_id)
+            .and_then(|l| {
+                self.document
+                    .canvas_transform
+                    .compose(l.transform)
+                    .inverse()
+            });
         let mut img = RgbaImage::transparent(tw, th).ok()?;
         let mut any_masked = false;
         for y in 0..th {
-            let sy = ((y as f32 / th as f32) * dh as f32) as u32;
-            let sy = sy.min(dh - 1);
+            let sy = ((y as f32 / th as f32) * dh as f32).min((dh - 1) as f32);
             for x in 0..tw {
-                let sx = ((x as f32 / tw as f32) * dw as f32) as u32;
-                let sx = sx.min(dw - 1);
-                let m = mask[(sy * dw + sx) as usize];
+                let sx = ((x as f32 / tw as f32) * dw as f32).min((dw - 1) as f32);
+                let (lx, ly) = if let Some(inv) = inv {
+                    let dx = sx + 0.5;
+                    let dy = sy + 0.5;
+                    (
+                        (inv.a * dx + inv.c * dy + inv.tx).floor() as i32,
+                        (inv.b * dx + inv.d * dy + inv.ty).floor() as i32,
+                    )
+                } else {
+                    (sx as i32, sy as i32)
+                };
+                let m = if lx >= 0 && ly >= 0 && (lx as u32) < dw && (ly as u32) < dh {
+                    mask[(ly as u32 * dw + lx as u32) as usize]
+                } else {
+                    255
+                };
                 let inv = 255u8.saturating_sub(m);
                 let alpha = ((inv as f32 / 255.0) * 145.0).round() as u8;
                 if alpha > 0 {

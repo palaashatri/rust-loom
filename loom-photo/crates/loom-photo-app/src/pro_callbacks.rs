@@ -1141,7 +1141,7 @@ fn wire_canvas_pointer_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
                                     last_y: dy,
                                     offset_x: offset.0,
                                     offset_y: offset.1,
-                                    snapshot,
+                                    snapshot: std::rc::Rc::new(snapshot),
                                 });
                             mark_mutated(&state);
                             let _ =
