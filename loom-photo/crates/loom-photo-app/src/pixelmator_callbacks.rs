@@ -469,6 +469,7 @@ pub(crate) fn sync_studio_state(
     mode: RefreshMode,
 ) {
     let studio = app.global::<PhotoStudioState>();
+    crate::photo_features::sync_export_estimate(app, session);
     studio.set_header_title(app.get_project_name());
     studio.set_header_meta(app.get_dimensions_text());
     if let Some(active) = session.canvas.document.active_layer() {

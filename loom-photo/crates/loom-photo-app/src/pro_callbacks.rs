@@ -972,6 +972,9 @@ fn wire_canvas_pointer_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
                 let session = state.session.borrow();
                 canvas_tools::norm_to_doc(&session, nx, ny)
             };
+            if crate::photo_features::pointer_down(&app, &state, tool, dx, dy) {
+                return;
+            }
             match tool {
                 1 => {
                     let settings = state.interaction.borrow().stroke_settings();
@@ -1309,7 +1312,12 @@ fn wire_canvas_pointer_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
     {
         let state = state.clone();
         let app_ref = app.as_weak();
-        app.on_canvas_pointer_up(move |_nx, _ny| {
+        app.on_canvas_pointer_up(move |nx, ny| {
+            if let Some(a) = app_ref.upgrade() {
+                if crate::photo_features::pointer_up(&a, &state, nx, ny) {
+                    return;
+                }
+            }
             let taken = state.interaction.borrow_mut().active_gesture.take();
             let did_mutate = match taken {
                 Some(ActiveGesture::Marquee { checkpointed, .. }) => checkpointed,

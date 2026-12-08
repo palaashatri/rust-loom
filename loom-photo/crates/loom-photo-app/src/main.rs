@@ -33,6 +33,7 @@ mod lifecycle;
 mod macos_chrome;
 mod menus;
 mod palette;
+mod photo_features;
 mod pixelmator_callbacks;
 mod pro_callbacks;
 mod sample_doc;
@@ -580,6 +581,8 @@ fn photo_tool_state(tool: &str) -> (i32, bool) {
         "text" => (7, false),
         "shape" | "vector" => (8, false),
         "repair" => (9, false),
+        "gradient" => (10, false),
+        "bucket" | "fill" => (11, false),
         _ => (0, false),
     }
 }
@@ -617,6 +620,7 @@ enum PaletteAction {
     ToggleInspector,
     ExportPng,
     ExportJpeg,
+    Studio(&'static str),
 }
 
 struct PaletteCommand {
@@ -1970,6 +1974,7 @@ fn wire_all_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
     desktop_polish::wire_desktop_polish(app);
     pro_callbacks::wire_pro_callbacks(app, state);
     pixelmator_callbacks::wire(app, state);
+    photo_features::wire(app, state);
 
     wire_responsive_layout(app, state.clone());
     wire_add_layer_callback(app, state);

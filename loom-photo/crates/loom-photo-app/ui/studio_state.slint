@@ -47,6 +47,19 @@ export global PhotoStudioState {
     callback apply-photo-preset(string);
     callback reset-all-adjustments;
 
+    in-out property <int> gradient-kind: 0;
+    in-out property <float> fill-tolerance: 24.0;
+    in property <string> export-estimate: "";
+    in property <bool> has-copied-adjustments: false;
+    callback export-webp;
+    callback copy-adjustments;
+    callback paste-adjustments;
+    callback revert-to-original;
+    callback apply-tone-points(float, float, float);
+    callback new-pixel-layer;
+    callback show-start-hub;
+    callback show-welcome-guide;
+
     in-out property <string> sidebar-blend-mode: "Normal";
     in-out property <float> sidebar-opacity: 100.0;
     in-out property <bool> sidebar-locked: false;

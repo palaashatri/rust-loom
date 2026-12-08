@@ -4,6 +4,7 @@ import {
 import { Theme } from "theme.slint";
 import { PhotoPropertyRow } from "inspector_rows.slint";
 import { PhotoStudioState } from "studio_state.slint";
+import { ToneCurveEditor } from "tone_curve_editor.slint";
 
 export component PhotoAdjustPanel inherits VerticalLayout {
     in property <bool> has-histogram: false;
@@ -249,8 +250,15 @@ export component PhotoAdjustPanel inherits VerticalLayout {
         LoomButton { label: "Split Compare"; size: "sm"; selected: PhotoStudioState.split-compare; clicked => { PhotoStudioState.toggle-split-compare(); } }
         LoomButton { label: "Reset All"; size: "sm"; clicked => { PhotoStudioState.reset-all-adjustments(); } }
     }
+    HorizontalLayout {
+        spacing: 4px;
+        LoomButton { label: "Copy Adj."; size: "sm"; clicked => { PhotoStudioState.copy-adjustments(); } }
+        LoomButton { label: "Paste Adj."; size: "sm"; enabled: PhotoStudioState.has-copied-adjustments; clicked => { PhotoStudioState.paste-adjustments(); } }
+        LoomButton { label: "Revert Original"; size: "sm"; clicked => { PhotoStudioState.revert-to-original(); } }
+    }
 
     LoomSectionHeader { title: "Tone Curve"; }
+    ToneCurveEditor { enabled: root.active-layer-transform-enabled; }
     PhotoPropertyRow {
         label: "S-Curve";
         unit: "%";

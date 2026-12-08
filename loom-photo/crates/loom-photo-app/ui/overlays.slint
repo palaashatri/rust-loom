@@ -3,6 +3,9 @@ import {
     LoomToastStack, LoomToasts, LoomPerfHud, LocalMenuEntry, LocalMenuPopup,
 } from "foundation.slint";
 import { Theme } from "theme.slint";
+import { PhotoStartHubModal } from "start_hub.slint";
+import { PhotoWelcomeGuideModal } from "welcome_guide.slint";
+import { PhotoColorPickerModal } from "color_picker_popover.slint";
 
 export component PhotoToolbarOverflow inherits Rectangle {
     in property <bool> inspector-visible: false;
@@ -368,4 +371,8 @@ export component PhotoOverlays inherits Rectangle {
         x: 16px;
         y: 88px;
     }
+
+    PhotoStartHubModal { }
+    PhotoWelcomeGuideModal { }
+    PhotoColorPickerModal { }
 }

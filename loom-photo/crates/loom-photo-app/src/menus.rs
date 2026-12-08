@@ -17,6 +17,12 @@ pub(crate) const SUPPORTED_COMMANDS: &[&str] = &[
     "file.export_png",
     "file.export_jpeg",
     "file.export_ora",
+    "file.start_hub",
+    "file.welcome_guide",
+    "file.export_webp",
+    "image.copy_adjustments",
+    "image.paste_adjustments",
+    "image.revert_original",
     "edit.undo",
     "edit.redo",
     "edit.select_all",
@@ -88,6 +94,10 @@ pub(crate) fn build_photo_menu_bar(app: &PhotoApp) -> MenuBar {
             ),
             MenuItem::action("file.export_jpeg", "Export as JPEG..."),
             MenuItem::action("file.export_ora", "Export OpenRaster (.ora)..."),
+            MenuItem::action("file.export_webp", "Export as WebP..."),
+            MenuItem::Separator,
+            MenuItem::action("file.start_hub", "Start Hub..."),
+            MenuItem::action("file.welcome_guide", "Welcome Guide"),
         ],
         vec![
             MenuItem::action("edit.deselect", "Deselect"),
@@ -133,6 +143,9 @@ pub(crate) fn build_photo_menu_bar(app: &PhotoApp) -> MenuBar {
                 vec![
                     MenuItem::action("image.auto_enhance", "Auto Enhance"),
                     MenuItem::action("image.auto_levels", "Auto Levels"),
+                    MenuItem::action("image.copy_adjustments", "Copy Adjustments"),
+                    MenuItem::action("image.paste_adjustments", "Paste Adjustments"),
+                    MenuItem::action("image.revert_original", "Revert to Original"),
                     MenuItem::Separator,
                     MenuItem::action("image.flip_h", "Flip Horizontal"),
                     MenuItem::action("image.flip_v", "Flip Vertical"),
@@ -304,6 +317,12 @@ pub(crate) fn dispatch_command(app: &PhotoApp, id: &str) -> bool {
         "file.export_png" => app.invoke_export_png(),
         "file.export_jpeg" => app.invoke_export_jpeg(),
         "file.export_ora" => app.invoke_export_ora(),
+        "file.start_hub"
+        | "file.welcome_guide"
+        | "file.export_webp"
+        | "image.copy_adjustments"
+        | "image.paste_adjustments"
+        | "image.revert_original" => crate::photo_features::studio_action(app, id),
         "edit.undo" => app.invoke_undo(),
         "edit.redo" => app.invoke_redo(),
         "edit.select_all" => app.invoke_select_all_canvas(),
@@ -379,6 +398,12 @@ pub(crate) fn is_photo_menu_command(id: &str) -> bool {
             | "file.export_png"
             | "file.export_jpeg"
             | "file.export_ora"
+            | "file.start_hub"
+            | "file.welcome_guide"
+            | "file.export_webp"
+            | "image.copy_adjustments"
+            | "image.paste_adjustments"
+            | "image.revert_original"
             | "edit.undo"
             | "edit.redo"
             | "edit.select_all"

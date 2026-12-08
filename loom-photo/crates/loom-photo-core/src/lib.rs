@@ -2,6 +2,7 @@
 pub mod canvas_ops;
 mod compositing;
 mod mask_ops;
+pub mod paint_tools;
 pub mod selection_ops;
 pub mod vector_text;
 pub use canvas_ops::*;

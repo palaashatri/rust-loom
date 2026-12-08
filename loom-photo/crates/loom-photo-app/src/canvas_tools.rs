@@ -112,7 +112,7 @@ pub(crate) fn norm_to_doc_unclamped(session: &PhotoSession, nx: f32, ny: f32) ->
     (nx * w, ny * h)
 }
 
-fn doc_to_active_layer_point(
+pub(crate) fn doc_to_active_layer_point(
     session: &PhotoSession,
     dx: f32,
     dy: f32,

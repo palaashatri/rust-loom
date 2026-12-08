@@ -61,6 +61,8 @@ export component PhotoToolOptionsBar inherits Rectangle {
                         : root.active-tool == 7 ? "Text"
                         : root.active-tool == 8 ? "Shape"
                         : root.active-tool == 9 ? "Repair"
+                        : root.active-tool == 10 ? "Gradient"
+                        : root.active-tool == 11 ? "Paint Bucket"
                         : "Arrange";
                     font-size: Theme.tokens.typography.caption;
                     font-weight: 700;
@@ -96,6 +98,27 @@ export component PhotoToolOptionsBar inherits Rectangle {
                 clicked => { PhotoStudioState.toggle-mask-overlay(); }
             }
             if root.active-tool == 5 : Text { text: "Alt+Click: source"; font-size: Theme.tokens.typography.caption; color: Theme.palette().ink-secondary; vertical-alignment: center; }
+        }
+
+        if root.active-tool == 10 && !root.pan-mode : HorizontalLayout {
+            spacing: Theme.tokens.space.xs;
+            LoomButton { label: "Linear"; size: "sm"; selected: PhotoStudioState.gradient-kind == 0; clicked => { PhotoStudioState.gradient-kind = 0; } }
+            LoomButton { label: "Radial"; size: "sm"; selected: PhotoStudioState.gradient-kind == 1; clicked => { PhotoStudioState.gradient-kind = 1; } }
+            Text { text: "Drag: foreground → background"; font-size: Theme.tokens.typography.caption; color: Theme.palette().ink-secondary; vertical-alignment: center; }
+        }
+
+        if root.active-tool == 11 && !root.pan-mode : HorizontalLayout {
+            spacing: Theme.tokens.space.xs;
+            LoomButton { label: "Tol-"; size: "sm"; clicked => { PhotoStudioState.fill-tolerance = max(0.0, PhotoStudioState.fill-tolerance - 8.0); } }
+            Text { text: "Tol " + Math.round(PhotoStudioState.fill-tolerance); font-size: Theme.tokens.typography.caption; color: Theme.palette().ink; vertical-alignment: center; }
+            LoomButton { label: "Tol+"; size: "sm"; clicked => { PhotoStudioState.fill-tolerance = min(128.0, PhotoStudioState.fill-tolerance + 8.0); } }
+        }
+
+        if (root.active-tool == 1 || root.active-tool == 4 || root.active-tool == 5 || root.active-tool == 9 || root.active-tool == 10 || root.active-tool == 11) && root.active-layer-kind != "Pixel" && root.active-layer-kind != "None" && !root.pan-mode : LoomButton {
+            label: "New Pixel Layer";
+            size: "sm";
+            variant: "primary";
+            clicked => { PhotoStudioState.new-pixel-layer(); }
         }
 
         if (root.active-tool == 2 || root.active-tool == 6) && !root.pan-mode : HorizontalLayout {
