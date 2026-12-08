@@ -8,7 +8,7 @@ Scope: all eight applications (Sheets, Writer, Present, Photo, Motion, Video, St
 - GUI: `Xvfb :99` at 1600×1000×24 with no window manager. Input came from `xdotool` and screenshots from ImageMagick `import`. Without a window manager, X keyboard focus must be set with `xdotool windowfocus` before typing; keystrokes lost before that were harness artifacts and are not reported. Window-close requests were sent as `WM_DELETE_WINDOW` (python-xlib).
 - Formula engine: a scratch (uncommitted) `examples/hostile.rs` harness against `loom-sheets-core`, one formula per process under a 2–4 GB `RLIMIT_AS` cap, with wall time and peak RSS recorded.
 - Interop: an "ordinary documents" corpus, produced by [`gen_corpus.py`](gen_corpus.py) (python-docx 1.2.0, openpyxl 3.1.5, xlsxwriter 3.2.9, python-pptx 1.0.2, Pillow), plus LibreOffice 24.2 headless round trips (`soffice --convert-to docx/odt/pptx/xlsx`). DOCX and PPTX went through `loom-writer-cli import-docx` and `loom-present-cli import-pptx`; XLSX through `loom_sheets_core::import_xlsx_sheets`, then export and re-import.
-- Regression baseline on this host: the Sheets core and CLI suites passed (all `ok`, 0 failed). The Writer and Present core/CLI runs are recorded in the Gate results section.
+- Regression baseline on this host: the existing core/CLI suites pass (see Gate results). Every defect below passes those suites.
 
 ## Reproductions
 
@@ -69,8 +69,27 @@ Roughly 80 other edge formulas (error propagation, `ROUND` halves, `MOD` of nega
 
 ## Gate results
 
-Recorded only as observed. Debug build of every workspace: Sheets, Writer, Present, Photo, Motion, Video and Encode built; Studio built after installing `libasound2-dev`. Core/CLI suites on this host: see the issue list. The full app suites, Clippy and the frame benchmarks were not run in this pass.
+Recorded only as observed. Debug build of every workspace: Sheets, Writer, Present, Photo, Motion, Video and Encode built; Studio built after installing `libasound2-dev`. Core/CLI test suites on this host (`cargo test` on the core and CLI packages): Sheets 567 passed (2 ignored), Writer 623 passed (3 ignored), Present 157 passed (2 ignored), 0 failed. The repository audits passed. The full app suites, Clippy and the frame benchmarks were not run in this pass.
 
 ## Issues filed
 
-Filled in when the issues are created.
+| Issue | App | Finding |
+|---|---|---|
+| [#97](https://github.com/palaashatri/rust-loom/issues/97) | Sheets | Large-range formula exhausts memory and aborts; crash recovery replays it every launch |
+| [#98](https://github.com/palaashatri/rust-loom/issues/98) | Sheets | `Nan`/`inf`/`Infinity` text become IEEE numbers; XLSX round trip gives `#NUM!` |
+| [#99](https://github.com/palaashatri/rust-loom/issues/99) | Sheets | Deeply nested formulas overflow the stack (no parser nesting limit) |
+| [#100](https://github.com/palaashatri/rust-loom/issues/100) | Sheets | Whole-column ranges, array constants, empty arguments and common functions unsupported; `NOW()` not snapshotted |
+| [#101](https://github.com/palaashatri/rust-loom/issues/101) | Sheets | Typed percentages, currency, dates and fractions stay text |
+| [#102](https://github.com/palaashatri/rust-loom/issues/102) | Sheets CLI | Cannot read `.loomtable`; writes legacy `.loomsheet`; `create` writes demo data |
+| [#103](https://github.com/palaashatri/rust-loom/issues/103) | Writer | Ordinary Word/LibreOffice DOCX files are rejected |
+| [#104](https://github.com/palaashatri/rust-loom/issues/104) | Writer | Merged table cells silently split on import |
+| [#105](https://github.com/palaashatri/rust-loom/issues/105) | Writer | False complex-script warning on every LibreOffice-saved DOCX |
+| [#106](https://github.com/palaashatri/rust-loom/issues/106) | Writer, Photo | Exit with no window when the launch file cannot be opened |
+| [#107](https://github.com/palaashatri/rust-loom/issues/107) | Present | PPTX placeholder geometry wrong (layouts not read; 4:3 double scaling) |
+| [#108](https://github.com/palaashatri/rust-loom/issues/108) | Present | Speaker notes and bullet levels dropped silently; false OLE warning for charts |
+| [#109](https://github.com/palaashatri/rust-loom/issues/109) | Present | "Saved" after import; no Quit on Linux |
+| [#110](https://github.com/palaashatri/rust-loom/issues/110) | Linux | Open/Save silently do nothing without xdg-desktop-portal |
+| [#111](https://github.com/palaashatri/rust-loom/issues/111) | Office apps | Menu, inspector and status-bar polish |
+| [#112](https://github.com/palaashatri/rust-loom/issues/112) | Creative apps | Live UI findings in Photo, Motion, Video, Studio, Encode |
+
+Observations on existing issues, not filed as new issues: the [#93](https://github.com/palaashatri/rust-loom/issues/93) caret repro is fixed on Linux at this commit, and [#94](https://github.com/palaashatri/rust-loom/issues/94) did not reproduce for an imported Present text box on Linux.
