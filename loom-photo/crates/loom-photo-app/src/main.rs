@@ -1449,6 +1449,7 @@ fn main() -> Result<(), String> {
         });
     }
     app.show().map_err(|error| error.to_string())?;
+    let _ = menu_service.install_menu_bar(&build_photo_menu_bar(&app));
     #[cfg(target_os = "macos")]
     {
         let weak = app.as_weak();
@@ -1466,6 +1467,9 @@ fn main() -> Result<(), String> {
             }
         })
         .ok();
+    }
+    if !args.smoke && !args.palette && args.open.is_none() && !restored_from_recovery {
+        app.global::<PhotoStartHubState>().set_open(true);
     }
     app.invoke_focus_app();
     let res = slint::run_event_loop().map_err(|error| error.to_string());
