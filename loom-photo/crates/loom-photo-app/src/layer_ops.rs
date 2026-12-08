@@ -249,16 +249,16 @@ pub(crate) fn merge_down_active(session: &mut PhotoSession) -> Result<(), String
     if idx == 0 {
         return Err("no layer below to merge into".into());
     }
-    if session.canvas.document.layers[idx].locked || session.canvas.document.layers[idx - 1].locked
-    {
+    let upper = &session.canvas.document.layers[idx];
+    let lower = &session.canvas.document.layers[idx - 1];
+    if upper.locked || lower.locked {
         return Err("cannot merge locked layer".into());
     }
-    session.checkpoint();
-    if let Err(e) = session.canvas.merge_down(idx) {
-        let _ = session.undo();
-        return Err(e);
+    if upper.kind != LayerKind::Pixel || lower.kind != LayerKind::Pixel {
+        return Err("merge down requires two pixel layers".into());
     }
-    Ok(())
+    session.checkpoint();
+    session.canvas.merge_down(idx).map(|_| ())
 }
 
 pub(crate) fn flatten_all_layers(session: &mut PhotoSession) -> Result<(), String> {

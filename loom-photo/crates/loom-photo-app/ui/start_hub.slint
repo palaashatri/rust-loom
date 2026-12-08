@@ -1,0 +1,272 @@
+import { LoomButton } from "foundation.slint";
+import { Theme } from "theme.slint";
+
+export struct PhotoStartHubRecentItem {
+    name: string,
+    path: string,
+    subtitle: string,
+}
+
+export global PhotoStartHubState {
+    in-out property <bool> open: false;
+    in-out property <int> sidebar-tab: 0;
+    in-out property <[PhotoStartHubRecentItem]> recents: [];
+
+    callback open-recent(string);
+    callback open-project();
+    callback import-image();
+    callback create-template(string);
+    callback open-welcome-guide();
+    callback close-hub();
+}
+
+component StartHubSidebarItem inherits Rectangle {
+    in property <string> label: "";
+    in property <bool> active: false;
+    callback clicked();
+
+    height: 36px;
+    border-radius: Theme.tokens.metrics.radius-medium;
+    background: root.active
+        ? Theme.palette().selection-soft
+        : (item-touch.has-hover ? Theme.palette().surface-sunken : transparent);
+    accessible-role: tab;
+    accessible-label: root.label;
+    accessible-checked: root.active;
+    accessible-action-default => { root.clicked(); }
+
+    if root.active : Rectangle {
+        x: 0px; y: 6px; width: 3px; height: parent.height - 12px;
+        border-radius: 1.5px; background: Theme.palette().accent;
+    }
+
+    HorizontalLayout {
+        padding-left: Theme.tokens.space.md;
+        padding-right: Theme.tokens.space.md;
+        alignment: start;
+        Text {
+            text: root.label;
+            font-size: Theme.type.body;
+            font-weight: root.active ? 700 : 500;
+            color: root.active ? Theme.palette().accent : Theme.palette().ink;
+            vertical-alignment: center;
+        }
+    }
+
+    item-touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+component TemplateCard inherits Rectangle {
+    in property <string> title: "";
+    in property <string> subtitle: "";
+    in property <color> swatch-a: #3b82f6;
+    in property <color> swatch-b: #1e293b;
+    callback clicked();
+
+    horizontal-stretch: 1;
+    height: 112px;
+    border-radius: Theme.tokens.metrics.radius-medium;
+    background: card-touch.pressed ? Theme.palette().surface-sunken
+        : card-touch.has-hover ? Theme.palette().surface-raised : Theme.palette().panel;
+    border-width: 1px;
+    border-color: card-touch.has-hover ? Theme.palette().accent : Theme.palette().border;
+    accessible-role: button;
+    accessible-label: root.title + " " + root.subtitle;
+    accessible-action-default => { root.clicked(); }
+
+    VerticalLayout {
+        padding: Theme.tokens.space.sm;
+        spacing: 6px;
+        Rectangle {
+            height: 54px;
+            border-radius: Theme.tokens.metrics.radius-small;
+            background: @linear-gradient(135deg, root.swatch-a 0%, root.swatch-b 100%);
+        }
+        Text {
+            text: root.title;
+            font-size: Theme.type.body;
+            font-weight: 600;
+            color: Theme.palette().ink;
+            overflow: elide;
+        }
+        Text {
+            text: root.subtitle;
+            font-size: Theme.type.caption;
+            color: Theme.palette().ink-secondary;
+            overflow: elide;
+        }
+    }
+
+    card-touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+export component PhotoStartHubModal inherits Rectangle {
+    in property <bool> open: PhotoStartHubState.open;
+    width: 100%;
+    height: 100%;
+    visible: root.open;
+    background: Theme.palette().scrim;
+
+    TouchArea { }
+
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: min(820px, parent.width - 48px);
+        height: min(560px, parent.height - 48px);
+        border-radius: Theme.tokens.metrics.radius-large;
+        background: Theme.palette().surface-raised;
+        border-width: 1px;
+        border-color: Theme.palette().border;
+        drop-shadow-blur: 24px;
+        drop-shadow-color: #00000040;
+
+        HorizontalLayout {
+            Rectangle {
+                width: 196px;
+                background: Theme.palette().panel;
+                border-radius: Theme.tokens.metrics.radius-large;
+                VerticalLayout {
+                    padding: Theme.tokens.space.md;
+                    spacing: Theme.tokens.space.xs;
+                    Text {
+                        text: "Loom Photo";
+                        font-size: Theme.type.title;
+                        font-weight: 700;
+                        color: Theme.palette().ink;
+                    }
+                    Text {
+                        text: "Start Hub";
+                        font-size: Theme.type.caption;
+                        color: Theme.palette().ink-secondary;
+                    }
+                    Rectangle { height: 8px; }
+                    StartHubSidebarItem {
+                        label: "Templates";
+                        active: PhotoStartHubState.sidebar-tab == 0;
+                        clicked => { PhotoStartHubState.sidebar-tab = 0; }
+                    }
+                    StartHubSidebarItem {
+                        label: "Recent Projects";
+                        active: PhotoStartHubState.sidebar-tab == 1;
+                        clicked => { PhotoStartHubState.sidebar-tab = 1; }
+                    }
+                    Rectangle { vertical-stretch: 1; }
+                    LoomButton {
+                        label: "Open Project…";
+                        clicked => { PhotoStartHubState.open-project(); }
+                    }
+                    LoomButton {
+                        label: "Import Image…";
+                        clicked => { PhotoStartHubState.import-image(); }
+                    }
+                    LoomButton {
+                        label: "Welcome Guide";
+                        clicked => { PhotoStartHubState.open-welcome-guide(); }
+                    }
+                }
+            }
+
+            VerticalLayout {
+                padding: Theme.tokens.space.lg;
+                spacing: Theme.tokens.space.md;
+                horizontal-stretch: 1;
+
+                HorizontalLayout {
+                    spacing: Theme.tokens.space.md;
+                    Text {
+                        text: PhotoStartHubState.sidebar-tab == 0 ? "Choose a Canvas or Sample" : "Recent Projects";
+                        font-size: Theme.type.title;
+                        font-weight: 600;
+                        color: Theme.palette().ink;
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                    }
+                    LoomButton {
+                        label: "Close";
+                        clicked => { PhotoStartHubState.close-hub(); }
+                    }
+                }
+
+                if PhotoStartHubState.sidebar-tab == 0 : VerticalLayout {
+                    spacing: Theme.tokens.space.md;
+                    vertical-stretch: 1;
+                    HorizontalLayout {
+                        spacing: Theme.tokens.space.md;
+                        TemplateCard {
+                            title: "Alpine Golden Hour";
+                            subtitle: "Sample • Multi-layer";
+                            swatch-a: #f59e0b; swatch-b: #1e3a8a;
+                            clicked => { PhotoStartHubState.create-template("alpine-golden-hour"); }
+                        }
+                        TemplateCard {
+                            title: "4K 16:9";
+                            subtitle: "3840 × 2160 px";
+                            swatch-a: #38bdf8; swatch-b: #0f172a;
+                            clicked => { PhotoStartHubState.create-template("4k-16-9"); }
+                        }
+                        TemplateCard {
+                            title: "Square 1:1";
+                            subtitle: "1080 × 1080 px";
+                            swatch-a: #a855f7; swatch-b: #312e81;
+                            clicked => { PhotoStartHubState.create-template("square-1-1"); }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: Theme.tokens.space.md;
+                        TemplateCard {
+                            title: "Portrait 4:5";
+                            subtitle: "1080 × 1350 px";
+                            swatch-a: #ec4899; swatch-b: #4c1d95;
+                            clicked => { PhotoStartHubState.create-template("portrait-4-5"); }
+                        }
+                        TemplateCard {
+                            title: "Print A4 300 DPI";
+                            subtitle: "2480 × 3508 px";
+                            swatch-a: #10b981; swatch-b: #064e3b;
+                            clicked => { PhotoStartHubState.create-template("print-a4-300dpi"); }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+                    Rectangle { vertical-stretch: 1; }
+                }
+
+                if PhotoStartHubState.sidebar-tab == 1 : VerticalLayout {
+                    spacing: Theme.tokens.space.xs;
+                    vertical-stretch: 1;
+                    for item in PhotoStartHubState.recents : Rectangle {
+                        height: 44px;
+                        border-radius: Theme.tokens.metrics.radius-small;
+                        background: rec-touch.has-hover ? Theme.palette().surface-sunken : Theme.palette().panel;
+                        HorizontalLayout {
+                            padding-left: Theme.tokens.space.md;
+                            padding-right: Theme.tokens.space.md;
+                            Text {
+                                text: item.name;
+                                font-size: Theme.type.body;
+                                font-weight: 600;
+                                color: Theme.palette().ink;
+                                horizontal-stretch: 1;
+                                vertical-alignment: center;
+                            }
+                            Text {
+                                text: item.subtitle;
+                                font-size: Theme.type.caption;
+                                color: Theme.palette().ink-secondary;
+                                vertical-alignment: center;
+                            }
+                        }
+                        rec-touch := TouchArea {
+                            clicked => { PhotoStartHubState.open-recent(item.path); }
+                        }
+                    }
+                    if PhotoStartHubState.recents.length == 0 : Text {
+                        text: "No recent projects yet. Open or create a canvas to get started.";
+                        color: Theme.palette().ink-secondary;
+                        font-size: Theme.type.body;
+                    }
+                }
+            }
+        }
+    }
+}

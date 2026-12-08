@@ -2,6 +2,7 @@ import {
     LoomButton, LoomSectionHeader, LoomSegmentedControl, LoomTextField, LoomToggle,
 } from "foundation.slint";
 import { Theme } from "theme.slint";
+import { PhotoStudioState } from "studio_state.slint";
 import { PhotoPropertyRow } from "inspector_rows.slint";
 
 export component PhotoEffectsPanel inherits VerticalLayout {
@@ -94,22 +95,27 @@ export component PhotoEffectsPanel inherits VerticalLayout {
 
     LoomSectionHeader { title: "Text & Vector"; }
     LoomTextField {
-        value <=> root.text-draft;
+        value <=> PhotoStudioState.text-draft;
         placeholder: "Text content...";
     }
-    PhotoPropertyRow { label: "Font Size"; unit: " px"; minimum: 12; maximum: 144; value <=> root.text-size; }
+    PhotoPropertyRow { label: "Font Size"; unit: " px"; minimum: 12; maximum: 144; value <=> PhotoStudioState.text-size; }
     HorizontalLayout {
         spacing: Theme.tokens.space.xs;
-        LoomButton { label: "B"; size: "sm"; selected: root.text-bold; clicked => { root.text-bold = !root.text-bold; } }
-        LoomButton { label: "I"; size: "sm"; selected: root.text-italic; clicked => { root.text-italic = !root.text-italic; } }
-        LoomButton { label: "+ Text Layer"; size: "sm"; variant: "primary"; clicked => { root.add-text-layer(root.text-draft, root.text-size, root.text-bold, root.text-italic); } }
+        LoomButton { label: "B"; size: "sm"; selected: PhotoStudioState.text-bold; clicked => { PhotoStudioState.text-bold = !PhotoStudioState.text-bold; } }
+        LoomButton { label: "I"; size: "sm"; selected: PhotoStudioState.text-italic; clicked => { PhotoStudioState.text-italic = !PhotoStudioState.text-italic; } }
+        LoomButton { label: "+ Text"; size: "sm"; variant: "primary"; clicked => { root.add-text-layer(PhotoStudioState.text-draft, PhotoStudioState.text-size, PhotoStudioState.text-bold, PhotoStudioState.text-italic); } }
+        LoomButton { label: "Update"; size: "sm"; clicked => { PhotoStudioState.update-selected-text(PhotoStudioState.text-draft, PhotoStudioState.text-size, PhotoStudioState.text-bold, PhotoStudioState.text-italic); } }
     }
     LoomSegmentedControl {
         items: ["Rect", "Round", "Ellipse", "Line"];
-        current <=> root.shape-kind;
+        current <=> PhotoStudioState.shape-kind;
     }
-    PhotoPropertyRow { label: "Stroke"; unit: " px"; minimum: 0; maximum: 16; value <=> root.shape-stroke; }
-    LoomButton { label: "+ Shape Layer"; size: "sm"; clicked => { root.add-vector-layer(root.shape-kind, root.shape-stroke); } }
+    PhotoPropertyRow { label: "Stroke"; unit: " px"; minimum: 0; maximum: 16; value <=> PhotoStudioState.shape-stroke; }
+    HorizontalLayout {
+        spacing: Theme.tokens.space.xs;
+        LoomButton { label: "+ Shape"; size: "sm"; clicked => { root.add-vector-layer(PhotoStudioState.shape-kind, PhotoStudioState.shape-stroke); } }
+        LoomButton { label: "Update"; size: "sm"; clicked => { PhotoStudioState.update-selected-shape(PhotoStudioState.shape-kind, PhotoStudioState.shape-stroke, PhotoStudioState.shape-corner-radius); } }
+    }
 
     LoomSectionHeader { title: "Layer Geometry"; }
     HorizontalLayout {
@@ -156,6 +162,9 @@ export component PhotoEffectsPanel inherits VerticalLayout {
     HorizontalLayout {
         spacing: Theme.tokens.space.xs;
         LoomButton { label: "Invert"; size: "sm"; enabled: root.active-has-mask; clicked => { root.invert-mask(); } }
+        LoomButton { label: "Ruby Mask"; size: "sm"; enabled: root.active-has-mask; selected: PhotoStudioState.show-mask-overlay; clicked => { PhotoStudioState.toggle-mask-overlay(); } }
         LoomButton { label: "Remove"; size: "sm"; enabled: root.active-has-mask; clicked => { root.remove-mask(); } }
     }
+    PhotoPropertyRow { label: "Mask Feather"; unit: " px"; minimum: 1; maximum: 24; enabled: root.active-has-mask; value <=> PhotoStudioState.mask-feather; }
+    LoomButton { label: "Feather Mask"; size: "sm"; enabled: root.active-has-mask; clicked => { PhotoStudioState.feather-mask(Math.round(PhotoStudioState.mask-feather)); } }
 }

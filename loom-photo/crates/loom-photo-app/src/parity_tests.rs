@@ -516,3 +516,116 @@ fn regression_pr71_clone_marquee_handle_scale_and_local_menu() {
     assert!(app.get_local_menu_labels().row_count() > 0);
     assert!(app.get_local_menu_items().row_count() > 0);
 }
+
+#[test]
+fn pixelmator_pro_studio_callbacks_and_repair_tool() {
+    use slint::ComponentHandle as _;
+    let (app, state) = test_photo_app();
+    let studio = app.global::<crate::PhotoStudioState>();
+
+    // Named adjustments
+    for (kind, val) in [
+        ("highlights", -35.0),
+        ("shadows", 40.0),
+        ("vibrance", 55.0),
+        ("fade", 25.0),
+        ("monochrome", 80.0),
+    ] {
+        studio.invoke_named_adjustment_changed(kind.into(), val);
+    }
+    assert!(state
+        .session
+        .borrow()
+        .canvas
+        .document
+        .layers
+        .iter()
+        .any(|l| l.adjustment_type.as_deref() == Some("vibrance")));
+
+    // Presets respect locked adjustment layers
+    {
+        let mut session = state.session.borrow_mut();
+        if let Some(l) = session
+            .canvas
+            .document
+            .layers
+            .iter_mut()
+            .find(|l| l.adjustment_type.as_deref() == Some("fade"))
+        {
+            l.locked = true;
+            l.adjustment_value = 0.25;
+        }
+    }
+    studio.invoke_apply_photo_preset("matte".into());
+    {
+        let session = state.session.borrow();
+        let fade_layer = session
+            .canvas
+            .document
+            .layers
+            .iter()
+            .find(|l| l.adjustment_type.as_deref() == Some("fade"))
+            .unwrap();
+        assert!((fade_layer.adjustment_value - 0.25).abs() < 1e-4);
+    }
+
+    // Reset all adjustments
+    studio.invoke_reset_all_adjustments();
+    assert!(state
+        .session
+        .borrow()
+        .canvas
+        .document
+        .layers
+        .iter()
+        .filter(|l| l.kind == LayerKind::Adjustment && !l.locked)
+        .all(|l| l.adjustment_value == 0.0));
+
+    // Split compare & mask overlay toggles
+    studio.invoke_toggle_split_compare();
+    assert!(studio.get_split_compare());
+    studio.invoke_toggle_mask_overlay();
+    assert!(studio.get_show_mask_overlay());
+
+    // Selection invert & duplicate_selection_to_layer (with and without selection)
+    let before_count = state.session.borrow().canvas.document.layers.len();
+    studio.invoke_duplicate_selection_to_layer();
+    assert_eq!(
+        state.session.borrow().canvas.document.layers.len(),
+        before_count + 1
+    );
+    app.invoke_select_all_canvas();
+    studio.invoke_invert_selection();
+    studio.invoke_duplicate_selection_to_layer();
+
+    // Repair tool selection
+    app.invoke_select_tool("repair".into());
+    assert_eq!(app.get_active_tool(), 9);
+}
+
+#[test]
+fn release_frame_bench_gate() {
+    let enforce = std::env::var("LOOM_FRAME_BENCH").ok().as_deref() == Some("enforce");
+    let (w, h) = if enforce { (3840, 2160) } else { (640, 360) };
+    let mut doc = loom_photo_core::PhotoDocument::new("bench", "Bench", w, h);
+    doc.add_layer(loom_photo_core::Layer::new_adjustment(
+        "adj-b",
+        "Brightness",
+        "brightness",
+        0.15,
+    ));
+    let mut canvas = loom_photo_core::PhotoCanvas::new(doc).unwrap();
+    canvas
+        .set_layer_image(
+            "layer-bg",
+            loom_photo_core::RgbaImage::solid(w, h, [120, 140, 160, 255]).unwrap(),
+        )
+        .unwrap();
+    let t0 = std::time::Instant::now();
+    let out = canvas.composite().unwrap();
+    let elapsed_ms = t0.elapsed().as_millis();
+    assert_eq!((out.width, out.height), (w, h));
+    if enforce {
+        assert!(elapsed_ms < 2000, "4K composite took {elapsed_ms} ms");
+    }
+}

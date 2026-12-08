@@ -1,6 +1,7 @@
 import { LoomButton, LoomSectionHeader } from "foundation.slint";
 import { Theme } from "theme.slint";
 import { PhotoPropertyRow } from "inspector_rows.slint";
+import { PhotoStudioState } from "studio_state.slint";
 
 export component PhotoExportPanel inherits VerticalLayout {
     in property <bool> has-preview: false;
@@ -15,6 +16,7 @@ export component PhotoExportPanel inherits VerticalLayout {
     callback export-ora;
 
     spacing: Theme.tokens.space.md;
+    alignment: start;
 
     LoomSectionHeader { title: "Document"; }
     Text {
@@ -59,6 +61,18 @@ export component PhotoExportPanel inherits VerticalLayout {
         label: "Export JPEG...";
         enabled: root.has-preview;
         clicked => { root.export-jpeg(); }
+    }
+    LoomButton {
+        icon: "export";
+        label: "Export WebP (lossless)...";
+        enabled: root.has-preview;
+        clicked => { PhotoStudioState.export-webp(); }
+    }
+    Text {
+        text: PhotoStudioState.export-estimate;
+        wrap: word-wrap;
+        font-size: Theme.tokens.typography.caption;
+        color: Theme.palette().ink-secondary;
     }
     LoomButton {
         icon: "package";

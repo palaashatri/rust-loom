@@ -1,18 +1,21 @@
-//! Core nondestructive photo and image editing engine for Loom Photo.
+//! Core nondestructive photo engine.
 pub mod canvas_ops;
 mod compositing;
 mod mask_ops;
+pub mod paint_tools;
 pub mod selection_ops;
 pub mod vector_text;
 pub use canvas_ops::*;
 #[cfg(test)]
 use compositing::blend_channel;
-use compositing::{apply_adjustment, bilinear_sample, blend_transformed_image};
+pub use compositing::gaussian_blur_premultiplied;
+use compositing::{apply_adjustment, bilinear_sample, blend_transformed_image, stamp_dab};
 use image::ImageEncoder;
 use loom_package::manifest::{
     json as pkg_json, Checksum, Manifest, ManifestEntry, MimeType, PackageKind, SchemaVersion,
 };
 use loom_package::zip::{self, PackageArchive};
+pub use mask_ops::{clone_stamp_from_snapshot, invert_selection_mask};
 pub use selection_ops::*;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -26,7 +29,6 @@ pub enum LayerKind {
     Text,
     Vector,
 }
-
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum BlendMode {
     Normal,
@@ -1340,7 +1342,7 @@ impl ToneCurveLUT {
     }
 }
 
-/// 3-way color grading controls (Lift, Gamma, Gain) for shadows, midtones, and highlights.
+/// 3-way color grading (Lift, Gamma, Gain).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LiftGammaGain {
     /// Lift (shadows RGB offset, default: (0.0, 0.0, 0.0)).
@@ -1385,7 +1387,7 @@ impl Default for VignetteConfig {
     }
 }
 
-/// Optical lens distortion correction and simulation parameters (Brown-Conrady radial model).
+/// Optical lens distortion parameters.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LensDistortionConfig {
     /// Radial quadratic coefficient (negative: barrel, positive: pincushion).
@@ -2451,65 +2453,6 @@ pub fn brush_dab_alpha(distance: f32, config: &BrushConfig) -> f64 {
 }
 
 /// Stamps one circular dab centered at (`cx`, `cy`) using source-over compositing.
-/// The canvas is treated as an opaque backdrop: RGB channels blend toward the dab
-/// color by the dab alpha and the destination alpha moves toward 255 accordingly.
-fn stamp_dab(canvas: &mut RgbaImage, cx: f32, cy: f32, config: &BrushConfig) {
-    if config.radius <= 0.0 {
-        return;
-    }
-    let opacity = config.opacity.clamp(0.0, 1.0) as f64;
-    if opacity <= 0.0 {
-        return;
-    }
-    let radius = config.radius;
-    let min_x = ((cx - radius).floor() as i64).max(0);
-    let min_y = ((cy - radius).floor() as i64).max(0);
-    let max_x = ((cx + radius).ceil() as i64).min(canvas.width as i64 - 1);
-    let max_y = ((cy + radius).ceil() as i64).min(canvas.height as i64 - 1);
-    if min_x > max_x || min_y > max_y {
-        return;
-    }
-    for y in min_y..=max_y {
-        for x in min_x..=max_x {
-            let dx = x as f32 + 0.5 - cx;
-            let dy = y as f32 + 0.5 - cy;
-            let alpha = brush_dab_alpha((dx * dx + dy * dy).sqrt(), config) * opacity;
-            if alpha <= 0.0 {
-                continue;
-            }
-            let x = x as u32;
-            let y = y as u32;
-            let Some(destination) = canvas.pixel(x, y) else {
-                continue;
-            };
-            let src_a = alpha * (config.color[3] as f64 / 255.0);
-            if src_a <= 0.0 {
-                continue;
-            }
-            let dst_a = destination[3] as f64 / 255.0;
-            let out_a = src_a + dst_a * (1.0 - src_a);
-            let blended = if out_a <= 1e-6 {
-                [0, 0, 0, 0]
-            } else {
-                let inv = 1.0 - src_a;
-                [
-                    ((config.color[0] as f64 * src_a + destination[0] as f64 * dst_a * inv) / out_a)
-                        .round()
-                        .clamp(0.0, 255.0) as u8,
-                    ((config.color[1] as f64 * src_a + destination[1] as f64 * dst_a * inv) / out_a)
-                        .round()
-                        .clamp(0.0, 255.0) as u8,
-                    ((config.color[2] as f64 * src_a + destination[2] as f64 * dst_a * inv) / out_a)
-                        .round()
-                        .clamp(0.0, 255.0) as u8,
-                    (out_a * 255.0).round().clamp(0.0, 255.0) as u8,
-                ]
-            };
-            canvas.set_pixel(x, y, blended);
-        }
-    }
-}
-
 /// Paints one straight brush stroke from `from` to `to`, stamping circular dabs spaced
 /// `spacing` pixels apart along the line (including both endpoints), alpha-compositing
 /// each dab over the canvas with `dab alpha * opacity`.

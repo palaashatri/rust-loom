@@ -17,10 +17,17 @@ pub(crate) const SUPPORTED_COMMANDS: &[&str] = &[
     "file.export_png",
     "file.export_jpeg",
     "file.export_ora",
+    "file.start_hub",
+    "file.welcome_guide",
+    "file.export_webp",
+    "image.copy_adjustments",
+    "image.paste_adjustments",
+    "image.revert_original",
     "edit.undo",
     "edit.redo",
     "edit.select_all",
     "edit.deselect",
+    "edit.invert_selection",
     "edit.delete_selection",
     "image.auto_enhance",
     "image.auto_levels",
@@ -31,6 +38,7 @@ pub(crate) const SUPPORTED_COMMANDS: &[&str] = &[
     "layer.new",
     "layer.adjustment",
     "layer.duplicate",
+    "layer.duplicate_selection",
     "layer.rename",
     "layer.lock",
     "layer.merge_down",
@@ -46,6 +54,7 @@ pub(crate) const SUPPORTED_COMMANDS: &[&str] = &[
     "view.inspector",
     "view.layers",
     "view.compare",
+    "view.split_compare",
     "view.grid",
     "view.perf_hud",
     "view.zoom_in",
@@ -53,6 +62,7 @@ pub(crate) const SUPPORTED_COMMANDS: &[&str] = &[
     "view.zoom_actual",
     "view.zoom_fit",
     "app.quit",
+    "loom photo.quit",
     "theme.dark",
     "theme.light",
     "theme.high-contrast",
@@ -84,9 +94,18 @@ pub(crate) fn build_photo_menu_bar(app: &PhotoApp) -> MenuBar {
             ),
             MenuItem::action("file.export_jpeg", "Export as JPEG..."),
             MenuItem::action("file.export_ora", "Export OpenRaster (.ora)..."),
+            MenuItem::action("file.export_webp", "Export as WebP..."),
+            MenuItem::Separator,
+            MenuItem::action("file.start_hub", "Start Hub..."),
+            MenuItem::action("file.welcome_guide", "Welcome Guide"),
         ],
         vec![
             MenuItem::action("edit.deselect", "Deselect"),
+            MenuItem::action_with_shortcut(
+                "edit.invert_selection",
+                "Invert Selection",
+                MenuShortcut::primary_shift("I"),
+            ),
             MenuItem::action("edit.delete_selection", "Clear Selection Pixels"),
         ],
         vec![
@@ -96,6 +115,11 @@ pub(crate) fn build_photo_menu_bar(app: &PhotoApp) -> MenuBar {
                 "view.compare",
                 "Compare Original",
                 app.get_compare_original(),
+            ),
+            MenuItem::check(
+                "view.split_compare",
+                "Split Screen Compare",
+                app.global::<crate::PhotoStudioState>().get_split_compare(),
             ),
             MenuItem::check("view.grid", "Canvas Grid", app.get_show_grid()),
             MenuItem::check("view.perf_hud", "Performance HUD", false),
@@ -119,6 +143,9 @@ pub(crate) fn build_photo_menu_bar(app: &PhotoApp) -> MenuBar {
                 vec![
                     MenuItem::action("image.auto_enhance", "Auto Enhance"),
                     MenuItem::action("image.auto_levels", "Auto Levels"),
+                    MenuItem::action("image.copy_adjustments", "Copy Adjustments"),
+                    MenuItem::action("image.paste_adjustments", "Paste Adjustments"),
+                    MenuItem::action("image.revert_original", "Revert to Original"),
                     MenuItem::Separator,
                     MenuItem::action("image.flip_h", "Flip Horizontal"),
                     MenuItem::action("image.flip_v", "Flip Vertical"),
@@ -137,6 +164,11 @@ pub(crate) fn build_photo_menu_bar(app: &PhotoApp) -> MenuBar {
                     ),
                     MenuItem::action("layer.adjustment", "New Adjustment Layer"),
                     MenuItem::action("layer.duplicate", "Duplicate Layer"),
+                    MenuItem::action_with_shortcut(
+                        "layer.duplicate_selection",
+                        "Duplicate Selection to Layer",
+                        MenuShortcut::primary("J"),
+                    ),
                     MenuItem::action("layer.rename", "Rename Layer..."),
                     MenuItem::action("layer.lock", "Lock / Unlock Layer"),
                     MenuItem::action("layer.merge_down", "Merge Down"),
@@ -228,6 +260,11 @@ pub(crate) fn menu_projection(
     for (id, enabled, checked) in [
         ("view.layers", true, Some(app.get_show_layers())),
         ("view.compare", true, Some(app.get_compare_original())),
+        (
+            "view.split_compare",
+            true,
+            Some(app.global::<crate::PhotoStudioState>().get_split_compare()),
+        ),
         ("view.grid", true, Some(app.get_show_grid())),
         (
             "view.perf_hud",
@@ -237,6 +274,7 @@ pub(crate) fn menu_projection(
         ("layer.merge_down", active_layer_index > 0, None),
         ("image.flatten", layer_count > 1, None),
         ("edit.deselect", app.get_has_selection(), None),
+        ("edit.invert_selection", app.get_has_selection(), None),
         ("edit.delete_selection", app.get_has_selection(), None),
     ] {
         if let Some(mut item) = projection.get(id).cloned() {
@@ -279,10 +317,19 @@ pub(crate) fn dispatch_command(app: &PhotoApp, id: &str) -> bool {
         "file.export_png" => app.invoke_export_png(),
         "file.export_jpeg" => app.invoke_export_jpeg(),
         "file.export_ora" => app.invoke_export_ora(),
+        "file.start_hub"
+        | "file.welcome_guide"
+        | "file.export_webp"
+        | "image.copy_adjustments"
+        | "image.paste_adjustments"
+        | "image.revert_original" => crate::photo_features::studio_action(app, id),
         "edit.undo" => app.invoke_undo(),
         "edit.redo" => app.invoke_redo(),
         "edit.select_all" => app.invoke_select_all_canvas(),
         "edit.deselect" => app.invoke_clear_selection(),
+        "edit.invert_selection" => app
+            .global::<crate::PhotoStudioState>()
+            .invoke_invert_selection(),
         "edit.delete_selection" => app.invoke_delete_selection(),
         "image.auto_enhance" => app.invoke_auto_enhance(),
         "image.auto_levels" => app.invoke_auto_levels(),
@@ -293,6 +340,9 @@ pub(crate) fn dispatch_command(app: &PhotoApp, id: &str) -> bool {
         "layer.new" => app.invoke_add_layer(),
         "layer.adjustment" => app.invoke_add_adjustment(),
         "layer.duplicate" => app.invoke_duplicate_layer(),
+        "layer.duplicate_selection" => app
+            .global::<crate::PhotoStudioState>()
+            .invoke_duplicate_selection_to_layer(),
         "layer.rename" => app.set_rename_layer_open(true),
         "layer.lock" => app.invoke_toggle_layer_lock(),
         "layer.merge_down" => app.invoke_merge_down(),
@@ -308,6 +358,9 @@ pub(crate) fn dispatch_command(app: &PhotoApp, id: &str) -> bool {
         "view.inspector" => app.invoke_toggle_inspector(),
         "view.layers" => app.invoke_toggle_layers(),
         "view.compare" => app.invoke_toggle_compare(),
+        "view.split_compare" => app
+            .global::<crate::PhotoStudioState>()
+            .invoke_toggle_split_compare(),
         "view.grid" => app.invoke_toggle_grid(),
         "view.perf_hud" => app.invoke_toggle_perf_hud(),
         "view.zoom_in" => {
@@ -324,7 +377,7 @@ pub(crate) fn dispatch_command(app: &PhotoApp, id: &str) -> bool {
             app.set_viewport_pan_x(0.0);
             app.set_viewport_pan_y(0.0);
         }
-        "app.quit" => app.invoke_request_quit(),
+        "app.quit" | "loom photo.quit" => app.invoke_request_quit(),
         id if id.starts_with("theme.") => {
             app.invoke_apply_theme((&id["theme.".len()..]).into());
         }
@@ -345,10 +398,17 @@ pub(crate) fn is_photo_menu_command(id: &str) -> bool {
             | "file.export_png"
             | "file.export_jpeg"
             | "file.export_ora"
+            | "file.start_hub"
+            | "file.welcome_guide"
+            | "file.export_webp"
+            | "image.copy_adjustments"
+            | "image.paste_adjustments"
+            | "image.revert_original"
             | "edit.undo"
             | "edit.redo"
             | "edit.select_all"
             | "edit.deselect"
+            | "edit.invert_selection"
             | "edit.delete_selection"
             | "image.auto_enhance"
             | "image.auto_levels"
@@ -359,6 +419,7 @@ pub(crate) fn is_photo_menu_command(id: &str) -> bool {
             | "layer.new"
             | "layer.adjustment"
             | "layer.duplicate"
+            | "layer.duplicate_selection"
             | "layer.rename"
             | "layer.lock"
             | "layer.merge_down"
@@ -374,6 +435,7 @@ pub(crate) fn is_photo_menu_command(id: &str) -> bool {
             | "view.inspector"
             | "view.layers"
             | "view.compare"
+            | "view.split_compare"
             | "view.grid"
             | "view.perf_hud"
             | "view.zoom_in"
@@ -381,6 +443,7 @@ pub(crate) fn is_photo_menu_command(id: &str) -> bool {
             | "view.zoom_actual"
             | "view.zoom_fit"
             | "app.quit"
+            | "loom photo.quit"
             | "theme.dark"
             | "theme.light"
             | "theme.high-contrast"

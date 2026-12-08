@@ -143,7 +143,7 @@ export component PhotoInspector inherits LoomPanel {
         padding: Theme.tokens.space.md;
 
         LoomSegmentedControl {
-            items: ["Adjust", "Layers", "Export", "Effects"];
+            items: ["Color", "Arrange", "Export", "Effects"];
             current <=> root.inspector-tab;
         }
 
@@ -161,24 +161,7 @@ export component PhotoInspector inherits LoomPanel {
                     has-histogram: root.has-histogram;
                     histogram-image: root.histogram-image;
                     compare-original: root.compare-original;
-                    active-layer-id: root.active-layer-id;
-                    active-layer-kind: root.active-layer-kind;
                     active-layer-transform-enabled: root.active-layer-transform-enabled;
-                    active-layer-crop-enabled: root.active-layer-crop-enabled;
-                    active-layer-locked: root.active-layer-locked;
-                    active-layer-bounds: root.active-layer-bounds;
-                    active-layer-x <=> root.active-layer-x;
-                    active-layer-y <=> root.active-layer-y;
-                    active-layer-scale-x <=> root.active-layer-scale-x;
-                    active-layer-scale-y <=> root.active-layer-scale-y;
-                    active-layer-rotation <=> root.active-layer-rotation;
-                    active-layer-x-text <=> root.active-layer-x-text;
-                    active-layer-y-text <=> root.active-layer-y-text;
-                    active-layer-rot-text <=> root.active-layer-rot-text;
-                    has-selected-layer-bounds: root.has-selected-layer-bounds;
-                    has-selection: root.has-selection;
-                    has-crop: root.has-crop;
-                    has-active-layer-crop: root.has-active-layer-crop;
                     brightness-enabled: root.brightness-enabled;
                     contrast-enabled: root.contrast-enabled;
                     saturation-enabled: root.saturation-enabled;
@@ -195,14 +178,6 @@ export component PhotoInspector inherits LoomPanel {
                     auto-enhance => { root.auto-enhance(); }
                     auto-levels => { root.auto-levels(); }
                     toggle-compare => { root.toggle-compare(); }
-                    layer-transform-changed(x, y, sx, sy, rot) => { root.layer-transform-changed(x, y, sx, sy, rot); }
-                    select-layer-bounds => { root.select-layer-bounds(); }
-                    apply-aspect-preset(p) => { root.apply-aspect-preset(p); }
-                    crop-to-selection => { root.crop-to-selection(); }
-                    crop-active-layer-to-selection => { root.crop-active-layer-to-selection(); }
-                    clear-selection => { root.clear-selection(); }
-                    clear-crop => { root.clear-crop(); }
-                    clear-active-layer-crop => { root.clear-active-layer-crop(); }
                     add-typed-adjustment(k) => { root.add-typed-adjustment(k); }
                     brightness-changed(v) => { root.brightness-changed(v); }
                     contrast-changed(v) => { root.contrast-changed(v); }
@@ -227,6 +202,31 @@ export component PhotoInspector inherits LoomPanel {
                     active-blend-mode: root.active-blend-mode;
                     active-layer-opacity <=> root.active-layer-opacity;
                     active-layer-locked: root.active-layer-locked;
+                    active-layer-id: root.active-layer-id;
+                    active-layer-kind: root.active-layer-kind;
+                    active-layer-transform-enabled: root.active-layer-transform-enabled;
+                    active-layer-crop-enabled: root.active-layer-crop-enabled;
+                    active-layer-bounds: root.active-layer-bounds;
+                    active-layer-x <=> root.active-layer-x;
+                    active-layer-y <=> root.active-layer-y;
+                    active-layer-scale-x <=> root.active-layer-scale-x;
+                    active-layer-scale-y <=> root.active-layer-scale-y;
+                    active-layer-rotation <=> root.active-layer-rotation;
+                    active-layer-x-text <=> root.active-layer-x-text;
+                    active-layer-y-text <=> root.active-layer-y-text;
+                    active-layer-rot-text <=> root.active-layer-rot-text;
+                    has-selected-layer-bounds: root.has-selected-layer-bounds;
+                    has-selection: root.has-selection;
+                    has-crop: root.has-crop;
+                    has-active-layer-crop: root.has-active-layer-crop;
+                    layer-transform-changed(x, y, sx, sy, rot) => { root.layer-transform-changed(x, y, sx, sy, rot); }
+                    select-layer-bounds => { root.select-layer-bounds(); }
+                    apply-aspect-preset(p) => { root.apply-aspect-preset(p); }
+                    crop-to-selection => { root.crop-to-selection(); }
+                    crop-active-layer-to-selection => { root.crop-active-layer-to-selection(); }
+                    clear-selection => { root.clear-selection(); }
+                    clear-crop => { root.clear-crop(); }
+                    clear-active-layer-crop => { root.clear-active-layer-crop(); }
                     select-layer(i) => { root.select-layer(i); }
                     toggle-layer-visibility(i) => { root.toggle-layer-visibility(i); }
                     add-layer => { root.add-layer(); }

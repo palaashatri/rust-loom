@@ -63,6 +63,10 @@ pub(crate) enum ActiveGesture {
         last_x: f32,
         last_y: f32,
     },
+    Repair {
+        last_x: f32,
+        last_y: f32,
+    },
     Eraser {
         last_x: f32,
         last_y: f32,
@@ -72,6 +76,7 @@ pub(crate) enum ActiveGesture {
         last_y: f32,
         offset_x: f32,
         offset_y: f32,
+        snapshot: std::rc::Rc<loom_photo_core::RgbaImage>,
     },
     Marquee {
         start_x: f32,
@@ -107,7 +112,7 @@ pub(crate) fn norm_to_doc_unclamped(session: &PhotoSession, nx: f32, ny: f32) ->
     (nx * w, ny * h)
 }
 
-fn doc_to_active_layer_point(
+pub(crate) fn doc_to_active_layer_point(
     session: &PhotoSession,
     dx: f32,
     dy: f32,
@@ -251,12 +256,43 @@ pub(crate) fn erase_segment_on_active_layer(
     )
 }
 
-pub(crate) fn clone_segment_on_active_layer(
+pub(crate) fn repair_segment_on_active_layer(
     session: &mut PhotoSession,
     x0: f32,
     y0: f32,
     x1: f32,
     y1: f32,
+    settings: StrokeToolSettings,
+) -> Result<(), String> {
+    let (locked, kind, layer_id) = {
+        let active = session
+            .canvas
+            .document
+            .active_layer()
+            .ok_or_else(|| "no active layer".to_string())?;
+        (active.locked, active.kind.clone(), active.id.clone())
+    };
+    if locked {
+        return Err("Active layer is locked".into());
+    }
+    if kind != LayerKind::Pixel {
+        return Err("select a pixel layer to repair".into());
+    }
+    let (lx0, ly0) = doc_to_active_layer_point(session, x0, y0)?;
+    let (lx1, ly1) = doc_to_active_layer_point(session, x1, y1)?;
+    session.canvas.repair_stroke_on_layer(
+        &layer_id,
+        (lx0, ly0),
+        (lx1, ly1),
+        settings.brush_radius.clamp(1.0, 128.0),
+        settings.brush_hardness.clamp(0.0, 1.0),
+    )
+}
+
+pub(crate) fn clone_segment_from_snapshot(
+    session: &mut PhotoSession,
+    snapshot: &loom_photo_core::RgbaImage,
+    seg: ((f32, f32), (f32, f32)),
     doc_offset: (f32, f32),
     settings: StrokeToolSettings,
 ) -> Result<(), String> {
@@ -274,24 +310,26 @@ pub(crate) fn clone_segment_on_active_layer(
     if kind != LayerKind::Pixel {
         return Err("select a pixel layer to clone".into());
     }
+    let ((x0, y0), (x1, y1)) = seg;
     let (lx0, ly0) = doc_to_active_layer_point(session, x0, y0)?;
     let (lx1, ly1) = doc_to_active_layer_point(session, x1, y1)?;
     let (lsx, lsy) = doc_to_active_layer_point(session, x0 + doc_offset.0, y0 + doc_offset.1)?;
     let local_offset = (lsx - lx0, lsy - ly0);
-    let cfg = BrushConfig {
-        radius: settings.brush_radius.clamp(1.0, 128.0),
-        hardness: settings.brush_hardness.clamp(0.0, 1.0),
-        opacity: settings.brush_opacity.clamp(0.05, 1.0),
-        color: settings.brush_color,
-    };
-    session.canvas.clone_stamp_on_layer(
-        &layer_id,
-        (lx0, ly0),
-        (lx1, ly1),
+    let mut img = session
+        .canvas
+        .layer_image(&layer_id)
+        .ok_or_else(|| "active layer has no pixel buffer".to_string())?
+        .clone();
+    loom_photo_core::clone_stamp_from_snapshot(
+        &mut img,
+        snapshot,
+        ((lx0, ly0), (lx1, ly1)),
         local_offset,
-        (cfg.radius * 0.25).max(1.0),
-        &cfg,
-    )
+        settings.brush_radius.clamp(1.0, 128.0),
+        settings.brush_hardness.clamp(0.0, 1.0),
+        settings.brush_opacity.clamp(0.05, 1.0),
+    );
+    session.canvas.set_layer_image(&layer_id, img)
 }
 
 pub(crate) fn run_magic_wand(

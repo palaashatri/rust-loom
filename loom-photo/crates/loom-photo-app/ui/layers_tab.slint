@@ -1,8 +1,8 @@
 import {
-    LoomButton, LoomIconButton, LoomSectionHeader, LoomSegmentedControl, LoomToolbarSpacer,
+    LoomButton, LoomIconButton, LoomNumericField, LoomSectionHeader, LoomSegmentedControl, LoomToolbarSpacer,
 } from "foundation.slint";
 import { Theme } from "theme.slint";
-import { PhotoLayerRow, PhotoPropertyRow } from "inspector_rows.slint";
+import { PhotoPropertyRow } from "inspector_rows.slint";
 
 export component PhotoLayersTab inherits VerticalLayout {
     in property <[string]> layer-labels: [];
@@ -13,6 +13,23 @@ export component PhotoLayersTab inherits VerticalLayout {
     in property <string> active-blend-mode: "Normal";
     in-out property <float> active-layer-opacity: 100.0;
     in property <bool> active-layer-locked: false;
+    in property <string> active-layer-id: "";
+    in property <string> active-layer-kind: "Pixel";
+    in property <bool> active-layer-transform-enabled: true;
+    in property <bool> active-layer-crop-enabled: true;
+    in property <string> active-layer-bounds: "—";
+    in-out property <float> active-layer-x: 0.0;
+    in-out property <float> active-layer-y: 0.0;
+    in-out property <float> active-layer-scale-x: 100.0;
+    in-out property <float> active-layer-scale-y: 100.0;
+    in-out property <float> active-layer-rotation: 0.0;
+    in-out property <string> active-layer-x-text: "0";
+    in-out property <string> active-layer-y-text: "0";
+    in-out property <string> active-layer-rot-text: "0";
+    in property <bool> has-selection: false;
+    in property <bool> has-crop: false;
+    in property <bool> has-active-layer-crop: false;
+    in property <bool> has-selected-layer-bounds: false;
 
     callback select-layer(int);
     callback toggle-layer-visibility(int);
@@ -29,17 +46,131 @@ export component PhotoLayersTab inherits VerticalLayout {
     callback opacity-changed(float);
     callback slider-drag-started;
     callback slider-drag-ended;
+    callback layer-transform-changed(float, float, float, float, float);
+    callback select-layer-bounds;
+    callback apply-aspect-preset(string);
+    callback crop-to-selection;
+    callback crop-active-layer-to-selection;
+    callback clear-selection;
+    callback clear-crop;
+    callback clear-active-layer-crop;
 
     spacing: Theme.tokens.space.md;
-    LoomSectionHeader { title: "Layers"; }
-    for label[index] in root.layer-labels : PhotoLayerRow {
-        label: label;
-        selected: index == root.active-layer-index;
-        visible: index < root.layer-visibilities.length;
-        layer-visible: root.layer-visibilities[index];
-        selected-layer => { root.select-layer(index); }
-        toggle-visibility => { root.toggle-layer-visibility(index); }
+    alignment: start;
+    LoomSectionHeader { title: "Selected Layer"; }
+    Text {
+        text: (root.active-layer-id == "" ? "No layer selected" : root.active-layer-id + " · " + root.active-layer-kind)
+            + (root.active-layer-locked ? " · Locked" : "");
+        font-size: Theme.tokens.typography.caption;
+        color: root.active-layer-locked ? Theme.palette().warning : Theme.palette().ink-secondary;
+        overflow: elide;
     }
+    PhotoPropertyRow {
+        label: "Position X"; unit: " px"; minimum: -1000; maximum: 1000;
+        enabled: root.active-layer-transform-enabled && !root.active-layer-locked;
+        value <=> root.active-layer-x;
+        drag-started => { root.slider-drag-started(); }
+        drag-ended => { root.slider-drag-ended(); }
+        changed(v) => { root.layer-transform-changed(v, root.active-layer-y, root.active-layer-scale-x, root.active-layer-scale-y, root.active-layer-rotation); }
+    }
+    PhotoPropertyRow {
+        label: "Position Y"; unit: " px"; minimum: -1000; maximum: 1000;
+        enabled: root.active-layer-transform-enabled && !root.active-layer-locked;
+        value <=> root.active-layer-y;
+        drag-started => { root.slider-drag-started(); }
+        drag-ended => { root.slider-drag-ended(); }
+        changed(v) => { root.layer-transform-changed(root.active-layer-x, v, root.active-layer-scale-x, root.active-layer-scale-y, root.active-layer-rotation); }
+    }
+    PhotoPropertyRow {
+        label: "Scale X"; unit: "%"; minimum: 25; maximum: 200;
+        enabled: root.active-layer-transform-enabled && !root.active-layer-locked;
+        value <=> root.active-layer-scale-x;
+        drag-started => { root.slider-drag-started(); }
+        drag-ended => { root.slider-drag-ended(); }
+        changed(v) => { root.layer-transform-changed(root.active-layer-x, root.active-layer-y, v, root.active-layer-scale-y, root.active-layer-rotation); }
+    }
+    PhotoPropertyRow {
+        label: "Scale Y"; unit: "%"; minimum: 25; maximum: 200;
+        enabled: root.active-layer-transform-enabled && !root.active-layer-locked;
+        value <=> root.active-layer-scale-y;
+        drag-started => { root.slider-drag-started(); }
+        drag-ended => { root.slider-drag-ended(); }
+        changed(v) => { root.layer-transform-changed(root.active-layer-x, root.active-layer-y, root.active-layer-scale-x, v, root.active-layer-rotation); }
+    }
+    PhotoPropertyRow {
+        label: "Rotation"; unit: "°"; minimum: -180; maximum: 180;
+        enabled: root.active-layer-transform-enabled && !root.active-layer-locked;
+        value <=> root.active-layer-rotation;
+        drag-started => { root.slider-drag-started(); }
+        drag-ended => { root.slider-drag-ended(); }
+        changed(v) => { root.layer-transform-changed(root.active-layer-x, root.active-layer-y, root.active-layer-scale-x, root.active-layer-scale-y, v); }
+    }
+    HorizontalLayout {
+        spacing: Theme.tokens.space.xs;
+        LoomNumericField {
+            title: "X"; unit: "px"; field-min-width: 64px;
+            enabled: root.active-layer-transform-enabled && !root.active-layer-locked;
+            value <=> root.active-layer-x-text;
+            accepted(t) => {
+                if (t.is-float()) {
+                    root.active-layer-x = clamp(t.to-float(), -8192.0, 8192.0);
+                    root.layer-transform-changed(root.active-layer-x, root.active-layer-y, root.active-layer-scale-x, root.active-layer-scale-y, root.active-layer-rotation);
+                } else { root.active-layer-x-text = Math.round(root.active-layer-x); }
+            }
+        }
+        LoomNumericField {
+            title: "Y"; unit: "px"; field-min-width: 64px;
+            enabled: root.active-layer-transform-enabled && !root.active-layer-locked;
+            value <=> root.active-layer-y-text;
+            accepted(t) => {
+                if (t.is-float()) {
+                    root.active-layer-y = clamp(t.to-float(), -8192.0, 8192.0);
+                    root.layer-transform-changed(root.active-layer-x, root.active-layer-y, root.active-layer-scale-x, root.active-layer-scale-y, root.active-layer-rotation);
+                } else { root.active-layer-y-text = Math.round(root.active-layer-y); }
+            }
+        }
+        LoomNumericField {
+            title: "Rot"; unit: "°"; field-min-width: 64px;
+            enabled: root.active-layer-transform-enabled && !root.active-layer-locked;
+            value <=> root.active-layer-rot-text;
+            accepted(t) => {
+                if (t.is-float()) {
+                    root.active-layer-rotation = clamp(t.to-float(), -180.0, 180.0);
+                    root.layer-transform-changed(root.active-layer-x, root.active-layer-y, root.active-layer-scale-x, root.active-layer-scale-y, root.active-layer-rotation);
+                } else { root.active-layer-rot-text = Math.round(root.active-layer-rotation); }
+            }
+        }
+    }
+    HorizontalLayout {
+        Text { text: "Bounds: "; font-size: Theme.tokens.typography.caption; color: Theme.palette().ink-secondary; }
+        Text { text: root.active-layer-bounds; font-size: Theme.tokens.typography.caption; font-weight: 600; color: Theme.palette().ink; overflow: elide; }
+    }
+
+    LoomSectionHeader { title: "Selection & Crop"; }
+    HorizontalLayout {
+        spacing: 4px;
+        LoomButton { label: "1:1"; size: "sm"; clicked => { root.apply-aspect-preset("1:1"); } }
+        LoomButton { label: "4:3"; size: "sm"; clicked => { root.apply-aspect-preset("4:3"); } }
+        LoomButton { label: "3:2"; size: "sm"; clicked => { root.apply-aspect-preset("3:2"); } }
+        LoomButton { label: "16:9"; size: "sm"; clicked => { root.apply-aspect-preset("16:9"); } }
+    }
+    HorizontalLayout {
+        spacing: Theme.tokens.space.sm;
+        LoomButton { label: "Select Bounds"; enabled: root.has-selected-layer-bounds; clicked => { root.select-layer-bounds(); } }
+        LoomButton { label: "Clear"; enabled: root.has-selection; clicked => { root.clear-selection(); } }
+    }
+    HorizontalLayout {
+        spacing: Theme.tokens.space.sm;
+        LoomButton { label: "Crop Canvas"; variant: "primary"; enabled: root.has-selection; clicked => { root.crop-to-selection(); } }
+        LoomButton { label: "Clear Crop"; enabled: root.has-crop; clicked => { root.clear-crop(); } }
+    }
+    HorizontalLayout {
+        spacing: Theme.tokens.space.sm;
+        LoomButton { label: "Crop Layer"; enabled: root.has-selection && root.active-layer-crop-enabled; clicked => { root.crop-active-layer-to-selection(); } }
+        LoomButton { label: "Clear Layer Crop"; enabled: root.has-active-layer-crop; clicked => { root.clear-active-layer-crop(); } }
+    }
+
+    LoomSectionHeader { title: "Layer Actions"; }
     HorizontalLayout {
         spacing: Theme.tokens.space.xs;
         LoomIconButton { icon: "plus"; tooltip: "Add Pixel Layer"; clicked => { root.add-layer(); } }

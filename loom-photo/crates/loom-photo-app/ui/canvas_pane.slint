@@ -1,6 +1,7 @@
 import { LoomSplitHandle, LoomPanelLayout } from "foundation.slint";
 import { PhotoCanvas } from "photo_components.slint";
 import { PhotoToolRail } from "tool_rail.slint";
+import { PhotoToolOptionsBar } from "tool_options.slint";
 import { PhotoLayersSidebar, PhotoLayerItem } from "layers_sidebar.slint";
 import { Theme } from "theme.slint";
 
@@ -78,10 +79,27 @@ export component PhotoWorkspacePane inherits Rectangle {
     property <length> layers-w: root.layers-visible ? root.layers-width : 0px;
     property <length> insp-w: root.inspector-visible ? root.inspector-width : 0px;
 
+    PhotoToolOptionsBar {
+        x: Theme.rtl ? insp-w : rail-w + layers-w;
+        y: 0px;
+        width: max(120px, parent.width - rail-w - layers-w - insp-w);
+        active-tool: root.active-tool;
+        pan-mode: root.pan-mode;
+        has-selection: root.has-selection;
+        active-has-mask: root.active-has-mask;
+        brush-size: root.brush-size;
+        zoom-value <=> root.zoom-value;
+        zoom-fit => { root.zoom-value = 72.0; root.viewport-pan-x = 0px; root.viewport-pan-y = 0px; }
+        zoom-actual => {
+            root.zoom-value = clamp(max(root.document-width * 1px / max(1px, root.width - rail-w - layers-w - insp-w), root.document-height * 1px / max(1px, root.height - 36px)) * 100.0, 25.0, 400.0);
+        }
+    }
+
     PhotoCanvas {
         x: Theme.rtl ? insp-w : rail-w + layers-w;
+        y: 36px;
         width: max(120px, parent.width - rail-w - layers-w - insp-w);
-        height: parent.height;
+        height: max(120px, parent.height - 36px);
         has-preview: root.has-preview;
         preview-image: root.preview-image;
         document-width: root.document-width;
@@ -112,7 +130,7 @@ export component PhotoWorkspacePane inherits Rectangle {
         canvas-pointer-move(nx, ny) => { root.canvas-pointer-move(nx, ny); }
         canvas-pointer-up(nx, ny) => { root.canvas-pointer-up(nx, ny); }
         canvas-hover(nx, ny) => { root.canvas-hover(nx, ny); }
-        canvas-context-menu(cx, cy) => { root.canvas-context-menu(cx + (Theme.rtl ? insp-w : rail-w + layers-w), cy + 44px); }
+        canvas-context-menu(cx, cy) => { root.canvas-context-menu(cx + (Theme.rtl ? insp-w : rail-w + layers-w), cy + 80px); }
         layer-handle-drag-start(c, nx, ny) => { root.layer-handle-drag-start(c, nx, ny); }
         layer-handle-drag-move(c, nx, ny) => { root.layer-handle-drag-move(c, nx, ny); }
         layer-handle-drag-end => { root.layer-handle-drag-end(); }

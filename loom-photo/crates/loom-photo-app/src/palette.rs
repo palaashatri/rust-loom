@@ -181,6 +181,60 @@ pub(crate) fn master_palette(app: &PhotoApp) -> Vec<PaletteCommand> {
             label: "Tool: Shape",
             shortcut: "U",
         },
+        PaletteCommand {
+            action: PaletteAction::SelectTool("Gradient"),
+            id: "photo.tool.gradient",
+            label: "Tool: Gradient",
+            shortcut: "G",
+        },
+        PaletteCommand {
+            action: PaletteAction::SelectTool("Bucket"),
+            id: "photo.tool.bucket",
+            label: "Tool: Paint Bucket",
+            shortcut: "F",
+        },
+        PaletteCommand {
+            action: PaletteAction::Studio("file.start_hub"),
+            id: "photo.start-hub",
+            label: "Open Start Hub",
+            shortcut: "",
+        },
+        PaletteCommand {
+            action: PaletteAction::Studio("file.welcome_guide"),
+            id: "photo.welcome-guide",
+            label: "Welcome Guide",
+            shortcut: "",
+        },
+        PaletteCommand {
+            action: PaletteAction::Studio("file.export_webp"),
+            id: "photo.export-webp",
+            label: "Export as WebP",
+            shortcut: "",
+        },
+        PaletteCommand {
+            action: PaletteAction::Studio("image.copy_adjustments"),
+            id: "photo.copy-adjustments",
+            label: "Copy Adjustments",
+            shortcut: "",
+        },
+        PaletteCommand {
+            action: PaletteAction::Studio("image.paste_adjustments"),
+            id: "photo.paste-adjustments",
+            label: "Paste Adjustments",
+            shortcut: "",
+        },
+        PaletteCommand {
+            action: PaletteAction::Studio("image.revert_original"),
+            id: "photo.revert-original",
+            label: "Revert to Original",
+            shortcut: "",
+        },
+        PaletteCommand {
+            action: PaletteAction::SelectTool("Repair"),
+            id: "photo.tool.repair",
+            label: "Tool: Repair",
+            shortcut: "R",
+        },
     ]
     .into_iter()
     .filter(|command| palette_action_enabled(app, &command.action))
@@ -325,6 +379,7 @@ pub(crate) fn wire_palette(app: &PhotoApp) {
                         PaletteAction::ToggleInspector => app.invoke_toggle_inspector(),
                         PaletteAction::ExportPng => app.invoke_export_png(),
                         PaletteAction::ExportJpeg => app.invoke_export_jpeg(),
+                        PaletteAction::Studio(id) => crate::photo_features::studio_action(&app, id),
                     }
                 }
             }

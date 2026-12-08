@@ -3,11 +3,6 @@
     all(windows, not(test), not(debug_assertions)),
     windows_subsystem = "windows"
 )]
-
-use std::cell::{Cell, RefCell};
-use std::path::{Path, PathBuf};
-use std::rc::Rc;
-
 use loom_desktop::{
     CommandAction, FileDialogService, FileFilter, MenuBarService, NativeFileDialogs, NativeMenuBar,
     OpenFileRequest, SaveFileRequest, ScriptedFileDialogs,
@@ -20,18 +15,23 @@ use loom_photo_core::{
 use loom_test_support::capture::{set_platform, snapshot_component};
 use loom_test_support::journey::{record_keyboard_palette_journey, PaletteProbe};
 use slint::{ComponentHandle, Model, ModelRc, PhysicalSize, SharedString, VecModel};
-
+use std::cell::{Cell, RefCell};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
 slint::include_modules!();
-
 mod canvas_tools;
 mod desktop_polish;
 mod effects;
 mod histogram;
 mod journey;
 mod layer_ops;
+mod lifecycle;
 mod macos_chrome;
 mod menus;
 mod palette;
+mod photo_features;
+use photo_features::photo_tool_state;
+mod pixelmator_callbacks;
 mod pro_callbacks;
 mod sample_doc;
 use journey::run_journey;
@@ -40,14 +40,11 @@ use palette::*;
 use sample_doc::{
     blank_canvas, initial_canvas, load_project, load_raster_canvas, sample_raster_payload,
 };
-
 const DEFAULT_SIZE: (u32, u32) = (1280, 800);
 const SAVE_FILENAME: &str = "untitled-photo.loomphoto";
 const PNG_EXPORT_FILENAME: &str = "loom-photo-export.png";
 const JPEG_EXPORT_FILENAME: &str = "loom-photo-export.jpg";
-
 // Recovery state is owned thread-safely in desktop_polish::PHOTO_RECOVERY.
-
 struct Args {
     screenshot: Option<String>,
     smoke: bool,
@@ -63,7 +60,6 @@ struct Args {
     perf_hud: bool,
     text_scale: Option<f32>,
 }
-
 fn parse_args() -> Result<Args, String> {
     let mut args = Args {
         screenshot: None,
@@ -115,15 +111,12 @@ fn parse_args() -> Result<Args, String> {
             other if !other.starts_with('-') && args.open.is_none() => {
                 args.open = Some(other.to_string());
             }
-
             other => return Err(format!("unknown argument: {other}")),
         }
     }
     Ok(args)
 }
-
 // Document creation and loading live in `sample_doc.rs`.
-
 fn adjustment_value(document: &PhotoDocument, kind: &str) -> f32 {
     document
         .active_layer()
@@ -134,14 +127,12 @@ fn adjustment_value(document: &PhotoDocument, kind: &str) -> f32 {
         .map(|layer| layer.adjustment_value)
         .unwrap_or(0.0)
 }
-
 fn adjustment_enabled(document: &PhotoDocument, kind: &str) -> bool {
     document.active_layer().is_some_and(|layer| {
         layer.kind == loom_photo_core::LayerKind::Adjustment
             && layer.adjustment_type.as_deref() == Some(kind)
     })
 }
-
 fn transform_components(transform: AffineTransform2D) -> (f32, f32, f32, f32, f32) {
     let scale_x = (transform.a * transform.a + transform.b * transform.b)
         .sqrt()
@@ -158,7 +149,6 @@ fn transform_components(transform: AffineTransform2D) -> (f32, f32, f32, f32, f3
         rotation,
     )
 }
-
 fn transform_from_components(
     x: f32,
     y: f32,
@@ -178,7 +168,6 @@ fn transform_from_components(
         ty: y,
     }
 }
-
 fn format_rect(rect: Option<Rect>) -> String {
     rect.map(|rect| {
         format!(
@@ -188,7 +177,6 @@ fn format_rect(rect: Option<Rect>) -> String {
     })
     .unwrap_or_else(|| "None".to_string())
 }
-
 fn layer_kind_label(layer: &Layer) -> &'static str {
     match layer.kind {
         loom_photo_core::LayerKind::Pixel => "Pixel",
@@ -197,18 +185,15 @@ fn layer_kind_label(layer: &Layer) -> &'static str {
         loom_photo_core::LayerKind::Vector => "Vector",
     }
 }
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RefreshMode {
     SelectionOnly,
     InteractiveCanvas,
     Full,
 }
-
 fn refresh_photo(app: &PhotoApp, session: &PhotoSession) -> Result<(), String> {
     refresh_photo_with_cache(app, session, None, RefreshMode::Full)
 }
-
 fn refresh_photo_with_cache(
     app: &PhotoApp,
     session: &PhotoSession,
@@ -231,7 +216,6 @@ fn refresh_photo_with_cache(
     if mode == RefreshMode::SelectionOnly {
         return Ok(());
     }
-
     if mode == RefreshMode::Full {
         app.set_project_name(document.name.as_str().into());
         app.set_document_width(document.width as f32);
@@ -300,7 +284,6 @@ fn refresh_photo_with_cache(
         app.set_brightness_enabled(adjustment_enabled(document, "brightness"));
         app.set_contrast_enabled(adjustment_enabled(document, "contrast"));
         app.set_saturation_enabled(adjustment_enabled(document, "saturation"));
-
         if let Some(active) = document.active_layer() {
             app.set_rename_layer_text(active.name.as_str().into());
             let adj_kind = active.adjustment_type.as_deref().unwrap_or("");
@@ -358,7 +341,6 @@ fn refresh_photo_with_cache(
         } else {
             app.set_active_adj_enabled(false);
         }
-
         app.set_crop_geometry(SharedString::from(format_rect(document.crop)));
         app.set_has_crop(document.crop.is_some());
         let active_mask = document
@@ -369,10 +351,8 @@ fn refresh_photo_with_cache(
             app.set_edit_mask(false);
         }
     }
-
     let layers_len = document.layers.len();
     let pixel_payloads = session.canvas.pixel_payload_count();
-
     if let Some(active) = document.layers.get(document.active_layer_index) {
         let (x, y, scale_x, scale_y, rotation) = transform_components(active.transform);
         if mode == RefreshMode::Full {
@@ -451,7 +431,6 @@ fn refresh_photo_with_cache(
         app.set_active_blend_mode("Normal".into());
         app.set_active_layer_opacity(100.0);
     }
-
     let perf_start = desktop_polish::perf_frame_start();
     desktop_polish::record_perf_rebuild();
     let composite = if app.get_compare_original() {
@@ -495,6 +474,7 @@ fn refresh_photo_with_cache(
         composite
     };
     app.set_preview_image(histogram::preview_with_checkerboard(&preview, dark_theme));
+    pixelmator_callbacks::sync_studio_state(app, session, dark_theme, mode);
     desktop_polish::finish_perf_frame(perf_start);
     let has_renderable_content = pixel_payloads > 0
         || document
@@ -504,22 +484,25 @@ fn refresh_photo_with_cache(
     app.set_has_preview(has_renderable_content);
     if mode == RefreshMode::Full {
         app.set_status_left(SharedString::from(format!(
-            "{} layers · {} pixel payloads · nondestructive preview",
-            layers_len, pixel_payloads
+            "{} layers · {} {} · nondestructive preview",
+            layers_len,
+            pixel_payloads,
+            if pixel_payloads == 1 {
+                "pixel payload"
+            } else {
+                "pixel payloads"
+            }
         )));
         app.set_status_right("Local compositor".into());
     }
     Ok(())
 }
-
 fn apply_theme(app: &PhotoApp, theme: &str) {
     macos_chrome::apply_theme_name(app, theme);
 }
-
 fn configure_responsive_layout(app: &PhotoApp, size: (u32, u32)) {
     configure_responsive_width(app, size.0);
 }
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct ResponsiveToolbarState {
     icon_only: bool,
@@ -527,7 +510,6 @@ struct ResponsiveToolbarState {
     labeled: bool,
     inspector_action_labeled: bool,
 }
-
 fn responsive_toolbar_state(app: &PhotoApp, width: u32) -> ResponsiveToolbarState {
     let policy = ResponsivePolicy::get(app);
     let width = width as f32;
@@ -538,7 +520,6 @@ fn responsive_toolbar_state(app: &PhotoApp, width: u32) -> ResponsiveToolbarStat
         inspector_action_labeled: width < policy.get_priority_1_icon_only_below(),
     }
 }
-
 fn configure_responsive_width(app: &PhotoApp, width: u32) {
     let was_compact = app.get_icon_only_toolbar();
     let state = responsive_toolbar_state(app, width);
@@ -553,29 +534,9 @@ fn configure_responsive_width(app: &PhotoApp, width: u32) {
     // remains optional chrome, but the button must not become a dead control.
     app.set_inspector_available(true);
 }
-
 fn configure_direction(app: &PhotoApp, rtl: bool) {
     app.set_rtl(rtl);
 }
-
-/// Resolve a tool command into the independent paint/select index and viewport
-/// pan mode. Pan must not reuse the Brush index: doing so makes a palette Pan
-/// invocation silently change the active toolbar tool.
-fn photo_tool_state(tool: &str) -> (i32, bool) {
-    match tool.trim().to_ascii_lowercase().as_str() {
-        "pan" => (0, true),
-        "brush" => (1, false),
-        "marquee" | "crop" => (6, false),
-        "eyedropper" => (3, false),
-        "eraser" => (4, false),
-        "clone" | "stamp" => (5, false),
-        "wand" => (2, false),
-        "text" => (7, false),
-        "shape" | "vector" => (8, false),
-        _ => (0, false),
-    }
-}
-
 fn wire_responsive_layout(app: &PhotoApp, state: Rc<GuiState>) {
     let app_ref = app.as_weak();
     app.on_window_resized(move |width| {
@@ -587,7 +548,6 @@ fn wire_responsive_layout(app: &PhotoApp, state: Rc<GuiState>) {
         }
     });
 }
-
 /// Commands exposed through the command palette. Each palette entry maps to
 /// one of the application callbacks, so palette invocation and toolbar clicks
 /// share a single dispatch path.
@@ -609,15 +569,14 @@ enum PaletteAction {
     ToggleInspector,
     ExportPng,
     ExportJpeg,
+    Studio(&'static str),
 }
-
 struct PaletteCommand {
     action: PaletteAction,
     id: &'static str,
     label: &'static str,
     shortcut: &'static str,
 }
-
 fn render_headless(args: &Args, output: &str) -> Result<(), String> {
     set_platform();
     let app = PhotoApp::new().map_err(|error| error.to_string())?;
@@ -664,7 +623,6 @@ fn render_headless(args: &Args, output: &str) -> Result<(), String> {
         .map_err(|error| error.to_string())?;
     loom_test_support::png::save_png(Path::new(output), &image).map_err(|error| error.to_string())
 }
-
 struct GuiState {
     session: RefCell<PhotoSession>,
     pending_replacement: Cell<Option<PendingReplacement>>,
@@ -683,7 +641,6 @@ struct GuiState {
     cached_histogram_bins: RefCell<Option<ImageHistogram>>,
     recovery_enabled: Cell<bool>,
 }
-
 #[derive(Clone, Copy)]
 enum PendingReplacement {
     New,
@@ -691,11 +648,9 @@ enum PendingReplacement {
     Open,
     Close,
 }
-
 fn photo_is_dirty(state: &GuiState) -> bool {
     state.session.borrow().current_revision() != state.saved_rev.get()
 }
-
 pub(crate) fn mark_mutated(state: &Rc<GuiState>) {
     state
         .mutation_rev
@@ -704,13 +659,11 @@ pub(crate) fn mark_mutated(state: &Rc<GuiState>) {
         desktop_polish::schedule_debounced_recovery(state.clone());
     }
 }
-
 pub(crate) fn mark_clean(state: &GuiState) {
     state
         .saved_rev
         .set(state.session.borrow().current_revision());
 }
-
 pub(crate) fn refresh_photo_mode(
     app: &PhotoApp,
     state: &GuiState,
@@ -732,17 +685,14 @@ pub(crate) fn refresh_photo_mode(
     }
     Ok(())
 }
-
 fn refresh_photo_with_state(app: &PhotoApp, state: &GuiState) -> Result<(), String> {
     refresh_photo_mode(app, state, RefreshMode::Full)
 }
-
 #[derive(Clone, Copy)]
 enum ExportKind {
     Png,
     Jpeg,
 }
-
 impl ExportKind {
     fn title(self) -> &'static str {
         match self {
@@ -750,14 +700,12 @@ impl ExportKind {
             Self::Jpeg => "Export Loom Photo JPEG",
         }
     }
-
     fn suggested_name(self) -> &'static str {
         match self {
             Self::Png => PNG_EXPORT_FILENAME,
             Self::Jpeg => JPEG_EXPORT_FILENAME,
         }
     }
-
     fn extension(self) -> &'static str {
         match self {
             Self::Png => "png",
@@ -765,7 +713,6 @@ impl ExportKind {
         }
     }
 }
-
 fn new_gui_state(
     session: PhotoSession,
     save_path: Option<PathBuf>,
@@ -793,13 +740,11 @@ fn new_gui_state(
         recovery_enabled: Cell::new(false),
     })
 }
-
 fn initial_directory(path: Option<&Path>) -> Option<PathBuf> {
     path.and_then(Path::parent)
         .filter(|parent| !parent.as_os_str().is_empty())
         .map(Path::to_path_buf)
 }
-
 fn open_project_request(state: &GuiState) -> OpenFileRequest {
     OpenFileRequest {
         title: "Open Loom Photo Project".into(),
@@ -808,7 +753,6 @@ fn open_project_request(state: &GuiState) -> OpenFileRequest {
         filters: vec![state.project_filter.clone()],
     }
 }
-
 fn import_image_request(state: &GuiState) -> OpenFileRequest {
     OpenFileRequest {
         title: "Import PNG or JPEG Image".into(),
@@ -817,7 +761,6 @@ fn import_image_request(state: &GuiState) -> OpenFileRequest {
         filters: vec![state.raster_filter.clone()],
     }
 }
-
 fn save_project_request(state: &GuiState) -> SaveFileRequest {
     let path = state.save_path.borrow().clone();
     let suggested_name = path
@@ -832,7 +775,6 @@ fn save_project_request(state: &GuiState) -> SaveFileRequest {
         filters: vec![state.project_filter.clone()],
     }
 }
-
 fn export_request(state: &GuiState, kind: ExportKind) -> SaveFileRequest {
     SaveFileRequest {
         title: kind.title().into(),
@@ -844,20 +786,17 @@ fn export_request(state: &GuiState, kind: ExportKind) -> SaveFileRequest {
         }],
     }
 }
-
 fn is_native_project(path: &Path) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| extension.eq_ignore_ascii_case("loomphoto"))
 }
-
 fn ensure_extension(mut path: PathBuf, extension: &str) -> PathBuf {
     if path.extension().is_none() {
         path.set_extension(extension);
     }
     path
 }
-
 fn save_current_project(
     app: &PhotoApp,
     state: &GuiState,
@@ -895,7 +834,6 @@ fn save_current_project(
     }
     Ok(true)
 }
-
 /// Replace the live project with a new blank canvas after the caller has
 /// already handled any dirty-work decision.
 fn replace_with_blank_project(app: &PhotoApp, state: &GuiState) -> Result<(), String> {
@@ -908,7 +846,6 @@ fn replace_with_blank_project(app: &PhotoApp, state: &GuiState) -> Result<(), St
     set_status(app, "Created unsaved photo project");
     Ok(())
 }
-
 /// Open and validate a candidate project before swapping it into the live
 /// session. A cancelled chooser or invalid file leaves the current project
 /// untouched.
@@ -932,7 +869,6 @@ fn open_project_from_picker(app: &PhotoApp, state: &GuiState) {
         Err(error) => set_status(app, format!("Open dialog failed: {error}")),
     }
 }
-
 fn export_current_image(
     app: &PhotoApp,
     state: &GuiState,
@@ -960,7 +896,6 @@ fn export_current_image(
     set_status(app, format!("Exported {}", path.display()));
     Ok(true)
 }
-
 fn wire_add_layer_callback(app: &PhotoApp, state: &Rc<GuiState>) {
     let state = state.clone();
     let app_ref = app.as_weak();
@@ -977,7 +912,6 @@ fn wire_add_layer_callback(app: &PhotoApp, state: &Rc<GuiState>) {
         }
     });
 }
-
 fn add_adjustment_layer(state: &Rc<GuiState>, app: &PhotoApp) -> Result<(), String> {
     {
         let mut session = state.session.borrow_mut();
@@ -992,7 +926,6 @@ fn add_adjustment_layer(state: &Rc<GuiState>, app: &PhotoApp) -> Result<(), Stri
     mark_mutated(state);
     refresh_photo_with_state(app, state)
 }
-
 /// Wire the adjustment-layer command once so toolbar, inspector, palette, and
 /// deterministic journeys all exercise the same controller-backed operation.
 fn wire_add_adjustment_callback(app: &PhotoApp, state: &Rc<GuiState>) {
@@ -1006,7 +939,6 @@ fn wire_add_adjustment_callback(app: &PhotoApp, state: &Rc<GuiState>) {
         }
     });
 }
-
 fn wire_move_layer_callback(app: &PhotoApp, state: &Rc<GuiState>) {
     let state = state.clone();
     let app_ref = app.as_weak();
@@ -1029,7 +961,6 @@ fn wire_move_layer_callback(app: &PhotoApp, state: &Rc<GuiState>) {
         }
     });
 }
-
 fn wire_inspector_callback(app: &PhotoApp, state: &Rc<GuiState>) {
     let state = state.clone();
     let app_ref = app.as_weak();
@@ -1044,33 +975,26 @@ fn wire_inspector_callback(app: &PhotoApp, state: &Rc<GuiState>) {
         }
     });
 }
-
 impl PaletteProbe for PhotoApp {
     fn palette_open(&self) -> bool {
         self.get_palette_open()
     }
-
     fn palette_commands(&self) -> usize {
         self.get_palette_commands().row_count()
     }
-
     fn palette_selected(&self) -> i32 {
         self.get_palette_selected()
     }
-
     fn palette_query(&self) -> String {
         self.get_palette_query().to_string()
     }
-
     fn open_palette(&self) {
         self.invoke_open_palette();
     }
 }
-
 fn set_status(app: &PhotoApp, message: impl Into<SharedString>) {
     app.set_status_left(message.into());
 }
-
 fn should_checkpoint_slider(state: &GuiState) -> bool {
     if !state.in_slider_drag.get() {
         return true;
@@ -1081,7 +1005,6 @@ fn should_checkpoint_slider(state: &GuiState) -> bool {
     }
     false
 }
-
 fn update_adjustment(
     state: &Rc<GuiState>,
     app: &PhotoApp,
@@ -1122,7 +1045,6 @@ fn update_adjustment(
     }
     Ok(changed)
 }
-
 fn apply_layer_transform(
     state: &Rc<GuiState>,
     app: &PhotoApp,
@@ -1172,7 +1094,6 @@ fn apply_layer_transform(
     }
     Ok(changed)
 }
-
 fn clamp_rect_to_canvas(rect: Rect, width: u32, height: u32) -> Option<Rect> {
     let x0 = rect.x.max(0.0);
     let y0 = rect.y.max(0.0);
@@ -1180,7 +1101,6 @@ fn clamp_rect_to_canvas(rect: Rect, width: u32, height: u32) -> Option<Rect> {
     let y1 = rect.bottom().min(height as f32);
     (x1 > x0 && y1 > y0).then(|| Rect::new(x0, y0, x1 - x0, y1 - y0))
 }
-
 fn select_active_layer_bounds(state: &Rc<GuiState>, app: &PhotoApp) -> Result<bool, String> {
     let selection = {
         let session = state.session.borrow();
@@ -1203,7 +1123,6 @@ fn select_active_layer_bounds(state: &Rc<GuiState>, app: &PhotoApp) -> Result<bo
     }
     Ok(changed)
 }
-
 fn crop_to_selection(state: &Rc<GuiState>, app: &PhotoApp) -> Result<bool, String> {
     let selection = state.session.borrow().canvas.document.selection;
     let Some(selection) = selection else {
@@ -1216,7 +1135,6 @@ fn crop_to_selection(state: &Rc<GuiState>, app: &PhotoApp) -> Result<bool, Strin
     }
     Ok(changed)
 }
-
 fn layer_crop_for_document_selection(
     session: &PhotoSession,
     index: usize,
@@ -1245,7 +1163,6 @@ fn layer_crop_for_document_selection(
     clamp_rect_to_canvas(local_selection, image.width, image.height)
         .ok_or_else(|| "selection does not intersect the active layer pixels".to_string())
 }
-
 fn crop_active_layer_to_selection(state: &Rc<GuiState>, app: &PhotoApp) -> Result<bool, String> {
     let (index, crop) = {
         let session = state.session.borrow();
@@ -1266,7 +1183,6 @@ fn crop_active_layer_to_selection(state: &Rc<GuiState>, app: &PhotoApp) -> Resul
     }
     Ok(changed)
 }
-
 fn clear_active_layer_crop(state: &Rc<GuiState>, app: &PhotoApp) -> Result<bool, String> {
     let index = state.session.borrow().canvas.document.active_layer_index;
     let changed = state.session.borrow_mut().set_layer_crop(index, None)?;
@@ -1276,7 +1192,6 @@ fn clear_active_layer_crop(state: &Rc<GuiState>, app: &PhotoApp) -> Result<bool,
     }
     Ok(changed)
 }
-
 fn clear_selection(state: &Rc<GuiState>, app: &PhotoApp) -> Result<bool, String> {
     let changed = state.session.borrow_mut().set_selection(None)?;
     if changed {
@@ -1285,7 +1200,6 @@ fn clear_selection(state: &Rc<GuiState>, app: &PhotoApp) -> Result<bool, String>
     }
     Ok(changed)
 }
-
 fn clear_crop(state: &Rc<GuiState>, app: &PhotoApp) -> Result<bool, String> {
     let changed = state.session.borrow_mut().set_crop(None)?;
     if changed {
@@ -1294,7 +1208,6 @@ fn clear_crop(state: &Rc<GuiState>, app: &PhotoApp) -> Result<bool, String> {
     }
     Ok(changed)
 }
-
 fn wire_transform_callback(app: &PhotoApp, state: &Rc<GuiState>) {
     let state = state.clone();
     let app_ref = app.as_weak();
@@ -1308,7 +1221,6 @@ fn wire_transform_callback(app: &PhotoApp, state: &Rc<GuiState>) {
         }
     });
 }
-
 fn wire_selection_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
     {
         let state = state.clone();
@@ -1380,7 +1292,6 @@ fn wire_selection_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
         });
     }
 }
-
 fn wire_adjustment_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
     for (kind, display) in [
         ("brightness", "Brightness"),
@@ -1414,7 +1325,6 @@ fn wire_adjustment_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
         }
     }
 }
-
 fn wire_tool_callback(app: &PhotoApp) {
     let app_ref = app.as_weak();
     app.on_select_tool(move |tool| {
@@ -1426,61 +1336,6 @@ fn wire_tool_callback(app: &PhotoApp) {
         }
     });
 }
-
-fn wire_import_callback(app: &PhotoApp, state: &Rc<GuiState>) {
-    let (state, app_ref) = (state.clone(), app.as_weak());
-    app.on_import_image(move || {
-        let Some(app) = app_ref.upgrade() else { return };
-        match state.dialogs.open_file(&import_image_request(&state)) {
-            Ok(Some(path)) => match load_raster_canvas(&path) {
-                Ok(canvas) => {
-                    let mut session = PhotoSession::new(canvas);
-                    session.bump_revision();
-                    *state.session.borrow_mut() = session;
-                    *state.save_path.borrow_mut() = None;
-                    state.interaction.borrow_mut().wand_mask = None;
-                    let _ = refresh_photo_with_state(&app, &state);
-                    set_status(&app, format!("Imported {}", path.display()));
-                }
-                Err(error) => set_status(&app, format!("Import failed: {error}")),
-            },
-            Ok(None) => set_status(&app, "Import cancelled"),
-            Err(error) => set_status(&app, format!("Import dialog failed: {error}")),
-        }
-    });
-}
-
-fn wire_export_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
-    {
-        let state = state.clone();
-        let app_ref = app.as_weak();
-        app.on_export_png(move || {
-            if let Some(app) = app_ref.upgrade() {
-                if let Err(error) = export_current_image(&app, &state, ExportKind::Png) {
-                    set_status(&app, format!("PNG export failed: {error}"));
-                }
-                if let Some(menu_service) = &state.menu_service {
-                    sync_menu_state(menu_service, &app, &state);
-                }
-            }
-        });
-    }
-    {
-        let state = state.clone();
-        let app_ref = app.as_weak();
-        app.on_export_jpeg(move || {
-            if let Some(app) = app_ref.upgrade() {
-                if let Err(error) = export_current_image(&app, &state, ExportKind::Jpeg) {
-                    set_status(&app, format!("JPEG export failed: {error}"));
-                }
-                if let Some(menu_service) = &state.menu_service {
-                    sync_menu_state(menu_service, &app, &state);
-                }
-            }
-        });
-    }
-}
-
 fn main() -> Result<(), String> {
     let args = parse_args()?;
     if let Some(output) = &args.screenshot {
@@ -1494,7 +1349,6 @@ fn main() -> Result<(), String> {
     if let Some(out_dir) = &args.journey {
         return run_journey(&args, out_dir);
     }
-
     let app = PhotoApp::new().map_err(|error| error.to_string())?;
     macos_chrome::install_macos_app_icon();
     app.set_local_menu_visible(!cfg!(target_os = "macos"));
@@ -1534,14 +1388,12 @@ fn main() -> Result<(), String> {
     gui_state.menu_service = Some(menu_service.clone());
     gui_state.recovery_enabled.set(true);
     let state = Rc::new(gui_state);
-
     app.set_local_menu_visible(!cfg!(target_os = "macos"));
     menus::wire_keyboard(&app);
     wire_all_callbacks(&app, &state);
     if args.perf_hud {
         desktop_polish::enable_perf_hud(&app, true);
     }
-
     let menu_bar = build_photo_menu_bar(&app);
     menu_service
         .install_menu_bar(&menu_bar)
@@ -1553,7 +1405,6 @@ fn main() -> Result<(), String> {
         }))
         .map_err(|error| error.to_string())?;
     menus::wire_action(&app, menu_service.clone());
-
     refresh_photo_with_state(&app, &state)?;
     if args.palette {
         app.set_palette_query(SharedString::from("ex"));
@@ -1598,11 +1449,39 @@ fn main() -> Result<(), String> {
         });
     }
     app.show().map_err(|error| error.to_string())?;
+    #[cfg(target_os = "macos")]
+    {
+        let weak = app.as_weak();
+        let initial_dirty = photo_is_dirty(&state);
+        let initial_path = state.save_path.borrow().clone();
+        let menu_app = app.as_weak();
+        let menu_svc = menu_service.clone();
+        slint::Timer::single_shot(std::time::Duration::from_millis(50), move || {
+            if let Some(app) = menu_app.upgrade() {
+                let _ = menu_svc.install_menu_bar(&build_photo_menu_bar(&app));
+            }
+        });
+        slint::invoke_from_event_loop(move || {
+            macos_chrome::install_macos_app_icon();
+            if let Some(app) = weak.upgrade() {
+                loom_desktop::macos_window::apply(
+                    &app.window().window_handle(),
+                    app.global::<Theme>().get_active_theme().as_str(),
+                );
+                macos_chrome::sync_macos_window(&app, initial_dirty, initial_path.as_deref());
+                app.invoke_focus_app();
+            }
+        })
+        .ok();
+    }
+    if !args.smoke && !args.palette && args.open.is_none() && !restored_from_recovery {
+        app.global::<PhotoStartHubState>().set_open(true);
+    }
+    app.invoke_focus_app();
     let res = slint::run_event_loop().map_err(|error| error.to_string());
     desktop_polish::clear_recovery_on_clean_exit();
     res
 }
-
 fn wire_all_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
     macro_rules! mutate_and_refresh {
         ($callback:ident, $body:expr) => {{
@@ -1616,6 +1495,10 @@ fn wire_all_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
                         ($body)(&mut session)
                     };
                     if changed {
+                        let sel = state.session.borrow().canvas.document.selection;
+                        let mut inter = state.interaction.borrow_mut();
+                        inter.wand_mask.take_if(|(r, _)| Some(*r) != sel);
+                        drop(inter);
                         mark_mutated(&state);
                         if let Err(error) = refresh_photo_with_state(&app, &state) {
                             set_status(&app, format!("Operation failed: {error}"));
@@ -1625,7 +1508,6 @@ fn wire_all_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
             });
         }};
     }
-
     {
         let state = state.clone();
         let app_ref = app.as_weak();
@@ -1643,7 +1525,6 @@ fn wire_all_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
             }
         });
     }
-
     {
         let state = state.clone();
         let app_ref = app.as_weak();
@@ -1661,7 +1542,6 @@ fn wire_all_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
             }
         });
     }
-
     {
         let state = state.clone();
         let app_ref = app.as_weak();
@@ -1679,7 +1559,6 @@ fn wire_all_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
             }
         });
     }
-
     {
         let state = state.clone();
         let app_ref = app.as_weak();
@@ -1764,7 +1643,6 @@ fn wire_all_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
             }
         });
     }
-
     {
         let state = state.clone();
         let app_ref = app.as_weak();
@@ -1779,14 +1657,12 @@ fn wire_all_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
             }
         });
     }
-
     mutate_and_refresh!(on_undo, |session: &mut PhotoSession| session.undo());
     mutate_and_refresh!(on_redo, |session: &mut PhotoSession| session.redo());
     mutate_and_refresh!(on_remove_layer, |session: &mut PhotoSession| {
         let index = session.canvas.document.active_layer_index;
         session.remove_layer(index)
     });
-
     {
         let state = state.clone();
         let app_ref = app.as_weak();
@@ -1804,7 +1680,6 @@ fn wire_all_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
             }
         });
     }
-
     {
         let state = state.clone();
         let app_ref = app.as_weak();
@@ -1830,7 +1705,6 @@ fn wire_all_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
             }
         });
     }
-
     {
         let state = state.clone();
         let app_ref = app.as_weak();
@@ -1869,7 +1743,6 @@ fn wire_all_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
             }
         });
     }
-
     {
         let state = state.clone();
         app.on_slider_drag_started(move || {
@@ -1895,7 +1768,6 @@ fn wire_all_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
             }
         });
     }
-
     {
         let state = state.clone();
         let app_ref = app.as_weak();
@@ -1908,7 +1780,6 @@ fn wire_all_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
             }
         });
     }
-
     {
         let state = state.clone();
         let app_ref = app.as_weak();
@@ -1921,7 +1792,6 @@ fn wire_all_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
             }
         });
     }
-
     {
         let state = state.clone();
         let app_ref = app.as_weak();
@@ -1935,7 +1805,6 @@ fn wire_all_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
             }
         });
     }
-
     {
         let state = state.clone();
         let app_ref = app.as_weak();
@@ -1946,7 +1815,6 @@ fn wire_all_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
             }
         });
     }
-
     {
         let state = state.clone();
         let app_ref = app.as_weak();
@@ -1982,24 +1850,23 @@ fn wire_all_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
             }
         });
     }
-
     wire_transform_callback(app, state);
     wire_selection_callbacks(app, state);
     wire_add_adjustment_callback(app, state);
     wire_adjustment_callbacks(app, state);
     wire_tool_callback(app);
-    wire_import_callback(app, state);
-    wire_export_callbacks(app, state);
+    lifecycle::wire_import_callback(app, state);
+    lifecycle::wire_export_callbacks(app, state);
     desktop_polish::wire_desktop_polish(app);
     pro_callbacks::wire_pro_callbacks(app, state);
-
+    pixelmator_callbacks::wire(app, state);
+    photo_features::wire(app, state);
     wire_responsive_layout(app, state.clone());
     wire_add_layer_callback(app, state);
     wire_move_layer_callback(app, state);
     wire_inspector_callback(app, state);
     wire_palette(app);
 }
-
 #[cfg(test)]
 mod audit_tests;
 #[cfg(test)]

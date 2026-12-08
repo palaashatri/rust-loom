@@ -19,7 +19,10 @@ ROLE_PATHS = {
     "debt": "docs/workflow/governance-debt.md",
     "audit": "docs/audits/uiux-2026-10-27.md",
 }
-EXCEPTIONS = {Path(".agents/skills/linux-desktop-input/SKILL.md")}
+EXCEPTIONS = {
+    Path(".agents/skills/linux-desktop-input/SKILL.md"),
+    Path(".agents/skills/macos-desktop-input/SKILL.md"),
+}
 TRUTH_BEGIN = "<!-- CURRENT TRUTH START -->"
 TRUTH_END = "<!-- CURRENT TRUTH END -->"
 

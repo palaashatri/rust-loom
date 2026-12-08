@@ -1,6 +1,7 @@
 import { LoomIconButton, LoomToolbarSpacer } from "foundation.slint";
 import { PhotoToolIcon } from "photo_icons.slint";
 import { Theme } from "theme.slint";
+import { PhotoColorPickerState } from "color_picker_popover.slint";
 
 component RailToolButton inherits Rectangle {
     in property <string> icon: "hand";
@@ -71,12 +72,18 @@ export component PhotoToolRail inherits Rectangle {
         LoomIconButton { icon: "cursor"; tooltip: "Select / Move (V)"; selected: root.active-tool == 0 && !root.pan-mode; clicked => { root.select-tool("select"); } }
         RailToolButton { icon: "marquee"; tooltip: "Marquee / Crop (M)"; selected: root.active-tool == 6 && !root.pan-mode; clicked => { root.select-tool("marquee"); } }
         LoomIconButton { icon: "wand"; tooltip: "Magic Wand (W)"; selected: root.active-tool == 2 && !root.pan-mode; clicked => { root.select-tool("wand"); } }
+        Rectangle { height: 1px; background: Theme.palette().border; }
         LoomIconButton { icon: "brush"; tooltip: "Brush (B)"; selected: root.active-tool == 1 && !root.pan-mode; clicked => { root.select-tool("brush"); } }
         RailToolButton { icon: "eraser"; tooltip: "Eraser (E)"; selected: root.active-tool == 4 && !root.pan-mode; clicked => { root.select-tool("eraser"); } }
         RailToolButton { icon: "stamp"; tooltip: "Clone Stamp (S)"; selected: root.active-tool == 5 && !root.pan-mode; clicked => { root.select-tool("clone"); } }
+        RailToolButton { icon: "repair"; tooltip: "Repair / Spot Heal (R)"; selected: root.active-tool == 9 && !root.pan-mode; clicked => { root.select-tool("repair"); } }
+        RailToolButton { icon: "gradient"; tooltip: "Gradient (G)"; selected: root.active-tool == 10 && !root.pan-mode; clicked => { root.select-tool("gradient"); } }
+        RailToolButton { icon: "bucket"; tooltip: "Paint Bucket (F)"; selected: root.active-tool == 11 && !root.pan-mode; clicked => { root.select-tool("bucket"); } }
         RailToolButton { icon: "eyedropper"; tooltip: "Eyedropper (I)"; selected: root.active-tool == 3 && !root.pan-mode; clicked => { root.select-tool("eyedropper"); } }
+        Rectangle { height: 1px; background: Theme.palette().border; }
         LoomIconButton { icon: "text"; tooltip: "Text Tool (T)"; selected: root.active-tool == 7 && !root.pan-mode; clicked => { root.select-tool("text"); } }
         LoomIconButton { icon: "shape"; tooltip: "Shape Tool (U)"; selected: root.active-tool == 8 && !root.pan-mode; clicked => { root.select-tool("shape"); } }
+        Rectangle { height: 1px; background: Theme.palette().border; }
         RailToolButton { icon: "hand"; tooltip: "Pan (H)"; selected: root.pan-mode; clicked => { root.select-tool("pan"); } }
 
         Rectangle { height: 1px; background: Theme.palette().border; }
@@ -132,7 +139,7 @@ export component PhotoToolRail inherits Rectangle {
                         return reject;
                     }
                 }
-                TouchArea { clicked => { fg-focus.focus(); root.swatch-open = !root.swatch-open; } }
+                TouchArea { clicked => { fg-focus.focus(); PhotoColorPickerState.open = !PhotoColorPickerState.open; } }
             }
         }
 
