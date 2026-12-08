@@ -1,0 +1,785 @@
+warning: unused workspace dependency `loom-test-support`
+  --> Cargo.toml:27:1
+   |
+27 | loom-test-support = { path = "../loom-core/crates/loom-test-support" }
+   | ^^^^^^^^^^^^^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `loom-test-support`
+warning: unused workspace dependency `loom-ui`
+  --> Cargo.toml:26:1
+   |
+26 | loom-ui = { path = "../loom-core/crates/loom-ui" }
+   | ^^^^^^^
+   |
+help: consider removing the workspace dependency `loom-ui`
+warning: workspace (manifest) generated 2 warnings
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.24
+    Checking cfg-if v1.0.4
+   Compiling libm v0.2.16
+   Compiling autocfg v1.5.1
+   Compiling libc v0.2.189
+    Checking bitflags v2.13.1
+   Compiling portable-atomic v1.14.0
+    Checking log v0.4.33
+    Checking critical-section v1.2.0
+   Compiling version_check v0.9.5
+   Compiling pkg-config v0.3.33
+    Checking smallvec v1.15.2
+   Compiling crossbeam-utils v0.8.22
+   Compiling rustix v1.1.4
+    Checking linux-raw-sys v0.12.1
+   Compiling memchr v2.8.3
+   Compiling serde_core v1.0.229
+   Compiling crc32fast v1.5.0
+   Compiling foldhash v0.2.0
+   Compiling serde v1.0.229
+   Compiling crossbeam-epoch v0.9.20
+    Checking pin-project-lite v0.2.17
+    Checking stable_deref_trait v1.2.1
+   Compiling crossbeam-deque v0.8.7
+   Compiling winnow v1.0.4
+    Checking arrayvec v0.7.8
+    Checking libloading v0.8.9
+   Compiling equivalent v1.0.2
+   Compiling rayon-core v1.13.0
+   Compiling toml_datetime v1.1.1+spec-1.1.0
+   Compiling toml_writer v1.1.2+spec-1.1.0
+   Compiling thiserror v2.0.19
+   Compiling zerocopy v0.8.55
+   Compiling anyhow v1.0.104
+   Compiling hashbrown v0.17.1
+    Checking dlib v0.5.3
+   Compiling paste v1.0.15
+    Checking slab v0.4.12
+   Compiling num-traits v0.2.19
+   Compiling av-scenechange v0.14.1
+    Checking simd-adler32 v0.3.10
+   Compiling built v0.8.1
+   Compiling pastey v0.1.1
+   Compiling wayland-sys v0.31.11
+   Compiling pulp v0.22.3
+    Checking adler2 v2.0.1
+   Compiling shlex v2.0.1
+   Compiling find-msvc-tools v0.1.9
+   Compiling icu_properties_data v2.2.0
+   Compiling rav1e v0.8.1
+    Checking futures-core v0.3.33
+   Compiling cc v1.4.0
+    Checking miniz_oxide v0.8.9
+   Compiling icu_normalizer_data v2.2.0
+   Compiling icu_locale_data v2.2.0
+   Compiling indexmap v2.14.0
+   Compiling noop_proc_macro v0.3.0
+    Checking float-cmp v0.9.0
+    Checking parking v2.2.1
+    Checking arrayref v0.3.9
+    Checking fastrand v2.5.0
+    Checking strict-num v0.1.1
+    Checking futures-io v0.3.33
+    Checking scoped-tls v1.0.1
+    Checking downcast-rs v1.2.1
+   Compiling quick-xml v0.41.0
+   Compiling wayland-client v0.31.15
+   Compiling writeable v0.6.3
+   Compiling icu_decimal_data v2.2.0
+    Checking flate2 v1.1.9
+   Compiling siphasher v1.0.3
+   Compiling zmij v1.0.23
+    Checking either v1.17.0
+   Compiling toml_parser v1.1.3+spec-1.1.0
+   Compiling syn v2.0.119
+   Compiling syn v3.0.3
+   Compiling unicode-segmentation v1.13.3
+   Compiling simd_helpers v0.1.0
+    Checking event-listener v5.4.2
+    Checking concurrent-queue v2.5.0
+    Checking litemap v0.8.2
+    Checking once_cell v1.21.4
+   Compiling unicode-xid v0.2.6
+   Compiling pulldown-cmark v0.13.4
+   Compiling endi v1.1.1
+    Checking futures-lite v2.6.1
+    Checking utf8_iter v1.0.4
+    Checking quick-error v2.0.1
+    Checking event-listener-strategy v0.5.4
+    Checking tracing-core v0.1.36
+   Compiling heck v0.5.0
+   Compiling serde_json v1.0.151
+   Compiling cfg_aliases v0.2.2
+    Checking core_maths v0.1.1
+    Checking fdeflate v0.3.7
+   Compiling async-io v2.6.0
+    Checking ttf-parser v0.25.1
+    Checking as-slice v0.2.1
+    Checking weezl v0.1.12
+    Checking rayon v1.12.0
+    Checking zune-core v0.5.1
+   Compiling wayland-scanner v0.31.11
+    Checking unicode-script v0.5.8
+    Checking png v0.18.1
+   Compiling toml_edit v0.25.13+spec-1.1.0
+   Compiling convert_case v0.10.0
+    Checking memmap2 v0.9.11
+   Compiling wayland-backend v0.3.16
+    Checking zune-jpeg v0.5.15
+    Checking errno v0.3.14
+    Checking aligned v0.4.3
+    Checking itertools v0.14.0
+    Checking no_std_io2 v0.9.4
+    Checking nom v8.0.0
+    Checking byteorder-lite v0.1.0
+    Checking color_quant v1.1.0
+    Checking unicode-bidi v0.3.18
+    Checking async-task v4.7.1
+    Checking y4m v0.8.0
+    Checking imgref v1.12.2
+    Checking gif v0.14.2
+    Checking num-integer v0.1.46
+    Checking bitstream-io v4.10.0
+    Checking signal-hook-registry v1.4.8
+    Checking image-webp v0.2.4
+    Checking async-channel v2.5.0
+   Compiling slotmap v1.1.1
+    Checking raw-cpuid v11.6.0
+    Checking num-bigint v0.4.8
+    Checking atomic-waker v1.1.2
+    Checking reborrow v0.5.5
+    Checking pulp-wasm-simd-flag v0.1.1
+    Checking new_debug_unreachable v1.0.6
+    Checking piper v0.2.5
+   Compiling proc-macro-crate v3.5.0
+    Checking loop9 v0.1.5
+    Checking async-lock v3.4.2
+    Checking uuid v1.24.0
+   Compiling polycool v0.4.0
+    Checking roxmltree v0.21.1
+    Checking zune-inflate v0.2.54
+    Checking avif-serialize v0.8.9
+    Checking lebe v0.5.3
+    Checking bit_field v0.10.3
+   Compiling tinyvec_macros v0.1.1
+    Checking pxfm v0.1.30
+    Checking fax v0.2.7
+    Checking percent-encoding v2.3.2
+   Compiling unicode-width v0.2.2
+    Checking as-raw-xcb-connection v1.0.1
+   Compiling tinyvec v1.12.0
+   Compiling kurbo v0.13.1
+    Checking blocking v1.6.2
+    Checking async-executor v1.14.0
+    Checking async-broadcast v0.7.2
+    Checking ordered-stream v0.2.0
+   Compiling yeslogic-fontconfig-sys v6.0.1
+   Compiling unicode-ccc v0.4.0
+    Checking maybe-rayon v0.1.1
+    Checking x11rb-protocol v0.13.2
+   Compiling unicode-bidi-mirroring v0.4.0
+    Checking hex v0.4.3
+    Checking unicode-linebreak v0.1.5
+   Compiling unicode-properties v0.1.4
+   Compiling simplecss v0.2.2
+   Compiling unicode-vo v0.1.0
+   Compiling khronos_api v3.1.0
+   Compiling pico-args v0.5.0
+   Compiling rustix v0.38.44
+    Checking scopeguard v1.2.0
+    Checking futures-sink v0.3.33
+   Compiling base64 v0.22.1
+   Compiling xmlwriter v0.1.0
+    Checking raw-window-handle v0.6.2
+   Compiling data-url v0.3.2
+   Compiling imagesize v0.14.0
+    Checking num-rational v0.4.2
+    Checking futures-channel v0.3.33
+   Compiling svgtypes v0.16.1
+   Compiling getopts v0.2.24
+   Compiling unicase v2.9.0
+   Compiling parlance v0.1.0
+   Compiling pulldown-cmark-escape v0.11.0
+   Compiling linebender_resource_handle v0.1.1
+    Checking linux-raw-sys v0.4.15
+    Checking allocator-api2 v0.2.21
+    Checking futures-task v0.3.33
+   Compiling semver v1.0.28
+   Compiling memoffset v0.9.1
+   Compiling xml-rs v0.8.28
+   Compiling htmlparser v0.2.1
+    Checking xcursor v0.3.11
+   Compiling rustc_version v0.4.1
+   Compiling thiserror v1.0.69
+    Checking hashbrown v0.16.1
+    Checking xkeysym v0.2.1
+    Checking cursor-icon v1.2.0
+    Checking euclid v0.22.14
+   Compiling field-offset v0.3.6
+   Compiling icu_segmenter_data v2.2.0
+    Checking moxcms v0.8.1
+   Compiling rustversion v1.0.23
+    Checking fontdb v0.23.0
+    Checking polling v3.11.0
+    Checking gethostname v1.1.0
+   Compiling gl_generator v0.14.0
+   Compiling x11-dl v2.21.0
+   Compiling rspolib v0.1.2
+    Checking lyon_geom v1.0.19
+    Checking async-signal v0.2.14
+    Checking async-process v2.5.0
+   Compiling form_urlencoded v1.2.2
+   Compiling phf_shared v0.13.1
+   Compiling hashbrown v0.14.5
+   Compiling yazi v0.2.1
+    Checking lyon_path v1.0.19
+   Compiling natord v1.0.9
+    Checking zeno v0.3.3
+   Compiling countme v3.0.1
+   Compiling getrandom v0.3.4
+   Compiling itoa v1.0.18
+   Compiling text-size v1.1.1
+   Compiling lazy_static v1.5.0
+   Compiling synstructure v0.13.2
+    Checking wayland-csd-frame v0.3.0
+   Compiling i-slint-compiler v1.17.1
+   Compiling linked-hash-map v0.5.6
+   Compiling rustc-hash v1.1.0
+   Compiling smithay-client-toolkit v0.19.2
+    Checking static_assertions v1.1.0
+   Compiling displaydoc v0.2.7
+   Compiling serde_derive v1.0.229
+   Compiling thiserror-impl v2.0.19
+   Compiling async-trait v0.1.91
+   Compiling serde_repr v0.1.21
+   Compiling anstyle v1.0.14
+   Compiling phf_generator v0.13.1
+   Compiling linked_hash_set v0.1.6
+   Compiling annotate-snippets v0.12.16
+   Compiling derive_utils v0.16.0
+    Checking owned_ttf_parser v0.25.1
+   Compiling ahash v0.8.12
+    Checking task-local v0.1.1
+   Compiling rowan v0.16.1
+   Compiling typed-index-collections v3.5.0
+   Compiling pastey v0.2.3
+   Compiling smol_str v0.3.6
+   Compiling by_address v1.2.1
+   Compiling pin-utils v0.1.0
+    Checking ab_glyph_rasterizer v0.1.10
+    Checking iana-time-zone v0.1.65
+   Compiling auto_enums v0.8.10
+   Compiling spin_on v0.1.1
+    Checking lyon_algorithms v1.0.20
+   Compiling glutin_glx_sys v0.6.1
+    Checking ab_glyph v0.2.32
+   Compiling glutin_egl_sys v0.7.1
+    Checking chrono v0.4.45
+    Checking clru v0.6.3
+    Checking taffy v0.10.1
+    Checking accesskit v0.24.1
+   Compiling winit v0.30.13
+    Checking sys-locale v0.3.2
+   Compiling fixed_decimal v0.7.2
+   Compiling smithay-client-toolkit v0.20.0
+    Checking pin-weak v1.1.0
+    Checking xkbcommon-dl v0.4.2
+    Checking accesskit_consumer v0.38.0
+   Compiling glutin v0.32.3
+    Checking loom-package v0.1.0 (/mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-package)
+   Compiling tiny-xlib v0.2.5
+   Compiling parking_lot_core v0.9.12
+    Checking wayland-protocols v0.32.13
+    Checking wayland-cursor v0.31.14
+    Checking rustc-hash v2.1.3
+    Checking smol_str v0.2.2
+    Checking dpi v0.1.2
+   Compiling glutin-winit v0.5.0
+    Checking subsetter v0.2.6
+   Compiling generic-array v0.14.7
+    Checking ctor v0.10.1
+    Checking fnv v1.0.7
+    Checking glow v0.17.0
+    Checking loom-text v0.1.0 (/mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-text)
+    Checking lock_api v0.4.14
+    Checking integer-sqrt v0.1.5
+   Compiling i-slint-backend-winit v1.17.1
+    Checking typenum v1.20.1
+    Checking loom-command v0.1.0 (/mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-command)
+    Checking loom-document v0.1.0 (/mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-document)
+    Checking scoped-tls-hkt v0.1.5
+   Compiling getrandom v0.4.3
+   Compiling rfd v0.17.2
+    Checking cpufeatures v0.2.17
+    Checking pollster v0.4.0
+    Checking fs2 v0.4.3
+    Checking lyon_extra v1.1.0
+   Compiling i-slint-backend-testing v1.17.1
+    Checking loom-storage v0.1.0 (/mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-storage)
+    Checking parking_lot v0.12.5
+   Compiling bytemuck_derive v1.11.0
+   Compiling zerofrom-derive v0.1.7
+   Compiling yoke-derive v0.8.2
+   Compiling zerovec-derive v0.11.3
+   Compiling equator-macro v0.4.2
+   Compiling zerocopy-derive v0.8.55
+   Compiling arg_enum_proc_macro v0.3.4
+   Compiling profiling-procmacros v1.0.18
+   Compiling enumflags2_derive v0.7.12
+   Compiling num-derive v0.4.2
+   Compiling tracing-attributes v0.1.31
+   Compiling derive_more-impl v2.1.1
+   Compiling strum_macros v0.28.0
+   Compiling async-recursion v1.1.1
+   Compiling futures-macro v0.3.33
+   Compiling thiserror-impl v1.0.69
+   Compiling snafu-derive v0.8.9
+   Compiling const-field-offset-macro v0.2.0
+   Compiling num_enum_derive v0.7.6
+   Compiling vtable-macro v0.4.0
+    Checking profiling v1.0.18
+   Compiling pin-project-internal v1.1.13
+   Compiling phf_macros v0.13.1
+   Compiling i-slint-core-macros v1.17.1
+    Checking const-field-offset v0.2.0
+    Checking equator v0.4.2
+    Checking tempfile v3.27.0
+    Checking aligned-vec v0.6.4
+    Checking futures-util v0.3.33
+    Checking bytemuck v1.25.2
+    Checking v_frame v0.3.9
+    Checking atomicwrites v0.4.4
+    Checking font-types v0.11.3
+    Checking rgb v0.8.53
+    Checking num-complex v0.4.6
+    Checking tiny-skia-path v0.11.4
+    Checking av1-grain v0.2.5
+   Compiling zerofrom v0.1.8
+    Checking tracing v0.1.44
+   Compiling tiny-skia-path v0.12.0
+   Compiling yoke v0.8.3
+    Checking qoi v0.4.1
+   Compiling rustybuzz v0.20.1
+   Compiling zerovec v0.11.6
+    Checking read-fonts v0.39.2
+   Compiling zerotrie v0.2.4
+   Compiling font-types v0.12.2
+    Checking tiny-skia v0.11.4
+   Compiling read-fonts v0.41.0
+   Compiling tiny-skia v0.12.0
+    Checking zvariant_utils v3.5.0
+    Checking enumflags2 v0.7.12
+    Checking calloop v0.13.0
+   Compiling strum v0.28.0
+   Compiling num_enum v0.7.6
+    Checking pin-project v1.1.13
+    Checking calloop v0.14.4
+    Checking vtable v0.4.0
+    Checking phf v0.13.1
+   Compiling zvariant_derive v5.13.1
+   Compiling snafu v0.8.9
+    Checking loom-objects v0.1.0 (/mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-objects)
+    Checking calloop-wayland-source v0.3.0
+    Checking tinystr v0.8.3
+    Checking potential_utf v0.1.5
+    Checking icu_locale_core v2.2.0
+    Checking crypto-common v0.1.7
+    Checking icu_collections v2.2.0
+    Checking block-buffer v0.10.4
+    Checking calloop-wayland-source v0.4.1
+    Checking digest v0.10.7
+    Checking sha2 v0.10.9
+    Checking loom-production v0.1.0 (/mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-production)
+    Checking futures-executor v0.3.33
+    Checking icu_provider v2.2.0
+   Compiling usvg v0.47.0
+   Compiling zvariant v5.13.1
+    Checking futures v0.3.33
+   Compiling derive_more v2.1.1
+    Checking icu_properties v2.2.0
+    Checking icu_normalizer v2.2.0
+    Checking icu_locale v2.2.0
+    Checking icu_segmenter v2.2.0
+    Checking icu_decimal v2.2.0
+    Checking wayland-protocols-wlr v0.3.12
+    Checking wayland-protocols-experimental v20250721.0.1
+    Checking wayland-protocols-plasma v0.3.12
+    Checking wayland-protocols-misc v0.3.12
+    Checking parley_data v0.10.0
+    Checking idna_adapter v1.2.2
+    Checking idna v1.1.0
+    Checking url v2.5.8
+    Checking loom-desktop v0.1.0 (/mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-desktop)
+    Checking zbus_names v4.3.4
+    Checking webbrowser v1.2.2
+   Compiling resvg v0.47.0
+    Checking zbus_xml v5.2.1
+    Checking ravif v0.13.0
+    Checking half v2.7.1
+    Checking exr v1.74.2
+    Checking tiff v0.11.3
+   Compiling zbus_macros v5.18.0
+    Checking zbus-lockstep v0.5.2
+    Checking sctk-adwaita v0.10.1
+    Checking smithay-clipboard v0.7.3
+    Checking x11rb v0.13.2
+   Compiling zbus-lockstep-macros v0.5.2
+    Checking skrifa v0.42.1
+    Checking harfrust v0.8.4
+    Checking fontique v0.10.0
+    Checking skrifa v0.44.0
+    Checking x11-clipboard v0.9.3
+    Checking softbuffer v0.4.8
+    Checking arboard v3.7.0
+    Checking copypasta v0.10.2
+    Checking zbus v5.18.0
+    Checking image v0.25.10
+    Checking i-slint-common v1.17.1
+    Checking parley v0.10.0
+    Checking loom-fonts v0.1.0 (/mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-fonts)
+    Checking swash v0.2.10
+    Checking loom-pdf v0.1.0 (/mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-pdf)
+    Checking loom-clipboard v0.1.0 (/mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-clipboard)
+    Checking loom-writer-core v0.1.0 (/mnt/c/Users/palaa/code/rust-loom/loom-writer/crates/loom-writer-core)
+   Compiling i-slint-backend-selector v1.17.1
+    Checking femtovg v0.25.1
+    Checking atspi-common v0.13.0
+    Checking ksni v0.3.6
+    Checking i-slint-core v1.17.1
+    Checking atspi-proxies v0.13.0
+    Checking accesskit_atspi_common v0.19.1
+    Checking atspi v0.29.0
+    Checking accesskit_unix v0.22.1
+    Checking loom-writer-cli v0.1.0 (/mnt/c/Users/palaa/code/rust-loom/loom-writer/crates/loom-writer-cli)
+    Checking i-slint-renderer-software v1.17.1
+    Checking i-slint-renderer-femtovg v1.17.1
+    Checking accesskit_winit v0.33.2
+   Compiling slint-build v1.17.1
+   Compiling slint-macros v1.17.1
+   Compiling loom-ui v0.1.0 (/mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui)
+   Compiling loom-writer-app v0.1.0 (/mnt/c/Users/palaa/code/rust-loom/loom-writer/crates/loom-writer-app)
+    Checking slint v1.17.1
+    Checking loom-test-support v0.1.0 (/mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-test-support)
+warning: loom-ui@0.1.0: warning: Exported component 'ButtonsSection' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:   --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/foundation/gallery.slint:22:21
+warning: loom-ui@0.1.0:    |
+warning: loom-ui@0.1.0: 22 |     GallerySection, ButtonsSection, FieldsSection, ChoiceSection, NavigationSection,
+warning: loom-ui@0.1.0:    |                     ^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0:    |
+warning: loom-ui@0.1.0: warning: Exported component 'CanvasSection' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:   --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/foundation/gallery.slint:26:48
+warning: loom-ui@0.1.0:    |
+warning: loom-ui@0.1.0: 26 |     RowsSection, OverlaysSection, DataSection, CanvasSection,
+warning: loom-ui@0.1.0:    |                                                ^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'ChoiceSection' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:   --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/foundation/gallery.slint:22:52
+warning: loom-ui@0.1.0:    |
+warning: loom-ui@0.1.0: 22 |     GallerySection, ButtonsSection, FieldsSection, ChoiceSection, NavigationSection,
+warning: loom-ui@0.1.0:    |                                                    ^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'DataSection' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:   --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/foundation/gallery.slint:26:35
+warning: loom-ui@0.1.0:    |
+warning: loom-ui@0.1.0: 26 |     RowsSection, OverlaysSection, DataSection, CanvasSection,
+warning: loom-ui@0.1.0:    |                                   ^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'FieldsSection' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:   --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/foundation/gallery.slint:22:37
+warning: loom-ui@0.1.0:    |
+warning: loom-ui@0.1.0: 22 |     GallerySection, ButtonsSection, FieldsSection, ChoiceSection, NavigationSection,
+warning: loom-ui@0.1.0:    |                                     ^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'GallerySection' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:   --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/foundation/gallery.slint:22:5
+warning: loom-ui@0.1.0:    |
+warning: loom-ui@0.1.0: 22 |     GallerySection, ButtonsSection, FieldsSection, ChoiceSection, NavigationSection,
+warning: loom-ui@0.1.0:    |     ^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'NavigationSection' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:   --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/foundation/gallery.slint:22:67
+warning: loom-ui@0.1.0:    |
+warning: loom-ui@0.1.0: 22 |     GallerySection, ButtonsSection, FieldsSection, ChoiceSection, NavigationSection,
+warning: loom-ui@0.1.0:    |                                                                   ^^^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'OverlaysSection' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:   --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/foundation/gallery.slint:26:18
+warning: loom-ui@0.1.0:    |
+warning: loom-ui@0.1.0: 26 |     RowsSection, OverlaysSection, DataSection, CanvasSection,
+warning: loom-ui@0.1.0:    |                  ^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'RowsSection' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:   --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/foundation/gallery.slint:26:5
+warning: loom-ui@0.1.0:    |
+warning: loom-ui@0.1.0: 26 |     RowsSection, OverlaysSection, DataSection, CanvasSection,
+warning: loom-ui@0.1.0:    |     ^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Cannot specify both 'height' and 'min-height'
+warning: loom-ui@0.1.0:    --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/smoke.slint:206:17
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 206 |         height: 48px;
+warning: loom-ui@0.1.0:     |                 ^^^^^
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: warning: Cannot specify both 'height' and 'max-height'
+warning: loom-ui@0.1.0:    --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/smoke.slint:206:17
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 206 |         height: 48px;
+warning: loom-ui@0.1.0:     |                 ^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'AppHeader' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/components.slint:551:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 551 | export component AppHeader inherits Rectangle {
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: warning: Exported component 'AppleToolbarItem' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/components.slint:724:5
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 724 |     AppleToolbarItem, ToolbarOverflowButton, OverflowMenuButton, PanelHeader, SidebarSurface,
+warning: loom-ui@0.1.0:     |     ^^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'CanvasBackdrop' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/components.slint:655:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 655 | export component CanvasBackdrop inherits Rectangle {
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'CollapsiblePanel' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/components.slint:311:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 311 | export component CollapsiblePanel inherits Rectangle {
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'CommandPalette' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/components.slint:717:30
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 717 | export { CommandPaletteItem, CommandPalette, CommandPaletteTestWindow } from "command_palette.slint";
+warning: loom-ui@0.1.0:     |                              ^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'ContextToolbar' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/components.slint:728:46
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 728 |     PropertyRow, Field, StatusBar, Overflow, ContextToolbar, LabeledToolbar
+warning: loom-ui@0.1.0:     |                                              ^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'DirectionalLayout' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/components.slint:723:5
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 723 |     DirectionalLayout, Toolbar, ToolbarGroup, ToolbarSpacer, ToolbarButton, ToolbarIconButton,
+warning: loom-ui@0.1.0:     |     ^^^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'EmptyState' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/components.slint:403:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 403 | export component EmptyState inherits Rectangle {
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'Field' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/components.slint:728:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 728 |     PropertyRow, Field, StatusBar, Overflow, ContextToolbar, LabeledToolbar
+warning: loom-ui@0.1.0:     |                  ^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'FormulaBar' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/components.slint:727:46
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 727 |     IconOverLabelToolbarItem, SheetTabStrip, FormulaBar, InspectorSection,
+warning: loom-ui@0.1.0:     |                                              ^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'Hairline' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/components.slint:617:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 617 | export component Hairline inherits Rectangle {
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'IconButton' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/components.slint:82:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0:  82 | export component IconButton inherits IconOnlyToolbarItem { }
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'IconOnlyToolbarItem' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/components.slint:726:46
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 726 |     TabStrip, ToolkitStatusBar, TitleChrome, IconOnlyToolbarItem,
+warning: loom-ui@0.1.0:     |                                              ^^^^^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'IconOverLabelToolbarItem' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/components.slint:727:5
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 727 |     IconOverLabelToolbarItem, SheetTabStrip, FormulaBar, InspectorSection,
+warning: loom-ui@0.1.0:     |     ^^^^^^^^^^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'InspectorSection' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/components.slint:727:58
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 727 |     IconOverLabelToolbarItem, SheetTabStrip, FormulaBar, InspectorSection,
+warning: loom-ui@0.1.0:     |                                                          ^^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'InspectorSurface' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/components.slint:725:5
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 725 |     InspectorSurface, SearchField, SegmentedControl, Toggle, RangeSlider,
+warning: loom-ui@0.1.0:     |     ^^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'LabeledToolbar' doesn't inherit Window. This is deprecated
+warning: loom-ui@0.1.0:    --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/components.slint:728:62
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 728 |     PropertyRow, Field, StatusBar, Overflow, ContextToolbar, LabeledToolbar
+warning: loom-ui@0.1.0:     |                                                              ^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'MetricChip' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/components.slint:676:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 676 | export component MetricChip inherits Rectangle {
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'ModalDialog' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/components.slint:204:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 204 | export component ModalDialog inherits Rectangle {
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'Overflow' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/components.slint:728:36
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 728 |     PropertyRow, Field, StatusBar, Overflow, ContextToolbar, LabeledToolbar
+warning: loom-ui@0.1.0:     |                                    ^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'OverflowMenuButton' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/components.slint:724:46
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 724 |     AppleToolbarItem, ToolbarOverflowButton, OverflowMenuButton, PanelHeader, SidebarSurface,
+warning: loom-ui@0.1.0:     |                                              ^^^^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'PaneTabs' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/components.slint:667:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 667 | export component PaneTabs inherits TabStrip {
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'Panel' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/components.slint:428:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 428 | export component Panel inherits Rectangle {
+warning: loom-ui@0.1.0:     |                  ^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'PanelHeader' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/components.slint:724:66
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 724 |     AppleToolbarItem, ToolbarOverflowButton, OverflowMenuButton, PanelHeader, SidebarSurface,
+warning: loom-ui@0.1.0:     |                                                                  ^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'PrimaryButton' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/components.slint:86:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0:  86 | export component PrimaryButton inherits Rectangle {
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'PropertyRow' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/components.slint:728:5
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 728 |     PropertyRow, Field, StatusBar, Overflow, ContextToolbar, LabeledToolbar
+warning: loom-ui@0.1.0:     |     ^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'RailButton' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/components.slint:593:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 593 | export component RailButton inherits Rectangle {
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'RangeSlider' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/components.slint:725:62
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 725 |     InspectorSurface, SearchField, SegmentedControl, Toggle, RangeSlider,
+warning: loom-ui@0.1.0:     |                                                              ^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'SearchField' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/components.slint:725:23
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 725 |     InspectorSurface, SearchField, SegmentedControl, Toggle, RangeSlider,
+warning: loom-ui@0.1.0:     |                       ^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'SegmentedControl' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/components.slint:725:36
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 725 |     InspectorSurface, SearchField, SegmentedControl, Toggle, RangeSlider,
+warning: loom-ui@0.1.0:     |                                    ^^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'SheetTabStrip' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/components.slint:727:31
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 727 |     IconOverLabelToolbarItem, SheetTabStrip, FormulaBar, InspectorSection,
+warning: loom-ui@0.1.0:     |                               ^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'SidebarSurface' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/components.slint:724:79
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 724 |     AppleToolbarItem, ToolbarOverflowButton, OverflowMenuButton, PanelHeader, SidebarSurface,
+warning: loom-ui@0.1.0:     |                                                                               ^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'Slider' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/components.slint:107:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 107 | export component Slider inherits RangeSlider { }
+warning: loom-ui@0.1.0:     |                  ^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'StatusBar' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/components.slint:728:25
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 728 |     PropertyRow, Field, StatusBar, Overflow, ContextToolbar, LabeledToolbar
+warning: loom-ui@0.1.0:     |                         ^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'StatusPill' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/components.slint:496:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 496 | export component StatusPill inherits Rectangle {
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'Switch' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/components.slint:110:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 110 | export component Switch inherits Toggle {
+warning: loom-ui@0.1.0:     |                  ^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'TabControl' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/components.slint:116:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 116 | export component TabControl inherits Rectangle {
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'TabStrip' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/components.slint:726:5
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 726 |     TabStrip, ToolkitStatusBar, TitleChrome, IconOnlyToolbarItem,
+warning: loom-ui@0.1.0:     |     ^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'TitleChrome' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/components.slint:726:33
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 726 |     TabStrip, ToolkitStatusBar, TitleChrome, IconOnlyToolbarItem,
+warning: loom-ui@0.1.0:     |                                 ^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'Toggle' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/components.slint:725:54
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 725 |     InspectorSurface, SearchField, SegmentedControl, Toggle, RangeSlider,
+warning: loom-ui@0.1.0:     |                                                      ^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'ToolButton' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/components.slint:78:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0:  78 | export component ToolButton inherits ToolbarButton { }
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'Toolbar' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/components.slint:723:24
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 723 |     DirectionalLayout, Toolbar, ToolbarGroup, ToolbarSpacer, ToolbarButton, ToolbarIconButton,
+warning: loom-ui@0.1.0:     |                        ^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'ToolbarButton' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/components.slint:723:62
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 723 |     DirectionalLayout, Toolbar, ToolbarGroup, ToolbarSpacer, ToolbarButton, ToolbarIconButton,
+warning: loom-ui@0.1.0:     |                                                              ^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'ToolbarGroup' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/components.slint:723:33
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 723 |     DirectionalLayout, Toolbar, ToolbarGroup, ToolbarSpacer, ToolbarButton, ToolbarIconButton,
+warning: loom-ui@0.1.0:     |                                 ^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'ToolbarIconButton' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/components.slint:723:77
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 723 |     DirectionalLayout, Toolbar, ToolbarGroup, ToolbarSpacer, ToolbarButton, ToolbarIconButton,
+warning: loom-ui@0.1.0:     |                                                                             ^^^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'ToolbarOverflowButton' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/components.slint:724:23
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 724 |     AppleToolbarItem, ToolbarOverflowButton, OverflowMenuButton, PanelHeader, SidebarSurface,
+warning: loom-ui@0.1.0:     |                       ^^^^^^^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'ToolbarSpacer' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/components.slint:723:47
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 723 |     DirectionalLayout, Toolbar, ToolbarGroup, ToolbarSpacer, ToolbarButton, ToolbarIconButton,
+warning: loom-ui@0.1.0:     |                                               ^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'ToolkitStatusBar' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/components.slint:726:15
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 726 |     TabStrip, ToolkitStatusBar, TitleChrome, IconOnlyToolbarItem,
+warning: loom-ui@0.1.0:     |               ^^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'TransportButton' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/components.slint:697:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 697 | export component TransportButton inherits Rectangle {
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'WorkspaceRow' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/components.slint:634:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 634 | export component WorkspaceRow inherits Rectangle {
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'WorkspaceToolbar' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> /mnt/c/Users/palaa/code/rust-loom/loom-core/crates/loom-ui/ui/components.slint:631:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 631 | export component WorkspaceToolbar inherits Toolbar { }
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^^^^^^^
+warning: unused dependency `loom-command`
+  --> crates/loom-writer-core/Cargo.toml:18:1
+   |
+18 | loom-command = { workspace = true }
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `loom-command`
+warning: `loom-writer-core` (manifest) generated 1 warning
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 42s
+EXIT=0
