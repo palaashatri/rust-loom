@@ -9,6 +9,7 @@ rust-version.workspace = true
 loom-document.workspace = true
 loom-package.workspace = true
 loom-color.workspace = true
+loom-fonts.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 

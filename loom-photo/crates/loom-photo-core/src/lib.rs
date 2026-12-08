@@ -1,13 +1,23 @@
 //! Core nondestructive photo and image editing engine for Loom Photo.
+pub mod canvas_ops;
+mod compositing;
 mod mask_ops;
+pub mod selection_ops;
+pub mod vector_text;
+pub use canvas_ops::*;
+#[cfg(test)]
+use compositing::blend_channel;
+use compositing::{apply_adjustment, bilinear_sample, blend_transformed_image};
 use image::ImageEncoder;
 use loom_package::manifest::{
     json as pkg_json, Checksum, Manifest, ManifestEntry, MimeType, PackageKind, SchemaVersion,
 };
 use loom_package::zip::{self, PackageArchive};
+pub use selection_ops::*;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::Cursor;
+pub use vector_text::*;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum LayerKind {
@@ -128,6 +138,15 @@ pub struct Layer {
     /// Stable digest for an imported payload, when the layer originated from a raster file.
     #[serde(default)]
     pub source_digest: Option<u64>,
+    /// Whether the layer is locked against accidental edits.
+    #[serde(default)]
+    pub locked: bool,
+    /// Optional text specification for `LayerKind::Text`.
+    #[serde(default)]
+    pub text_spec: Option<TextLayerSpec>,
+    /// Optional vector shape specification for `LayerKind::Vector`.
+    #[serde(default)]
+    pub vector_spec: Option<VectorLayerSpec>,
 }
 
 impl Layer {
@@ -144,6 +163,9 @@ impl Layer {
             transform: AffineTransform2D::identity(),
             crop: None,
             source_digest: None,
+            locked: false,
+            text_spec: None,
+            vector_spec: None,
         }
     }
 
@@ -165,6 +187,51 @@ impl Layer {
             transform: AffineTransform2D::identity(),
             crop: None,
             source_digest: None,
+            locked: false,
+            text_spec: None,
+            vector_spec: None,
+        }
+    }
+
+    pub fn new_text(id: impl Into<String>, name: impl Into<String>, spec: TextLayerSpec) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            kind: LayerKind::Text,
+            visible: true,
+            opacity: 1.0,
+            blend_mode: BlendMode::Normal,
+            adjustment_type: None,
+            adjustment_value: 0.0,
+            transform: AffineTransform2D::identity(),
+            crop: None,
+            source_digest: None,
+            locked: false,
+            text_spec: Some(spec),
+            vector_spec: None,
+        }
+    }
+
+    pub fn new_vector(
+        id: impl Into<String>,
+        name: impl Into<String>,
+        spec: VectorLayerSpec,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            kind: LayerKind::Vector,
+            visible: true,
+            opacity: 1.0,
+            blend_mode: BlendMode::Normal,
+            adjustment_type: None,
+            adjustment_value: 0.0,
+            transform: AffineTransform2D::identity(),
+            crop: None,
+            source_digest: None,
+            locked: false,
+            text_spec: None,
+            vector_spec: Some(spec),
         }
     }
 }
@@ -929,9 +996,9 @@ impl RgbaImage {
                 let src_y = cy + (dy * distortion * config.scale) * norm_factor;
 
                 if src_x >= 0.0
-                    && src_x < (self.width - 1) as f32
+                    && src_x <= (self.width - 1) as f32
                     && src_y >= 0.0
-                    && src_y < (self.height - 1) as f32
+                    && src_y <= (self.height - 1) as f32
                 {
                     let x0 = src_x.floor() as u32;
                     let y0 = src_y.floor() as u32;
@@ -1785,17 +1852,58 @@ impl PhotoCanvas {
             .layers
             .iter()
             .find(|layer| layer.id == layer_id)?;
-        if layer.kind != LayerKind::Pixel || !self.layer_images.contains_key(layer_id) {
-            return None;
+        match layer.kind {
+            LayerKind::Pixel => {
+                let image = self.layer_images.get(layer_id)?;
+                let source = layer.crop.unwrap_or(Rect::new(
+                    0.0,
+                    0.0,
+                    image.width as f32,
+                    image.height as f32,
+                ));
+                let transform = self.document.canvas_transform.compose(layer.transform);
+                transform.validate().ok()?;
+                source.transformed_bounds(transform)
+            }
+            LayerKind::Vector => {
+                let spec = layer.vector_spec.as_ref()?;
+                let transform = self.document.canvas_transform.compose(layer.transform);
+                transform.validate().ok()?;
+                let stroke_half = if spec.stroke.is_some() {
+                    spec.stroke_width.max(0.0) * 0.5
+                } else {
+                    0.0
+                };
+                let rect = Rect::new(
+                    spec.rect.x - stroke_half,
+                    spec.rect.y - stroke_half,
+                    spec.rect.width + stroke_half * 2.0,
+                    spec.rect.height + stroke_half * 2.0,
+                );
+                rect.transformed_bounds(transform)
+            }
+            LayerKind::Text => {
+                let spec = layer.text_spec.as_ref()?;
+                let max_chars = spec
+                    .text
+                    .split('\n')
+                    .map(|l| l.chars().count())
+                    .max()
+                    .unwrap_or(1)
+                    .max(1) as f32;
+                let lines = spec.text.split('\n').count().max(1) as f32;
+                let rect = Rect::new(
+                    spec.x,
+                    spec.y,
+                    (max_chars * spec.font_size * 0.6).max(24.0),
+                    (lines * spec.font_size * 1.25).max(16.0),
+                );
+                let transform = self.document.canvas_transform.compose(layer.transform);
+                transform.validate().ok()?;
+                rect.transformed_bounds(transform)
+            }
+            LayerKind::Adjustment => None,
         }
-        let image = self.layer_images.get(layer_id)?;
-        let source =
-            layer
-                .crop
-                .unwrap_or(Rect::new(0.0, 0.0, image.width as f32, image.height as f32));
-        let transform = self.document.canvas_transform.compose(layer.transform);
-        transform.validate().ok()?;
-        source.transformed_bounds(transform)
     }
 
     /// Returns the transformed bounds of the active layer in document coordinates.
@@ -1834,9 +1942,36 @@ impl PhotoCanvas {
                     layer.opacity,
                     self.layer_masks.get(&layer.id),
                 ),
-                LayerKind::Text | LayerKind::Vector => {
-                    // Text and vector layers are represented by the document model; a
-                    // future vector renderer rasterizes them before this compositor.
+                LayerKind::Text => {
+                    if let Some(spec) = &layer.text_spec {
+                        let source =
+                            rasterize_text_layer(spec, self.document.width, self.document.height)?;
+                        let mask = self.layer_masks.get(&layer.id);
+                        blend_transformed_image(
+                            &mut output,
+                            &source,
+                            mask,
+                            layer,
+                            &self.document.canvas_transform,
+                        )?;
+                    }
+                }
+                LayerKind::Vector => {
+                    if let Some(spec) = &layer.vector_spec {
+                        let source = rasterize_vector_layer(
+                            spec,
+                            self.document.width,
+                            self.document.height,
+                        )?;
+                        let mask = self.layer_masks.get(&layer.id);
+                        blend_transformed_image(
+                            &mut output,
+                            &source,
+                            mask,
+                            layer,
+                            &self.document.canvas_transform,
+                        )?;
+                    }
                 }
             }
         }
@@ -1858,8 +1993,10 @@ impl PhotoCanvas {
 pub struct PhotoSession {
     /// Current nondestructive canvas.
     pub canvas: PhotoCanvas,
-    undo: Vec<PhotoCanvas>,
-    redo: Vec<PhotoCanvas>,
+    undo: Vec<(u64, PhotoCanvas)>,
+    redo: Vec<(u64, PhotoCanvas)>,
+    current_rev: u64,
+    next_rev: u64,
     history_limit: usize,
 }
 
@@ -1870,8 +2007,21 @@ impl PhotoSession {
             canvas,
             undo: Vec::new(),
             redo: Vec::new(),
+            current_rev: 0,
+            next_rev: 1,
             history_limit: 32,
         }
+    }
+
+    /// Returns the current history revision ID (restored on undo/redo).
+    pub fn current_revision(&self) -> u64 {
+        self.current_rev
+    }
+
+    /// Advances the current revision ID for an uncheckpointed edit.
+    pub fn bump_revision(&mut self) {
+        self.current_rev = self.next_rev;
+        self.next_rev = self.next_rev.wrapping_add(1);
     }
 
     /// Returns whether undo is currently possible.
@@ -1886,29 +2036,36 @@ impl PhotoSession {
 
     /// Stores the current canvas before a mutation.
     pub fn checkpoint(&mut self) {
-        self.undo.push(self.canvas.clone());
+        self.undo.push((self.current_rev, self.canvas.clone()));
         if self.undo.len() > self.history_limit {
             self.undo.remove(0);
         }
+        self.current_rev = self.next_rev;
+        self.next_rev = self.next_rev.wrapping_add(1);
         self.redo.clear();
     }
 
     /// Restores the previous canvas state.
     pub fn undo(&mut self) -> bool {
-        let Some(previous) = self.undo.pop() else {
+        let Some((prev_rev, previous)) = self.undo.pop() else {
             return false;
         };
+        let cur_rev = self.current_rev;
         self.redo
-            .push(std::mem::replace(&mut self.canvas, previous));
+            .push((cur_rev, std::mem::replace(&mut self.canvas, previous)));
+        self.current_rev = prev_rev;
         true
     }
 
     /// Reapplies the next canvas state.
     pub fn redo(&mut self) -> bool {
-        let Some(next) = self.redo.pop() else {
+        let Some((next_rev, next)) = self.redo.pop() else {
             return false;
         };
-        self.undo.push(std::mem::replace(&mut self.canvas, next));
+        let cur_rev = self.current_rev;
+        self.undo
+            .push((cur_rev, std::mem::replace(&mut self.canvas, next)));
+        self.current_rev = next_rev;
         true
     }
 
@@ -2228,196 +2385,6 @@ pub fn encode_jpeg(image: &RgbaImage, quality: u8) -> Result<Vec<u8>, String> {
     Ok(output)
 }
 
-fn blend_transformed_image(
-    destination: &mut RgbaImage,
-    source: &RgbaImage,
-    mask: Option<&Vec<u8>>,
-    layer: &Layer,
-    canvas_transform: &AffineTransform2D,
-) -> Result<(), String> {
-    let transform = canvas_transform.compose(layer.transform);
-    let inverse = transform
-        .inverse()
-        .ok_or_else(|| format!("layer '{}' transform has no finite inverse", layer.id))?;
-    let source_crop = layer.crop.unwrap_or(Rect::new(
-        0.0,
-        0.0,
-        source.width as f32,
-        source.height as f32,
-    ));
-    for y in 0..destination.height {
-        for x in 0..destination.width {
-            let source_point = inverse.transform_point(x as f32 + 0.5, y as f32 + 0.5);
-            if !source_crop.contains(source_point.0, source_point.1)
-                || source_point.0 < 0.0
-                || source_point.1 < 0.0
-                || source_point.0 >= source.width as f32
-                || source_point.1 >= source.height as f32
-            {
-                continue;
-            }
-            let source_pixel =
-                bilinear_sample(source, f64::from(source_point.0), f64::from(source_point.1));
-            let mask_alpha = mask
-                .and_then(|mask| {
-                    let sx = source_point.0.floor() as u32;
-                    let sy = source_point.1.floor() as u32;
-                    let index = sy as usize * source.width as usize + sx as usize;
-                    mask.get(index).copied()
-                })
-                .map(|value| value as f32 / 255.0)
-                .unwrap_or(1.0);
-            let index = (y as usize * destination.width as usize + x as usize) * 4;
-            blend_pixel(
-                &mut destination.pixels[index..index + 4],
-                source_pixel,
-                mask_alpha,
-                layer.opacity,
-                &layer.blend_mode,
-            );
-        }
-    }
-    Ok(())
-}
-
-fn blend_pixel(
-    destination: &mut [u8],
-    source: [u8; 4],
-    mask_alpha: f32,
-    opacity: f32,
-    mode: &BlendMode,
-) {
-    let source_alpha = source[3] as f32 / 255.0 * opacity.clamp(0.0, 1.0) * mask_alpha;
-    let destination_alpha = destination[3] as f32 / 255.0;
-    let out_alpha = source_alpha + destination_alpha * (1.0 - source_alpha);
-    if out_alpha <= f32::EPSILON {
-        destination.copy_from_slice(&[0, 0, 0, 0]);
-        return;
-    }
-    for channel in 0..3 {
-        let source_channel = source[channel] as f32 / 255.0;
-        let destination_channel = destination[channel] as f32 / 255.0;
-        let blended = blend_channel(source_channel, destination_channel, mode);
-        let premultiplied =
-            blended * source_alpha + destination_channel * destination_alpha * (1.0 - source_alpha);
-        destination[channel] = (premultiplied / out_alpha * 255.0)
-            .round()
-            .clamp(0.0, 255.0) as u8;
-    }
-    destination[3] = (out_alpha * 255.0).round().clamp(0.0, 255.0) as u8;
-}
-
-fn blend_channel(source: f32, destination: f32, mode: &BlendMode) -> f32 {
-    match mode {
-        BlendMode::Normal => source,
-        BlendMode::Multiply => source * destination,
-        BlendMode::Screen => 1.0 - (1.0 - source) * (1.0 - destination),
-        BlendMode::Overlay => {
-            if destination <= 0.5 {
-                2.0 * source * destination
-            } else {
-                1.0 - 2.0 * (1.0 - source) * (1.0 - destination)
-            }
-        }
-        BlendMode::Darken => source.min(destination),
-        BlendMode::Lighten => source.max(destination),
-        BlendMode::Difference => (source - destination).abs(),
-        BlendMode::HardLight => {
-            if source <= 0.5 {
-                2.0 * source * destination
-            } else {
-                1.0 - 2.0 * (1.0 - source) * (1.0 - destination)
-            }
-        }
-    }
-}
-
-fn apply_adjustment(
-    image: &mut RgbaImage,
-    adjustment_type: &str,
-    value: f32,
-    opacity: f32,
-    mask: Option<&Vec<u8>>,
-) {
-    let normalized_name = adjustment_type.trim().to_ascii_lowercase();
-    for (pixel_index, pixel) in image.pixels.chunks_exact_mut(4).enumerate() {
-        let mask_alpha = mask
-            .map(|mask| mask[pixel_index] as f32 / 255.0)
-            .unwrap_or(1.0);
-        let strength = opacity.clamp(0.0, 1.0) * mask_alpha;
-        if strength <= 0.0 {
-            continue;
-        }
-        let original = [pixel[0] as f32, pixel[1] as f32, pixel[2] as f32];
-        let mut adjusted = original;
-        match normalized_name.as_str() {
-            "exposure" => {
-                let multiplier = 2.0_f32.powf(value.clamp(-8.0, 8.0));
-                for channel in &mut adjusted {
-                    *channel *= multiplier;
-                }
-            }
-            "contrast" => {
-                let factor = 1.0 + value.clamp(-1.0, 4.0);
-                for channel in &mut adjusted {
-                    *channel = ((*channel / 255.0 - 0.5) * factor + 0.5) * 255.0;
-                }
-            }
-            "saturation" => {
-                let luma = 0.299 * original[0] + 0.587 * original[1] + 0.114 * original[2];
-                let factor = 1.0 + value.clamp(-1.0, 4.0);
-                for channel in &mut adjusted {
-                    *channel = luma + (*channel - luma) * factor;
-                }
-            }
-            "invert" => {
-                for channel in &mut adjusted {
-                    *channel = 255.0 - *channel;
-                }
-            }
-            "gamma" => {
-                let exponent = 1.0 / value.clamp(0.1, 10.0);
-                for channel in &mut adjusted {
-                    *channel = ((*channel / 255.0).powf(exponent)) * 255.0;
-                }
-            }
-            "temperature" => {
-                let warm = value.clamp(-1.0, 1.0) * 50.0;
-                adjusted[0] += warm;
-                adjusted[2] -= warm;
-            }
-            "tint" => {
-                let tint = value.clamp(-1.0, 1.0) * 50.0;
-                adjusted[1] += tint;
-            }
-            "sepia" => {
-                let r = original[0];
-                let g = original[1];
-                let b = original[2];
-                let sepia_r = (0.393 * r + 0.769 * g + 0.189 * b).min(255.0);
-                let sepia_g = (0.349 * r + 0.686 * g + 0.168 * b).min(255.0);
-                let sepia_b = (0.272 * r + 0.534 * g + 0.131 * b).min(255.0);
-                let t = value.clamp(0.0, 1.0);
-                adjusted[0] = r + (sepia_r - r) * t;
-                adjusted[1] = g + (sepia_g - g) * t;
-                adjusted[2] = b + (sepia_b - b) * t;
-            }
-            _ => {
-                let offset = value.clamp(-1.0, 1.0) * 255.0;
-                for channel in &mut adjusted {
-                    *channel += offset;
-                }
-            }
-        }
-        for channel in 0..3 {
-            pixel[channel] = (original[channel]
-                + (adjusted[channel] - original[channel]) * strength)
-                .round()
-                .clamp(0.0, 255.0) as u8;
-        }
-    }
-}
-
 /// Round brush configuration with hardness-controlled falloff.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BrushConfig {
@@ -2544,7 +2511,27 @@ pub fn clone_stamp(
     if config.radius <= 0.0 || config.opacity.clamp(0.0, 1.0) <= 0.0 {
         return;
     }
-    let snapshot = canvas.clone();
+    let min_dx = (from.0.min(to.0) - config.radius).floor() as i64;
+    let min_dy = (from.1.min(to.1) - config.radius).floor() as i64;
+    let max_dx = (from.0.max(to.0) + config.radius).ceil() as i64;
+    let max_dy = (from.1.max(to.1) + config.radius).ceil() as i64;
+    let src_x0 = (min_dx + source_offset.0.floor() as i64).clamp(0, canvas.width as i64);
+    let src_y0 = (min_dy + source_offset.1.floor() as i64).clamp(0, canvas.height as i64);
+    let src_x1 = (max_dx + source_offset.0.ceil() as i64 + 1).clamp(0, canvas.width as i64);
+    let src_y1 = (max_dy + source_offset.1.ceil() as i64 + 1).clamp(0, canvas.height as i64);
+    if src_x0 >= src_x1 || src_y0 >= src_y1 {
+        return;
+    }
+    let crop_w = (src_x1 - src_x0) as usize;
+    let crop_h = (src_y1 - src_y0) as usize;
+    let mut src_crop = vec![0u8; crop_w * crop_h * 4];
+    for ry in 0..crop_h {
+        let sy = src_y0 as usize + ry;
+        let src_start = (sy * canvas.width as usize + src_x0 as usize) * 4;
+        let dst_start = ry * crop_w * 4;
+        src_crop[dst_start..dst_start + crop_w * 4]
+            .copy_from_slice(&canvas.pixels[src_start..src_start + crop_w * 4]);
+    }
     let delta = (to.0 - from.0, to.1 - from.1);
     let length = (delta.0 * delta.0 + delta.1 * delta.1).sqrt();
     let spacing = spacing.abs().max(1e-3);
@@ -2574,12 +2561,16 @@ pub fn clone_stamp(
                 // Source sample coordinates (integer center sampling)
                 let sx = (x as f32 + source_offset.0) as i64;
                 let sy = (y as f32 + source_offset.1) as i64;
-                if sx < 0 || sy < 0 || sx >= snapshot.width as i64 || sy >= snapshot.height as i64 {
+                if sx < src_x0 || sy < src_y0 || sx >= src_x1 || sy >= src_y1 {
                     continue;
                 }
-                let Some(sample) = snapshot.pixel(sx as u32, sy as u32) else {
-                    continue;
-                };
+                let ci = ((sy - src_y0) as usize * crop_w + (sx - src_x0) as usize) * 4;
+                let sample = [
+                    src_crop[ci],
+                    src_crop[ci + 1],
+                    src_crop[ci + 2],
+                    src_crop[ci + 3],
+                ];
                 let x = x as u32;
                 let y = y as u32;
                 let Some(destination) = canvas.pixel(x, y) else {
@@ -2692,42 +2683,6 @@ fn snapped_dimension(value: f64) -> u32 {
         value.ceil()
     };
     snapped.clamp(1.0, f64::from(u32::MAX)) as u32
-}
-
-/// Samples `image` at continuous source coordinates by blending the four nearest pixel
-/// centres bilinearly; neighbours outside the source contribute full transparency.
-fn bilinear_sample(image: &RgbaImage, sx: f64, sy: f64) -> [u8; 4] {
-    let grid_x = sx - 0.5;
-    let grid_y = sy - 0.5;
-    let x0 = grid_x.floor() as i64;
-    let y0 = grid_y.floor() as i64;
-    let tx = grid_x - x0 as f64;
-    let ty = grid_y - y0 as f64;
-    let mut acc = [0.0f64; 4];
-    for (ny, wy) in [(y0, 1.0 - ty), (y0 + 1, ty)] {
-        if ny < 0 || ny >= i64::from(image.height) {
-            continue;
-        }
-        for (nx, wx) in [(x0, 1.0 - tx), (x0 + 1, tx)] {
-            if nx < 0 || nx >= i64::from(image.width) {
-                continue;
-            }
-            let weight = wx * wy;
-            if weight == 0.0 {
-                continue;
-            }
-            let index = ((ny as usize * image.width as usize) + nx as usize) * 4;
-            for (channel, value) in acc.iter_mut().zip(&image.pixels[index..index + 4]) {
-                *channel += weight * f64::from(*value);
-            }
-        }
-    }
-    [
-        acc[0].round().clamp(0.0, 255.0) as u8,
-        acc[1].round().clamp(0.0, 255.0) as u8,
-        acc[2].round().clamp(0.0, 255.0) as u8,
-        acc[3].round().clamp(0.0, 255.0) as u8,
-    ]
 }
 
 /// Rotates the image clockwise by `degrees` about its center, returning a new image
@@ -3107,7 +3062,7 @@ impl PhotoDocument {
                 .map(|kind| format!(" adjustment=\"{}\"", kind))
                 .unwrap_or_default();
             xml.push_str(&format!(
-                "    <layer name=\"{}\"{} opacity=\"{:.2}\" visibility=\"{}\"{}\n",
+                "    <layer name=\"{}\"{} opacity=\"{:.2}\" visibility=\"{}\"{} />\n",
                 xml_escape_attr(&layer.name),
                 src,
                 layer.opacity.clamp(0.0, 1.0),
@@ -4344,9 +4299,9 @@ mod tests {
         let xml = doc.to_openraster_stack_xml();
         let expected = "<image w=\"800\" h=\"600\" xres=\"300\" yres=\"300\">\n\
                         \x20 <stack>\n\
-                        \x20   <layer name=\"Background\" src=\"layers/layer-bg.png\" opacity=\"1.00\" visibility=\"visible\"\n\
-                        \x20   <layer name=\"Title &amp; &lt;Sub&gt;\" src=\"layers/layer-title.png\" opacity=\"0.50\" visibility=\"visible\"\n\
-                        \x20   <layer name=\"Notes\" src=\"layers/layer-notes.png\" opacity=\"1.00\" visibility=\"hidden\"\n\
+                        \x20   <layer name=\"Background\" src=\"layers/layer-bg.png\" opacity=\"1.00\" visibility=\"visible\" />\n\
+                        \x20   <layer name=\"Title &amp; &lt;Sub&gt;\" src=\"layers/layer-title.png\" opacity=\"0.50\" visibility=\"visible\" />\n\
+                        \x20   <layer name=\"Notes\" src=\"layers/layer-notes.png\" opacity=\"1.00\" visibility=\"hidden\" />\n\
                         \x20 </stack>\n\
                         </image>\n";
         assert_eq!(xml, expected, "manifest mismatch:\n{xml}");

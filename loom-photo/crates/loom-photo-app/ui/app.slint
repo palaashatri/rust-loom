@@ -2,12 +2,18 @@ import { CommandPalette, CommandPaletteItem } from "components.slint";
 import { Theme, ResponsivePolicy } from "theme.slint";
 import { PhotoActionToolbar } from "toolbar.slint";
 import { PhotoInspector } from "inspector.slint";
-import { PhotoCanvas, PhotoStatusBar, PhotoToolbarOverflow } from "photo_components.slint";
-import { PhotoToolRail } from "tool_rail.slint";
-import { PhotoLayersSidebar, PhotoLayerItem } from "layers_sidebar.slint";
-import { LoomButton, LoomSplitHandle } from "foundation.slint";
+import { PhotoCanvas, PhotoStatusBar } from "photo_components.slint";
+import { PhotoLayerItem } from "layers_sidebar.slint";
+import { PhotoWorkspacePane } from "canvas_pane.slint";
+import { PhotoOverlays } from "overlays.slint";
+import {
+    LoomButton, LocalMenu, LocalMenuBar, LocalMenuEntry,
+} from "foundation.slint";
 
 export { Theme, ResponsivePolicy } from "theme.slint";
+export {
+    LocalMenu, LocalMenuEntry, LoomToasts, LoomToastItem, LoomPerfHudState, LoomPanelLayout,
+} from "foundation.slint";
 
 export component PhotoApp inherits Window {
     title: "Loom Photo";
@@ -30,9 +36,21 @@ export component PhotoApp inherits Window {
     in-out property <length> layers-width: 224px;
     in-out property <length> inspector-width: 300px;
     property <bool> inspector-visible: root.show-inspector && root.inspector-available;
-    property <bool> layers-visible: root.show-layers && !root.overflow-toolbar;
+    property <bool> layers-visible: root.show-layers;
     property <bool> rail-visible: !root.icon-only-toolbar;
     in-out property <bool> toolbar-overflow-open: false;
+
+    in property <bool> local-menu-visible: false;
+    in property <[string]> local-menu-labels: [];
+    in property <[LocalMenuEntry]> local-menu-items: [];
+    in property <[LocalMenuEntry]> local-menu-popup-items: [];
+    in-out property <int> local-menu-open-index: -1;
+    in-out property <int> local-menu-selected-index: -1;
+    in-out property <int> local-menu-popup-selected-index: -1;
+    callback local-menu-opened(int);
+    callback local-menu-move(int);
+    callback local-menu-action(string);
+    callback request-new-dialog;
 
     callback window-resized(length);
     changed width => {
@@ -52,7 +70,8 @@ export component PhotoApp inherits Window {
     in property <bool> can-move-up: false;
     in property <bool> can-move-down: false;
     in property <string> active-blend-mode: "Normal";
-    in property <float> active-layer-opacity: 100.0;
+    in-out property <float> active-layer-opacity: 100.0;
+    in property <bool> active-layer-locked: false;
     in property <image> preview-image;
     in property <bool> can-undo: false;
     in property <bool> can-redo: false;
@@ -69,6 +88,11 @@ export component PhotoApp inherits Window {
     in-out property <float> active-layer-scale-x: 100.0;
     in-out property <float> active-layer-scale-y: 100.0;
     in-out property <float> active-layer-rotation: 0.0;
+    in-out property <string> active-layer-x-text: "0";
+    in-out property <string> active-layer-y-text: "0";
+    in-out property <string> active-layer-rot-text: "0";
+    in-out property <string> resize-width-text: "1920";
+    in-out property <string> resize-height-text: "1080";
     in property <float> selected-layer-bounds-x: 0.0;
     in property <float> selected-layer-bounds-y: 0.0;
     in property <float> selected-layer-bounds-width: 1.0;
@@ -93,15 +117,26 @@ export component PhotoApp inherits Window {
     in property <bool> brightness-enabled: false;
     in property <bool> contrast-enabled: false;
     in property <bool> saturation-enabled: false;
+    in property <bool> active-adj-enabled: false;
+    in property <string> active-adj-label: "Adjustment";
+    in property <string> active-adj-unit: "";
+    in property <float> active-adj-min: -100.0;
+    in property <float> active-adj-max: 100.0;
+    in-out property <float> active-adj-value: 0.0;
+    in-out property <float> curve-strength: 35.0;
     in-out property <float> zoom-value: 72.0;
 
     in-out property <length> viewport-pan-x: 0px;
     in-out property <length> viewport-pan-y: 0px;
-    property <bool> show-grid: false;
+    in-out property <bool> show-grid: false;
     in-out property <bool> compare-original: false;
     in-out property <color> brush-color: #f8f7f4;
+    in-out property <color> bg-color: #18181b;
     in-out property <float> brush-size: 10.0;
+    in-out property <float> brush-hardness: 75.0;
     in-out property <float> brush-opacity: 90.0;
+    in-out property <float> wand-tolerance: 24.0;
+    in-out property <bool> edit-mask: false;
     in-out property <float> jpeg-quality: 90.0;
     in property <[PhotoLayerItem]> layer-items: [];
     in property <image> histogram-image;
@@ -112,58 +147,105 @@ export component PhotoApp inherits Window {
     in property <float> selection-norm-y: 0.0;
     in property <float> selection-norm-w: 0.0;
     in property <float> selection-norm-h: 0.0;
+    in property <bool> has-clone-source: false;
+    in property <float> clone-src-norm-x: 0.0;
+    in property <float> clone-src-norm-y: 0.0;
+
+    in-out property <bool> new-doc-open: false;
+    in-out property <bool> resize-doc-open: false;
+    in-out property <bool> rename-layer-open: false;
+    in-out property <string> rename-layer-text: "";
 
     callback new-project;
     callback open-project;
     callback save-project;
     callback save-as-project;
+    callback create-new-document(int, int, int, int);
+    callback commit-resize-document(int, int);
+    callback commit-rename-layer(string);
     callback undo;
     callback redo;
     callback add-layer;
     callback add-adjustment;
+    callback add-typed-adjustment(string);
+    callback duplicate-layer;
+    callback toggle-layer-lock;
+    callback merge-down;
+    callback flatten-image;
     callback remove-layer;
     callback move-layer(int);
     callback select-layer(int);
     callback toggle-layer-visibility(int);
+    callback layer-context-menu(int, length, length);
     callback opacity-changed(float);
     callback blend-mode-changed(string);
     callback select-tool(string);
+    callback swap-colors;
     callback brightness-changed(float);
     callback contrast-changed(float);
     callback saturation-changed(float);
+    callback active-adjustment-changed(float);
+    callback curve-preview-changed(float);
+    callback apply-tone-curve(float);
+    callback apply-invert-curve;
+    callback apply-levels(float, float, float);
+    callback apply-color-grade(float, float, float);
+    callback apply-grade-preset(string);
     callback layer-transform-changed(float, float, float, float, float);
     callback select-layer-bounds;
+    callback apply-aspect-preset(string);
     callback crop-to-selection;
     callback crop-active-layer-to-selection;
     callback clear-selection;
     callback clear-crop;
     callback clear-active-layer-crop;
+    callback delete-selection;
+    callback select-all-canvas;
     callback import-image;
     callback export-png;
     callback export-jpeg;
+    callback export-ora;
     callback toggle-inspector;
-    callback duplicate-layer;
-    callback add-typed-adjustment(string);
+    callback toggle-layers;
+    callback toggle-grid;
+    callback toggle-perf-hud;
+    callback apply-theme(string);
+    callback slider-drag-started;
+    callback slider-drag-ended;
     callback auto-enhance;
+    callback auto-levels;
     callback toggle-compare;
     callback brush-color-selected(string);
-    callback brush-settings-changed(float, float);
+    callback brush-settings-changed(float, float, float);
+    callback wand-tolerance-changed(float);
+    callback add-text-layer(string, float, bool, bool);
+    callback add-vector-layer(int, float);
     callback flip-horizontal;
     callback flip-vertical;
     callback rotate-90-cw;
+    callback rotate-arbitrary(float);
     callback apply-blur(int);
     callback apply-sharpen(float);
+    callback apply-high-pass(int);
     callback apply-vignette(float);
-    callback apply-grain(float);
-    callback apply-split-toning;
+    callback apply-grain(float, bool);
+    callback apply-split-toning(string);
+    callback apply-lens-distortion(float);
+    callback apply-chromatic-aberration(float);
     callback add-mask;
     callback add-radial-mask;
+    callback mask-from-selection;
     callback invert-mask;
     callback remove-mask;
-    callback canvas-pointer-down(float, float);
+    callback canvas-pointer-down(float, float, bool);
     callback canvas-pointer-move(float, float);
     callback canvas-pointer-up(float, float);
     callback canvas-hover(float, float);
+    callback canvas-context-menu(length, length);
+    callback layer-handle-drag-start(int, float, float);
+    callback layer-handle-drag-move(int, float, float);
+    callback layer-handle-drag-end;
+    callback local-menu-invoked(string);
 
     in-out property <[CommandPaletteItem]> palette-commands: [];
     in-out property <bool> palette-open: false;
@@ -191,18 +273,45 @@ export component PhotoApp inherits Window {
         width: root.width;
         height: root.height;
         key-pressed(event) => {
-            if (root.palette-open || root.save-changes-open) { return reject; }
-            if ((event.modifiers.control || event.modifiers.meta) && (event.text == Key.K || event.text == "k")) {
-                root.open-palette();
-                return accept;
+            if (root.save-changes-open && event.text == Key.Escape) { root.save-changes-cancel(); return accept; }
+            if (root.palette-open || root.save-changes-open || root.new-doc-open || root.resize-doc-open || root.rename-layer-open) {
+                return reject;
             }
-            if (!event.modifiers.control && !event.modifiers.meta && !event.modifiers.alt) {
+            let menu-idx = LocalMenu.target(event);
+            if (root.local-menu-visible && menu-idx >= 0) { root.local-menu-open-index = menu-idx; return accept; }
+            let primary = event.modifiers.control || event.modifiers.meta;
+            if (primary && (event.text == Key.K || event.text == "k")) { root.open-palette(); return accept; }
+            if (primary && event.modifiers.shift && (event.text == "z" || event.text == "Z")) { if (root.can-redo) { root.redo(); } return accept; }
+            if (primary && (event.text == "z" || event.text == "Z")) { if (root.can-undo) { root.undo(); } return accept; }
+            if (primary && event.modifiers.shift && (event.text == "s" || event.text == "S")) { root.save-as-project(); return accept; }
+            if (primary && (event.text == "s" || event.text == "S")) { root.save-project(); return accept; }
+            if (primary && (event.text == "o" || event.text == "O")) { root.open-project(); return accept; }
+            if (primary && event.modifiers.shift && (event.text == "n" || event.text == "N")) { root.add-layer(); return accept; }
+            if (primary && !event.modifiers.shift && (event.text == "n" || event.text == "N")) { root.request-new-dialog(); return accept; }
+            if (primary && (event.text == "e" || event.text == "E")) { root.export-png(); return accept; }
+            if (primary && (event.text == "a" || event.text == "A")) { root.select-all-canvas(); return accept; }
+            if (primary && (event.text == "d" || event.text == "D")) { root.clear-selection(); return accept; }
+            if (primary && (event.text == "=" || event.text == "+")) { root.zoom-value = min(400.0, root.zoom-value + 25.0); return accept; }
+            if (primary && event.text == "-") { root.zoom-value = max(25.0, root.zoom-value - 25.0); return accept; }
+            if (primary && event.text == "0") { root.zoom-value = 72.0; root.viewport-pan-x = 0px; root.viewport-pan-y = 0px; return accept; }
+            if (!primary && !event.modifiers.alt) {
                 if (event.text == "v" || event.text == "V") { root.pan-mode = false; root.select-tool("select"); return accept; }
+                if (event.text == "m" || event.text == "M" || event.text == "c" || event.text == "C") { root.pan-mode = false; root.select-tool("marquee"); return accept; }
+                if (event.text == "w" || event.text == "W") { root.pan-mode = false; root.select-tool("wand"); return accept; }
                 if (event.text == "b" || event.text == "B") { root.pan-mode = false; root.select-tool("brush"); return accept; }
-                if (event.text == "m" || event.text == "M") { root.pan-mode = false; root.select-tool("marquee"); return accept; }
+                if (event.text == "e" || event.text == "E") { root.pan-mode = false; root.select-tool("eraser"); return accept; }
+                if (event.text == "s" || event.text == "S") { root.pan-mode = false; root.select-tool("clone"); return accept; }
                 if (event.text == "i" || event.text == "I") { root.pan-mode = false; root.select-tool("eyedropper"); return accept; }
+                if (event.text == "t" || event.text == "T") { root.pan-mode = false; root.select-tool("text"); return accept; }
+                if (event.text == "u" || event.text == "U") { root.pan-mode = false; root.select-tool("shape"); return accept; }
                 if (event.text == "h" || event.text == "H") { root.pan-mode = !root.pan-mode; return accept; }
+                if (event.text == "x" || event.text == "X") { root.swap-colors(); return accept; }
+                if (event.text == "[") { root.brush-size = max(2.0, root.brush-size - 2.0); root.brush-settings-changed(root.brush-size, root.brush-hardness, root.brush-opacity); return accept; }
+                if (event.text == "]") { root.brush-size = min(64.0, root.brush-size + 2.0); root.brush-settings-changed(root.brush-size, root.brush-hardness, root.brush-opacity); return accept; }
                 if (event.text == "\\") { root.toggle-compare(); return accept; }
+                if (event.text == Key.Return && root.has-selection) { root.crop-to-selection(); return accept; }
+                if (event.text == Key.Escape && root.has-selection) { root.clear-selection(); return accept; }
+                if ((event.text == Key.Delete || event.text == Key.Backspace) && root.has-selection) { root.delete-selection(); return accept; }
             }
             return reject;
         }
@@ -213,7 +322,8 @@ export component PhotoApp inherits Window {
             spacing: 0px;
             padding: 0px;
 
-            // Top Action Toolbar
+            if root.local-menu-visible : LocalMenuBar { labels: root.local-menu-labels; open-index <=> root.local-menu-open-index; }
+
             PhotoActionToolbar {
                 active-tool: root.active-tool;
                 pan-mode: root.pan-mode;
@@ -228,12 +338,8 @@ export component PhotoApp inherits Window {
                 overflow: root.overflow-toolbar;
                 inspector-action-labeled: root.inspector-action-labeled;
                 select-tool(tool) => {
-                    if (tool == "pan") {
-                        root.pan-mode = !root.pan-mode;
-                    } else {
-                        root.pan-mode = false;
-                        root.select-tool(tool);
-                    }
+                    if (tool == "pan") { root.pan-mode = !root.pan-mode; }
+                    else { root.pan-mode = false; root.select-tool(tool); }
                 }
                 add-layer => { root.add-layer(); }
                 add-adjustment => { root.add-adjustment(); }
@@ -241,127 +347,35 @@ export component PhotoApp inherits Window {
                 export-png => { root.export-png(); }
                 undo => { root.undo(); }
                 redo => { root.redo(); }
-                toggle-layers => { root.show-layers = !root.show-layers; }
+                toggle-layers => { root.toggle-layers(); }
                 toggle-compare => { root.toggle-compare(); }
-                toggle-inspector => {
-                    root.show-inspector = !root.show-inspector;
-                    root.toggle-inspector();
-                }
-                overflow-requested => {
-                    root.toolbar-overflow-open = !root.toolbar-overflow-open;
-                }
+                toggle-inspector => { root.toggle-inspector(); }
+                overflow-requested => { root.toolbar-overflow-open = !root.toolbar-overflow-open; }
             }
 
-            // Main Editor Workspace: Canvas + Inspector
-            HorizontalLayout {
+            Rectangle {
                 horizontal-stretch: 1;
                 vertical-stretch: 1;
-                spacing: 0px;
-                padding: 0px;
+                property <length> insp-w: root.inspector-visible ? root.inspector-width : 0px;
 
-                if root.rtl && root.inspector-visible : PhotoInspector {
-                    inspector-tab <=> root.inspector-tab;
-                    scroll-y <=> root.inspector-scroll-y;
-                    layer-labels: root.layer-labels;
-                    layer-visibilities: root.layer-visibilities;
-                    active-layer-index: root.active-layer-index;
-                    can-move-up: root.can-move-up;
-                    can-move-down: root.can-move-down;
-                    active-blend-mode: root.active-blend-mode;
-                    active-layer-opacity: root.active-layer-opacity;
-                    brightness-value: root.brightness-value;
-                    contrast-value: root.contrast-value;
-                    saturation-value: root.saturation-value;
-                    brightness-enabled: root.brightness-enabled;
-                    contrast-enabled: root.contrast-enabled;
-                    saturation-enabled: root.saturation-enabled;
-                    has-preview: root.has-preview;
-                    active-layer-id: root.active-layer-id;
-                    active-layer-kind: root.active-layer-kind;
-                    active-layer-transform-enabled: root.active-layer-transform-enabled;
-                    active-layer-crop-enabled: root.active-layer-crop-enabled;
-                    active-layer-bounds: root.active-layer-bounds;
-                    active-layer-x <=> root.active-layer-x;
-                    active-layer-y <=> root.active-layer-y;
-                    active-layer-scale-x <=> root.active-layer-scale-x;
-                    active-layer-scale-y <=> root.active-layer-scale-y;
-                    active-layer-rotation <=> root.active-layer-rotation;
-                    selection-geometry: root.selection-geometry;
-                    crop-geometry: root.crop-geometry;
-                    active-layer-crop-geometry: root.active-layer-crop-geometry;
-                    has-selection: root.has-selection;
-                    has-crop: root.has-crop;
-                    has-active-layer-crop: root.has-active-layer-crop;
-                    has-selected-layer-bounds: root.has-selected-layer-bounds;
-                    select-layer(idx) => { root.select-layer(idx); }
-                    toggle-layer-visibility(idx) => { root.toggle-layer-visibility(idx); }
-                    add-layer => { root.add-layer(); }
-                    add-adjustment => { root.add-adjustment(); }
-                    move-layer(dir) => { root.move-layer(dir); }
-                    remove-layer => { root.remove-layer(); }
-                    blend-mode-changed(mode) => { root.blend-mode-changed(mode); }
-                    opacity-changed(op) => { root.opacity-changed(op); }
-                    brightness-changed(val) => { root.brightness-changed(val); }
-                    contrast-changed(val) => { root.contrast-changed(val); }
-                    saturation-changed(val) => { root.saturation-changed(val); }
-                    layer-transform-changed(x, y, sx, sy, rot) => { root.layer-transform-changed(x, y, sx, sy, rot); }
-                    select-layer-bounds => { root.select-layer-bounds(); }
-                    crop-to-selection => { root.crop-to-selection(); }
-                    crop-active-layer-to-selection => { root.crop-active-layer-to-selection(); }
-                    clear-selection => { root.clear-selection(); }
-                    clear-crop => { root.clear-crop(); }
-                    clear-active-layer-crop => { root.clear-active-layer-crop(); }
-                    import-image => { root.import-image(); }
-                    export-png => { root.export-png(); }
-                    export-jpeg => { root.export-jpeg(); }
-                }
-
-                if !root.rtl && root.rail-visible : PhotoToolRail {
+                PhotoWorkspacePane {
+                    width: parent.width;
+                    height: parent.height;
+                    rail-visible: root.rail-visible;
+                    layers-visible: root.layers-visible;
+                    inspector-visible: root.inspector-visible;
+                    layers-width <=> root.layers-width;
+                    inspector-width <=> root.inspector-width;
                     active-tool: root.active-tool;
-                    pan-mode: root.pan-mode;
+                    pan-mode <=> root.pan-mode;
                     brush-color <=> root.brush-color;
-                    select-tool(tool) => {
-                        if (tool == "pan") {
-                            root.pan-mode = !root.pan-mode;
-                        } else {
-                            root.pan-mode = false;
-                            root.select-tool(tool);
-                        }
-                    }
-                    brush-color-selected(hex) => { root.brush-color-selected(hex); }
-                }
-
-                if !root.rtl && root.layers-visible : PhotoLayersSidebar {
-                    width: root.layers-width;
-                    layers: root.layer-items;
+                    bg-color <=> root.bg-color;
+                    layer-items: root.layer-items;
                     active-layer-index: root.active-layer-index;
                     can-move-up: root.can-move-up;
                     can-move-down: root.can-move-down;
                     active-has-mask: root.active-has-mask;
-                    select-layer(idx) => { root.select-layer(idx); }
-                    toggle-layer-visibility(idx) => { root.toggle-layer-visibility(idx); }
-                    add-layer => { root.add-layer(); }
-                    add-adjustment => { root.add-adjustment(); }
-                    duplicate-layer => { root.duplicate-layer(); }
-                    move-layer(dir) => { root.move-layer(dir); }
-                    remove-layer => { root.remove-layer(); }
-                    add-mask => { root.add-mask(); }
-                    add-radial-mask => { root.add-radial-mask(); }
-                    invert-mask => { root.invert-mask(); }
-                    remove-mask => { root.remove-mask(); }
-                }
-
-                if !root.rtl && root.layers-visible : LoomSplitHandle {
-                    target-width <=> root.layers-width;
-                    default-width: 224px;
-                    min-width-limit: 180px;
-                    max-width-limit: 320px;
-                    direction: 1.0;
-                }
-
-                PhotoCanvas {
-                    horizontal-stretch: 1;
-                    vertical-stretch: 1;
+                    edit-mask: root.edit-mask;
                     has-preview: root.has-preview;
                     preview-image: root.preview-image;
                     document-width: root.document-width;
@@ -378,29 +392,45 @@ export component PhotoApp inherits Window {
                     selection-norm-y: root.selection-norm-y;
                     selection-norm-w: root.selection-norm-w;
                     selection-norm-h: root.selection-norm-h;
-                    active-tool: root.active-tool;
-                    pan-mode <=> root.pan-mode;
+                    brush-size: root.brush-size;
+                    has-clone-source: root.has-clone-source;
+                    clone-src-norm-x: root.clone-src-norm-x;
+                    clone-src-norm-y: root.clone-src-norm-y;
                     zoom-value <=> root.zoom-value;
                     viewport-pan-x <=> root.viewport-pan-x;
                     viewport-pan-y <=> root.viewport-pan-y;
+                    select-tool(t) => { root.select-tool(t); }
+                    brush-color-selected(h) => { root.brush-color-selected(h); }
+                    swap-colors => { root.swap-colors(); }
+                    select-layer(i) => { root.select-layer(i); }
+                    toggle-layer-visibility(i) => { root.toggle-layer-visibility(i); }
+                    layer-context-menu(i, mx, my) => { root.layer-context-menu(i, mx, my); }
+                    add-layer => { root.add-layer(); }
+                    add-adjustment => { root.add-adjustment(); }
+                    duplicate-layer => { root.duplicate-layer(); }
+                    move-layer(d) => { root.move-layer(d); }
+                    remove-layer => { root.remove-layer(); }
+                    add-mask => { root.add-mask(); }
+                    add-radial-mask => { root.add-radial-mask(); }
+                    invert-mask => { root.invert-mask(); }
+                    merge-down => { root.merge-down(); }
+                    flatten-image => { root.flatten-image(); }
                     import-image => { root.import-image(); }
-                    canvas-pointer-down(nx, ny) => { root.canvas-pointer-down(nx, ny); }
+                    canvas-pointer-down(nx, ny, alt) => { root.canvas-pointer-down(nx, ny, alt); }
                     canvas-pointer-move(nx, ny) => { root.canvas-pointer-move(nx, ny); }
                     canvas-pointer-up(nx, ny) => { root.canvas-pointer-up(nx, ny); }
                     canvas-hover(nx, ny) => { root.canvas-hover(nx, ny); }
+                    canvas-context-menu(cx, cy) => { root.canvas-context-menu(cx, cy); }
+                    layer-handle-drag-start(c, nx, ny) => { root.layer-handle-drag-start(c, nx, ny); }
+                    layer-handle-drag-move(c, nx, ny) => { root.layer-handle-drag-move(c, nx, ny); }
+                    layer-handle-drag-end => { root.layer-handle-drag-end(); }
                     toggle-compare => { root.toggle-compare(); }
                 }
 
-                if !root.rtl && root.inspector-visible : LoomSplitHandle {
-                    target-width <=> root.inspector-width;
-                    default-width: 300px;
-                    min-width-limit: 260px;
-                    max-width-limit: 380px;
-                    direction: -1.0;
-                }
-
-                if !root.rtl && root.inspector-visible : PhotoInspector {
-                    width: root.inspector-width;
+                if root.inspector-visible : PhotoInspector {
+                    x: root.rtl ? 0px : parent.width - insp-w;
+                    width: insp-w;
+                    height: parent.height;
                     inspector-tab <=> root.inspector-tab;
                     scroll-y <=> root.inspector-scroll-y;
                     layer-labels: root.layer-labels;
@@ -409,14 +439,23 @@ export component PhotoApp inherits Window {
                     can-move-up: root.can-move-up;
                     can-move-down: root.can-move-down;
                     active-blend-mode: root.active-blend-mode;
-                    active-layer-opacity: root.active-layer-opacity;
-                    brightness-value: root.brightness-value;
-                    contrast-value: root.contrast-value;
-                    saturation-value: root.saturation-value;
+                    active-layer-opacity <=> root.active-layer-opacity;
+                    active-layer-locked: root.active-layer-locked;
+                    brightness-value <=> root.brightness-value;
+                    contrast-value <=> root.contrast-value;
+                    saturation-value <=> root.saturation-value;
                     brightness-enabled: root.brightness-enabled;
                     contrast-enabled: root.contrast-enabled;
                     saturation-enabled: root.saturation-enabled;
+                    active-adj-enabled: root.active-adj-enabled;
+                    active-adj-label: root.active-adj-label;
+                    active-adj-unit: root.active-adj-unit;
+                    active-adj-min: root.active-adj-min;
+                    active-adj-max: root.active-adj-max;
+                    active-adj-value <=> root.active-adj-value;
+                    curve-strength <=> root.curve-strength;
                     has-preview: root.has-preview;
+                    dimensions-text: root.dimensions-text;
                     active-layer-id: root.active-layer-id;
                     active-layer-kind: root.active-layer-kind;
                     active-layer-transform-enabled: root.active-layer-transform-enabled;
@@ -427,9 +466,9 @@ export component PhotoApp inherits Window {
                     active-layer-scale-x <=> root.active-layer-scale-x;
                     active-layer-scale-y <=> root.active-layer-scale-y;
                     active-layer-rotation <=> root.active-layer-rotation;
-                    selection-geometry: root.selection-geometry;
-                    crop-geometry: root.crop-geometry;
-                    active-layer-crop-geometry: root.active-layer-crop-geometry;
+                    active-layer-x-text <=> root.active-layer-x-text;
+                    active-layer-y-text <=> root.active-layer-y-text;
+                    active-layer-rot-text <=> root.active-layer-rot-text;
                     has-selection: root.has-selection;
                     has-crop: root.has-crop;
                     has-active-layer-crop: root.has-active-layer-crop;
@@ -438,15 +477,22 @@ export component PhotoApp inherits Window {
                     has-histogram: root.has-histogram;
                     compare-original: root.compare-original;
                     active-has-mask: root.active-has-mask;
+                    edit-mask <=> root.edit-mask;
                     jpeg-quality <=> root.jpeg-quality;
                     brush-size <=> root.brush-size;
+                    brush-hardness <=> root.brush-hardness;
                     brush-opacity <=> root.brush-opacity;
+                    wand-tolerance <=> root.wand-tolerance;
                     select-layer(idx) => { root.select-layer(idx); }
                     toggle-layer-visibility(idx) => { root.toggle-layer-visibility(idx); }
                     add-layer => { root.add-layer(); }
                     add-adjustment => { root.add-adjustment(); }
                     add-typed-adjustment(kind) => { root.add-typed-adjustment(kind); }
                     duplicate-layer => { root.duplicate-layer(); }
+                    rename-layer => { root.rename-layer-open = true; }
+                    toggle-layer-lock => { root.toggle-layer-lock(); }
+                    merge-down => { root.merge-down(); }
+                    flatten-image => { root.flatten-image(); }
                     move-layer(dir) => { root.move-layer(dir); }
                     remove-layer => { root.remove-layer(); }
                     blend-mode-changed(mode) => { root.blend-mode-changed(mode); }
@@ -454,126 +500,73 @@ export component PhotoApp inherits Window {
                     brightness-changed(val) => { root.brightness-changed(val); }
                     contrast-changed(val) => { root.contrast-changed(val); }
                     saturation-changed(val) => { root.saturation-changed(val); }
+                    active-adjustment-changed(val) => { root.active-adjustment-changed(val); }
+                    curve-preview-changed(s) => { root.curve-preview-changed(s); } apply-tone-curve(s) => { root.apply-tone-curve(s); }
+                    apply-invert-curve => { root.apply-invert-curve(); } apply-levels(b, g, w) => { root.apply-levels(b, g, w); }
+                    apply-color-grade(l, g, gn) => { root.apply-color-grade(l, g, gn); } apply-grade-preset(p) => { root.apply-grade-preset(p); }
                     layer-transform-changed(x, y, sx, sy, rot) => { root.layer-transform-changed(x, y, sx, sy, rot); }
-                    select-layer-bounds => { root.select-layer-bounds(); }
-                    crop-to-selection => { root.crop-to-selection(); }
-                    crop-active-layer-to-selection => { root.crop-active-layer-to-selection(); }
-                    clear-selection => { root.clear-selection(); }
-                    clear-crop => { root.clear-crop(); }
-                    clear-active-layer-crop => { root.clear-active-layer-crop(); }
-                    import-image => { root.import-image(); }
-                    export-png => { root.export-png(); }
-                    export-jpeg => { root.export-jpeg(); }
-                    auto-enhance => { root.auto-enhance(); }
-                    toggle-compare => { root.toggle-compare(); }
-                    brush-settings-changed(sz, op) => { root.brush-settings-changed(sz, op); }
-                    flip-horizontal => { root.flip-horizontal(); }
-                    flip-vertical => { root.flip-vertical(); }
-                    rotate-90-cw => { root.rotate-90-cw(); }
-                    apply-blur(r) => { root.apply-blur(r); }
-                    apply-sharpen(a) => { root.apply-sharpen(a); }
-                    apply-vignette(s) => { root.apply-vignette(s); }
-                    apply-grain(g) => { root.apply-grain(g); }
-                    apply-split-toning => { root.apply-split-toning(); }
-                    add-mask => { root.add-mask(); }
-                    add-radial-mask => { root.add-radial-mask(); }
-                    invert-mask => { root.invert-mask(); }
-                    remove-mask => { root.remove-mask(); }
+                    select-layer-bounds => { root.select-layer-bounds(); } apply-aspect-preset(p) => { root.apply-aspect-preset(p); }
+                    crop-to-selection => { root.crop-to-selection(); } crop-active-layer-to-selection => { root.crop-active-layer-to-selection(); }
+                    clear-selection => { root.clear-selection(); } clear-crop => { root.clear-crop(); }
+                    clear-active-layer-crop => { root.clear-active-layer-crop(); } open-new-dialog => { root.request-new-dialog(); }
+                    open-resize-dialog => { root.resize-doc-open = true; } import-image => { root.import-image(); }
+                    export-png => { root.export-png(); } export-jpeg => { root.export-jpeg(); } export-ora => { root.export-ora(); }
+                    auto-enhance => { root.auto-enhance(); } auto-levels => { root.auto-levels(); } toggle-compare => { root.toggle-compare(); }
+                    brush-settings-changed(sz, hd, op) => { root.brush-settings-changed(sz, hd, op); }
+                    wand-tolerance-changed(t) => { root.wand-tolerance-changed(t); }
+                    add-text-layer(t, s, b, i) => { root.add-text-layer(t, s, b, i); } add-vector-layer(k, st) => { root.add-vector-layer(k, st); }
+                    flip-horizontal => { root.flip-horizontal(); } flip-vertical => { root.flip-vertical(); }
+                    rotate-90-cw => { root.rotate-90-cw(); } rotate-arbitrary(d) => { root.rotate-arbitrary(d); }
+                    apply-blur(r) => { root.apply-blur(r); } apply-sharpen(a) => { root.apply-sharpen(a); }
+                    apply-high-pass(r) => { root.apply-high-pass(r); } apply-vignette(s) => { root.apply-vignette(s); }
+                    apply-grain(g, c) => { root.apply-grain(g, c); } apply-split-toning(p) => { root.apply-split-toning(p); }
+                    apply-lens-distortion(k) => { root.apply-lens-distortion(k); }
+                    apply-chromatic-aberration(s) => { root.apply-chromatic-aberration(s); }
+                    add-mask => { root.add-mask(); } add-radial-mask => { root.add-radial-mask(); }
+                    mask-from-selection => { root.mask-from-selection(); } invert-mask => { root.invert-mask(); }
+                    remove-mask => { root.remove-mask(); } slider-drag-started => { root.slider-drag-started(); }
+                    slider-drag-ended => { root.slider-drag-ended(); }
                 }
             }
 
-            // Bottom Status Bar
             PhotoStatusBar {
-                project-name: root.project-name;
-                dimensions: root.dimensions-text;
-                cursor-readout: root.cursor-readout;
-                zoom-value: root.zoom-value;
-                status-left: root.status-left;
-                status-right: root.status-right;
+                project-name: root.project-name; dimensions: root.dimensions-text; cursor-readout: root.cursor-readout;
+                zoom-value <=> root.zoom-value; status-left: root.status-left; status-right: root.status-right;
+                zoom-fit => { root.zoom-value = 72.0; root.viewport-pan-x = 0px; root.viewport-pan-y = 0px; }
             }
         }
     }
 
-    if root.save-changes-open : Rectangle {
-        width: root.width; height: root.height; background: #00000066;
-        TouchArea { clicked => { save-changes-focus.focus(); } }
-        Rectangle {
-            width: min(440px, root.width - 48px); height: 220px;
-            x: (root.width - self.width) / 2; y: (root.height - self.height) / 2;
-            border-radius: Theme.tokens.metrics.radius-large; border-width: 1px;
-            border-color: Theme.palette().border; background: Theme.palette().surface;
-            VerticalLayout { spacing: Theme.tokens.space.md; padding: Theme.tokens.space.xl;
-                Text { text: "Save changes?"; font-size: Theme.tokens.typography.heading; font-weight: 700; color: Theme.palette().ink; }
-                Text { text: "Save changes to " + root.save-changes-document + " before replacing it?"; color: Theme.palette().ink-secondary; wrap: word-wrap; vertical-stretch: 1; }
-                HorizontalLayout { spacing: Theme.tokens.space.sm; alignment: end;
-                    LoomButton { label: "Cancel"; variant: "secondary"; clicked => { root.save-changes-cancel(); } }
-                    LoomButton { label: "Discard"; variant: "danger"; clicked => { root.save-changes-discard(); } }
-                    LoomButton { label: "Save"; variant: "primary"; clicked => { root.save-changes-save(); } }
-                }
-            }
-        }
-    }
-    save-changes-focus := FocusScope {
-        enabled: root.save-changes-open;
-        key-pressed(event) => { if (event.text == Key.Escape) { root.save-changes-cancel(); return accept; } return reject; }
-    }
-    changed save-changes-open => {
-        if (root.save-changes-open) {
-            root.palette-open = false;
-            root.toolbar-overflow-open = false;
-            save-changes-focus.focus();
-        }
-    }
-
-    // Overflow Menu Overlay
-    if root.toolbar-overflow-open && root.overflow-toolbar : Rectangle {
-        width: root.width;
-        height: root.height;
-        background: transparent;
-        TouchArea { clicked => { root.toolbar-overflow-open = false; } }
-        VerticalLayout {
-            padding-top: Theme.tokens.metrics.toolbar-height + Theme.tokens.space.sm;
-            padding-left: Theme.tokens.space.lg;
-            padding-right: Theme.tokens.space.lg;
-            cross-axis-alignment: end;
-            PhotoToolbarOverflow {
-                inspector-visible: root.show-inspector;
-                zoom-value: root.zoom-value;
-                toggle-inspector => {
-                    root.show-inspector = !root.show-inspector;
-                    root.toolbar-overflow-open = false;
-                    root.toggle-inspector();
-                }
-                export-png => { root.toolbar-overflow-open = false; root.export-png(); }
-                export-jpeg => { root.toolbar-overflow-open = false; root.export-jpeg(); }
-                add-layer => { root.toolbar-overflow-open = false; root.add-layer(); }
-                add-adjustment => { root.toolbar-overflow-open = false; root.add-adjustment(); }
-                import-image => { root.toolbar-overflow-open = false; root.import-image(); }
-                zoom-changed(z) => { root.zoom-value = z; }
-            }
-        }
+    PhotoOverlays {
+        local-menu-visible: root.local-menu-visible; local-menu-labels: root.local-menu-labels;
+        local-menu-popup-items: root.local-menu-popup-items; local-menu-open-index <=> root.local-menu-open-index;
+        local-menu-popup-selected-index: root.local-menu-popup-selected-index;
+        local-menu-opened(idx) => { root.local-menu-opened(idx); }
+        local-menu-move(dir) => { root.local-menu-move(dir); }
+        local-menu-action(id) => { root.local-menu-action(id); }
+        new-doc-open <=> root.new-doc-open; resize-doc-open <=> root.resize-doc-open;
+        resize-width <=> root.resize-width-text; resize-height <=> root.resize-height-text;
+        rename-layer-open <=> root.rename-layer-open; rename-layer-text <=> root.rename-layer-text;
+        save-changes-open <=> root.save-changes-open; save-changes-document: root.save-changes-document;
+        toolbar-overflow-open <=> root.toolbar-overflow-open;
+        inspector-visible: root.show-inspector; layers-visible: root.show-layers; compare-original: root.compare-original;
+        create-new-document(w, h, dpi, bg) => { root.create-new-document(w, h, dpi, bg); }
+        commit-resize-document(w, h) => { root.commit-resize-document(w, h); }
+        commit-rename-layer(name) => { root.commit-rename-layer(name); }
+        save-changes-cancel => { root.save-changes-cancel(); }
+        save-changes-discard => { root.save-changes-discard(); }
+        save-changes-save => { root.save-changes-save(); }
+        overflow-add-layer => { root.add-layer(); } overflow-add-adjustment => { root.add-adjustment(); }
+        overflow-import-image => { root.import-image(); } overflow-toggle-layers => { root.toggle-layers(); }
+        overflow-toggle-compare => { root.toggle-compare(); } overflow-toggle-inspector => { root.toggle-inspector(); }
+        overflow-export-png => { root.export-png(); } overflow-export-jpeg => { root.export-jpeg(); }
     }
 
     palette := CommandPalette {
-        x: 0px;
-        y: 0px;
-        width: parent.width;
-        height: parent.height;
-        open: root.palette-open;
-        commands: root.palette-commands;
-        query: root.palette-query;
-        selected: root.palette-selected;
-        command-invoked(idx) => { root.palette-invoked(idx); }
-        query-changed(q) => {
-            root.palette-query = q;
-            root.palette-query-changed(q);
-        }
-        move-selection(delta) => { root.palette-move(delta); }
-        key-text(text) => { root.palette-key-text(text); }
-        backspace => { root.palette-backspace(); }
-        close-requested => {
-            root.palette-open = false;
-            root.palette-close();
-        }
+        x: 0px; y: 0px; width: parent.width; height: parent.height;
+        open: root.palette-open; commands: root.palette-commands; query: root.palette-query; selected: root.palette-selected;
+        command-invoked(idx) => { root.palette-invoked(idx); } query-changed(q) => { root.palette-query = q; root.palette-query-changed(q); }
+        move-selection(delta) => { root.palette-move(delta); } key-text(text) => { root.palette-key-text(text); }
+        backspace => { root.palette-backspace(); } close-requested => { root.palette-open = false; root.palette-close(); }
     }
 }

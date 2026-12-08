@@ -1,0 +1,69 @@
+import { LoomButton, LoomSectionHeader } from "foundation.slint";
+import { Theme } from "theme.slint";
+import { PhotoPropertyRow } from "inspector_rows.slint";
+
+export component PhotoExportPanel inherits VerticalLayout {
+    in property <bool> has-preview: false;
+    in property <string> dimensions-text: "0 × 0";
+    in-out property <float> jpeg-quality: 90.0;
+
+    callback open-new-dialog;
+    callback open-resize-dialog;
+    callback import-image;
+    callback export-png;
+    callback export-jpeg;
+    callback export-ora;
+
+    spacing: Theme.tokens.space.md;
+
+    LoomSectionHeader { title: "Document"; }
+    Text {
+        text: root.dimensions-text;
+        font-size: Theme.tokens.typography.caption;
+        font-weight: 600;
+        color: Theme.palette().ink;
+    }
+    VerticalLayout {
+        spacing: Theme.tokens.space.xs;
+        LoomButton { label: "New Document..."; size: "sm"; clicked => { root.open-new-dialog(); } }
+        LoomButton { label: "Resize Canvas..."; size: "sm"; enabled: root.has-preview; clicked => { root.open-resize-dialog(); } }
+    }
+
+    LoomSectionHeader { title: "Import"; }
+    Text {
+        text: "Import a PNG or JPEG locally. Imported images remain separate from project files.";
+        wrap: word-wrap;
+        font-size: Theme.tokens.typography.caption;
+        color: Theme.palette().ink-secondary;
+    }
+    LoomButton { icon: "import"; label: "Import Image..."; clicked => { root.import-image(); } }
+
+    LoomSectionHeader { title: "Export"; }
+    LoomButton {
+        icon: "export";
+        label: "Export PNG...";
+        variant: "primary";
+        enabled: root.has-preview;
+        clicked => { root.export-png(); }
+    }
+    PhotoPropertyRow {
+        label: "JPEG Quality";
+        unit: "%";
+        minimum: 10;
+        maximum: 100;
+        enabled: root.has-preview;
+        value <=> root.jpeg-quality;
+    }
+    LoomButton {
+        icon: "export";
+        label: "Export JPEG...";
+        enabled: root.has-preview;
+        clicked => { root.export-jpeg(); }
+    }
+    LoomButton {
+        icon: "package";
+        label: "Export OpenRaster (.ora)...";
+        enabled: root.has-preview;
+        clicked => { root.export-ora(); }
+    }
+}

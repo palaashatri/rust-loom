@@ -1,5 +1,5 @@
 use super::*;
-use loom_desktop::ScriptedFileDialogs;
+use loom_desktop::{MenuItem, ScriptedFileDialogs};
 
 fn scripted_state() -> GuiState {
     new_gui_state(
@@ -401,22 +401,28 @@ fn photo_menu_uses_canonical_commands_and_disables_unhandled_items() {
             "missing Photo menu command {id}"
         );
     }
-    for id in [
-        "edit.cut",
-        "edit.copy",
-        "edit.paste",
-        "edit.select_all",
-        "view.zoom_in",
-        "view.zoom_out",
-        "view.zoom_actual",
-        "layer.duplicate",
-    ] {
+    for id in ["edit.cut", "edit.copy", "edit.paste"] {
         if let Some(item) = menu.find_item(id) {
             assert!(
                 !item.is_enabled(),
                 "unhandled Photo command {id} must be disabled"
             );
         }
+    }
+    for id in [
+        "edit.select_all",
+        "view.zoom_in",
+        "view.zoom_out",
+        "view.zoom_actual",
+        "layer.duplicate",
+    ] {
+        let item = menu
+            .find_item(id)
+            .unwrap_or_else(|| panic!("missing Photo command {id}"));
+        assert!(
+            item.is_enabled(),
+            "handled Photo command {id} must be enabled"
+        );
     }
 }
 

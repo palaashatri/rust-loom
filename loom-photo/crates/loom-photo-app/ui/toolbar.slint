@@ -2,6 +2,7 @@ import {
     LoomToolbar, LoomToolbarGroup, LoomToolbarSpacer, LoomToolbarDivider,
     LoomButton, LoomIconButton, LoomOverflowButton,
 } from "foundation.slint";
+import { PhotoToolIcon } from "photo_icons.slint";
 import { Theme } from "theme.slint";
 
 export component PhotoActionToolbar inherits LoomToolbar {
@@ -51,11 +52,35 @@ export component PhotoActionToolbar inherits LoomToolbar {
             selected: root.active-tool == 2 && !root.pan-mode;
             clicked => { root.select-tool("wand"); }
         }
-        LoomIconButton {
-            icon: "hand";
-            tooltip: "Pan Tool";
-            selected: root.pan-mode;
-            clicked => { root.select-tool("pan"); }
+        Rectangle {
+            width: 30px;
+            height: 28px;
+            border-radius: Theme.tokens.metrics.radius-small;
+            border-width: pan-focus.has-focus ? 2px : root.pan-mode ? 1px : 0px;
+            border-color: pan-focus.has-focus ? Theme.palette().focus : Theme.palette().selection;
+            background: root.pan-mode ? Theme.palette().selection-soft
+                : pan-touch.has-hover ? Theme.palette().surface-sunken : transparent;
+            accessible-role: button;
+            accessible-label: "Pan";
+            accessible-description: "Pan (H)";
+            accessible-action-default => { root.select-tool("pan"); }
+            pan-focus := FocusScope {
+                key-pressed(event) => {
+                    if (event.text == Key.Space || event.text == Key.Return) {
+                        root.select-tool("pan");
+                        return accept;
+                    }
+                    return reject;
+                }
+            }
+            pan-touch := TouchArea { clicked => { pan-focus.focus(); root.select-tool("pan"); } }
+            PhotoToolIcon {
+                x: 6px;
+                y: 5px;
+                icon: "hand";
+                size: 18px;
+                tint: root.pan-mode ? Theme.palette().accent : Theme.palette().ink;
+            }
         }
     }
 
@@ -68,7 +93,7 @@ export component PhotoActionToolbar inherits LoomToolbar {
             tooltip: "Add Pixel Layer";
             clicked => { root.add-layer(); }
         }
-        if !root.overflow : LoomIconButton {
+        LoomIconButton {
             icon: "slider";
             tooltip: "Add Adjustment Layer";
             clicked => { root.add-adjustment(); }
@@ -84,25 +109,25 @@ export component PhotoActionToolbar inherits LoomToolbar {
 
     // View & Inspector Group (Format inspector and Zoom always accessible)
     LoomToolbarGroup {
-        if !root.overflow : LoomIconButton {
+        LoomIconButton {
             icon: "undo";
             tooltip: "Undo";
             enabled: root.can-undo;
             clicked => { root.undo(); }
         }
-        if !root.overflow : LoomIconButton {
+        LoomIconButton {
             icon: "redo";
             tooltip: "Redo";
             enabled: root.can-redo;
             clicked => { root.redo(); }
         }
-        if !root.overflow : LoomIconButton {
+        LoomIconButton {
             icon: "layers";
             tooltip: "Toggle Layers Sidebar";
             selected: root.layers-visible;
             clicked => { root.toggle-layers(); }
         }
-        if !root.overflow : LoomIconButton {
+        LoomIconButton {
             icon: "eye";
             tooltip: "Before / After Compare (\\)";
             selected: root.compare-original;

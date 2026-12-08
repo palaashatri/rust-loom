@@ -9,32 +9,34 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use loom_desktop::{
-    build_standard_menu_bar, CommandAction, CommandStateProjection, DesktopError,
-    FileDialogService, FileFilter, Menu, MenuBar, MenuBarService, MenuItem, MenuShortcut,
-    NativeFileDialogs, NativeMenuBar, OpenFileRequest, SaveFileRequest, ScriptedFileDialogs,
+    CommandAction, FileDialogService, FileFilter, MenuBarService, NativeFileDialogs, NativeMenuBar,
+    OpenFileRequest, SaveFileRequest, ScriptedFileDialogs,
 };
 use loom_photo_core::{
-    decode_raster, encode_jpeg, encode_png, load_photo_canvas, save_photo_canvas,
-    AffineTransform2D, BlendMode, Layer, PhotoCanvas, PhotoDocument, PhotoSession, Rect, RgbaImage,
+    decode_raster, encode_jpeg, encode_png, load_photo_canvas, resize_bilinear,
+    resize_fast_preview, save_photo_canvas, AffineTransform2D, BlendMode, ImageHistogram, Layer,
+    LayerKind, PhotoCanvas, PhotoDocument, PhotoSession, Rect, RgbaImage, ToneCurveLUT,
 };
 use loom_test_support::capture::{set_platform, snapshot_component};
 use loom_test_support::journey::{record_keyboard_palette_journey, PaletteProbe};
-use slint::{
-    ComponentHandle, Image, Model, ModelRc, PhysicalSize, Rgba8Pixel, SharedPixelBuffer,
-    SharedString, VecModel,
-};
+use slint::{ComponentHandle, Model, ModelRc, PhysicalSize, SharedString, VecModel};
 
 slint::include_modules!();
 
 mod canvas_tools;
+mod desktop_polish;
 mod effects;
 mod histogram;
 mod journey;
 mod layer_ops;
 mod macos_chrome;
+mod menus;
+mod palette;
 mod pro_callbacks;
 mod sample_doc;
 use journey::run_journey;
+use menus::*;
+use palette::*;
 use sample_doc::{
     blank_canvas, initial_canvas, load_project, load_raster_canvas, sample_raster_payload,
 };
@@ -55,6 +57,11 @@ struct Args {
     theme: String,
     rtl: bool,
     open: Option<String>,
+    tab: Option<String>,
+    compare: bool,
+    modal: Option<String>,
+    perf_hud: bool,
+    text_scale: Option<f32>,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -67,6 +74,11 @@ fn parse_args() -> Result<Args, String> {
         theme: "dark".to_string(),
         rtl: false,
         open: None,
+        tab: None,
+        compare: false,
+        modal: None,
+        perf_hud: false,
+        text_scale: None,
     };
     let mut it = std::env::args().skip(1);
     while let Some(argument) = it.next() {
@@ -88,6 +100,18 @@ fn parse_args() -> Result<Args, String> {
             "--theme" => args.theme = it.next().ok_or("--theme needs a name")?,
             "--rtl" => args.rtl = true,
             "--open" => args.open = Some(it.next().ok_or("--open needs a path")?),
+            "--tab" => args.tab = Some(it.next().ok_or("--tab needs a name")?),
+            "--compare" => args.compare = true,
+            "--modal" => args.modal = Some(it.next().ok_or("--modal needs a name")?),
+            "--perf-hud" => args.perf_hud = true,
+            "--text-scale" => {
+                let val = it.next().ok_or("--text-scale needs a float")?;
+                let parsed: f32 = val.parse().map_err(|_| "bad text-scale")?;
+                if !parsed.is_finite() || parsed <= 0.0 {
+                    return Err("bad text-scale".into());
+                }
+                args.text_scale = Some(parsed);
+            }
             other if !other.starts_with('-') && args.open.is_none() => {
                 args.open = Some(other.to_string());
             }
@@ -174,33 +198,46 @@ fn layer_kind_label(layer: &Layer) -> &'static str {
     }
 }
 
-fn slint_image(image: &RgbaImage) -> Image {
-    let buffer = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
-        image.pixels.as_slice(),
-        image.width,
-        image.height,
-    );
-    Image::from_rgba8(buffer)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RefreshMode {
+    SelectionOnly,
+    InteractiveCanvas,
+    Full,
 }
 
 fn refresh_photo(app: &PhotoApp, session: &PhotoSession) -> Result<(), String> {
-    let (
-        width,
-        height,
-        layers_len,
-        pixel_payloads,
-        has_selection,
-        sel_x,
-        sel_y,
-        sel_w,
-        sel_h,
-        active_has_mask,
-        layer_items,
-    ) = {
-        let document = &session.canvas.document;
+    refresh_photo_with_cache(app, session, None, RefreshMode::Full)
+}
+
+fn refresh_photo_with_cache(
+    app: &PhotoApp,
+    session: &PhotoSession,
+    hist_cache: Option<&RefCell<Option<ImageHistogram>>>,
+    mode: RefreshMode,
+) -> Result<(), String> {
+    let document = &session.canvas.document;
+    let w = document.width.max(1) as f32;
+    let h = document.height.max(1) as f32;
+    let (sx, sy, sw, sh) = document
+        .selection
+        .map(|r| (r.x / w, r.y / h, r.width / w, r.height / h))
+        .unwrap_or((0.0, 0.0, 0.0, 0.0));
+    app.set_selection_geometry(SharedString::from(format_rect(document.selection)));
+    app.set_has_selection(document.selection.is_some());
+    app.set_selection_norm_x(sx);
+    app.set_selection_norm_y(sy);
+    app.set_selection_norm_w(sw);
+    app.set_selection_norm_h(sh);
+    if mode == RefreshMode::SelectionOnly {
+        return Ok(());
+    }
+
+    if mode == RefreshMode::Full {
         app.set_project_name(document.name.as_str().into());
         app.set_document_width(document.width as f32);
         app.set_document_height(document.height as f32);
+        app.set_resize_width_text(SharedString::from(document.width.to_string()));
+        app.set_resize_height_text(SharedString::from(document.height.to_string()));
         app.set_dimensions_text(SharedString::from(format!(
             "{} × {} · {} DPI · {}",
             document.width, document.height, document.dpi, document.color_space
@@ -217,13 +254,18 @@ fn refresh_photo(app: &PhotoApp, session: &PhotoSession) -> Result<(), String> {
             .layers
             .iter()
             .map(|layer| {
-                let thumb =
-                    layer_ops::render_layer_thumbnail(layer, session.canvas.layer_image(&layer.id));
+                let thumb = layer_ops::render_layer_thumbnail(
+                    layer,
+                    session.canvas.layer_image(&layer.id),
+                    document.width,
+                    document.height,
+                );
                 PhotoLayerItem {
                     id: layer.id.as_str().into(),
                     name: layer.name.as_str().into(),
                     kind_label: layer_kind_label(layer).into(),
                     visible: layer.visible,
+                    locked: layer.locked,
                     has_mask: session.canvas.layer_mask(&layer.id).is_some(),
                     opacity_text: SharedString::from(format!(
                         "{}%",
@@ -245,6 +287,7 @@ fn refresh_photo(app: &PhotoApp, session: &PhotoSession) -> Result<(), String> {
                 }
             })
             .collect();
+        app.set_layer_items(ModelRc::new(VecModel::from(items)));
         app.set_active_layer_index(document.active_layer_index as i32);
         let last_layer_index = document.layers.len().saturating_sub(1);
         app.set_can_move_up(document.active_layer_index < last_layer_index);
@@ -258,92 +301,135 @@ fn refresh_photo(app: &PhotoApp, session: &PhotoSession) -> Result<(), String> {
         app.set_contrast_enabled(adjustment_enabled(document, "contrast"));
         app.set_saturation_enabled(adjustment_enabled(document, "saturation"));
 
-        app.set_selection_geometry(SharedString::from(format_rect(document.selection)));
-        app.set_crop_geometry(SharedString::from(format_rect(document.crop)));
-        app.set_has_selection(document.selection.is_some());
-        app.set_has_crop(document.crop.is_some());
+        if let Some(active) = document.active_layer() {
+            app.set_rename_layer_text(active.name.as_str().into());
+            let adj_kind = active.adjustment_type.as_deref().unwrap_or("");
+            match adj_kind {
+                "exposure" => {
+                    app.set_active_adj_enabled(true);
+                    app.set_active_adj_label("Exposure".into());
+                    app.set_active_adj_unit(" EV".into());
+                    app.set_active_adj_min(-4.0);
+                    app.set_active_adj_max(4.0);
+                    app.set_active_adj_value(active.adjustment_value);
+                }
+                "temperature" => {
+                    app.set_active_adj_enabled(true);
+                    app.set_active_adj_label("Temperature".into());
+                    app.set_active_adj_unit("%".into());
+                    app.set_active_adj_min(-100.0);
+                    app.set_active_adj_max(100.0);
+                    app.set_active_adj_value(active.adjustment_value * 100.0);
+                }
+                "tint" => {
+                    app.set_active_adj_enabled(true);
+                    app.set_active_adj_label("Tint".into());
+                    app.set_active_adj_unit("%".into());
+                    app.set_active_adj_min(-100.0);
+                    app.set_active_adj_max(100.0);
+                    app.set_active_adj_value(active.adjustment_value * 100.0);
+                }
+                "gamma" => {
+                    app.set_active_adj_enabled(true);
+                    app.set_active_adj_label("Gamma".into());
+                    app.set_active_adj_unit("%".into());
+                    app.set_active_adj_min(20.0);
+                    app.set_active_adj_max(300.0);
+                    app.set_active_adj_value(active.adjustment_value * 100.0);
+                }
+                "sepia" => {
+                    app.set_active_adj_enabled(true);
+                    app.set_active_adj_label("Sepia".into());
+                    app.set_active_adj_unit("%".into());
+                    app.set_active_adj_min(0.0);
+                    app.set_active_adj_max(100.0);
+                    app.set_active_adj_value(active.adjustment_value * 100.0);
+                }
+                "invert" => {
+                    app.set_active_adj_enabled(true);
+                    app.set_active_adj_label("Invert".into());
+                    app.set_active_adj_unit("%".into());
+                    app.set_active_adj_min(0.0);
+                    app.set_active_adj_max(100.0);
+                    app.set_active_adj_value(active.adjustment_value * 100.0);
+                }
+                _ => app.set_active_adj_enabled(false),
+            }
+        } else {
+            app.set_active_adj_enabled(false);
+        }
 
-        let w = document.width.max(1) as f32;
-        let h = document.height.max(1) as f32;
-        let (sx, sy, sw, sh) = document
-            .selection
-            .map(|r| (r.x / w, r.y / h, r.width / w, r.height / h))
-            .unwrap_or((0.0, 0.0, 0.0, 0.0));
+        app.set_crop_geometry(SharedString::from(format_rect(document.crop)));
+        app.set_has_crop(document.crop.is_some());
         let active_mask = document
             .active_layer()
             .is_some_and(|l| session.canvas.layer_mask(&l.id).is_some());
-        (
-            w,
-            h,
-            document.layers.len(),
-            session.canvas.pixel_payload_count(),
-            document.selection.is_some(),
-            sx,
-            sy,
-            sw,
-            sh,
-            active_mask,
-            items,
-        )
-    };
-    app.set_layer_items(ModelRc::new(VecModel::from(layer_items)));
-    app.set_active_has_mask(active_has_mask);
-    app.set_selection_norm_x(sel_x);
-    app.set_selection_norm_y(sel_y);
-    app.set_selection_norm_w(sel_w);
-    app.set_selection_norm_h(sel_h);
-    let _ = (width, height, has_selection);
-    let document = &session.canvas.document;
+        app.set_active_has_mask(active_mask);
+        if !active_mask {
+            app.set_edit_mask(false);
+        }
+    }
+
+    let layers_len = document.layers.len();
+    let pixel_payloads = session.canvas.pixel_payload_count();
 
     if let Some(active) = document.layers.get(document.active_layer_index) {
         let (x, y, scale_x, scale_y, rotation) = transform_components(active.transform);
-        app.set_active_layer_id(active.id.as_str().into());
-        app.set_active_layer_kind(layer_kind_label(active).into());
-        app.set_active_layer_transform_enabled(matches!(
-            active.kind,
-            loom_photo_core::LayerKind::Pixel
-        ));
-        app.set_active_layer_crop_enabled(matches!(active.kind, loom_photo_core::LayerKind::Pixel));
+        if mode == RefreshMode::Full {
+            app.set_active_layer_id(active.id.as_str().into());
+            app.set_active_layer_kind(layer_kind_label(active).into());
+            app.set_active_layer_locked(active.locked);
+            app.set_active_layer_transform_enabled(matches!(
+                active.kind,
+                loom_photo_core::LayerKind::Pixel
+            ));
+            app.set_active_layer_crop_enabled(matches!(
+                active.kind,
+                loom_photo_core::LayerKind::Pixel
+            ));
+            app.set_active_layer_crop_geometry(SharedString::from(format_rect(active.crop)));
+            app.set_has_active_layer_crop(active.crop.is_some());
+            app.set_active_blend_mode(
+                match active.blend_mode {
+                    BlendMode::Normal => "Normal",
+                    BlendMode::Multiply => "Multiply",
+                    BlendMode::Screen => "Screen",
+                    BlendMode::Overlay => "Overlay",
+                    BlendMode::Darken => "Darken",
+                    BlendMode::Lighten => "Lighten",
+                    BlendMode::Difference => "Difference",
+                    BlendMode::HardLight => "Hard Light",
+                }
+                .into(),
+            );
+            app.set_active_layer_opacity(active.opacity * 100.0);
+        }
         app.set_active_layer_x(x);
         app.set_active_layer_y(y);
         app.set_active_layer_scale_x(scale_x);
         app.set_active_layer_scale_y(scale_y);
         app.set_active_layer_rotation(rotation);
+        app.set_active_layer_x_text(SharedString::from(format!("{:.0}", x.round())));
+        app.set_active_layer_y_text(SharedString::from(format!("{:.0}", y.round())));
+        app.set_active_layer_rot_text(SharedString::from(format!("{:.0}", rotation.round())));
         let bounds = session.canvas.active_layer_bounds();
         app.set_active_layer_bounds(SharedString::from(format_rect(bounds)));
         app.set_has_selected_layer_bounds(bounds.is_some());
         if let Some(bounds) = bounds {
-            let width = document.width.max(1) as f32;
-            let height = document.height.max(1) as f32;
-            app.set_selected_layer_bounds_x(bounds.x / width);
-            app.set_selected_layer_bounds_y(bounds.y / height);
-            app.set_selected_layer_bounds_width(bounds.width / width);
-            app.set_selected_layer_bounds_height(bounds.height / height);
+            app.set_selected_layer_bounds_x(bounds.x / w);
+            app.set_selected_layer_bounds_y(bounds.y / h);
+            app.set_selected_layer_bounds_width(bounds.width / w);
+            app.set_selected_layer_bounds_height(bounds.height / h);
         } else {
             app.set_selected_layer_bounds_x(0.0);
             app.set_selected_layer_bounds_y(0.0);
             app.set_selected_layer_bounds_width(1.0);
             app.set_selected_layer_bounds_height(1.0);
         }
-        app.set_active_layer_crop_geometry(SharedString::from(format_rect(active.crop)));
-        app.set_has_active_layer_crop(active.crop.is_some());
-        app.set_active_blend_mode(
-            match active.blend_mode {
-                BlendMode::Normal => "Normal",
-                BlendMode::Multiply => "Multiply",
-                BlendMode::Screen => "Screen",
-                BlendMode::Overlay => "Overlay",
-                BlendMode::Darken => "Darken",
-                BlendMode::Lighten => "Lighten",
-                BlendMode::Difference => "Difference",
-                BlendMode::HardLight => "Hard Light",
-            }
-            .into(),
-        );
-        app.set_active_layer_opacity(active.opacity * 100.0);
-    } else {
+    } else if mode == RefreshMode::Full {
         app.set_active_layer_id("".into());
         app.set_active_layer_kind("None".into());
+        app.set_active_layer_locked(false);
         app.set_active_layer_transform_enabled(false);
         app.set_active_layer_crop_enabled(false);
         app.set_active_layer_bounds("—".into());
@@ -359,45 +445,64 @@ fn refresh_photo(app: &PhotoApp, session: &PhotoSession) -> Result<(), String> {
         app.set_active_layer_scale_x(100.0);
         app.set_active_layer_scale_y(100.0);
         app.set_active_layer_rotation(0.0);
+        app.set_active_layer_x_text("0".into());
+        app.set_active_layer_y_text("0".into());
+        app.set_active_layer_rot_text("0".into());
         app.set_active_blend_mode("Normal".into());
         app.set_active_layer_opacity(100.0);
     }
 
+    let perf_start = desktop_polish::perf_frame_start();
+    desktop_polish::record_perf_rebuild();
     let composite = if app.get_compare_original() {
-        let mut base = session.canvas.clone();
-        for layer in &mut base.document.layers {
-            if layer.kind == loom_photo_core::LayerKind::Adjustment {
-                layer.visible = false;
-            }
-        }
-        base.document.crop = None;
-        base.composite()?
+        session.canvas.composite_without_adjustments()?
     } else {
         session.canvas.composite()?
     };
     let dark_theme = Theme::get(app).get_is_dark();
-    app.set_histogram_image(histogram::render_histogram_image(&composite, dark_theme));
-    app.set_has_histogram(pixel_payloads > 0);
     let preview = if composite.width > 960 || composite.height > 640 {
         let scale = (960.0 / composite.width as f32)
             .min(640.0 / composite.height as f32)
             .min(1.0);
-        composite.resize_nearest(
-            (composite.width as f32 * scale).max(1.0).round() as u32,
-            (composite.height as f32 * scale).max(1.0).round() as u32,
-        )?
+        let tw = (composite.width as f32 * scale).max(1.0).round() as u32;
+        let th = (composite.height as f32 * scale).max(1.0).round() as u32;
+        if mode == RefreshMode::InteractiveCanvas {
+            resize_fast_preview(&composite, tw, th)?
+        } else {
+            resize_bilinear(&composite, tw, th)?
+        }
     } else {
         composite
     };
-    app.set_preview_image(slint_image(&preview));
-    app.set_has_preview(pixel_payloads > 0);
-    app.set_status_left(SharedString::from(format!(
-        "{} layers · {} pixel payloads · nondestructive preview",
-        layers_len, pixel_payloads
-    )));
-    app.set_status_right("Local compositor".into());
-    if let Ok(bytes) = save_photo_canvas(&session.canvas) {
-        let _ = record_snapshot_recovery("photo state", bytes);
+    if mode == RefreshMode::Full {
+        let hist = preview.compute_histogram();
+        let curve_strength = app.get_curve_strength();
+        let lut = (curve_strength > 0.5)
+            .then(|| ToneCurveLUT::s_curve((curve_strength / 100.0).clamp(0.0, 2.0)));
+        app.set_histogram_image(histogram::render_histogram_from_bins(
+            &hist,
+            lut.as_ref(),
+            dark_theme,
+        ));
+        if let Some(cache) = hist_cache {
+            *cache.borrow_mut() = Some(hist);
+        }
+        app.set_has_histogram(pixel_payloads > 0);
+    }
+    app.set_preview_image(histogram::preview_with_checkerboard(&preview, dark_theme));
+    desktop_polish::finish_perf_frame(perf_start);
+    let has_renderable_content = pixel_payloads > 0
+        || document
+            .layers
+            .iter()
+            .any(|l| matches!(l.kind, LayerKind::Text | LayerKind::Vector));
+    app.set_has_preview(has_renderable_content);
+    if mode == RefreshMode::Full {
+        app.set_status_left(SharedString::from(format!(
+            "{} layers · {} pixel payloads · nondestructive preview",
+            layers_len, pixel_payloads
+        )));
+        app.set_status_right("Local compositor".into());
     }
     Ok(())
 }
@@ -430,11 +535,15 @@ fn responsive_toolbar_state(app: &PhotoApp, width: u32) -> ResponsiveToolbarStat
 }
 
 fn configure_responsive_width(app: &PhotoApp, width: u32) {
+    let was_compact = app.get_icon_only_toolbar();
     let state = responsive_toolbar_state(app, width);
     app.set_icon_only_toolbar(state.icon_only);
     app.set_overflow_toolbar(state.overflow);
     app.set_labeled_toolbar(state.labeled);
     app.set_inspector_action_labeled(state.inspector_action_labeled);
+    if !was_compact && state.icon_only {
+        app.set_show_layers(false);
+    }
     // Keep the Format/Review route usable in compact windows. The inspector
     // remains optional chrome, but the button must not become a dead control.
     app.set_inspector_available(true);
@@ -451,8 +560,13 @@ fn photo_tool_state(tool: &str) -> (i32, bool) {
     match tool.trim().to_ascii_lowercase().as_str() {
         "pan" => (0, true),
         "brush" => (1, false),
-        "wand" | "marquee" => (2, false),
+        "marquee" | "crop" => (6, false),
         "eyedropper" => (3, false),
+        "eraser" => (4, false),
+        "clone" | "stamp" => (5, false),
+        "wand" => (2, false),
+        "text" => (7, false),
+        "shape" | "vector" => (8, false),
         _ => (0, false),
     }
 }
@@ -499,172 +613,41 @@ struct PaletteCommand {
     shortcut: &'static str,
 }
 
-fn palette_action_enabled(app: &PhotoApp, action: &PaletteAction) -> bool {
-    match action {
-        PaletteAction::Undo => app.get_can_undo(),
-        PaletteAction::Redo => app.get_can_redo(),
-        PaletteAction::MoveLayer(direction) => {
-            if *direction > 0 {
-                app.get_can_move_up()
-            } else {
-                app.get_can_move_down()
-            }
-        }
-        PaletteAction::ToggleInspector => app.get_inspector_available(),
-        _ => true,
-    }
-}
-
-fn master_palette(app: &PhotoApp) -> Vec<PaletteCommand> {
-    vec![
-        PaletteCommand {
-            action: PaletteAction::NewProject,
-            id: "photo.new",
-            label: "New Project",
-            shortcut: "Ctrl+N",
-        },
-        PaletteCommand {
-            action: PaletteAction::OpenProject,
-            id: "photo.open",
-            label: "Open Project",
-            shortcut: "Ctrl+O",
-        },
-        PaletteCommand {
-            action: PaletteAction::SaveProject,
-            id: "photo.save",
-            label: "Save Project",
-            shortcut: "Ctrl+S",
-        },
-        PaletteCommand {
-            action: PaletteAction::SaveAsProject,
-            id: "photo.save-as",
-            label: "Save Project As",
-            shortcut: "Ctrl+Shift+S",
-        },
-        PaletteCommand {
-            action: PaletteAction::ImportImage,
-            id: "photo.import-image",
-            label: "Import PNG or JPEG",
-            shortcut: "Ctrl+I",
-        },
-        PaletteCommand {
-            action: PaletteAction::Undo,
-            id: "photo.undo",
-            label: "Undo",
-            shortcut: "Ctrl+Z",
-        },
-        PaletteCommand {
-            action: PaletteAction::Redo,
-            id: "photo.redo",
-            label: "Redo",
-            shortcut: "Ctrl+Shift+Z",
-        },
-        PaletteCommand {
-            action: PaletteAction::AddLayer,
-            id: "photo.layer.add",
-            label: "Add Pixel Layer",
-            shortcut: "",
-        },
-        PaletteCommand {
-            action: PaletteAction::AddAdjustment,
-            id: "photo.layer.adjustment",
-            label: "Add Adjustment Layer",
-            shortcut: "",
-        },
-        PaletteCommand {
-            action: PaletteAction::RemoveLayer,
-            id: "photo.layer.remove",
-            label: "Remove Selected Layer",
-            shortcut: "",
-        },
-        PaletteCommand {
-            action: PaletteAction::MoveLayer(1),
-            id: "photo.layer.move-up",
-            label: "Move Layer Up",
-            shortcut: "",
-        },
-        PaletteCommand {
-            action: PaletteAction::MoveLayer(-1),
-            id: "photo.layer.move-down",
-            label: "Move Layer Down",
-            shortcut: "",
-        },
-        PaletteCommand {
-            action: PaletteAction::SelectTool("Select"),
-            id: "photo.tool.select",
-            label: "Tool: Select",
-            shortcut: "V",
-        },
-        PaletteCommand {
-            action: PaletteAction::SelectTool("Pan"),
-            id: "photo.tool.pan",
-            label: "Tool: Pan",
-            shortcut: "H",
-        },
-        PaletteCommand {
-            action: PaletteAction::Zoom,
-            id: "photo.zoom",
-            label: "Zoom",
-            shortcut: "",
-        },
-        PaletteCommand {
-            action: PaletteAction::ToggleInspector,
-            id: "photo.inspector",
-            label: "Inspector",
-            shortcut: "",
-        },
-        PaletteCommand {
-            action: PaletteAction::ExportPng,
-            id: "photo.export-png",
-            label: "Export PNG",
-            shortcut: "Ctrl+E",
-        },
-        PaletteCommand {
-            action: PaletteAction::ExportJpeg,
-            id: "photo.export-jpeg",
-            label: "Export JPEG",
-            shortcut: "",
-        },
-    ]
-    .into_iter()
-    .filter(|command| palette_action_enabled(app, &command.action))
-    .collect()
-}
-
-fn rebuild_palette(app: &PhotoApp, query: &str) {
-    let query_lower = query.trim().to_lowercase();
-    let items: Vec<CommandPaletteItem> = master_palette(app)
-        .into_iter()
-        .filter(|c| {
-            query_lower.is_empty()
-                || c.label.to_lowercase().contains(&query_lower)
-                || c.id.to_lowercase().contains(&query_lower)
-        })
-        .map(|c| CommandPaletteItem {
-            id: c.id.into(),
-            label: c.label.into(),
-            shortcut: c.shortcut.into(),
-            enabled: true,
-        })
-        .collect();
-    app.set_palette_commands(Rc::new(VecModel::from(items)).into());
-    let count = app.get_palette_commands().row_count() as i32;
-    let selected = app.get_palette_selected();
-    if selected >= count && count > 0 {
-        app.set_palette_selected(count - 1);
-    } else if count == 0 {
-        app.set_palette_selected(0);
-    }
-}
-
 fn render_headless(args: &Args, output: &str) -> Result<(), String> {
     set_platform();
     let app = PhotoApp::new().map_err(|error| error.to_string())?;
     macos_chrome::install_macos_app_icon();
+    app.set_local_menu_visible(!cfg!(target_os = "macos"));
     configure_direction(&app, args.rtl);
     apply_theme(&app, &args.theme);
     configure_responsive_layout(&app, args.size);
     let session = PhotoSession::new(initial_canvas(args)?);
+    if let Some(tab) = args.tab.as_deref() {
+        let idx = match tab.trim().to_ascii_lowercase().as_str() {
+            "layers" => 1,
+            "export" => 2,
+            "effects" => 3,
+            _ => 0,
+        };
+        app.set_inspector_tab(idx);
+    }
+    if args.compare {
+        app.set_compare_original(true);
+    }
+    if let Some(modal) = args.modal.as_deref() {
+        match modal.trim().to_ascii_lowercase().as_str() {
+            "new" => app.set_new_doc_open(true),
+            "resize" => app.set_resize_doc_open(true),
+            "rename" => app.set_rename_layer_open(true),
+            _ => {}
+        }
+    }
+    if args.perf_hud {
+        desktop_polish::enable_perf_hud(&app, true);
+    }
+    if let Some(scale) = args.text_scale {
+        Theme::get(&app).set_text_scale(scale.clamp(0.8, 2.0));
+    }
     refresh_photo(&app, &session)?;
     if args.palette {
         app.set_palette_query(SharedString::from("ex"));
@@ -679,7 +662,6 @@ fn render_headless(args: &Args, output: &str) -> Result<(), String> {
 
 struct GuiState {
     session: RefCell<PhotoSession>,
-    last_saved: RefCell<Vec<u8>>,
     pending_replacement: Cell<Option<PendingReplacement>>,
     save_path: RefCell<Option<PathBuf>>,
     dialogs: Rc<dyn FileDialogService>,
@@ -689,165 +671,64 @@ struct GuiState {
     jpeg_filter: FileFilter,
     menu_service: Option<Rc<NativeMenuBar>>,
     interaction: RefCell<canvas_tools::CanvasInteractionState>,
+    mutation_rev: Cell<u64>,
+    saved_rev: Cell<u64>,
+    in_slider_drag: Cell<bool>,
+    slider_drag_checkpointed: Cell<bool>,
+    cached_histogram_bins: RefCell<Option<ImageHistogram>>,
+    recovery_enabled: Cell<bool>,
 }
 
 #[derive(Clone, Copy)]
 enum PendingReplacement {
     New,
+    NewDialog,
     Open,
 }
 
 fn photo_is_dirty(state: &GuiState) -> bool {
-    let current = save_photo_canvas(&state.session.borrow().canvas).ok();
-    current.as_deref() != Some(state.last_saved.borrow().as_slice())
+    state.session.borrow().current_revision() != state.saved_rev.get()
 }
 
-fn build_photo_menu_bar(app: &PhotoApp) -> MenuBar {
-    let mut menu_bar = build_standard_menu_bar(
-        "Loom Photo",
-        vec![
-            MenuItem::action_with_shortcut(
-                "file.import_image",
-                "Import Image...",
-                MenuShortcut::primary("I"),
-            ),
-            MenuItem::action_with_shortcut(
-                "file.export_png",
-                "Export as PNG...",
-                MenuShortcut::primary("E"),
-            ),
-            MenuItem::action("file.export_jpeg", "Export as JPEG..."),
-        ],
-        vec![],
-        vec![MenuItem::check(
-            "view.inspector",
-            "Inspector",
-            app.get_show_inspector(),
-        )],
-        vec![Menu::new(
-            "Layer",
-            vec![
-                MenuItem::action_with_shortcut(
-                    "layer.new",
-                    "New Layer",
-                    MenuShortcut::primary_shift("N"),
-                ),
-                MenuItem::action("layer.adjustment", "New Adjustment Layer"),
-                MenuItem::action("layer.delete", "Delete Layer"),
-                MenuItem::Separator,
-                MenuItem::action("layer.move_up", "Move Layer Up"),
-                MenuItem::action("layer.move_down", "Move Layer Down"),
-            ],
-        )],
-    );
-    menu_bar.disable_items_except([
-        "file.new",
-        "file.open",
-        "file.save",
-        "file.save_as",
-        "file.import_image",
-        "file.export_png",
-        "file.export_jpeg",
-        "edit.undo",
-        "edit.redo",
-        "layer.new",
-        "layer.adjustment",
-        "layer.delete",
-        "layer.move_up",
-        "layer.move_down",
-        "view.inspector",
-        "app.palette",
-    ]);
-    menu_bar
-}
-
-fn menu_projection(
-    menu_service: &NativeMenuBar,
-    app: &PhotoApp,
-    state: &GuiState,
-) -> Result<CommandStateProjection, DesktopError> {
-    let menu_bar = menu_service
-        .installed_menu_bar()
-        .ok_or_else(|| DesktopError::InvalidRequest("Photo menu bar is not installed".into()))?;
-    let mut projection = menu_bar.command_state_projection();
-    let session = state.session.borrow();
-    let layer_count = session.canvas.document.layers.len();
-    let active_layer_index = session.canvas.document.active_layer_index;
-
-    let mut undo = projection
-        .get("edit.undo")
-        .cloned()
-        .ok_or_else(|| DesktopError::InvalidRequest("Photo menu is missing edit.undo".into()))?;
-    undo.enabled = session.can_undo();
-    projection.insert(undo);
-
-    let mut redo = projection
-        .get("edit.redo")
-        .cloned()
-        .ok_or_else(|| DesktopError::InvalidRequest("Photo menu is missing edit.redo".into()))?;
-    redo.enabled = session.can_redo();
-    projection.insert(redo);
-
-    let mut inspector = projection.get("view.inspector").cloned().ok_or_else(|| {
-        DesktopError::InvalidRequest("Photo menu is missing view.inspector".into())
-    })?;
-    inspector.enabled = app.get_inspector_available();
-    inspector.checked = Some(app.get_show_inspector());
-    projection.insert(inspector);
-
-    let mut delete = projection
-        .get("layer.delete")
-        .cloned()
-        .ok_or_else(|| DesktopError::InvalidRequest("Photo menu is missing layer.delete".into()))?;
-    delete.enabled = layer_count > 1;
-    projection.insert(delete);
-
-    let mut move_up = projection.get("layer.move_up").cloned().ok_or_else(|| {
-        DesktopError::InvalidRequest("Photo menu is missing layer.move_up".into())
-    })?;
-    move_up.enabled = active_layer_index < layer_count.saturating_sub(1);
-    projection.insert(move_up);
-
-    let mut move_down = projection.get("layer.move_down").cloned().ok_or_else(|| {
-        DesktopError::InvalidRequest("Photo menu is missing layer.move_down".into())
-    })?;
-    move_down.enabled = active_layer_index > 0;
-    projection.insert(move_down);
-
-    Ok(projection)
-}
-
-fn sync_menu_state_result(
-    menu_service: &NativeMenuBar,
-    app: &PhotoApp,
-    state: &GuiState,
-) -> Result<(), DesktopError> {
-    rebuild_palette(app, app.get_palette_query().as_str());
-    let projection = menu_projection(menu_service, app, state)?;
-    menu_service.sync_command_states(&projection)
-}
-
-fn sync_menu_state(menu_service: &NativeMenuBar, app: &PhotoApp, state: &GuiState) {
-    if let Err(error) = sync_menu_state_result(menu_service, app, state) {
-        set_status(app, format!("Menu update failed: {error}"));
+pub(crate) fn mark_mutated(state: &Rc<GuiState>) {
+    state
+        .mutation_rev
+        .set(state.mutation_rev.get().wrapping_add(1));
+    if state.recovery_enabled.get() && !state.in_slider_drag.get() {
+        desktop_polish::schedule_debounced_recovery(state.clone());
     }
+}
+
+pub(crate) fn mark_clean(state: &GuiState) {
+    state
+        .saved_rev
+        .set(state.session.borrow().current_revision());
+}
+
+pub(crate) fn refresh_photo_mode(
+    app: &PhotoApp,
+    state: &GuiState,
+    mode: RefreshMode,
+) -> Result<(), String> {
+    {
+        let session = state.session.borrow();
+        refresh_photo_with_cache(app, &session, Some(&state.cached_histogram_bins), mode)?;
+    }
+    if mode == RefreshMode::Full {
+        macos_chrome::sync_macos_window(
+            app,
+            photo_is_dirty(state),
+            state.save_path.borrow().as_deref(),
+        );
+        if let Some(menu_service) = &state.menu_service {
+            sync_menu_state(menu_service, app, state);
+        }
+    }
+    Ok(())
 }
 
 fn refresh_photo_with_state(app: &PhotoApp, state: &GuiState) -> Result<(), String> {
-    let refresh_result = {
-        let session = state.session.borrow();
-        refresh_photo(app, &session)
-    };
-    refresh_result?;
-    macos_chrome::sync_macos_window(
-        app,
-        photo_is_dirty(state),
-        state.save_path.borrow().as_deref(),
-    );
-    if let Some(menu_service) = &state.menu_service {
-        sync_menu_state(menu_service, app, state);
-    }
-    Ok(())
+    refresh_photo_mode(app, state, RefreshMode::Full)
 }
 
 #[derive(Clone, Copy)]
@@ -885,7 +766,6 @@ fn new_gui_state(
     dialogs: Rc<dyn FileDialogService>,
 ) -> Result<GuiState, String> {
     Ok(GuiState {
-        last_saved: RefCell::new(save_photo_canvas(&session.canvas)?),
         pending_replacement: Cell::new(None),
         session: RefCell::new(session),
         save_path: RefCell::new(save_path),
@@ -899,6 +779,12 @@ fn new_gui_state(
             .map_err(|error| error.to_string())?,
         menu_service: None,
         interaction: RefCell::default(),
+        mutation_rev: Cell::new(0),
+        saved_rev: Cell::new(0),
+        in_slider_drag: Cell::new(false),
+        slider_drag_checkpointed: Cell::new(false),
+        cached_histogram_bins: RefCell::new(None),
+        recovery_enabled: Cell::new(false),
     })
 }
 
@@ -990,7 +876,7 @@ fn save_current_project(
     loom_storage::atomic_write(&path, &bytes)
         .map_err(|error| format!("failed to atomic write '{}': {error}", path.display()))?;
     *state.save_path.borrow_mut() = Some(path.clone());
-    *state.last_saved.borrow_mut() = bytes.clone();
+    mark_clean(state);
     match checkpoint_snapshot_recovery(bytes) {
         Ok(()) => set_status(app, format!("Saved {}", path.display())),
         Err(error) => set_status(
@@ -1008,10 +894,10 @@ fn save_current_project(
 /// already handled any dirty-work decision.
 fn replace_with_blank_project(app: &PhotoApp, state: &GuiState) -> Result<(), String> {
     let canvas = blank_canvas()?;
-    let clean_snapshot = save_photo_canvas(&canvas)?;
     *state.session.borrow_mut() = PhotoSession::new(canvas);
     *state.save_path.borrow_mut() = None;
-    *state.last_saved.borrow_mut() = clean_snapshot;
+    state.interaction.borrow_mut().wand_mask = None;
+    mark_clean(state);
     refresh_photo_with_state(app, state)?;
     set_status(app, "Created unsaved photo project");
     Ok(())
@@ -1023,19 +909,17 @@ fn replace_with_blank_project(app: &PhotoApp, state: &GuiState) -> Result<(), St
 fn open_project_from_picker(app: &PhotoApp, state: &GuiState) {
     match state.dialogs.open_file(&open_project_request(state)) {
         Ok(Some(path)) => match load_project(&path) {
-            Ok(canvas) => match save_photo_canvas(&canvas) {
-                Ok(clean_snapshot) => {
-                    *state.session.borrow_mut() = PhotoSession::new(canvas);
-                    *state.save_path.borrow_mut() = Some(path.clone());
-                    *state.last_saved.borrow_mut() = clean_snapshot;
-                    if let Err(error) = refresh_photo_with_state(app, state) {
-                        set_status(app, format!("Open preview failed: {error}"));
-                    } else {
-                        set_status(app, format!("Opened {}", path.display()));
-                    }
+            Ok(canvas) => {
+                *state.session.borrow_mut() = PhotoSession::new(canvas);
+                *state.save_path.borrow_mut() = Some(path.clone());
+                state.interaction.borrow_mut().wand_mask = None;
+                mark_clean(state);
+                if let Err(error) = refresh_photo_with_state(app, state) {
+                    set_status(app, format!("Open preview failed: {error}"));
+                } else {
+                    set_status(app, format!("Opened {}", path.display()));
                 }
-                Err(error) => set_status(app, format!("Open failed: {error}")),
-            },
+            }
             Err(error) => set_status(app, format!("Open failed: {error}")),
         },
         Ok(None) => set_status(app, "Open cancelled"),
@@ -1071,84 +955,16 @@ fn export_current_image(
     Ok(true)
 }
 
-fn dispatch_command(app: &PhotoApp, id: &str) -> bool {
-    match id {
-        "file.new" => app.invoke_new_project(),
-        "file.open" => app.invoke_open_project(),
-        "file.save" => app.invoke_save_project(),
-        "file.save_as" => app.invoke_save_as_project(),
-        "file.import_image" => app.invoke_import_image(),
-        "file.export_png" => app.invoke_export_png(),
-        "file.export_jpeg" => app.invoke_export_jpeg(),
-        "edit.undo" => app.invoke_undo(),
-        "edit.redo" => app.invoke_redo(),
-        "layer.new" => app.invoke_add_layer(),
-        "layer.adjustment" => app.invoke_add_adjustment(),
-        "layer.delete" => app.invoke_remove_layer(),
-        "layer.move_up" => app.invoke_move_layer(1),
-        "layer.move_down" => app.invoke_move_layer(-1),
-        "view.inspector" => app.invoke_toggle_inspector(),
-        "app.palette" => app.invoke_open_palette(),
-        _ => return false,
-    }
-    true
-}
-
-fn is_photo_menu_command(id: &str) -> bool {
-    matches!(
-        id,
-        "file.new"
-            | "file.open"
-            | "file.save"
-            | "file.save_as"
-            | "file.import_image"
-            | "file.export_png"
-            | "file.export_jpeg"
-            | "edit.undo"
-            | "edit.redo"
-            | "layer.new"
-            | "layer.adjustment"
-            | "layer.delete"
-            | "layer.move_up"
-            | "layer.move_down"
-            | "view.inspector"
-            | "app.palette"
-    )
-}
-
-fn schedule_menu_action(
-    app_ref: &slint::Weak<PhotoApp>,
-    action: CommandAction,
-) -> Result<(), DesktopError> {
-    if !is_photo_menu_command(&action.id) {
-        return Err(DesktopError::InvalidRequest(format!(
-            "unsupported Photo menu command {}",
-            action.id
-        )));
-    }
-    let id = action.id;
-    let error_id = id.clone();
-    app_ref
-        .upgrade_in_event_loop(move |app| {
-            if !dispatch_command(&app, &id) {
-                set_status(&app, format!("Unsupported menu command: {id}"));
-            }
-        })
-        .map_err(|error| {
-            DesktopError::InvalidRequest(format!(
-                "failed to schedule Photo menu command {error_id}: {error}"
-            ))
-        })
-}
-
 fn wire_add_layer_callback(app: &PhotoApp, state: &Rc<GuiState>) {
     let state = state.clone();
     let app_ref = app.as_weak();
     app.on_add_layer(move || {
         if let Some(app) = app_ref.upgrade() {
-            let mut session = state.session.borrow_mut();
-            let _ = layer_ops::add_pixel_layer(&mut session);
-            drop(session);
+            {
+                let mut session = state.session.borrow_mut();
+                let _ = layer_ops::add_pixel_layer(&mut session);
+            }
+            mark_mutated(&state);
             if let Err(error) = refresh_photo_with_state(&app, &state) {
                 set_status(&app, format!("Operation failed: {error}"));
             }
@@ -1156,7 +972,7 @@ fn wire_add_layer_callback(app: &PhotoApp, state: &Rc<GuiState>) {
     });
 }
 
-fn add_adjustment_layer(state: &GuiState, app: &PhotoApp) -> Result<(), String> {
+fn add_adjustment_layer(state: &Rc<GuiState>, app: &PhotoApp) -> Result<(), String> {
     {
         let mut session = state.session.borrow_mut();
         let count = session.canvas.document.layers.len() + 1;
@@ -1167,6 +983,7 @@ fn add_adjustment_layer(state: &GuiState, app: &PhotoApp) -> Result<(), String> 
             0.0,
         );
     }
+    mark_mutated(state);
     refresh_photo_with_state(app, state)
 }
 
@@ -1189,15 +1006,19 @@ fn wire_move_layer_callback(app: &PhotoApp, state: &Rc<GuiState>) {
     let app_ref = app.as_weak();
     app.on_move_layer(move |direction| {
         if let Some(app) = app_ref.upgrade() {
-            let mut session = state.session.borrow_mut();
-            let from = session.canvas.document.active_layer_index;
-            let to = if direction < 0 {
-                from.saturating_sub(1)
-            } else {
-                (from + 1).min(session.canvas.document.layers.len().saturating_sub(1))
+            let moved = {
+                let mut session = state.session.borrow_mut();
+                let from = session.canvas.document.active_layer_index;
+                let to = if direction < 0 {
+                    from.saturating_sub(1)
+                } else {
+                    (from + 1).min(session.canvas.document.layers.len().saturating_sub(1))
+                };
+                session.move_layer(from, to)
             };
-            session.move_layer(from, to);
-            drop(session);
+            if moved {
+                mark_mutated(&state);
+            }
             let _ = refresh_photo_with_state(&app, &state);
         }
     });
@@ -1244,8 +1065,19 @@ fn set_status(app: &PhotoApp, message: impl Into<SharedString>) {
     app.set_status_left(message.into());
 }
 
+fn should_checkpoint_slider(state: &GuiState) -> bool {
+    if !state.in_slider_drag.get() {
+        return true;
+    }
+    if !state.slider_drag_checkpointed.get() {
+        state.slider_drag_checkpointed.set(true);
+        return true;
+    }
+    false
+}
+
 fn update_adjustment(
-    state: &GuiState,
+    state: &Rc<GuiState>,
     app: &PhotoApp,
     kind: &str,
     _display_name: &str,
@@ -1265,23 +1097,28 @@ fn update_adjustment(
         if (active.adjustment_value - normalized).abs() < 0.0001 {
             false
         } else {
-            session.checkpoint();
-            // The active-layer check above makes this index stable across the
-            // mutable borrow and prevents a similarly named hidden layer from
-            // receiving the edit.
+            if should_checkpoint_slider(state) {
+                session.checkpoint();
+            }
             let index = session.canvas.document.active_layer_index;
             session.canvas.document.layers[index].adjustment_value = normalized;
             true
         }
     };
     if changed {
-        refresh_photo_with_state(app, state)?;
+        mark_mutated(state);
+        let mode = if state.in_slider_drag.get() {
+            RefreshMode::InteractiveCanvas
+        } else {
+            RefreshMode::Full
+        };
+        refresh_photo_mode(app, state, mode)?;
     }
     Ok(changed)
 }
 
 fn apply_layer_transform(
-    state: &GuiState,
+    state: &Rc<GuiState>,
     app: &PhotoApp,
     x: f32,
     y: f32,
@@ -1293,10 +1130,39 @@ fn apply_layer_transform(
     let changed = {
         let mut session = state.session.borrow_mut();
         let index = session.canvas.document.active_layer_index;
-        session.set_layer_transform(index, transform)?
+        let skip_ckpt = state.in_slider_drag.get() && state.slider_drag_checkpointed.get();
+        if skip_ckpt {
+            let layer_id = session
+                .canvas
+                .document
+                .layers
+                .get(index)
+                .map(|l| l.id.clone())
+                .ok_or_else(|| format!("unknown layer index {index}"))?;
+            if session.canvas.document.layers[index].kind != loom_photo_core::LayerKind::Pixel {
+                return Err(format!("layer {index} does not support transforms"));
+            }
+            transform.validate()?;
+            session
+                .canvas
+                .document
+                .set_layer_transform(&layer_id, transform)?
+        } else {
+            let res = session.set_layer_transform(index, transform)?;
+            if res && state.in_slider_drag.get() {
+                state.slider_drag_checkpointed.set(true);
+            }
+            res
+        }
     };
     if changed {
-        refresh_photo_with_state(app, state)?;
+        mark_mutated(state);
+        let mode = if state.in_slider_drag.get() {
+            RefreshMode::InteractiveCanvas
+        } else {
+            RefreshMode::Full
+        };
+        refresh_photo_mode(app, state, mode)?;
     }
     Ok(changed)
 }
@@ -1309,7 +1175,7 @@ fn clamp_rect_to_canvas(rect: Rect, width: u32, height: u32) -> Option<Rect> {
     (x1 > x0 && y1 > y0).then(|| Rect::new(x0, y0, x1 - x0, y1 - y0))
 }
 
-fn select_active_layer_bounds(state: &GuiState, app: &PhotoApp) -> Result<bool, String> {
+fn select_active_layer_bounds(state: &Rc<GuiState>, app: &PhotoApp) -> Result<bool, String> {
     let selection = {
         let session = state.session.borrow();
         let bounds = session.canvas.active_layer_bounds();
@@ -1326,18 +1192,20 @@ fn select_active_layer_bounds(state: &GuiState, app: &PhotoApp) -> Result<bool, 
     };
     let changed = state.session.borrow_mut().set_selection(Some(selection))?;
     if changed {
+        mark_mutated(state);
         refresh_photo_with_state(app, state)?;
     }
     Ok(changed)
 }
 
-fn crop_to_selection(state: &GuiState, app: &PhotoApp) -> Result<bool, String> {
+fn crop_to_selection(state: &Rc<GuiState>, app: &PhotoApp) -> Result<bool, String> {
     let selection = state.session.borrow().canvas.document.selection;
     let Some(selection) = selection else {
         return Err("select a layer region before cropping".into());
     };
     let changed = state.session.borrow_mut().set_crop(Some(selection))?;
     if changed {
+        mark_mutated(state);
         refresh_photo_with_state(app, state)?;
     }
     Ok(changed)
@@ -1372,7 +1240,7 @@ fn layer_crop_for_document_selection(
         .ok_or_else(|| "selection does not intersect the active layer pixels".to_string())
 }
 
-fn crop_active_layer_to_selection(state: &GuiState, app: &PhotoApp) -> Result<bool, String> {
+fn crop_active_layer_to_selection(state: &Rc<GuiState>, app: &PhotoApp) -> Result<bool, String> {
     let (index, crop) = {
         let session = state.session.borrow();
         let Some(selection) = session.canvas.document.selection else {
@@ -1387,31 +1255,35 @@ fn crop_active_layer_to_selection(state: &GuiState, app: &PhotoApp) -> Result<bo
         .borrow_mut()
         .set_layer_crop(index, Some(crop))?;
     if changed {
+        mark_mutated(state);
         refresh_photo_with_state(app, state)?;
     }
     Ok(changed)
 }
 
-fn clear_active_layer_crop(state: &GuiState, app: &PhotoApp) -> Result<bool, String> {
+fn clear_active_layer_crop(state: &Rc<GuiState>, app: &PhotoApp) -> Result<bool, String> {
     let index = state.session.borrow().canvas.document.active_layer_index;
     let changed = state.session.borrow_mut().set_layer_crop(index, None)?;
     if changed {
+        mark_mutated(state);
         refresh_photo_with_state(app, state)?;
     }
     Ok(changed)
 }
 
-fn clear_selection(state: &GuiState, app: &PhotoApp) -> Result<bool, String> {
+fn clear_selection(state: &Rc<GuiState>, app: &PhotoApp) -> Result<bool, String> {
     let changed = state.session.borrow_mut().set_selection(None)?;
     if changed {
+        mark_mutated(state);
         refresh_photo_with_state(app, state)?;
     }
     Ok(changed)
 }
 
-fn clear_crop(state: &GuiState, app: &PhotoApp) -> Result<bool, String> {
+fn clear_crop(state: &Rc<GuiState>, app: &PhotoApp) -> Result<bool, String> {
     let changed = state.session.borrow_mut().set_crop(None)?;
     if changed {
+        mark_mutated(state);
         refresh_photo_with_state(app, state)?;
     }
     Ok(changed)
@@ -1437,6 +1309,7 @@ fn wire_selection_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
         let app_ref = app.as_weak();
         app.on_select_layer_bounds(move || {
             if let Some(app) = app_ref.upgrade() {
+                state.interaction.borrow_mut().wand_mask = None;
                 if let Err(error) = select_active_layer_bounds(&state, &app) {
                     set_status(&app, format!("Selection failed: {error}"));
                 }
@@ -1448,6 +1321,7 @@ fn wire_selection_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
         let app_ref = app.as_weak();
         app.on_crop_to_selection(move || {
             if let Some(app) = app_ref.upgrade() {
+                state.interaction.borrow_mut().wand_mask = None;
                 if let Err(error) = crop_to_selection(&state, &app) {
                     set_status(&app, format!("Crop failed: {error}"));
                 }
@@ -1459,6 +1333,7 @@ fn wire_selection_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
         let app_ref = app.as_weak();
         app.on_clear_selection(move || {
             if let Some(app) = app_ref.upgrade() {
+                state.interaction.borrow_mut().wand_mask = None;
                 if let Err(error) = clear_selection(&state, &app) {
                     set_status(&app, format!("Clear selection failed: {error}"));
                 }
@@ -1561,6 +1436,7 @@ fn wire_import_callback(app: &PhotoApp, state: &Rc<GuiState>) {
                             .unwrap_or_else(|| "unknown".into());
                         *state.session.borrow_mut() = PhotoSession::new(canvas);
                         *state.save_path.borrow_mut() = None;
+                        mark_mutated(&state);
                         if let Err(error) = refresh_photo_with_state(&app, &state) {
                             set_status(&app, format!("Import preview failed: {error}"));
                         } else {
@@ -1628,6 +1504,7 @@ fn main() -> Result<(), String> {
 
     let app = PhotoApp::new().map_err(|error| error.to_string())?;
     macos_chrome::install_macos_app_icon();
+    app.set_local_menu_visible(!cfg!(target_os = "macos"));
     configure_direction(&app, args.rtl);
     apply_theme(&app, &args.theme);
     app.window()
@@ -1654,19 +1531,60 @@ fn main() -> Result<(), String> {
         Rc::new(NativeFileDialogs),
     )?;
     gui_state.menu_service = Some(menu_service.clone());
+    gui_state.recovery_enabled.set(true);
     let state = Rc::new(gui_state);
 
+    app.set_local_menu_visible(!cfg!(target_os = "macos"));
+    menus::wire_keyboard(&app);
+    wire_all_callbacks(&app, &state);
+    if args.perf_hud {
+        desktop_polish::enable_perf_hud(&app, true);
+    }
+
+    let menu_bar = build_photo_menu_bar(&app);
+    menu_service
+        .install_menu_bar(&menu_bar)
+        .map_err(|error| error.to_string())?;
+    let app_ref = app.as_weak();
+    menu_service
+        .register_action_sink(std::sync::Arc::new(move |action: CommandAction| {
+            schedule_menu_action(&app_ref, action)
+        }))
+        .map_err(|error| error.to_string())?;
+    menus::wire_action(&app, menu_service.clone());
+
+    refresh_photo_with_state(&app, &state)?;
+    if args.palette {
+        app.set_palette_query(SharedString::from("ex"));
+        rebuild_palette(&app, "ex");
+        app.set_palette_selected(0);
+        app.set_palette_open(true);
+    }
+    app.show().map_err(|error| error.to_string())?;
+    let res = slint::run_event_loop().map_err(|error| error.to_string());
+    if let Ok(bytes) = save_photo_canvas(&state.session.borrow().canvas) {
+        let _ = checkpoint_snapshot_recovery(bytes);
+    }
+    res
+}
+
+fn wire_all_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
     macro_rules! mutate_and_refresh {
         ($callback:ident, $body:expr) => {{
             let state = state.clone();
             let app_ref = app.as_weak();
             app.$callback(move || {
                 if let Some(app) = app_ref.upgrade() {
-                    let mut session = state.session.borrow_mut();
-                    ($body)(&mut session);
-                    drop(session);
-                    if let Err(error) = refresh_photo_with_state(&app, &state) {
-                        set_status(&app, format!("Operation failed: {error}"));
+                    state.slider_drag_checkpointed.set(false);
+                    let changed = {
+                        let mut session = state.session.borrow_mut();
+                        ($body)(&mut session)
+                    };
+                    if changed {
+                        mark_mutated(&state);
+                        if let Err(error) = refresh_photo_with_state(&app, &state) {
+                            set_status(&app, format!("Operation failed: {error}"));
+                        }
                     }
                 }
             });
@@ -1687,6 +1605,24 @@ fn main() -> Result<(), String> {
                 if let Err(error) = replace_with_blank_project(&app, &state) {
                     set_status(&app, format!("New project failed: {error}"));
                 }
+            }
+        });
+    }
+
+    {
+        let state = state.clone();
+        let app_ref = app.as_weak();
+        app.on_request_new_dialog(move || {
+            if let Some(app) = app_ref.upgrade() {
+                if photo_is_dirty(&state) {
+                    state
+                        .pending_replacement
+                        .set(Some(PendingReplacement::NewDialog));
+                    app.set_save_changes_document(SharedString::from("current photo"));
+                    app.set_save_changes_open(true);
+                    return;
+                }
+                app.set_new_doc_open(true);
             }
         });
     }
@@ -1732,6 +1668,7 @@ fn main() -> Result<(), String> {
                             set_status(&app, format!("New project failed: {error}"));
                         }
                     }
+                    Some(PendingReplacement::NewDialog) => app.set_new_doc_open(true),
                     Some(PendingReplacement::Open) => open_project_from_picker(&app, &state),
                     None => {}
                 }
@@ -1753,6 +1690,7 @@ fn main() -> Result<(), String> {
                                     set_status(&app, format!("New project failed: {error}"));
                                 }
                             }
+                            Some(PendingReplacement::NewDialog) => app.set_new_doc_open(true),
                             Some(PendingReplacement::Open) => {
                                 open_project_from_picker(&app, &state)
                             }
@@ -1800,15 +1738,11 @@ fn main() -> Result<(), String> {
         });
     }
 
-    mutate_and_refresh!(on_undo, |session: &mut PhotoSession| {
-        session.undo();
-    });
-    mutate_and_refresh!(on_redo, |session: &mut PhotoSession| {
-        session.redo();
-    });
+    mutate_and_refresh!(on_undo, |session: &mut PhotoSession| session.undo());
+    mutate_and_refresh!(on_redo, |session: &mut PhotoSession| session.redo());
     mutate_and_refresh!(on_remove_layer, |session: &mut PhotoSession| {
         let index = session.canvas.document.active_layer_index;
-        session.remove_layer(index);
+        session.remove_layer(index)
     });
 
     {
@@ -1835,13 +1769,20 @@ fn main() -> Result<(), String> {
         app.on_toggle_layer_visibility(move |index| {
             if let Some(app) = app_ref.upgrade() {
                 if index >= 0 {
-                    let mut session = state.session.borrow_mut();
-                    if (index as usize) < session.canvas.document.layers.len() {
-                        session.checkpoint();
-                        session.canvas.document.layers[index as usize].visible =
-                            !session.canvas.document.layers[index as usize].visible;
+                    let toggled = {
+                        let mut session = state.session.borrow_mut();
+                        if (index as usize) < session.canvas.document.layers.len() {
+                            session.checkpoint();
+                            session.canvas.document.layers[index as usize].visible =
+                                !session.canvas.document.layers[index as usize].visible;
+                            true
+                        } else {
+                            false
+                        }
+                    };
+                    if toggled {
+                        mark_mutated(&state);
                     }
-                    drop(session);
                     let _ = refresh_photo_with_state(&app, &state);
                 }
             }
@@ -1853,13 +1794,112 @@ fn main() -> Result<(), String> {
         let app_ref = app.as_weak();
         app.on_opacity_changed(move |value| {
             if let Some(app) = app_ref.upgrade() {
-                let mut session = state.session.borrow_mut();
-                let index = session.canvas.document.active_layer_index;
-                if index < session.canvas.document.layers.len() {
-                    session.checkpoint();
-                    session.canvas.document.layers[index].opacity = (value / 100.0).clamp(0.0, 1.0);
+                let next_opacity = (value / 100.0).clamp(0.0, 1.0);
+                let changed = {
+                    let mut session = state.session.borrow_mut();
+                    let index = session.canvas.document.active_layer_index;
+                    if index < session.canvas.document.layers.len() {
+                        if (session.canvas.document.layers[index].opacity - next_opacity).abs()
+                            < 1e-4
+                        {
+                            false
+                        } else {
+                            if should_checkpoint_slider(&state) {
+                                session.checkpoint();
+                            }
+                            session.canvas.document.layers[index].opacity = next_opacity;
+                            true
+                        }
+                    } else {
+                        false
+                    }
+                };
+                if !changed {
+                    return;
                 }
-                drop(session);
+                mark_mutated(&state);
+                let mode = if state.in_slider_drag.get() {
+                    RefreshMode::InteractiveCanvas
+                } else {
+                    RefreshMode::Full
+                };
+                let _ = refresh_photo_mode(&app, &state, mode);
+            }
+        });
+    }
+
+    {
+        let state = state.clone();
+        app.on_slider_drag_started(move || {
+            state.in_slider_drag.set(true);
+            state.slider_drag_checkpointed.set(false);
+        });
+    }
+    {
+        let state = state.clone();
+        let app_ref = app.as_weak();
+        app.on_slider_drag_ended(move || {
+            let was_dragging = state.in_slider_drag.replace(false);
+            let did_mutate = state.slider_drag_checkpointed.replace(false);
+            if was_dragging && did_mutate {
+                if let Some(app) = app_ref.upgrade() {
+                    let _ = refresh_photo_with_state(&app, &state);
+                    if state.recovery_enabled.get() {
+                        desktop_polish::schedule_debounced_recovery(state.clone());
+                    }
+                }
+            } else {
+                desktop_polish::flush_recovery_if_pending(&state);
+            }
+        });
+    }
+
+    {
+        let state = state.clone();
+        let app_ref = app.as_weak();
+        app.on_toggle_layers(move || {
+            if let Some(app) = app_ref.upgrade() {
+                app.set_show_layers(!app.get_show_layers());
+                if let Some(menu_service) = &state.menu_service {
+                    sync_menu_state(menu_service, &app, &state);
+                }
+            }
+        });
+    }
+
+    {
+        let state = state.clone();
+        let app_ref = app.as_weak();
+        app.on_toggle_grid(move || {
+            if let Some(app) = app_ref.upgrade() {
+                app.set_show_grid(!app.get_show_grid());
+                if let Some(menu_service) = &state.menu_service {
+                    sync_menu_state(menu_service, &app, &state);
+                }
+            }
+        });
+    }
+
+    {
+        let state = state.clone();
+        let app_ref = app.as_weak();
+        app.on_toggle_perf_hud(move || {
+            if let Some(app) = app_ref.upgrade() {
+                let hud = app.global::<LoomPerfHudState>();
+                desktop_polish::enable_perf_hud(&app, !hud.get_enabled());
+                if let Some(menu_service) = &state.menu_service {
+                    sync_menu_state(menu_service, &app, &state);
+                }
+            }
+        });
+    }
+
+    {
+        let state = state.clone();
+        let app_ref = app.as_weak();
+        app.on_apply_theme(move |theme| {
+            if let Some(app) = app_ref.upgrade() {
+                macos_chrome::apply_theme_name(&app, theme.as_str());
                 let _ = refresh_photo_with_state(&app, &state);
             }
         });
@@ -1870,166 +1910,52 @@ fn main() -> Result<(), String> {
         let app_ref = app.as_weak();
         app.on_blend_mode_changed(move |value| {
             if let Some(app) = app_ref.upgrade() {
-                let mut session = state.session.borrow_mut();
-                let index = session.canvas.document.active_layer_index;
-                if index < session.canvas.document.layers.len() {
-                    session.checkpoint();
-                    session.canvas.document.layers[index].blend_mode = match value.as_str() {
-                        "Multiply" => BlendMode::Multiply,
-                        "Screen" => BlendMode::Screen,
-                        "Overlay" => BlendMode::Overlay,
-                        "Darken" => BlendMode::Darken,
-                        "Lighten" => BlendMode::Lighten,
-                        "Difference" => BlendMode::Difference,
-                        "Hard Light" => BlendMode::HardLight,
-                        _ => BlendMode::Normal,
-                    };
-                }
-                drop(session);
-                let _ = refresh_photo_with_state(&app, &state);
-            }
-        });
-    }
-
-    wire_transform_callback(&app, &state);
-    wire_selection_callbacks(&app, &state);
-    wire_add_adjustment_callback(&app, &state);
-    wire_adjustment_callbacks(&app, &state);
-    wire_tool_callback(&app);
-    wire_import_callback(&app, &state);
-    wire_export_callbacks(&app, &state);
-    pro_callbacks::wire_pro_callbacks(&app, &state);
-
-    wire_responsive_layout(&app, state.clone());
-    wire_add_layer_callback(&app, &state);
-    wire_move_layer_callback(&app, &state);
-    wire_inspector_callback(&app, &state);
-    let menu_bar = build_photo_menu_bar(&app);
-    menu_service
-        .install_menu_bar(&menu_bar)
-        .map_err(|error| error.to_string())?;
-    let app_ref = app.as_weak();
-    menu_service
-        .register_action_sink(std::sync::Arc::new(move |action: CommandAction| {
-            schedule_menu_action(&app_ref, action)
-        }))
-        .map_err(|error| error.to_string())?;
-    wire_palette(&app);
-
-    refresh_photo_with_state(&app, &state)?;
-    if args.palette {
-        app.set_palette_query(SharedString::from("ex"));
-        rebuild_palette(&app, "ex");
-        app.set_palette_selected(0);
-        app.set_palette_open(true);
-    }
-    app.show().map_err(|error| error.to_string())?;
-    slint::run_event_loop().map_err(|error| error.to_string())
-}
-
-/// Connect the command-palette callbacks. Invocation dispatches through the
-/// same application callbacks as the toolbar, so palette and toolbar behave
-/// identically, and the query model stays in Rust for testability.
-fn wire_palette(app: &PhotoApp) {
-    {
-        let app_ref = app.as_weak();
-        app.on_palette_query_changed(move |query| {
-            if let Some(app) = app_ref.upgrade() {
-                rebuild_palette(&app, query.as_str());
-                app.set_palette_selected(0);
-            }
-        });
-    }
-    {
-        let app_ref = app.as_weak();
-        app.on_palette_move(move |delta| {
-            if let Some(app) = app_ref.upgrade() {
-                let count = app.get_palette_commands().row_count() as i32;
-                if count == 0 {
-                    return;
-                }
-                let next = (app.get_palette_selected() + delta).clamp(0, count - 1);
-                app.set_palette_selected(next);
-            }
-        });
-    }
-    {
-        let app_ref = app.as_weak();
-        app.on_palette_key_text(move |text| {
-            if let Some(app) = app_ref.upgrade() {
-                let mut query = app.get_palette_query().to_string();
-                query.push_str(text.as_str());
-                let query = SharedString::from(query.as_str());
-                app.set_palette_query(query.clone());
-                rebuild_palette(&app, query.as_str());
-                app.set_palette_selected(0);
-            }
-        });
-    }
-    {
-        let app_ref = app.as_weak();
-        app.on_palette_backspace(move || {
-            if let Some(app) = app_ref.upgrade() {
-                let mut query = app.get_palette_query().to_string();
-                query.pop();
-                let query = SharedString::from(query.as_str());
-                app.set_palette_query(query.clone());
-                rebuild_palette(&app, query.as_str());
-                app.set_palette_selected(0);
-            }
-        });
-    }
-    {
-        let app_ref = app.as_weak();
-        app.on_palette_close(move || {
-            if let Some(app) = app_ref.upgrade() {
-                app.set_palette_open(false);
-            }
-        });
-    }
-    {
-        let app_ref = app.as_weak();
-        app.on_palette_invoked(move |index| {
-            if let Some(app) = app_ref.upgrade() {
-                let Some(item) = app.get_palette_commands().row_data(index as usize) else {
-                    return;
+                let next_mode = match value.as_str() {
+                    "Multiply" => BlendMode::Multiply,
+                    "Screen" => BlendMode::Screen,
+                    "Overlay" => BlendMode::Overlay,
+                    "Darken" => BlendMode::Darken,
+                    "Lighten" => BlendMode::Lighten,
+                    "Difference" => BlendMode::Difference,
+                    "Hard Light" => BlendMode::HardLight,
+                    _ => BlendMode::Normal,
                 };
-                if !item.enabled {
-                    return;
-                }
-                let command = master_palette(&app)
-                    .into_iter()
-                    .find(|command| command.id == item.id.as_str())
-                    .filter(|command| palette_action_enabled(&app, &command.action));
-                if let Some(command) = command {
-                    app.set_palette_open(false);
-                    match command.action {
-                        PaletteAction::NewProject => app.invoke_new_project(),
-                        PaletteAction::OpenProject => app.invoke_open_project(),
-                        PaletteAction::SaveProject => app.invoke_save_project(),
-                        PaletteAction::SaveAsProject => app.invoke_save_as_project(),
-                        PaletteAction::ImportImage => app.invoke_import_image(),
-                        PaletteAction::Undo => app.invoke_undo(),
-                        PaletteAction::Redo => app.invoke_redo(),
-                        PaletteAction::AddLayer => app.invoke_add_layer(),
-                        PaletteAction::AddAdjustment => app.invoke_add_adjustment(),
-                        PaletteAction::RemoveLayer => app.invoke_remove_layer(),
-                        PaletteAction::MoveLayer(direction) => app.invoke_move_layer(direction),
-                        PaletteAction::SelectTool(tool) => {
-                            app.invoke_select_tool(SharedString::from(tool))
-                        }
-                        PaletteAction::Zoom => {
-                            let zoom = app.get_zoom_value();
-                            app.set_zoom_value(if zoom >= 150.0 { 100.0 } else { zoom + 25.0 });
-                        }
-                        PaletteAction::ToggleInspector => app.invoke_toggle_inspector(),
-                        PaletteAction::ExportPng => app.invoke_export_png(),
-                        PaletteAction::ExportJpeg => app.invoke_export_jpeg(),
+                let changed = {
+                    let mut session = state.session.borrow_mut();
+                    let index = session.canvas.document.active_layer_index;
+                    if index < session.canvas.document.layers.len()
+                        && session.canvas.document.layers[index].blend_mode != next_mode
+                    {
+                        session.checkpoint();
+                        session.canvas.document.layers[index].blend_mode = next_mode;
+                        true
+                    } else {
+                        false
                     }
+                };
+                if changed {
+                    mark_mutated(&state);
+                    let _ = refresh_photo_with_state(&app, &state);
                 }
             }
         });
     }
+
+    wire_transform_callback(app, state);
+    wire_selection_callbacks(app, state);
+    wire_add_adjustment_callback(app, state);
+    wire_adjustment_callbacks(app, state);
+    wire_tool_callback(app);
+    wire_import_callback(app, state);
+    wire_export_callbacks(app, state);
+    desktop_polish::wire_desktop_polish(app);
+    pro_callbacks::wire_pro_callbacks(app, state);
+
+    wire_responsive_layout(app, state.clone());
+    wire_add_layer_callback(app, state);
+    wire_move_layer_callback(app, state);
+    wire_inspector_callback(app, state);
+    wire_palette(app);
 }
 
 #[cfg(test)]

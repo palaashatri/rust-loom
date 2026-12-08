@@ -1,38 +1,31 @@
 //! Parity tests for Loom Photo's 3-pane darkroom, histogram, tools, filters, masks, and persistence.
 
-use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use loom_desktop::{FileFilter, ScriptedFileDialogs};
+use loom_desktop::ScriptedFileDialogs;
 use loom_photo_core::{
     encode_jpeg, load_photo_canvas, save_photo_canvas, BlendMode, LayerKind, PhotoDocument,
     PhotoSession, RgbaImage,
 };
 
 use crate::{
-    canvas_tools, effects, histogram, layer_ops, macos_chrome, pro_callbacks,
-    refresh_photo_with_state, sample_doc, wire_tool_callback, GuiState, PhotoApp,
+    canvas_tools, effects, histogram, macos_chrome, new_gui_state, refresh_photo_with_state,
+    sample_doc, wire_all_callbacks, GuiState, PhotoApp,
 };
 
 fn test_photo_app() -> (PhotoApp, Rc<GuiState>) {
     loom_test_support::capture::set_platform();
     let app = PhotoApp::new().expect("create PhotoApp");
     let canvas = sample_doc::sample_canvas().expect("sample canvas");
-    let state = Rc::new(GuiState {
-        last_saved: RefCell::new(save_photo_canvas(&canvas).expect("save")),
-        pending_replacement: Cell::new(None),
-        session: RefCell::new(PhotoSession::new(canvas)),
-        save_path: RefCell::new(None),
-        dialogs: Rc::new(ScriptedFileDialogs::default()),
-        project_filter: FileFilter::new("Loom Photo", ["loomphoto"]).unwrap(),
-        raster_filter: FileFilter::new("Image", ["png", "jpg"]).unwrap(),
-        png_filter: FileFilter::new("PNG", ["png"]).unwrap(),
-        jpeg_filter: FileFilter::new("JPEG", ["jpg", "jpeg"]).unwrap(),
-        menu_service: None,
-        interaction: RefCell::default(),
-    });
-    pro_callbacks::wire_pro_callbacks(&app, &state);
-    wire_tool_callback(&app);
+    let state = Rc::new(
+        new_gui_state(
+            PhotoSession::new(canvas),
+            None,
+            Rc::new(ScriptedFileDialogs::default()),
+        )
+        .expect("gui state"),
+    );
+    wire_all_callbacks(&app, &state);
     refresh_photo_with_state(&app, &state).expect("refresh");
     (app, state)
 }
@@ -41,11 +34,11 @@ fn test_photo_app() -> (PhotoApp, Rc<GuiState>) {
 fn no_layer_id_collision_after_delete_and_readd() {
     let mut doc = PhotoDocument::new("doc", "Test", 64, 64);
     let mut session = PhotoSession::new(loom_photo_core::PhotoCanvas::new(doc.clone()).unwrap());
-    let id1 = layer_ops::add_pixel_layer(&mut session);
-    let id2 = layer_ops::add_pixel_layer(&mut session);
+    let id1 = crate::layer_ops::add_pixel_layer(&mut session);
+    let id2 = crate::layer_ops::add_pixel_layer(&mut session);
     assert_ne!(id1, id2);
     assert!(session.remove_layer(1));
-    let id3 = layer_ops::add_pixel_layer(&mut session);
+    let id3 = crate::layer_ops::add_pixel_layer(&mut session);
     assert_ne!(id2, id3);
     doc = session.canvas.document.clone();
     assert!(doc.validate().is_ok());
@@ -54,7 +47,7 @@ fn no_layer_id_collision_after_delete_and_readd() {
 #[test]
 fn histogram_image_renders_live_tonal_distribution() {
     let img = RgbaImage::solid(64, 64, [180, 90, 45, 255]).unwrap();
-    let hist_img = histogram::render_histogram_image(&img, true);
+    let hist_img = histogram::render_histogram_with_curve(&img, None, true);
     assert_eq!(hist_img.size().width, histogram::HIST_WIDTH);
     assert_eq!(hist_img.size().height, histogram::HIST_HEIGHT);
 }
@@ -70,7 +63,7 @@ fn brush_stroke_paints_active_pixel_layer_and_undoes_cleanly() {
         .unwrap()
         .pixel_digest();
     app.invoke_select_tool("brush".into());
-    app.invoke_canvas_pointer_down(0.25, 0.25);
+    app.invoke_canvas_pointer_down(0.25, 0.25, false);
     app.invoke_canvas_pointer_move(0.75, 0.75);
     app.invoke_canvas_pointer_up(0.75, 0.75);
     let painted = state
@@ -96,7 +89,7 @@ fn brush_stroke_paints_active_pixel_layer_and_undoes_cleanly() {
 fn marquee_drag_creates_undoable_selection() {
     let (app, state) = test_photo_app();
     app.invoke_select_tool("marquee".into());
-    app.invoke_canvas_pointer_down(0.1, 0.1);
+    app.invoke_canvas_pointer_down(0.1, 0.1, false);
     app.invoke_canvas_pointer_move(0.6, 0.6);
     app.invoke_canvas_pointer_up(0.6, 0.6);
     assert!(app.get_has_selection());
@@ -125,8 +118,8 @@ fn auto_enhance_and_creative_filters_mutate_pixels_and_undo() {
     app.invoke_apply_blur(2);
     app.invoke_apply_sharpen(0.8);
     app.invoke_apply_vignette(0.4);
-    app.invoke_apply_grain(0.2);
-    app.invoke_apply_split_toning();
+    app.invoke_apply_grain(0.2, false);
+    app.invoke_apply_split_toning("warm-cool".into());
     assert_ne!(
         enhanced,
         state
@@ -213,4 +206,313 @@ fn theme_catalog_supports_all_studio_themes() {
         effects::apply_auto_enhance,
         canvas_tools::parse_hex_rgba("#FFFFFF"),
     );
+}
+
+#[test]
+fn tool_mapping_wand_and_marquee_are_not_swapped() {
+    let (app, state) = test_photo_app();
+    app.invoke_select_tool("wand".into());
+    assert_eq!(app.get_active_tool(), 2);
+    app.invoke_canvas_pointer_down(0.5, 0.5, false);
+    app.invoke_canvas_pointer_up(0.5, 0.5);
+    assert!(
+        state.interaction.borrow().wand_mask.is_some(),
+        "wand tool (2) must produce a wand_mask"
+    );
+
+    app.invoke_select_tool("marquee".into());
+    assert_eq!(app.get_active_tool(), 6);
+    app.invoke_canvas_pointer_down(0.1, 0.1, false);
+    app.invoke_canvas_pointer_move(0.5, 0.5);
+    app.invoke_canvas_pointer_up(0.5, 0.5);
+    assert!(app.get_has_selection());
+    let sel = state
+        .session
+        .borrow()
+        .canvas
+        .document
+        .selection
+        .expect("marquee must set selection");
+    assert!(sel.width > 0.0 && sel.height > 0.0);
+    assert!(
+        state.interaction.borrow().wand_mask.is_none(),
+        "marquee must clear wand_mask"
+    );
+}
+
+#[test]
+fn inspector_toggle_flips_once_and_layers_toggle_works() {
+    let (app, _) = test_photo_app();
+    let initial_insp = app.get_show_inspector();
+    app.invoke_toggle_inspector();
+    assert_ne!(app.get_show_inspector(), initial_insp);
+    app.invoke_toggle_inspector();
+    assert_eq!(app.get_show_inspector(), initial_insp);
+
+    let initial_layers = app.get_show_layers();
+    app.invoke_toggle_layers();
+    assert_ne!(app.get_show_layers(), initial_layers);
+}
+
+#[test]
+fn multi_layer_with_mask_rotate_90_cw_stays_valid() {
+    let (app, state) = test_photo_app();
+    let w0 = state.session.borrow().canvas.document.width;
+    let h0 = state.session.borrow().canvas.document.height;
+    app.invoke_add_layer();
+    app.invoke_add_mask();
+    let masked_layer_id = {
+        let mut session = state.session.borrow_mut();
+        let active_id = session.canvas.document.active_layer().unwrap().id.clone();
+        if let Some(mask) = session.canvas.layer_mask_mut(&active_id) {
+            mask[2] = 0; // asymmetric off-center pixel at (x=2, y=0)
+        }
+        active_id
+    };
+    app.invoke_select_layer(0);
+    app.invoke_rotate_90_cw();
+    let session = state.session.borrow();
+    assert_eq!(session.canvas.document.width, h0);
+    assert_eq!(session.canvas.document.height, w0);
+    let rotated_mask = session
+        .canvas
+        .layer_mask(&masked_layer_id)
+        .expect("rotated mask");
+    // (x=2, y=0) rotated 90 deg CW in (w0, h0) -> (nx = h0 - 1, ny = 2)
+    let nx = (h0 - 1) as usize;
+    let ny = 2usize;
+    assert_eq!(rotated_mask[ny * h0 as usize + nx], 0);
+    assert!(session.canvas.document.validate().is_ok());
+    assert!(session.canvas.composite().is_ok());
+    assert!(save_photo_canvas(&session.canvas).is_ok());
+}
+
+#[test]
+fn exhaustive_all_callbacks_smoke_and_mutation_check() {
+    let (app, state) = test_photo_app();
+    app.invoke_add_layer();
+    app.invoke_duplicate_layer();
+    app.invoke_commit_rename_layer("Hero".into());
+    app.invoke_toggle_layer_lock();
+    app.invoke_toggle_layer_lock();
+    app.invoke_move_layer(-1);
+    app.invoke_toggle_layer_visibility(0);
+    app.invoke_toggle_layer_visibility(0);
+    app.invoke_opacity_changed(80.0);
+    app.invoke_blend_mode_changed("Multiply".into());
+    app.invoke_select_layer(0);
+    for kind in [
+        "brightness",
+        "contrast",
+        "saturation",
+        "exposure",
+        "temperature",
+        "tint",
+        "gamma",
+        "sepia",
+        "invert",
+    ] {
+        app.invoke_add_typed_adjustment(kind.into());
+        app.invoke_active_adjustment_changed(25.0);
+    }
+    app.invoke_select_layer(0);
+    app.invoke_apply_tone_curve(40.0);
+    app.invoke_apply_invert_curve();
+    app.invoke_apply_levels(10.0, 110.0, 240.0);
+    app.invoke_apply_color_grade(5.0, 105.0, 110.0);
+    app.invoke_apply_grade_preset("warm".into());
+    app.invoke_apply_aspect_preset("16:9".into());
+    app.invoke_select_layer_bounds();
+    app.invoke_crop_to_selection();
+    app.invoke_crop_active_layer_to_selection();
+    app.invoke_clear_active_layer_crop();
+    app.invoke_clear_crop();
+    app.invoke_select_all_canvas();
+    app.invoke_delete_selection();
+    app.invoke_clear_selection();
+    app.invoke_add_text_layer("Title".into(), 28.0, true, false);
+    app.invoke_add_vector_layer(1, 2.0);
+    app.invoke_select_layer(0);
+    app.invoke_flip_horizontal();
+    app.invoke_flip_vertical();
+    app.invoke_rotate_arbitrary(15.0);
+    app.invoke_apply_blur(2);
+    app.invoke_apply_sharpen(1.5);
+    app.invoke_apply_high_pass(2);
+    app.invoke_apply_vignette(0.35);
+    app.invoke_apply_grain(0.2, true);
+    app.invoke_apply_split_toning("teal-amber".into());
+    app.invoke_apply_lens_distortion(-0.1);
+    app.invoke_apply_chromatic_aberration(2.0);
+    app.invoke_add_mask();
+    app.invoke_add_radial_mask();
+    app.invoke_invert_mask();
+    app.invoke_remove_mask();
+    app.invoke_toggle_grid();
+    app.invoke_apply_theme("nord".into());
+    app.invoke_swap_colors();
+    app.invoke_brush_color_selected("#E05A47".into());
+    app.invoke_brush_settings_changed(14.0, 80.0, 85.0);
+    app.invoke_wand_tolerance_changed(32.0);
+    app.invoke_commit_resize_document(320, 240);
+    assert_eq!(state.session.borrow().canvas.document.width, 320);
+    assert_eq!(state.session.borrow().canvas.document.height, 240);
+    app.invoke_flatten_image();
+    app.invoke_undo();
+    app.invoke_redo();
+    app.invoke_create_new_document(640, 480, 144, 2);
+    assert_eq!(state.session.borrow().canvas.document.width, 640);
+    assert_eq!(state.session.borrow().canvas.document.height, 480);
+}
+
+#[test]
+fn perf_1080p_interactive_latency_and_single_gesture_checkpoint() {
+    let (app, state) = test_photo_app();
+    app.invoke_create_new_document(1920, 1080, 144, 2);
+    app.invoke_add_typed_adjustment("brightness".into());
+    app.invoke_add_typed_adjustment("contrast".into());
+    app.invoke_add_typed_adjustment("saturation".into());
+    app.invoke_add_text_layer("Benchmark".into(), 48.0, true, false);
+    app.invoke_add_vector_layer(1, 2.0);
+    app.invoke_select_layer(0);
+
+    // 1. Marquee drag (SelectionOnly)
+    app.invoke_select_tool("marquee".into());
+    let t_marquee = std::time::Instant::now();
+    app.invoke_canvas_pointer_down(0.1, 0.1, false);
+    app.invoke_canvas_pointer_move(0.6, 0.6);
+    app.invoke_canvas_pointer_up(0.6, 0.6);
+    let marquee_ms = t_marquee.elapsed().as_secs_f64() * 1000.0;
+    println!("1080p marquee drag: {marquee_ms:.2} ms");
+
+    // 2. S-Curve preview scrub (cached histogram bins)
+    let t_curve = std::time::Instant::now();
+    app.invoke_curve_preview_changed(55.0);
+    let curve_ms = t_curve.elapsed().as_secs_f64() * 1000.0;
+    println!("1080p curve preview: {curve_ms:.2} ms");
+
+    // 3. Slider scrub: 10 ticks -> 1 undo checkpoint
+    let undo_before = {
+        let mut s = state.session.borrow_mut();
+        let mut count = 0;
+        while s.undo() {
+            count += 1;
+        }
+        for _ in 0..count {
+            s.redo();
+        }
+        count
+    };
+    app.invoke_select_layer(1);
+    app.invoke_slider_drag_started();
+    for i in 1..=10 {
+        app.invoke_brightness_changed(i as f32 * 5.0);
+    }
+    app.invoke_slider_drag_ended();
+    let undo_after = {
+        let mut s = state.session.borrow_mut();
+        let mut count = 0;
+        while s.undo() {
+            count += 1;
+        }
+        for _ in 0..count {
+            s.redo();
+        }
+        count
+    };
+    assert_eq!(
+        undo_after,
+        undo_before + 1,
+        "10 slider ticks must create exactly 1 undo checkpoint"
+    );
+
+    // 4. Brush stroke segment (InteractiveCanvas)
+    app.invoke_select_layer(0);
+    app.invoke_select_tool("brush".into());
+    app.invoke_canvas_pointer_down(0.2, 0.2, false);
+    let t_brush = std::time::Instant::now();
+    app.invoke_canvas_pointer_move(0.4, 0.4);
+    let brush_ms = t_brush.elapsed().as_secs_f64() * 1000.0;
+    app.invoke_canvas_pointer_up(0.4, 0.4);
+    println!("1080p brush interactive move: {brush_ms:.2} ms");
+}
+
+#[test]
+fn regression_pr71_dirty_revision_redo_and_dialogs() {
+    let (app, state) = test_photo_app();
+    while state.session.borrow().canvas.document.layers.len() > 1 {
+        app.invoke_remove_layer();
+    }
+    crate::mark_clean(&state);
+    assert!(!crate::photo_is_dirty(&state));
+
+    // Rejected remove_layer on 1-layer doc does not mark dirty
+    app.invoke_remove_layer();
+    assert!(!crate::photo_is_dirty(&state));
+
+    // Unchanged opacity / blend mode does not mark dirty
+    let cur_opacity = app.get_active_layer_opacity();
+    app.invoke_opacity_changed(cur_opacity);
+    assert!(!crate::photo_is_dirty(&state));
+    app.invoke_blend_mode_changed("Normal".into());
+    assert!(!crate::photo_is_dirty(&state));
+
+    // Request new dialog when dirty opens save-changes prompt
+    app.invoke_add_layer();
+    assert!(crate::photo_is_dirty(&state));
+    app.invoke_request_new_dialog();
+    assert!(app.get_save_changes_open());
+    app.invoke_save_changes_cancel();
+    assert!(!app.get_save_changes_open());
+
+    // Undo back to saved state clears dirty
+    app.invoke_undo();
+    assert!(!crate::photo_is_dirty(&state));
+
+    // Redo stack preserved when pixel edit on locked layer is rejected
+    app.invoke_toggle_layer_lock();
+    app.invoke_add_layer();
+    app.invoke_undo();
+    assert!(state.session.borrow().can_redo());
+    app.invoke_select_tool("brush".into());
+    app.invoke_canvas_pointer_down(0.5, 0.5, false);
+    app.invoke_canvas_pointer_up(0.5, 0.5);
+    assert!(state.session.borrow().can_redo(), "redo must be preserved");
+    app.invoke_toggle_layer_lock();
+}
+
+#[test]
+fn regression_pr71_clone_marquee_handle_scale_and_local_menu() {
+    let (app, state) = test_photo_app();
+
+    // Clone stamp Alt+click then stamp must not panic on RefCell borrow
+    app.invoke_select_tool("clone".into());
+    app.invoke_canvas_pointer_down(0.25, 0.25, true);
+    app.invoke_canvas_pointer_down(0.5, 0.5, false);
+    app.invoke_canvas_pointer_move(0.55, 0.55);
+    app.invoke_canvas_pointer_up(0.55, 0.55);
+
+    // Marquee click without drag creates 0 checkpoints; drag creates 1
+    app.invoke_select_tool("marquee".into());
+    let undo_before = state.session.borrow().can_undo();
+    app.invoke_canvas_pointer_down(0.1, 0.1, false);
+    app.invoke_canvas_pointer_up(0.1, 0.1);
+    assert_eq!(state.session.borrow().can_undo(), undo_before);
+
+    // HandleScale on Shape layer keeps document.validate().is_ok()
+    app.invoke_add_vector_layer(1, 2.0);
+    app.invoke_layer_handle_drag_start(3, 0.75, 0.7);
+    app.invoke_layer_handle_drag_move(3, 0.9, 0.85);
+    app.invoke_layer_handle_drag_end();
+    assert!(state.session.borrow().canvas.document.validate().is_ok());
+
+    // Local menu sync populates labels and items
+    use loom_desktop::MenuBarService as _;
+    use slint::Model as _;
+    let menu = loom_desktop::NativeMenuBar::new();
+    menu.install_menu_bar(&crate::menus::build_photo_menu_bar(&app))
+        .expect("install menu");
+    crate::menus::sync(&app, &menu).expect("sync local menu");
+    assert!(app.get_local_menu_labels().row_count() > 0);
+    assert!(app.get_local_menu_items().row_count() > 0);
 }

@@ -1,0 +1,368 @@
+import {
+    LoomButton, LoomNumericField, LoomSegmentedControl, LoomTextField,
+    LoomToastStack, LoomToasts, LoomPerfHud, LocalMenuEntry, LocalMenuPopup,
+} from "foundation.slint";
+import { Theme } from "theme.slint";
+
+export component PhotoToolbarOverflow inherits Rectangle {
+    in property <bool> inspector-visible: false;
+    in property <bool> layers-visible: true;
+    in property <bool> compare-original: false;
+    in property <float> zoom-value: 72.0;
+
+    callback toggle-inspector;
+    callback toggle-layers;
+    callback toggle-compare;
+    callback export-png;
+    callback export-jpeg;
+    callback add-layer;
+    callback add-adjustment;
+    callback import-image;
+    callback zoom-changed(float);
+
+    width: 200px;
+    background: Theme.palette().panel;
+    border-radius: Theme.tokens.metrics.radius-medium;
+    border-width: 1px;
+    border-color: Theme.palette().border;
+    drop-shadow-blur: 12px;
+    drop-shadow-offset-y: 4px;
+    drop-shadow-color: Theme.palette().shadow;
+
+    VerticalLayout {
+        padding: Theme.tokens.space.sm;
+        spacing: Theme.tokens.space.xs;
+        LoomButton { icon: "plus"; label: "Add Pixel Layer"; clicked => { root.add-layer(); } }
+        LoomButton { icon: "wand"; label: "Add Adjustment"; clicked => { root.add-adjustment(); } }
+        LoomButton { icon: "import"; label: "Import Image"; clicked => { root.import-image(); } }
+        LoomButton { icon: "layers"; label: root.layers-visible ? "Hide Layers" : "Show Layers"; clicked => { root.toggle-layers(); } }
+        LoomButton { icon: "eye"; label: root.compare-original ? "Show Edited" : "Compare Original"; clicked => { root.toggle-compare(); } }
+        LoomButton { icon: "format"; label: root.inspector-visible ? "Hide Inspector" : "Show Inspector"; clicked => { root.toggle-inspector(); } }
+        LoomButton { icon: "export"; label: "Export PNG"; clicked => { root.export-png(); } }
+        LoomButton { icon: "export"; label: "Export JPEG"; clicked => { root.export-jpeg(); } }
+    }
+}
+
+export component PhotoOverlays inherits Rectangle {
+    in-out property <bool> new-doc-open: false;
+    in-out property <string> new-doc-width: "1920";
+    in-out property <string> new-doc-height: "1080";
+    in-out property <string> new-doc-dpi: "144";
+    in-out property <int> new-doc-bg: 0; // 0=Transparent, 1=White, 2=Dark
+    private property <string> new-doc-error: "";
+
+    in-out property <bool> resize-doc-open: false;
+    in-out property <string> resize-width: "1920";
+    in-out property <string> resize-height: "1080";
+    private property <string> resize-doc-error: "";
+
+    in-out property <bool> rename-layer-open: false;
+    in-out property <string> rename-layer-text: "";
+
+    in-out property <bool> save-changes-open: false;
+    in property <string> save-changes-document: "";
+
+    callback create-new-document(int, int, int, int);
+    callback commit-resize-document(int, int);
+    callback commit-rename-layer(string);
+    callback save-changes-cancel;
+    callback save-changes-discard;
+    callback save-changes-save;
+
+    in property <bool> local-menu-visible: false;
+    in property <[string]> local-menu-labels: [];
+    in property <[LocalMenuEntry]> local-menu-popup-items: [];
+    in-out property <int> local-menu-open-index: -1;
+    in property <int> local-menu-popup-selected-index: -1;
+    callback local-menu-opened(int);
+    callback local-menu-move(int);
+    callback local-menu-action(string);
+
+    in-out property <bool> toolbar-overflow-open: false;
+    in property <bool> inspector-visible: true;
+    in property <bool> layers-visible: true;
+    in property <bool> compare-original: false;
+    callback overflow-add-layer;
+    callback overflow-add-adjustment;
+    callback overflow-import-image;
+    callback overflow-toggle-layers;
+    callback overflow-toggle-compare;
+    callback overflow-toggle-inspector;
+    callback overflow-export-png;
+    callback overflow-export-jpeg;
+
+    width: 100%;
+    height: 100%;
+    background: transparent;
+
+    if root.toolbar-overflow-open : Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: transparent;
+        TouchArea { clicked => { root.toolbar-overflow-open = false; } }
+        PhotoToolbarOverflow {
+            x: Theme.rtl ? 12px : parent.width - self.width - 12px;
+            y: 44px;
+            inspector-visible: root.inspector-visible;
+            layers-visible: root.layers-visible;
+            compare-original: root.compare-original;
+            add-layer => { root.toolbar-overflow-open = false; root.overflow-add-layer(); }
+            add-adjustment => { root.toolbar-overflow-open = false; root.overflow-add-adjustment(); }
+            import-image => { root.toolbar-overflow-open = false; root.overflow-import-image(); }
+            toggle-layers => { root.toolbar-overflow-open = false; root.overflow-toggle-layers(); }
+            toggle-compare => { root.toolbar-overflow-open = false; root.overflow-toggle-compare(); }
+            toggle-inspector => { root.toolbar-overflow-open = false; root.overflow-toggle-inspector(); }
+            export-png => { root.toolbar-overflow-open = false; root.overflow-export-png(); }
+            export-jpeg => { root.toolbar-overflow-open = false; root.overflow-export-jpeg(); }
+        }
+    }
+
+    if root.new-doc-open : Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: #00000066;
+        TouchArea { }
+        Rectangle {
+            width: min(440px, parent.width - 48px);
+            height: new-doc-layout.preferred-height;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: Theme.tokens.metrics.radius-large;
+            border-width: 1px;
+            border-color: Theme.palette().border;
+            background: Theme.palette().surface;
+            new-doc-layout := VerticalLayout {
+                padding: Theme.tokens.space.xl;
+                spacing: Theme.tokens.space.md;
+                Text { text: "New Document"; font-size: Theme.tokens.typography.heading; font-weight: 700; color: Theme.palette().ink; }
+                HorizontalLayout {
+                    spacing: Theme.tokens.space.xs;
+                    LoomButton { label: "HD 1080p"; size: "sm"; clicked => { root.new-doc-width = "1920"; root.new-doc-height = "1080"; } }
+                    LoomButton { label: "4K"; size: "sm"; clicked => { root.new-doc-width = "3840"; root.new-doc-height = "2160"; } }
+                    LoomButton { label: "Square"; size: "sm"; clicked => { root.new-doc-width = "1080"; root.new-doc-height = "1080"; } }
+                    LoomButton { label: "Print"; size: "sm"; clicked => { root.new-doc-width = "2400"; root.new-doc-height = "3000"; } }
+                }
+                HorizontalLayout {
+                    spacing: Theme.tokens.space.sm;
+                    LoomNumericField {
+                        title: "Width"; unit: "px"; value <=> root.new-doc-width;
+                        accepted => {
+                            if (root.new-doc-width.is-float() && root.new-doc-height.is-float() && root.new-doc-width.to-float() >= 1 && root.new-doc-width.to-float() <= 8192 && root.new-doc-height.to-float() >= 1 && root.new-doc-height.to-float() <= 8192) {
+                                root.new-doc-open = false;
+                                root.create-new-document(root.new-doc-width.to-float(), root.new-doc-height.to-float(), root.new-doc-dpi.to-float(), root.new-doc-bg);
+                            }
+                        }
+                        cancelled => { root.new-doc-open = false; }
+                    }
+                    LoomNumericField {
+                        title: "Height"; unit: "px"; value <=> root.new-doc-height;
+                        accepted => {
+                            if (root.new-doc-width.is-float() && root.new-doc-height.is-float() && root.new-doc-width.to-float() >= 1 && root.new-doc-width.to-float() <= 8192 && root.new-doc-height.to-float() >= 1 && root.new-doc-height.to-float() <= 8192) {
+                                root.new-doc-open = false;
+                                root.create-new-document(root.new-doc-width.to-float(), root.new-doc-height.to-float(), root.new-doc-dpi.to-float(), root.new-doc-bg);
+                            }
+                        }
+                        cancelled => { root.new-doc-open = false; }
+                    }
+                    LoomNumericField {
+                        title: "DPI"; unit: "dpi"; value <=> root.new-doc-dpi;
+                        accepted => {
+                            if (root.new-doc-width.is-float() && root.new-doc-height.is-float() && root.new-doc-width.to-float() >= 1 && root.new-doc-width.to-float() <= 8192 && root.new-doc-height.to-float() >= 1 && root.new-doc-height.to-float() <= 8192) {
+                                root.new-doc-open = false;
+                                root.create-new-document(root.new-doc-width.to-float(), root.new-doc-height.to-float(), root.new-doc-dpi.to-float(), root.new-doc-bg);
+                            }
+                        }
+                        cancelled => { root.new-doc-open = false; }
+                    }
+                }
+                LoomSegmentedControl {
+                    items: ["Transparent", "White", "Dark"];
+                    current <=> root.new-doc-bg;
+                }
+                if root.new-doc-error != "" : Text {
+                    text: root.new-doc-error;
+                    font-size: Theme.tokens.typography.caption;
+                    color: Theme.palette().danger;
+                }
+                HorizontalLayout {
+                    spacing: Theme.tokens.space.sm;
+                    alignment: end;
+                    LoomButton { label: "Cancel"; variant: "secondary"; clicked => { root.new-doc-error = ""; root.new-doc-open = false; } }
+                    LoomButton {
+                        label: "Create";
+                        variant: "primary";
+                        clicked => {
+                            if (root.new-doc-width.is-float() && root.new-doc-height.is-float() && root.new-doc-width.to-float() >= 1 && root.new-doc-width.to-float() <= 8192 && root.new-doc-height.to-float() >= 1 && root.new-doc-height.to-float() <= 8192) {
+                                root.new-doc-error = "";
+                                root.new-doc-open = false;
+                                root.create-new-document(root.new-doc-width.to-float(), root.new-doc-height.to-float(), root.new-doc-dpi.to-float(), root.new-doc-bg);
+                            } else {
+                                root.new-doc-error = "Width and height must be 1–8192 px";
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.resize-doc-open : Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: #00000066;
+        TouchArea { }
+        Rectangle {
+            width: min(380px, parent.width - 48px);
+            height: resize-doc-layout.preferred-height;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: Theme.tokens.metrics.radius-large;
+            border-width: 1px;
+            border-color: Theme.palette().border;
+            background: Theme.palette().surface;
+            resize-doc-layout := VerticalLayout {
+                padding: Theme.tokens.space.xl;
+                spacing: Theme.tokens.space.md;
+                Text { text: "Resize Canvas"; font-size: Theme.tokens.typography.heading; font-weight: 700; color: Theme.palette().ink; }
+                HorizontalLayout {
+                    spacing: Theme.tokens.space.sm;
+                    LoomNumericField {
+                        title: "Width"; unit: "px"; value <=> root.resize-width;
+                        accepted => {
+                            if (root.resize-width.is-float() && root.resize-height.is-float() && root.resize-width.to-float() >= 1 && root.resize-width.to-float() <= 8192 && root.resize-height.to-float() >= 1 && root.resize-height.to-float() <= 8192) {
+                                root.resize-doc-open = false;
+                                root.commit-resize-document(root.resize-width.to-float(), root.resize-height.to-float());
+                            }
+                        }
+                        cancelled => { root.resize-doc-open = false; }
+                    }
+                    LoomNumericField {
+                        title: "Height"; unit: "px"; value <=> root.resize-height;
+                        accepted => {
+                            if (root.resize-width.is-float() && root.resize-height.is-float() && root.resize-width.to-float() >= 1 && root.resize-width.to-float() <= 8192 && root.resize-height.to-float() >= 1 && root.resize-height.to-float() <= 8192) {
+                                root.resize-doc-open = false;
+                                root.commit-resize-document(root.resize-width.to-float(), root.resize-height.to-float());
+                            }
+                        }
+                        cancelled => { root.resize-doc-open = false; }
+                    }
+                }
+                if root.resize-doc-error != "" : Text {
+                    text: root.resize-doc-error;
+                    font-size: Theme.tokens.typography.caption;
+                    color: Theme.palette().danger;
+                }
+                HorizontalLayout {
+                    spacing: Theme.tokens.space.sm;
+                    alignment: end;
+                    LoomButton { label: "Cancel"; variant: "secondary"; clicked => { root.resize-doc-error = ""; root.resize-doc-open = false; } }
+                    LoomButton {
+                        label: "Resize";
+                        variant: "primary";
+                        clicked => {
+                            if (root.resize-width.is-float() && root.resize-height.is-float() && root.resize-width.to-float() >= 1 && root.resize-width.to-float() <= 8192 && root.resize-height.to-float() >= 1 && root.resize-height.to-float() <= 8192) {
+                                root.resize-doc-error = "";
+                                root.resize-doc-open = false;
+                                root.commit-resize-document(root.resize-width.to-float(), root.resize-height.to-float());
+                            } else {
+                                root.resize-doc-error = "Width and height must be 1–8192 px";
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.rename-layer-open : Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: #00000066;
+        TouchArea { }
+        Rectangle {
+            width: min(360px, parent.width - 48px);
+            height: rename-layer-layout.preferred-height;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: Theme.tokens.metrics.radius-large;
+            border-width: 1px;
+            border-color: Theme.palette().border;
+            background: Theme.palette().surface;
+            rename-layer-layout := VerticalLayout {
+                padding: Theme.tokens.space.xl;
+                spacing: Theme.tokens.space.md;
+                Text { text: "Rename Layer"; font-size: Theme.tokens.typography.heading; font-weight: 700; color: Theme.palette().ink; }
+                LoomTextField {
+                    value <=> root.rename-layer-text;
+                    accepted(t) => {
+                        root.rename-layer-open = false;
+                        root.commit-rename-layer(t);
+                    }
+                    cancelled => { root.rename-layer-open = false; }
+                }
+                HorizontalLayout {
+                    spacing: Theme.tokens.space.sm;
+                    alignment: end;
+                    LoomButton { label: "Cancel"; variant: "secondary"; clicked => { root.rename-layer-open = false; } }
+                    LoomButton {
+                        label: "Rename";
+                        variant: "primary";
+                        clicked => {
+                            root.rename-layer-open = false;
+                            root.commit-rename-layer(root.rename-layer-text);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.save-changes-open : Rectangle {
+        width: parent.width; height: parent.height; background: #00000066;
+        TouchArea { clicked => { save-changes-focus.focus(); } }
+        Rectangle {
+            width: min(440px, parent.width - 48px); height: 220px;
+            x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+            border-radius: Theme.tokens.metrics.radius-large; border-width: 1px;
+            border-color: Theme.palette().border; background: Theme.palette().surface;
+            VerticalLayout { spacing: Theme.tokens.space.md; padding: Theme.tokens.space.xl;
+                Text { text: "Save changes?"; font-size: Theme.tokens.typography.heading; font-weight: 700; color: Theme.palette().ink; }
+                Text { text: "Save changes to " + root.save-changes-document + " before replacing it?"; color: Theme.palette().ink-secondary; wrap: word-wrap; vertical-stretch: 1; }
+                HorizontalLayout { spacing: Theme.tokens.space.sm; alignment: end;
+                    LoomButton { label: "Cancel"; variant: "secondary"; clicked => { root.save-changes-cancel(); } }
+                    LoomButton { label: "Discard"; variant: "danger"; clicked => { root.save-changes-discard(); } }
+                    LoomButton { label: "Save"; variant: "primary"; clicked => { root.save-changes-save(); } }
+                }
+            }
+        }
+    }
+    changed save-changes-open => {
+        if (root.save-changes-open) { save-changes-focus.focus(); }
+    }
+    save-changes-focus := FocusScope {
+        enabled: root.save-changes-open;
+        focus-on-click: false;
+        key-pressed(event) => { if (event.text == Key.Escape) { root.save-changes-cancel(); return accept; } return reject; }
+    }
+
+    LocalMenuPopup {
+        menu-enabled: root.local-menu-visible;
+        labels: root.local-menu-labels;
+        items: root.local-menu-popup-items;
+        open-index <=> root.local-menu-open-index;
+        selected-index: root.local-menu-popup-selected-index;
+        menu-opened(idx) => { root.local-menu-opened(idx); }
+        menu-move(dir) => { root.local-menu-move(dir); }
+        menu-action(id) => { root.local-menu-action(id); }
+    }
+
+    if LoomToasts.items.length > 0 : LoomToastStack {
+        x: parent.width - self.width - 16px;
+        y: parent.height - self.height - 40px;
+    }
+
+    LoomPerfHud {
+        x: 16px;
+        y: 52px;
+    }
+}
