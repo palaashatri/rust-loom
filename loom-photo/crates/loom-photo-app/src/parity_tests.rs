@@ -602,3 +602,30 @@ fn pixelmator_pro_studio_callbacks_and_repair_tool() {
     app.invoke_select_tool("repair".into());
     assert_eq!(app.get_active_tool(), 9);
 }
+
+#[test]
+fn release_frame_bench_gate() {
+    let enforce = std::env::var("LOOM_FRAME_BENCH").ok().as_deref() == Some("enforce");
+    let (w, h) = if enforce { (3840, 2160) } else { (640, 360) };
+    let mut doc = loom_photo_core::PhotoDocument::new("bench", "Bench", w, h);
+    doc.add_layer(loom_photo_core::Layer::new_adjustment(
+        "adj-b",
+        "Brightness",
+        "brightness",
+        0.15,
+    ));
+    let mut canvas = loom_photo_core::PhotoCanvas::new(doc).unwrap();
+    canvas
+        .set_layer_image(
+            "layer-bg",
+            loom_photo_core::RgbaImage::solid(w, h, [120, 140, 160, 255]).unwrap(),
+        )
+        .unwrap();
+    let t0 = std::time::Instant::now();
+    let out = canvas.composite().unwrap();
+    let elapsed_ms = t0.elapsed().as_millis();
+    assert_eq!((out.width, out.height), (w, h));
+    if enforce {
+        assert!(elapsed_ms < 2000, "4K composite took {elapsed_ms} ms");
+    }
+}

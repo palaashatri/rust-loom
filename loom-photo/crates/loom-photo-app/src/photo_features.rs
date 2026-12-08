@@ -546,3 +546,22 @@ pub(crate) fn studio_action(app: &PhotoApp, id: &str) {
         _ => {}
     }
 }
+
+/// Resolve a tool command into `(active_tool, pan_mode)`.
+pub(crate) fn photo_tool_state(tool: &str) -> (i32, bool) {
+    match tool.trim().to_ascii_lowercase().as_str() {
+        "pan" => (0, true),
+        "brush" => (1, false),
+        "marquee" | "crop" => (6, false),
+        "eyedropper" => (3, false),
+        "eraser" => (4, false),
+        "clone" | "stamp" => (5, false),
+        "wand" => (2, false),
+        "text" => (7, false),
+        "shape" | "vector" => (8, false),
+        "repair" => (9, false),
+        "gradient" => (10, false),
+        "bucket" | "fill" => (11, false),
+        _ => (0, false),
+    }
+}
