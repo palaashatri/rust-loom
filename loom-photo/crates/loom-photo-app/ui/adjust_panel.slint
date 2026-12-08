@@ -197,7 +197,7 @@ export component PhotoAdjustPanel inherits VerticalLayout {
             value <=> root.active-layer-x-text;
             accepted(t) => {
                 if (t.is-float()) {
-                    root.active-layer-x = clamp(t.to-float(), -200.0, 200.0);
+                    root.active-layer-x = clamp(t.to-float(), -8192.0, 8192.0);
                     root.layer-transform-changed(root.active-layer-x, root.active-layer-y, root.active-layer-scale-x, root.active-layer-scale-y, root.active-layer-rotation);
                 } else {
                     root.active-layer-x-text = Math.round(root.active-layer-x);
@@ -212,7 +212,7 @@ export component PhotoAdjustPanel inherits VerticalLayout {
             value <=> root.active-layer-y-text;
             accepted(t) => {
                 if (t.is-float()) {
-                    root.active-layer-y = clamp(t.to-float(), -200.0, 200.0);
+                    root.active-layer-y = clamp(t.to-float(), -8192.0, 8192.0);
                     root.layer-transform-changed(root.active-layer-x, root.active-layer-y, root.active-layer-scale-x, root.active-layer-scale-y, root.active-layer-rotation);
                 } else {
                     root.active-layer-y-text = Math.round(root.active-layer-y);

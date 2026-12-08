@@ -358,6 +358,29 @@ impl PhotoDocument {
                     layer.id
                 ));
             }
+            if let Some(s) = &layer.text_spec {
+                if !s.x.is_finite()
+                    || !s.y.is_finite()
+                    || !s.font_size.is_finite()
+                    || s.font_size <= 0.0
+                {
+                    return Err(format!("text layer '{}' has invalid spec", layer.id));
+                }
+            }
+            if let Some(s) = &layer.vector_spec {
+                if !s.rect.x.is_finite()
+                    || !s.rect.y.is_finite()
+                    || !s.rect.width.is_finite()
+                    || !s.rect.height.is_finite()
+                    || s.rect.width <= 0.0
+                    || s.rect.height <= 0.0
+                    || !s.stroke_width.is_finite()
+                    || s.stroke_width < 0.0
+                    || !s.corner_radius.is_finite()
+                {
+                    return Err(format!("vector layer '{}' has invalid spec", layer.id));
+                }
+            }
             layer.transform.validate()?;
             self.canvas_transform.compose(layer.transform).validate()?;
             layer
@@ -1944,8 +1967,11 @@ impl PhotoCanvas {
                 ),
                 LayerKind::Text => {
                     if let Some(spec) = &layer.text_spec {
-                        let source =
-                            rasterize_text_layer(spec, self.document.width, self.document.height)?;
+                        let source = rasterize_text_layer_cached(
+                            spec,
+                            self.document.width,
+                            self.document.height,
+                        )?;
                         let mask = self.layer_masks.get(&layer.id);
                         blend_transformed_image(
                             &mut output,
@@ -1958,7 +1984,7 @@ impl PhotoCanvas {
                 }
                 LayerKind::Vector => {
                     if let Some(spec) = &layer.vector_spec {
-                        let source = rasterize_vector_layer(
+                        let source = rasterize_vector_layer_cached(
                             spec,
                             self.document.width,
                             self.document.height,
@@ -2456,21 +2482,29 @@ fn stamp_dab(canvas: &mut RgbaImage, cx: f32, cy: f32, config: &BrushConfig) {
             let Some(destination) = canvas.pixel(x, y) else {
                 continue;
             };
-            let inverse = 1.0 - alpha;
-            let blended = [
-                (config.color[0] as f64 * alpha + destination[0] as f64 * inverse)
-                    .round()
-                    .clamp(0.0, 255.0) as u8,
-                (config.color[1] as f64 * alpha + destination[1] as f64 * inverse)
-                    .round()
-                    .clamp(0.0, 255.0) as u8,
-                (config.color[2] as f64 * alpha + destination[2] as f64 * inverse)
-                    .round()
-                    .clamp(0.0, 255.0) as u8,
-                (alpha * 255.0 + destination[3] as f64 * inverse)
-                    .round()
-                    .clamp(0.0, 255.0) as u8,
-            ];
+            let src_a = alpha * (config.color[3] as f64 / 255.0);
+            if src_a <= 0.0 {
+                continue;
+            }
+            let dst_a = destination[3] as f64 / 255.0;
+            let out_a = src_a + dst_a * (1.0 - src_a);
+            let blended = if out_a <= 1e-6 {
+                [0, 0, 0, 0]
+            } else {
+                let inv = 1.0 - src_a;
+                [
+                    ((config.color[0] as f64 * src_a + destination[0] as f64 * dst_a * inv) / out_a)
+                        .round()
+                        .clamp(0.0, 255.0) as u8,
+                    ((config.color[1] as f64 * src_a + destination[1] as f64 * dst_a * inv) / out_a)
+                        .round()
+                        .clamp(0.0, 255.0) as u8,
+                    ((config.color[2] as f64 * src_a + destination[2] as f64 * dst_a * inv) / out_a)
+                        .round()
+                        .clamp(0.0, 255.0) as u8,
+                    (out_a * 255.0).round().clamp(0.0, 255.0) as u8,
+                ]
+            };
             canvas.set_pixel(x, y, blended);
         }
     }
@@ -3165,10 +3199,13 @@ impl PhotoDocument {
             let opacity = layer.opacity;
             let adjustment_value = layer.adjustment_value;
             feed.push_str(&format!(
-                "layer:{id}:{name}:{kind}:{visible}:opacity:{opacity}:blend:{blend}:adj:{adjustment}:{adjustment_value}:transform:{:?}:crop:{:?}:source:{:?}\n",
+                "layer:{id}:{name}:{kind}:{visible}:locked:{}:opacity:{opacity}:blend:{blend}:adj:{adjustment}:{adjustment_value}:transform:{:?}:crop:{:?}:source:{:?}:text:{:?}:vec:{:?}\n",
+                layer.locked,
                 layer.transform,
                 layer.crop,
                 layer.source_digest,
+                layer.text_spec,
+                layer.vector_spec,
             ));
         }
         let active = self.active_layer_index;

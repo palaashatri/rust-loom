@@ -17,28 +17,22 @@ export {
 
 export component PhotoApp inherits Window {
     title: "Loom Photo";
+    default-font-family: Theme.ui-font-family;
+    init => { Theme.application = "photo"; }
     min-width: 1024px;
     min-height: 720px;
     preferred-width: 1280px;
     preferred-height: 800px;
     background: Theme.palette().canvas;
 
-    in property <bool> rtl: false;
-    changed rtl => { Theme.rtl = root.rtl; }
-
-    in property <bool> inspector-available: true;
-    in property <bool> icon-only-toolbar: false;
-    in property <bool> labeled-toolbar: false;
-    in property <bool> overflow-toolbar: false;
+    in property <bool> rtl: false; changed rtl => { Theme.rtl = root.rtl; }
+    in property <bool> inspector-available: true; in property <bool> icon-only-toolbar: false;
+    in property <bool> labeled-toolbar: false; in property <bool> overflow-toolbar: false;
     in property <bool> inspector-action-labeled: false;
-    in-out property <bool> show-inspector: true;
-    in-out property <bool> show-layers: true;
-    in-out property <length> layers-width: 224px;
-    in-out property <length> inspector-width: 300px;
-    property <bool> inspector-visible: root.show-inspector && root.inspector-available;
-    property <bool> layers-visible: root.show-layers;
-    property <bool> rail-visible: !root.icon-only-toolbar;
-    in-out property <bool> toolbar-overflow-open: false;
+    in-out property <bool> show-inspector: true; in-out property <bool> show-layers: true;
+    in-out property <length> layers-width: 224px; in-out property <length> inspector-width: 300px;
+    property <bool> inspector-visible: root.show-inspector && root.inspector-available; property <bool> layers-visible: root.show-layers;
+    property <bool> rail-visible: !root.icon-only-toolbar; in-out property <bool> toolbar-overflow-open: false;
 
     in property <bool> local-menu-visible: false;
     in property <[string]> local-menu-labels: [];
@@ -50,7 +44,7 @@ export component PhotoApp inherits Window {
     callback local-menu-opened(int);
     callback local-menu-move(int);
     callback local-menu-action(string);
-    callback request-new-dialog;
+    callback request-new-dialog; callback request-quit;
 
     callback window-resized(length);
     changed width => {
@@ -60,43 +54,24 @@ export component PhotoApp inherits Window {
         }
     }
 
-    in property <string> project-name: "Untitled Photo";
-    in property <string> dimensions-text: "0 × 0";
-    in property <string> status-left: "Ready";
-    in property <string> status-right: "Local";
-    in property <[string]> layer-labels: [];
-    in property <[bool]> layer-visibilities: [];
-    in property <int> active-layer-index: 0;
-    in property <bool> can-move-up: false;
-    in property <bool> can-move-down: false;
-    in property <string> active-blend-mode: "Normal";
-    in-out property <float> active-layer-opacity: 100.0;
-    in property <bool> active-layer-locked: false;
-    in property <image> preview-image;
-    in property <bool> can-undo: false;
-    in property <bool> can-redo: false;
-    in property <bool> has-preview: false;
-    in property <float> document-width: 1.0;
-    in property <float> document-height: 1.0;
-    in property <string> active-layer-id: "";
-    in property <string> active-layer-kind: "Pixel";
-    in property <bool> active-layer-transform-enabled: true;
-    in property <bool> active-layer-crop-enabled: true;
-    in property <string> active-layer-bounds: "—";
-    in-out property <float> active-layer-x: 0.0;
-    in-out property <float> active-layer-y: 0.0;
-    in-out property <float> active-layer-scale-x: 100.0;
-    in-out property <float> active-layer-scale-y: 100.0;
-    in-out property <float> active-layer-rotation: 0.0;
-    in-out property <string> active-layer-x-text: "0";
-    in-out property <string> active-layer-y-text: "0";
-    in-out property <string> active-layer-rot-text: "0";
-    in-out property <string> resize-width-text: "1920";
+    in property <string> project-name: "Untitled Photo"; in property <string> dimensions-text: "0 × 0";
+    in property <string> status-left: "Ready"; in property <string> status-right: "Local";
+    in property <[string]> layer-labels: []; in property <[bool]> layer-visibilities: [];
+    in property <int> active-layer-index: 0; in property <bool> can-move-up: false; in property <bool> can-move-down: false;
+    in property <string> active-blend-mode: "Normal"; in-out property <float> active-layer-opacity: 100.0;
+    in property <bool> active-layer-locked: false; in property <image> preview-image;
+    in property <bool> can-undo: false; in property <bool> can-redo: false; in property <bool> has-preview: false;
+    in property <float> document-width: 1.0; in property <float> document-height: 1.0;
+    in property <string> active-layer-id: ""; in property <string> active-layer-kind: "Pixel";
+    in property <bool> active-layer-transform-enabled: true; in property <bool> active-layer-crop-enabled: true;
+    in property <string> active-layer-bounds: "—"; in-out property <float> active-layer-x: 0.0;
+    in-out property <float> active-layer-y: 0.0; in-out property <float> active-layer-scale-x: 100.0;
+    in-out property <float> active-layer-scale-y: 100.0; in-out property <float> active-layer-rotation: 0.0;
+    in-out property <string> active-layer-x-text: "0"; in-out property <string> active-layer-y-text: "0";
+    in-out property <string> active-layer-rot-text: "0"; in-out property <string> resize-width-text: "1920";
     in-out property <string> resize-height-text: "1080";
-    in property <float> selected-layer-bounds-x: 0.0;
-    in property <float> selected-layer-bounds-y: 0.0;
-    in property <float> selected-layer-bounds-width: 1.0;
-    in property <float> selected-layer-bounds-height: 1.0;
+    in property <float> selected-layer-bounds-x: 0.0; in property <float> selected-layer-bounds-y: 0.0;
+    in property <float> selected-layer-bounds-width: 1.0; in property <float> selected-layer-bounds-height: 1.0;
     in property <bool> has-selected-layer-bounds: false;
     in property <string> selection-geometry: "None";
     in property <string> crop-geometry: "None";

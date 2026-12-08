@@ -249,8 +249,15 @@ pub(crate) fn merge_down_active(session: &mut PhotoSession) -> Result<(), String
     if idx == 0 {
         return Err("no layer below to merge into".into());
     }
+    if session.canvas.document.layers[idx].locked || session.canvas.document.layers[idx - 1].locked
+    {
+        return Err("cannot merge locked layer".into());
+    }
     session.checkpoint();
-    session.canvas.merge_down(idx)?;
+    if let Err(e) = session.canvas.merge_down(idx) {
+        let _ = session.undo();
+        return Err(e);
+    }
     Ok(())
 }
 

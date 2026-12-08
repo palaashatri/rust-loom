@@ -60,9 +60,29 @@ export global AppAccents {
         selection-soft: #422820,
     };
 
+    private property <ApplicationAccent> photo-light: {
+        accent: #b45309,
+        accent-hover: #92400e,
+        accent-pressed: #78350f,
+        accent-ink: #ffffff,
+        focus: #d97706,
+        selection: #b45309,
+        selection-soft: #fef3c7,
+    };
+    private property <ApplicationAccent> photo-dark: {
+        accent: #f59e0b,
+        accent-hover: #fbbf24,
+        accent-pressed: #d97706,
+        accent-ink: #1c1917,
+        focus: #fbbf24,
+        selection: #f59e0b,
+        selection-soft: #451a03,
+    };
+
     public pure function for-application(application: string, dark: bool) -> ApplicationAccent {
         return application == "writer" ? (dark ? writer-dark : writer-light)
             : application == "sheets" ? (dark ? sheets-dark : sheets-light)
+            : application == "photo" ? (dark ? photo-dark : photo-light)
             : dark ? present-dark : present-light;
     }
 }
