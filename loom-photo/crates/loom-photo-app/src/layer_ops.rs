@@ -149,17 +149,11 @@ pub(crate) struct TextLayerParams<'a> {
 
 pub(crate) fn add_text_layer(session: &mut PhotoSession, params: TextLayerParams<'_>) -> String {
     let id = next_unique_layer_id(&session.canvas.document, "text");
-    let label = if params.text.trim().is_empty() {
+    let trimmed_first = params.text.lines().next().unwrap_or("").trim();
+    let label: String = if trimmed_first.is_empty() {
         "Text Layer".to_string()
     } else {
-        params
-            .text
-            .lines()
-            .next()
-            .unwrap_or("Text")
-            .chars()
-            .take(18)
-            .collect()
+        trimmed_first.chars().take(18).collect()
     };
     let spec = TextLayerSpec {
         text: if params.text.trim().is_empty() {
@@ -267,7 +261,7 @@ pub(crate) fn flatten_all_layers(session: &mut PhotoSession) -> Result<(), Strin
 
 pub(crate) fn mask_from_selection(
     session: &mut PhotoSession,
-    wand_mask: Option<&[u8]>,
+    wand_mask: Option<&(Rect, Vec<u8>)>,
 ) -> Result<(), String> {
     let active = session
         .canvas
@@ -277,8 +271,11 @@ pub(crate) fn mask_from_selection(
     let id = active.id.clone();
     let w = session.canvas.document.width;
     let h = session.canvas.document.height;
-    let mask = if let Some(wm) = wand_mask.filter(|m| m.len() == w as usize * h as usize) {
-        wm.to_vec()
+    let mask = if let Some((wand_rect, wm)) = wand_mask.filter(|(wr, m)| {
+        session.canvas.document.selection == Some(*wr) && m.len() == w as usize * h as usize
+    }) {
+        let _ = wand_rect;
+        wm.clone()
     } else if let Some(sel) = session.canvas.document.selection {
         let mut m = vec![0u8; w as usize * h as usize];
         for y in 0..h {
@@ -312,22 +309,39 @@ pub(crate) fn remove_active_mask(session: &mut PhotoSession) -> Result<(), Strin
 }
 
 /// Renders a crisp 36x28 thumbnail for a layer row.
-pub(crate) fn render_layer_thumbnail(layer: &Layer, image: Option<&RgbaImage>) -> Image {
+pub(crate) fn render_layer_thumbnail(
+    layer: &Layer,
+    image: Option<&RgbaImage>,
+    doc_w: u32,
+    doc_h: u32,
+) -> Image {
     const TW: u32 = 36;
     const TH: u32 = 28;
     let mut buf = SharedPixelBuffer::<Rgba8Pixel>::new(TW, TH);
     let dst = buf.make_mut_slice();
+    let sx = 120.0 / doc_w.max(1) as f32;
+    let sy = 90.0 / doc_h.max(1) as f32;
 
     let raster_fallback = if image.is_none() {
         match layer.kind {
-            LayerKind::Text => layer
-                .text_spec
-                .as_ref()
-                .and_then(|s| rasterize_text_layer(s, 120, 90).ok()),
-            LayerKind::Vector => layer
-                .vector_spec
-                .as_ref()
-                .and_then(|s| rasterize_vector_layer(s, 120, 90).ok()),
+            LayerKind::Text => layer.text_spec.as_ref().and_then(|s| {
+                let mut scaled = s.clone();
+                scaled.x *= sx;
+                scaled.y *= sy;
+                scaled.font_size = (s.font_size * sy).max(8.0);
+                rasterize_text_layer(&scaled, 120, 90).ok()
+            }),
+            LayerKind::Vector => layer.vector_spec.as_ref().and_then(|s| {
+                let mut scaled = s.clone();
+                scaled.rect = Rect::new(
+                    s.rect.x * sx,
+                    s.rect.y * sy,
+                    (s.rect.width * sx).max(2.0),
+                    (s.rect.height * sy).max(2.0),
+                );
+                scaled.stroke_width = (s.stroke_width * sy).max(1.0);
+                rasterize_vector_layer(&scaled, 120, 90).ok()
+            }),
             _ => None,
         }
     } else {

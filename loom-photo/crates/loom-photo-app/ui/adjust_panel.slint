@@ -196,8 +196,12 @@ export component PhotoAdjustPanel inherits VerticalLayout {
             enabled: root.active-layer-transform-enabled && !root.active-layer-locked;
             value <=> root.active-layer-x-text;
             accepted(t) => {
-                root.active-layer-x = clamp(t.to-float(), -200.0, 200.0);
-                root.layer-transform-changed(root.active-layer-x, root.active-layer-y, root.active-layer-scale-x, root.active-layer-scale-y, root.active-layer-rotation);
+                if (t.is-float()) {
+                    root.active-layer-x = clamp(t.to-float(), -200.0, 200.0);
+                    root.layer-transform-changed(root.active-layer-x, root.active-layer-y, root.active-layer-scale-x, root.active-layer-scale-y, root.active-layer-rotation);
+                } else {
+                    root.active-layer-x-text = Math.round(root.active-layer-x);
+                }
             }
         }
         LoomNumericField {
@@ -207,8 +211,12 @@ export component PhotoAdjustPanel inherits VerticalLayout {
             enabled: root.active-layer-transform-enabled && !root.active-layer-locked;
             value <=> root.active-layer-y-text;
             accepted(t) => {
-                root.active-layer-y = clamp(t.to-float(), -200.0, 200.0);
-                root.layer-transform-changed(root.active-layer-x, root.active-layer-y, root.active-layer-scale-x, root.active-layer-scale-y, root.active-layer-rotation);
+                if (t.is-float()) {
+                    root.active-layer-y = clamp(t.to-float(), -200.0, 200.0);
+                    root.layer-transform-changed(root.active-layer-x, root.active-layer-y, root.active-layer-scale-x, root.active-layer-scale-y, root.active-layer-rotation);
+                } else {
+                    root.active-layer-y-text = Math.round(root.active-layer-y);
+                }
             }
         }
         LoomNumericField {
@@ -218,8 +226,12 @@ export component PhotoAdjustPanel inherits VerticalLayout {
             enabled: root.active-layer-transform-enabled && !root.active-layer-locked;
             value <=> root.active-layer-rot-text;
             accepted(t) => {
-                root.active-layer-rotation = clamp(t.to-float(), -180.0, 180.0);
-                root.layer-transform-changed(root.active-layer-x, root.active-layer-y, root.active-layer-scale-x, root.active-layer-scale-y, root.active-layer-rotation);
+                if (t.is-float()) {
+                    root.active-layer-rotation = clamp(t.to-float(), -180.0, 180.0);
+                    root.layer-transform-changed(root.active-layer-x, root.active-layer-y, root.active-layer-scale-x, root.active-layer-scale-y, root.active-layer-rotation);
+                } else {
+                    root.active-layer-rot-text = Math.round(root.active-layer-rotation);
+                }
             }
         }
     }

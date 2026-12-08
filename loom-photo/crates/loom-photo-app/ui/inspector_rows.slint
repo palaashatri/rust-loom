@@ -10,9 +10,10 @@ export component PhotoRangeSlider inherits Rectangle {
     callback drag-started;
     callback drag-ended;
 
-    height: Theme.tokens.metrics.control-height;
+    height: Theme.tokens.metrics.control-height * max(1.0, Theme.text-scale);
     min-width: 120px;
     background: transparent;
+    private property <bool> dragging: false;
     accessible-role: slider;
     accessible-label: root.label;
     accessible-value: root.value;
@@ -78,16 +79,18 @@ export component PhotoRangeSlider inherits Rectangle {
         pointer-event(event) => {
             if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
                 focus.focus();
+                root.dragging = true;
                 root.drag-started();
-                root.value = root.minimum + max(0.0, min(1.0, self.mouse-x / root.width)) * (root.maximum - root.minimum);
+                root.value = root.minimum + clamp((self.mouse-x - 8px) / max(1px, root.width - 16px), 0.0, 1.0) * (root.maximum - root.minimum);
                 root.changed(root.value);
-            } else if (event.button == PointerEventButton.left && event.kind == PointerEventKind.up) {
+            } else if (root.dragging && ((event.button == PointerEventButton.left && event.kind == PointerEventKind.up) || event.kind == PointerEventKind.cancel)) {
+                root.dragging = false;
                 root.drag-ended();
             }
         }
         moved => {
             if (self.pressed) {
-                root.value = root.minimum + max(0.0, min(1.0, self.mouse-x / root.width)) * (root.maximum - root.minimum);
+                root.value = root.minimum + clamp((self.mouse-x - 8px) / max(1px, root.width - 16px), 0.0, 1.0) * (root.maximum - root.minimum);
                 root.changed(root.value);
             }
         }
@@ -101,15 +104,15 @@ export component PhotoPropertyRow inherits Rectangle {
     in property <float> minimum: 0.0;
     in property <float> maximum: 100.0;
     in property <string> unit: "";
+    in property <int> decimals: 0;
     callback changed(float);
     callback drag-started;
     callback drag-ended;
 
-    height: 44px;
     background: transparent;
 
     VerticalLayout {
-        spacing: 2px;
+        spacing: Theme.tokens.space.xs;
         HorizontalLayout {
             Text {
                 text: root.label;
@@ -118,7 +121,9 @@ export component PhotoPropertyRow inherits Rectangle {
             }
             Rectangle { horizontal-stretch: 1; background: transparent; }
             Text {
-                text: Math.round(root.value) + root.unit;
+                text: (root.decimals > 0
+                    ? (Math.floor(root.value) + "." + (Math.mod(Math.round(root.value * 100.0), 100) < 10 ? "0" : "") + Math.mod(Math.round(root.value * 100.0), 100))
+                    : Math.round(root.value)) + root.unit;
                 font-size: Theme.tokens.typography.caption;
                 font-weight: 600;
                 color: root.enabled ? Theme.palette().ink : Theme.palette().ink-disabled;
@@ -148,11 +153,24 @@ export component PhotoLayerRow inherits Rectangle {
     border-radius: Theme.tokens.metrics.radius-small;
     background: root.selected ? Theme.palette().selection-soft
         : touch.has-hover ? Theme.palette().surface-raised : transparent;
-    border-width: root.selected ? 1px : 0px;
-    border-color: Theme.palette().selection;
+    border-width: row-focus.has-focus ? 2px : root.selected ? 1px : 0px;
+    border-color: row-focus.has-focus ? Theme.palette().focus : Theme.palette().selection;
+    accessible-role: button;
+    accessible-label: "Select layer " + root.label;
+    accessible-action-default => { root.selected-layer(); }
+
+    row-focus := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Space || event.text == Key.Return) {
+                root.selected-layer();
+                return accept;
+            }
+            return reject;
+        }
+    }
 
     touch := TouchArea {
-        clicked => { root.selected-layer(); }
+        clicked => { row-focus.focus(); root.selected-layer(); }
     }
 
     HorizontalLayout {
@@ -160,15 +178,34 @@ export component PhotoLayerRow inherits Rectangle {
         padding-right: Theme.tokens.space.sm;
         spacing: Theme.tokens.space.sm;
 
-        Text {
-            text: root.layer-visible ? "●" : "○";
-            font-size: 13px;
-            color: root.layer-visible ? Theme.palette().accent : Theme.palette().ink-disabled;
-            vertical-alignment: center;
+        Rectangle {
+            width: 24px;
+            height: 24px;
+            border-radius: Theme.tokens.metrics.radius-small;
+            border-width: vis-focus.has-focus ? 2px : 0px;
+            border-color: Theme.palette().focus;
+            background: transparent;
+            accessible-role: button;
+            accessible-label: (root.layer-visible ? "Hide " : "Show ") + root.label;
+            accessible-action-default => { root.toggle-visibility(); }
+            vis-focus := FocusScope {
+                key-pressed(event) => {
+                    if (event.text == Key.Space || event.text == Key.Return) {
+                        root.toggle-visibility();
+                        return accept;
+                    }
+                    return reject;
+                }
+            }
+            Text {
+                text: root.layer-visible ? "●" : "○";
+                font-size: 13px;
+                color: root.layer-visible ? Theme.palette().accent : Theme.palette().ink-disabled;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
             TouchArea {
-                width: 24px;
-                height: 24px;
-                clicked => { root.toggle-visibility(); }
+                clicked => { vis-focus.focus(); root.toggle-visibility(); }
             }
         }
         Text {

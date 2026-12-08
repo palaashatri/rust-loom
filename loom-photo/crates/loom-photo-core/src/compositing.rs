@@ -124,7 +124,10 @@ pub(crate) fn bilinear_sample(image: &RgbaImage, sx: f64, sy: f64) -> [u8; 4] {
     let y0 = grid_y.floor() as i64;
     let tx = grid_x - x0 as f64;
     let ty = grid_y - y0 as f64;
-    let mut acc = [0.0f64; 4];
+    let mut acc_r = 0.0f64;
+    let mut acc_g = 0.0f64;
+    let mut acc_b = 0.0f64;
+    let mut acc_a = 0.0f64;
     for (ny, wy) in [(y0, 1.0 - ty), (y0 + 1, ty)] {
         if ny < 0 || ny >= i64::from(image.height) {
             continue;
@@ -138,16 +141,22 @@ pub(crate) fn bilinear_sample(image: &RgbaImage, sx: f64, sy: f64) -> [u8; 4] {
                 continue;
             }
             let index = ((ny as usize * image.width as usize) + nx as usize) * 4;
-            for (channel, value) in acc.iter_mut().zip(&image.pixels[index..index + 4]) {
-                *channel += weight * f64::from(*value);
-            }
+            let a = f64::from(image.pixels[index + 3]) / 255.0;
+            let wa = weight * a;
+            acc_r += wa * f64::from(image.pixels[index]);
+            acc_g += wa * f64::from(image.pixels[index + 1]);
+            acc_b += wa * f64::from(image.pixels[index + 2]);
+            acc_a += wa;
         }
     }
+    if acc_a <= 1e-9 {
+        return [0, 0, 0, 0];
+    }
     [
-        acc[0].round().clamp(0.0, 255.0) as u8,
-        acc[1].round().clamp(0.0, 255.0) as u8,
-        acc[2].round().clamp(0.0, 255.0) as u8,
-        acc[3].round().clamp(0.0, 255.0) as u8,
+        (acc_r / acc_a).round().clamp(0.0, 255.0) as u8,
+        (acc_g / acc_a).round().clamp(0.0, 255.0) as u8,
+        (acc_b / acc_a).round().clamp(0.0, 255.0) as u8,
+        (acc_a * 255.0).round().clamp(0.0, 255.0) as u8,
     ]
 }
 
@@ -169,8 +178,9 @@ pub(crate) fn blend_pixel(
         let source_channel = source[channel] as f32 / 255.0;
         let destination_channel = destination[channel] as f32 / 255.0;
         let blended = blend_channel(source_channel, destination_channel, mode);
-        let premultiplied =
-            blended * source_alpha + destination_channel * destination_alpha * (1.0 - source_alpha);
+        let premultiplied = (1.0 - destination_alpha) * source_alpha * source_channel
+            + (1.0 - source_alpha) * destination_alpha * destination_channel
+            + source_alpha * destination_alpha * blended;
         destination[channel] = (premultiplied / out_alpha * 255.0)
             .round()
             .clamp(0.0, 255.0) as u8;

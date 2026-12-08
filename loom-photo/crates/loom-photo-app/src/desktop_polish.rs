@@ -15,25 +15,103 @@ thread_local! {
         RefCell::new(loom_desktop::perf_hud::PerfHudSampler::new(60));
     static PHOTO_PERF_TIMER: slint::Timer = slint::Timer::default();
     static PHOTO_RECOVERY_TIMER: slint::Timer = slint::Timer::default();
+    static PHOTO_RECOVERY_DEADLINE: std::cell::Cell<Option<std::time::Instant>> =
+        const { std::cell::Cell::new(None) };
+    static PHOTO_RECOVERY_PENDING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+struct RecoveryWorkerState {
+    pending: Option<loom_photo_core::PhotoCanvas>,
+}
+
+fn recovery_worker_queue() -> &'static (std::sync::Mutex<RecoveryWorkerState>, std::sync::Condvar) {
+    static WORKER: std::sync::OnceLock<(
+        std::sync::Mutex<RecoveryWorkerState>,
+        std::sync::Condvar,
+    )> = std::sync::OnceLock::new();
+    WORKER.get_or_init(|| {
+        let pair = (
+            std::sync::Mutex::new(RecoveryWorkerState { pending: None }),
+            std::sync::Condvar::new(),
+        );
+        std::thread::Builder::new()
+            .name("loom-photo-recovery".into())
+            .spawn(|| {
+                let (lock, cvar) = recovery_worker_queue();
+                let mut backoff_ms = 500u64;
+                loop {
+                    let canvas = {
+                        let mut guard = lock.lock().unwrap();
+                        while guard.pending.is_none() {
+                            guard = cvar.wait(guard).unwrap();
+                        }
+                        guard.pending.take()
+                    };
+                    if let Some(canvas) = canvas {
+                        let ok = loom_photo_core::save_photo_canvas(&canvas)
+                            .and_then(|bytes| crate::record_snapshot_recovery("photo state", bytes))
+                            .is_ok();
+                        if ok {
+                            backoff_ms = 500;
+                        } else {
+                            let mut guard = lock.lock().unwrap();
+                            if guard.pending.is_none() {
+                                guard.pending = Some(canvas);
+                            }
+                            drop(guard);
+                            std::thread::sleep(std::time::Duration::from_millis(backoff_ms));
+                            backoff_ms = (backoff_ms * 2).min(8000);
+                        }
+                    }
+                }
+            })
+            .ok();
+        pair
+    })
+}
+
+fn enqueue_recovery_snapshot(canvas: loom_photo_core::PhotoCanvas) {
+    let (lock, cvar) = recovery_worker_queue();
+    if let Ok(mut guard) = lock.lock() {
+        guard.pending = Some(canvas);
+        cvar.notify_one();
+    }
+}
+
+pub(crate) fn flush_recovery_if_pending(state: &std::rc::Rc<crate::GuiState>) {
+    if !state.recovery_enabled.get() || state.in_slider_drag.get() {
+        return;
+    }
+    if PHOTO_RECOVERY_PENDING.replace(false) {
+        PHOTO_RECOVERY_DEADLINE.set(None);
+        PHOTO_RECOVERY_TIMER.with(|t| t.stop());
+        let canvas = state.session.borrow().canvas.clone();
+        enqueue_recovery_snapshot(canvas);
+    }
 }
 
 pub(crate) fn schedule_debounced_recovery(state: std::rc::Rc<crate::GuiState>) {
+    if !state.recovery_enabled.get() {
+        return;
+    }
+    PHOTO_RECOVERY_PENDING.set(true);
+    let now = std::time::Instant::now();
+    let deadline = PHOTO_RECOVERY_DEADLINE
+        .get()
+        .unwrap_or_else(|| now + std::time::Duration::from_secs(15));
+    PHOTO_RECOVERY_DEADLINE.set(Some(deadline));
+
+    if now >= deadline && !state.in_slider_drag.get() {
+        flush_recovery_if_pending(&state);
+        return;
+    }
+
+    let delay = std::time::Duration::from_millis(2000).min(deadline.saturating_duration_since(now));
     PHOTO_RECOVERY_TIMER.with(|timer| {
         timer.stop();
-        timer.start(
-            slint::TimerMode::SingleShot,
-            std::time::Duration::from_millis(2000),
-            move || {
-                if !state.recovery_enabled.get() {
-                    return;
-                }
-                if let Ok(bytes) =
-                    loom_photo_core::save_photo_canvas(&state.session.borrow().canvas)
-                {
-                    let _ = crate::record_snapshot_recovery("photo state", bytes);
-                }
-            },
-        );
+        timer.start(slint::TimerMode::SingleShot, delay, move || {
+            flush_recovery_if_pending(&state);
+        });
     });
 }
 

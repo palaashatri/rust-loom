@@ -56,8 +56,24 @@ export component PhotoActionToolbar inherits LoomToolbar {
             width: 30px;
             height: 28px;
             border-radius: Theme.tokens.metrics.radius-small;
-            background: root.pan-mode ? Theme.palette().selection-soft : transparent;
-            TouchArea { clicked => { root.select-tool("pan"); } }
+            border-width: pan-focus.has-focus ? 2px : root.pan-mode ? 1px : 0px;
+            border-color: pan-focus.has-focus ? Theme.palette().focus : Theme.palette().selection;
+            background: root.pan-mode ? Theme.palette().selection-soft
+                : pan-touch.has-hover ? Theme.palette().surface-sunken : transparent;
+            accessible-role: button;
+            accessible-label: "Pan";
+            accessible-description: "Pan (H)";
+            accessible-action-default => { root.select-tool("pan"); }
+            pan-focus := FocusScope {
+                key-pressed(event) => {
+                    if (event.text == Key.Space || event.text == Key.Return) {
+                        root.select-tool("pan");
+                        return accept;
+                    }
+                    return reject;
+                }
+            }
+            pan-touch := TouchArea { clicked => { pan-focus.focus(); root.select-tool("pan"); } }
             PhotoToolIcon {
                 x: 6px;
                 y: 5px;

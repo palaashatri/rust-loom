@@ -23,7 +23,7 @@ export component PhotoExportPanel inherits VerticalLayout {
         font-weight: 600;
         color: Theme.palette().ink;
     }
-    HorizontalLayout {
+    VerticalLayout {
         spacing: Theme.tokens.space.xs;
         LoomButton { label: "New Document..."; size: "sm"; clicked => { root.open-new-dialog(); } }
         LoomButton { label: "Resize Canvas..."; size: "sm"; enabled: root.has-preview; clicked => { root.open-resize-dialog(); } }

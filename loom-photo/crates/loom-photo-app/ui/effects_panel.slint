@@ -124,7 +124,7 @@ export component PhotoEffectsPanel inherits VerticalLayout {
     LoomSectionHeader { title: "Creative & Optical Filters"; }
     PhotoPropertyRow { label: "Blur Radius"; unit: " px"; minimum: 1; maximum: 12; enabled: root.active-is-pixel; value <=> root.blur-radius; }
     LoomButton { label: "Apply Gaussian Blur"; size: "sm"; enabled: root.active-is-pixel; clicked => { root.apply-blur(Math.round(root.blur-radius)); } }
-    PhotoPropertyRow { label: "Sharpen"; unit: "x"; minimum: 1; maximum: 3; enabled: root.active-is-pixel; value <=> root.sharpen-amount; }
+    PhotoPropertyRow { label: "Sharpen"; unit: "x"; decimals: 2; minimum: 1; maximum: 3; enabled: root.active-is-pixel; value <=> root.sharpen-amount; }
     LoomButton { label: "Apply Unsharp Mask"; size: "sm"; enabled: root.active-is-pixel; clicked => { root.apply-sharpen(root.sharpen-amount); } }
     PhotoPropertyRow { label: "High Pass"; unit: " px"; minimum: 1; maximum: 8; enabled: root.active-is-pixel; value <=> root.highpass-radius; }
     LoomButton { label: "Apply High Pass"; size: "sm"; enabled: root.active-is-pixel; clicked => { root.apply-high-pass(Math.round(root.highpass-radius)); } }

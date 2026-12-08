@@ -4,9 +4,10 @@ use image::ImageEncoder;
 use loom_package::zip::PackageArchive;
 
 use crate::compositing::{apply_adjustment, blend_transformed_image};
+use crate::vector_text::{rasterize_text_layer_cached, rasterize_vector_layer_cached};
 use crate::{
-    encode_png, rasterize_text_layer, rasterize_vector_layer, CropAspectRatio, Layer, LayerKind,
-    PhotoCanvas, Rect, RgbaImage,
+    clone_stamp, encode_png, erase_stroke, paint_stroke, AffineTransform2D, BlendMode, BrushConfig,
+    CropAspectRatio, Layer, LayerKind, PhotoCanvas, Rect, RgbaImage,
 };
 
 /// Smoothly resamples `image` to `width x height` using bilinear interpolation.
@@ -54,12 +55,25 @@ pub fn resize_bilinear(image: &RgbaImage, width: u32, height: u32) -> Result<Rgb
             let w01 = wx0 * ty;
             let w11 = tx * ty;
             let di = (dst_row + x) * 4;
-            for c in 0..4 {
-                let v = image.pixels[i00 + c] as f32 * w00
-                    + image.pixels[i10 + c] as f32 * w10
-                    + image.pixels[i01 + c] as f32 * w01
-                    + image.pixels[i11 + c] as f32 * w11;
-                out.pixels[di + c] = v.round().clamp(0.0, 255.0) as u8;
+            let mut acc_r = 0.0f32;
+            let mut acc_g = 0.0f32;
+            let mut acc_b = 0.0f32;
+            let mut acc_a = 0.0f32;
+            for (idx, w) in [(i00, w00), (i10, w10), (i01, w01), (i11, w11)] {
+                let a = image.pixels[idx + 3] as f32 / 255.0;
+                let wa = w * a;
+                acc_r += image.pixels[idx] as f32 * wa;
+                acc_g += image.pixels[idx + 1] as f32 * wa;
+                acc_b += image.pixels[idx + 2] as f32 * wa;
+                acc_a += wa;
+            }
+            if acc_a <= 1e-6 {
+                out.pixels[di..di + 4].copy_from_slice(&[0, 0, 0, 0]);
+            } else {
+                out.pixels[di] = (acc_r / acc_a).round().clamp(0.0, 255.0) as u8;
+                out.pixels[di + 1] = (acc_g / acc_a).round().clamp(0.0, 255.0) as u8;
+                out.pixels[di + 2] = (acc_b / acc_a).round().clamp(0.0, 255.0) as u8;
+                out.pixels[di + 3] = (acc_a * 255.0).round().clamp(0.0, 255.0) as u8;
             }
         }
     }
@@ -145,14 +159,64 @@ fn resample_mask(mask: &[u8], old_w: u32, old_h: u32, new_w: u32, new_h: u32) ->
 }
 
 impl PhotoCanvas {
-    /// Returns mutable access to attached pixels for a layer.
-    pub fn layer_image_mut(&mut self, layer_id: &str) -> Option<&mut RgbaImage> {
-        self.layer_images.get_mut(layer_id)
+    /// Paints a brush stroke in-place on a pixel layer without exposing buffer structural resize.
+    pub fn paint_stroke_on_layer(
+        &mut self,
+        layer_id: &str,
+        from: (f32, f32),
+        to: (f32, f32),
+        spacing: f32,
+        config: &BrushConfig,
+    ) -> Result<(), String> {
+        let img = self
+            .layer_images
+            .get_mut(layer_id)
+            .ok_or_else(|| "active pixel layer has no raster payload".to_string())?;
+        paint_stroke(img, from, to, spacing, config);
+        Ok(())
     }
 
-    /// Returns mutable access to an attached mask for a layer.
-    pub fn layer_mask_mut(&mut self, layer_id: &str) -> Option<&mut Vec<u8>> {
-        self.layer_masks.get_mut(layer_id)
+    /// Erases a stroke in-place on a pixel layer.
+    #[allow(clippy::too_many_arguments)]
+    pub fn erase_stroke_on_layer(
+        &mut self,
+        layer_id: &str,
+        from: (f32, f32),
+        to: (f32, f32),
+        spacing: f32,
+        radius: f32,
+        hardness: f32,
+        opacity: f32,
+    ) -> Result<(), String> {
+        let img = self
+            .layer_images
+            .get_mut(layer_id)
+            .ok_or_else(|| "active pixel layer has no raster payload".to_string())?;
+        erase_stroke(img, from, to, spacing, radius, hardness, opacity);
+        Ok(())
+    }
+
+    /// Applies a clone-stamp stroke in-place on a pixel layer.
+    pub fn clone_stamp_on_layer(
+        &mut self,
+        layer_id: &str,
+        from: (f32, f32),
+        to: (f32, f32),
+        source_offset: (f32, f32),
+        spacing: f32,
+        config: &BrushConfig,
+    ) -> Result<(), String> {
+        let img = self
+            .layer_images
+            .get_mut(layer_id)
+            .ok_or_else(|| "active pixel layer has no raster payload".to_string())?;
+        clone_stamp(img, from, to, source_offset, spacing, config);
+        Ok(())
+    }
+
+    /// Returns fixed-length mutable slice access to an attached mask for a layer.
+    pub fn layer_mask_mut(&mut self, layer_id: &str) -> Option<&mut [u8]> {
+        self.layer_masks.get_mut(layer_id).map(Vec::as_mut_slice)
     }
 
     /// Composites visible non-adjustment layers without document crop (fast Compare Original).
@@ -178,8 +242,11 @@ impl PhotoCanvas {
                 }
                 LayerKind::Text => {
                     if let Some(spec) = &layer.text_spec {
-                        let source =
-                            rasterize_text_layer(spec, self.document.width, self.document.height)?;
+                        let source = rasterize_text_layer_cached(
+                            spec,
+                            self.document.width,
+                            self.document.height,
+                        )?;
                         blend_transformed_image(
                             &mut output,
                             &source,
@@ -191,7 +258,7 @@ impl PhotoCanvas {
                 }
                 LayerKind::Vector => {
                     if let Some(spec) = &layer.vector_spec {
-                        let source = rasterize_vector_layer(
+                        let source = rasterize_vector_layer_cached(
                             spec,
                             self.document.width,
                             self.document.height,
@@ -218,10 +285,48 @@ impl PhotoCanvas {
         if width == 0 || height == 0 {
             return Err("document dimensions must be positive".into());
         }
+        // Validate pixel-count limit up front before mutating live document.
+        let _ = RgbaImage::transparent(width, height)?;
         let old_w = self.document.width.max(1);
         let old_h = self.document.height.max(1);
         let sx = width as f32 / old_w as f32;
         let sy = height as f32 / old_h as f32;
+        let scale_fwd = AffineTransform2D {
+            a: sx,
+            b: 0.0,
+            c: 0.0,
+            d: sy,
+            tx: 0.0,
+            ty: 0.0,
+        };
+        let scale_inv = AffineTransform2D {
+            a: 1.0 / sx,
+            b: 0.0,
+            c: 0.0,
+            d: 1.0 / sy,
+            tx: 0.0,
+            ty: 0.0,
+        };
+
+        let mut staged_images = Vec::new();
+        let mut staged_masks = Vec::new();
+        let mut staged_crops = Vec::new();
+        for (idx, layer) in self.document.layers.iter().enumerate() {
+            if let Some(img) = self.layer_image(&layer.id) {
+                staged_images.push((layer.id.clone(), resize_bilinear(img, width, height)?));
+            }
+            if let Some(mask) = self.layer_mask(&layer.id) {
+                staged_masks.push((
+                    layer.id.clone(),
+                    resample_mask(mask, old_w, old_h, width, height),
+                ));
+            }
+            if let Some(crop) = layer.crop {
+                let scaled = Rect::new(crop.x * sx, crop.y * sy, crop.width * sx, crop.height * sy);
+                scaled.within(width, height)?;
+                staged_crops.push((idx, scaled));
+            }
+        }
 
         self.document.width = width;
         self.document.height = height;
@@ -238,8 +343,7 @@ impl PhotoCanvas {
             crop.height *= sy;
         }
         for layer in &mut self.document.layers {
-            layer.transform.tx *= sx;
-            layer.transform.ty *= sy;
+            layer.transform = scale_fwd.compose(layer.transform).compose(scale_inv);
             if let Some(spec) = layer.text_spec.as_mut() {
                 spec.x *= sx;
                 spec.y *= sy;
@@ -254,16 +358,14 @@ impl PhotoCanvas {
                 );
             }
         }
-        let ids: Vec<String> = self.document.layers.iter().map(|l| l.id.clone()).collect();
-        for id in ids {
-            if let Some(img) = self.layer_image(&id).cloned() {
-                let resized = resize_bilinear(&img, width, height)?;
-                self.set_layer_image(&id, resized)?;
-            }
-            if let Some(mask) = self.layer_mask(&id).map(|m| m.to_vec()) {
-                let resized_mask = resample_mask(&mask, old_w, old_h, width, height);
-                self.set_layer_mask(&id, resized_mask)?;
-            }
+        for (idx, crop) in staged_crops {
+            self.document.layers[idx].crop = Some(crop);
+        }
+        for (id, img) in staged_images {
+            self.set_layer_image(&id, img)?;
+        }
+        for (id, mask) in staged_masks {
+            self.set_layer_mask(&id, mask)?;
         }
         Ok(())
     }
@@ -274,6 +376,8 @@ impl PhotoCanvas {
         let bg = Layer::new_pixel("layer-bg", "Background");
         self.document.layers = vec![bg];
         self.document.active_layer_index = 0;
+        self.document.canvas_transform = AffineTransform2D::identity();
+        self.document.crop = None;
         self.layer_images.clear();
         self.layer_masks.clear();
         self.set_layer_image("layer-bg", composited)?;
@@ -287,10 +391,21 @@ impl PhotoCanvas {
         }
         let upper = self.document.layers[index].clone();
         let lower = self.document.layers[index - 1].clone();
+        if index >= 2
+            && (upper.kind == LayerKind::Adjustment
+                || upper.blend_mode != BlendMode::Normal
+                || lower.kind == LayerKind::Adjustment
+                || lower.blend_mode != BlendMode::Normal)
+        {
+            return Err(
+                "cannot merge backdrop-dependent layer in isolation; flatten image instead".into(),
+            );
+        }
         let mut temp_doc = self.document.clone();
         temp_doc.layers = vec![lower.clone(), upper.clone()];
         temp_doc.active_layer_index = 0;
         temp_doc.crop = None;
+        temp_doc.canvas_transform = AffineTransform2D::identity();
         let mut temp_canvas = PhotoCanvas::new(temp_doc)?;
         for id in [&lower.id, &upper.id] {
             if let Some(img) = self.layer_image(id) {
@@ -302,18 +417,27 @@ impl PhotoCanvas {
         }
         let merged = temp_canvas.composite()?;
         self.remove_layer_payload(&upper.id);
+        self.layer_masks.remove(&lower.id);
         self.document.layers.remove(index);
-        self.document.layers[index - 1].kind = LayerKind::Pixel;
-        self.document.layers[index - 1].opacity = 1.0;
-        self.document.layers[index - 1].text_spec = None;
-        self.document.layers[index - 1].vector_spec = None;
+        let dst = &mut self.document.layers[index - 1];
+        dst.kind = LayerKind::Pixel;
+        dst.opacity = 1.0;
+        dst.blend_mode = BlendMode::Normal;
+        dst.transform = AffineTransform2D::identity();
+        dst.crop = None;
+        dst.visible = upper.visible || lower.visible;
+        dst.text_spec = None;
+        dst.vector_spec = None;
         self.set_layer_image(&lower.id, merged)?;
         self.document.active_layer_index = index - 1;
         Ok(true)
     }
 
-    /// Clears pixels inside `document.selection` on the active unlocked pixel layer.
-    pub fn delete_selection_pixels(&mut self) -> Result<bool, String> {
+    /// Clears pixels inside `document.selection` (or `wand_mask`) on the active unlocked pixel layer.
+    pub fn delete_selection_pixels_with_mask(
+        &mut self,
+        wand_mask: Option<&[u8]>,
+    ) -> Result<bool, String> {
         let Some(sel) = self.document.selection else {
             return Ok(false);
         };
@@ -327,21 +451,39 @@ impl PhotoCanvas {
             return Err("select a pixel layer to clear pixels".into());
         }
         let id = active.id.clone();
-        let mut img = self
-            .layer_image(&id)
-            .ok_or_else(|| "active pixel layer has no raster payload".to_string())?
-            .clone();
-        let min_x = (sel.x.floor() as i32).max(0) as u32;
-        let min_y = (sel.y.floor() as i32).max(0) as u32;
-        let max_x = (sel.right().ceil() as u32).min(img.width);
-        let max_y = (sel.bottom().ceil() as u32).min(img.height);
-        for y in min_y..max_y {
-            for x in min_x..max_x {
-                img.set_pixel(x, y, [0, 0, 0, 0]);
+        let transform = self.document.canvas_transform.compose(active.transform);
+        let doc_w = self.document.width as usize;
+        let doc_h = self.document.height as usize;
+        let valid_wand = wand_mask.filter(|m| m.len() == doc_w * doc_h);
+        let img = self
+            .layer_images
+            .get_mut(&id)
+            .ok_or_else(|| "active pixel layer has no raster payload".to_string())?;
+        for y in 0..img.height {
+            for x in 0..img.width {
+                let (dx, dy) = transform.transform_point(x as f32 + 0.5, y as f32 + 0.5);
+                let hit = if let Some(wm) = valid_wand {
+                    let ix = dx.floor() as isize;
+                    let iy = dy.floor() as isize;
+                    ix >= 0
+                        && iy >= 0
+                        && (ix as usize) < doc_w
+                        && (iy as usize) < doc_h
+                        && wm[iy as usize * doc_w + ix as usize] > 0
+                } else {
+                    sel.contains(dx, dy)
+                };
+                if hit {
+                    img.set_pixel(x, y, [0, 0, 0, 0]);
+                }
             }
         }
-        self.set_layer_image(&id, img)?;
         Ok(true)
+    }
+
+    /// Clears pixels inside `document.selection` on the active unlocked pixel layer.
+    pub fn delete_selection_pixels(&mut self) -> Result<bool, String> {
+        self.delete_selection_pixels_with_mask(None)
     }
 }
 
@@ -364,30 +506,73 @@ pub fn export_openraster(canvas: &PhotoCanvas) -> Result<Vec<u8>, String> {
         .map_err(|e| format!("ora mergedimage.png: {e}"))?;
 
     for layer in &canvas.document.layers {
-        let img_opt = match layer.kind {
-            LayerKind::Pixel => canvas.layer_image(&layer.id).cloned(),
-            LayerKind::Text => layer.text_spec.as_ref().and_then(|s| {
-                rasterize_text_layer(s, canvas.document.width, canvas.document.height).ok()
-            }),
-            LayerKind::Vector => layer.vector_spec.as_ref().and_then(|s| {
-                rasterize_vector_layer(s, canvas.document.width, canvas.document.height).ok()
-            }),
-            LayerKind::Adjustment => None,
-        };
-        if let Some(img) = img_opt {
-            let mut png_bytes = Vec::new();
-            image::codecs::png::PngEncoder::new(&mut png_bytes)
-                .write_image(
-                    &img.pixels,
-                    img.width,
-                    img.height,
-                    image::ExtendedColorType::Rgba8,
-                )
-                .map_err(|e| format!("ora layer png: {e}"))?;
-            archive
-                .add(&format!("data/{}.png", layer.id), png_bytes)
-                .map_err(|e| format!("ora layer entry: {e}"))?;
+        if layer.kind == LayerKind::Adjustment {
+            continue;
         }
+        let mut single_layer = layer.clone();
+        single_layer.opacity = 1.0;
+        single_layer.blend_mode = BlendMode::Normal;
+        single_layer.visible = true;
+        let mut layer_out = RgbaImage::transparent(canvas.document.width, canvas.document.height)?;
+        let mask = canvas.layer_mask(&layer.id).map(|m| m.to_vec());
+        match layer.kind {
+            LayerKind::Pixel => {
+                if let Some(src) = canvas.layer_image(&layer.id) {
+                    blend_transformed_image(
+                        &mut layer_out,
+                        src,
+                        mask.as_ref(),
+                        &single_layer,
+                        &canvas.document.canvas_transform,
+                    )?;
+                }
+            }
+            LayerKind::Text => {
+                if let Some(spec) = &layer.text_spec {
+                    let src = rasterize_text_layer_cached(
+                        spec,
+                        canvas.document.width,
+                        canvas.document.height,
+                    )?;
+                    blend_transformed_image(
+                        &mut layer_out,
+                        &src,
+                        mask.as_ref(),
+                        &single_layer,
+                        &canvas.document.canvas_transform,
+                    )?;
+                }
+            }
+            LayerKind::Vector => {
+                if let Some(spec) = &layer.vector_spec {
+                    let src = rasterize_vector_layer_cached(
+                        spec,
+                        canvas.document.width,
+                        canvas.document.height,
+                    )?;
+                    blend_transformed_image(
+                        &mut layer_out,
+                        &src,
+                        mask.as_ref(),
+                        &single_layer,
+                        &canvas.document.canvas_transform,
+                    )?;
+                }
+            }
+            LayerKind::Adjustment => {}
+        }
+        let mut png_bytes = Vec::new();
+        image::codecs::png::PngEncoder::new(&mut png_bytes)
+            .write_image(
+                &layer_out.pixels,
+                layer_out.width,
+                layer_out.height,
+                image::ExtendedColorType::Rgba8,
+            )
+            .map_err(|e| format!("ora layer png: {e}"))?;
+        archive
+            .add(&format!("layers/{}.png", layer.id), png_bytes)
+            .map_err(|e| format!("ora layer entry: {e}"))?;
     }
 
     archive.to_bytes().map_err(|e| format!("ora finish: {e}"))

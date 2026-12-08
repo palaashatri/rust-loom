@@ -125,10 +125,9 @@ export component PhotoCanvas inherits Rectangle {
                         root.canvas-pointer-up(nx, ny);
                     }
                 }
-                moved => {
+                    moved => {
                     let nx = clamp((self.mouse-x / self.width), 0.0, 1.0);
                     let ny = clamp((self.mouse-y / self.height), 0.0, 1.0);
-                    root.hovering = self.has-hover;
                     root.hover-nx = nx;
                     root.hover-ny = ny;
                     if (self.pressed) {
@@ -173,8 +172,8 @@ export component PhotoCanvas inherits Rectangle {
                     TouchArea {
                         mouse-cursor: corner == 0 || corner == 3 ? MouseCursor.nwse-resize : MouseCursor.nesw-resize;
                         pointer-event(event) => {
-                            let nx = clamp((viewport.x + bounds-x + parent.x + self.mouse-x - viewport.x) / viewport.width, 0.0, 1.0);
-                            let ny = clamp((viewport.y + bounds-y + parent.y + self.mouse-y - viewport.y) / viewport.height, 0.0, 1.0);
+                            let nx = (viewport.x + bounds-x + parent.x + self.mouse-x - viewport.x) / max(1px, viewport.width);
+                            let ny = (viewport.y + bounds-y + parent.y + self.mouse-y - viewport.y) / max(1px, viewport.height);
                             if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
                                 root.layer-handle-drag-start(corner, nx, ny);
                             } else if (event.button == PointerEventButton.left && event.kind == PointerEventKind.up) {
@@ -183,8 +182,8 @@ export component PhotoCanvas inherits Rectangle {
                         }
                         moved => {
                             if (self.pressed) {
-                                let nx = clamp((bounds-x + parent.x + self.mouse-x) / viewport.width, 0.0, 1.0);
-                                let ny = clamp((bounds-y + parent.y + self.mouse-y) / viewport.height, 0.0, 1.0);
+                                let nx = (bounds-x + parent.x + self.mouse-x) / max(1px, viewport.width);
+                                let ny = (bounds-y + parent.y + self.mouse-y) / max(1px, viewport.height);
                                 root.layer-handle-drag-move(corner, nx, ny);
                             }
                         }
@@ -209,7 +208,7 @@ export component PhotoCanvas inherits Rectangle {
             }
 
             // Brush / Eraser / Clone cursor ring
-            if root.hovering && (root.active-tool == 1 || root.active-tool == 4 || root.active-tool == 5) && !root.pan-mode : Rectangle {
+            if tool-touch.has-hover && (root.active-tool == 1 || root.active-tool == 4 || root.active-tool == 5) && !root.pan-mode : Rectangle {
                 property <length> ring-d: max(8px, (root.brush-size * 2.0 / max(1.0, root.document-width)) * viewport.image-content-width);
                 x: viewport.image-content-width * root.hover-nx - self.ring-d / 2;
                 y: viewport.image-content-height * root.hover-ny - self.ring-d / 2;

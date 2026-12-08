@@ -49,10 +49,12 @@ export component PhotoOverlays inherits Rectangle {
     in-out property <string> new-doc-height: "1080";
     in-out property <string> new-doc-dpi: "144";
     in-out property <int> new-doc-bg: 0; // 0=Transparent, 1=White, 2=Dark
+    private property <string> new-doc-error: "";
 
     in-out property <bool> resize-doc-open: false;
     in-out property <string> resize-width: "1920";
     in-out property <string> resize-height: "1080";
+    private property <string> resize-doc-error: "";
 
     in-out property <bool> rename-layer-open: false;
     in-out property <string> rename-layer-text: "";
@@ -66,6 +68,15 @@ export component PhotoOverlays inherits Rectangle {
     callback save-changes-cancel;
     callback save-changes-discard;
     callback save-changes-save;
+
+    in property <bool> local-menu-visible: false;
+    in property <[string]> local-menu-labels: [];
+    in property <[LocalMenuEntry]> local-menu-popup-items: [];
+    in-out property <int> local-menu-open-index: -1;
+    in property <int> local-menu-popup-selected-index: -1;
+    callback local-menu-opened(int);
+    callback local-menu-move(int);
+    callback local-menu-action(string);
 
     in-out property <bool> toolbar-overflow-open: false;
     in property <bool> inspector-visible: true;
@@ -135,17 +146,32 @@ export component PhotoOverlays inherits Rectangle {
                     spacing: Theme.tokens.space.sm;
                     LoomNumericField {
                         title: "Width"; unit: "px"; value <=> root.new-doc-width;
-                        accepted => { root.new-doc-open = false; root.create-new-document(root.new-doc-width.to-float(), root.new-doc-height.to-float(), root.new-doc-dpi.to-float(), root.new-doc-bg); }
+                        accepted => {
+                            if (root.new-doc-width.is-float() && root.new-doc-height.is-float() && root.new-doc-width.to-float() >= 1 && root.new-doc-width.to-float() <= 8192 && root.new-doc-height.to-float() >= 1 && root.new-doc-height.to-float() <= 8192) {
+                                root.new-doc-open = false;
+                                root.create-new-document(root.new-doc-width.to-float(), root.new-doc-height.to-float(), root.new-doc-dpi.to-float(), root.new-doc-bg);
+                            }
+                        }
                         cancelled => { root.new-doc-open = false; }
                     }
                     LoomNumericField {
                         title: "Height"; unit: "px"; value <=> root.new-doc-height;
-                        accepted => { root.new-doc-open = false; root.create-new-document(root.new-doc-width.to-float(), root.new-doc-height.to-float(), root.new-doc-dpi.to-float(), root.new-doc-bg); }
+                        accepted => {
+                            if (root.new-doc-width.is-float() && root.new-doc-height.is-float() && root.new-doc-width.to-float() >= 1 && root.new-doc-width.to-float() <= 8192 && root.new-doc-height.to-float() >= 1 && root.new-doc-height.to-float() <= 8192) {
+                                root.new-doc-open = false;
+                                root.create-new-document(root.new-doc-width.to-float(), root.new-doc-height.to-float(), root.new-doc-dpi.to-float(), root.new-doc-bg);
+                            }
+                        }
                         cancelled => { root.new-doc-open = false; }
                     }
                     LoomNumericField {
                         title: "DPI"; unit: "dpi"; value <=> root.new-doc-dpi;
-                        accepted => { root.new-doc-open = false; root.create-new-document(root.new-doc-width.to-float(), root.new-doc-height.to-float(), root.new-doc-dpi.to-float(), root.new-doc-bg); }
+                        accepted => {
+                            if (root.new-doc-width.is-float() && root.new-doc-height.is-float() && root.new-doc-width.to-float() >= 1 && root.new-doc-width.to-float() <= 8192 && root.new-doc-height.to-float() >= 1 && root.new-doc-height.to-float() <= 8192) {
+                                root.new-doc-open = false;
+                                root.create-new-document(root.new-doc-width.to-float(), root.new-doc-height.to-float(), root.new-doc-dpi.to-float(), root.new-doc-bg);
+                            }
+                        }
                         cancelled => { root.new-doc-open = false; }
                     }
                 }
@@ -153,16 +179,26 @@ export component PhotoOverlays inherits Rectangle {
                     items: ["Transparent", "White", "Dark"];
                     current <=> root.new-doc-bg;
                 }
+                if root.new-doc-error != "" : Text {
+                    text: root.new-doc-error;
+                    font-size: Theme.tokens.typography.caption;
+                    color: Theme.palette().danger;
+                }
                 HorizontalLayout {
                     spacing: Theme.tokens.space.sm;
                     alignment: end;
-                    LoomButton { label: "Cancel"; variant: "secondary"; clicked => { root.new-doc-open = false; } }
+                    LoomButton { label: "Cancel"; variant: "secondary"; clicked => { root.new-doc-error = ""; root.new-doc-open = false; } }
                     LoomButton {
                         label: "Create";
                         variant: "primary";
                         clicked => {
-                            root.new-doc-open = false;
-                            root.create-new-document(root.new-doc-width.to-float(), root.new-doc-height.to-float(), root.new-doc-dpi.to-float(), root.new-doc-bg);
+                            if (root.new-doc-width.is-float() && root.new-doc-height.is-float() && root.new-doc-width.to-float() >= 1 && root.new-doc-width.to-float() <= 8192 && root.new-doc-height.to-float() >= 1 && root.new-doc-height.to-float() <= 8192) {
+                                root.new-doc-error = "";
+                                root.new-doc-open = false;
+                                root.create-new-document(root.new-doc-width.to-float(), root.new-doc-height.to-float(), root.new-doc-dpi.to-float(), root.new-doc-bg);
+                            } else {
+                                root.new-doc-error = "Width and height must be 1–8192 px";
+                            }
                         }
                     }
                 }
@@ -192,25 +228,45 @@ export component PhotoOverlays inherits Rectangle {
                     spacing: Theme.tokens.space.sm;
                     LoomNumericField {
                         title: "Width"; unit: "px"; value <=> root.resize-width;
-                        accepted => { root.resize-doc-open = false; root.commit-resize-document(root.resize-width.to-float(), root.resize-height.to-float()); }
+                        accepted => {
+                            if (root.resize-width.is-float() && root.resize-height.is-float() && root.resize-width.to-float() >= 1 && root.resize-width.to-float() <= 8192 && root.resize-height.to-float() >= 1 && root.resize-height.to-float() <= 8192) {
+                                root.resize-doc-open = false;
+                                root.commit-resize-document(root.resize-width.to-float(), root.resize-height.to-float());
+                            }
+                        }
                         cancelled => { root.resize-doc-open = false; }
                     }
                     LoomNumericField {
                         title: "Height"; unit: "px"; value <=> root.resize-height;
-                        accepted => { root.resize-doc-open = false; root.commit-resize-document(root.resize-width.to-float(), root.resize-height.to-float()); }
+                        accepted => {
+                            if (root.resize-width.is-float() && root.resize-height.is-float() && root.resize-width.to-float() >= 1 && root.resize-width.to-float() <= 8192 && root.resize-height.to-float() >= 1 && root.resize-height.to-float() <= 8192) {
+                                root.resize-doc-open = false;
+                                root.commit-resize-document(root.resize-width.to-float(), root.resize-height.to-float());
+                            }
+                        }
                         cancelled => { root.resize-doc-open = false; }
                     }
+                }
+                if root.resize-doc-error != "" : Text {
+                    text: root.resize-doc-error;
+                    font-size: Theme.tokens.typography.caption;
+                    color: Theme.palette().danger;
                 }
                 HorizontalLayout {
                     spacing: Theme.tokens.space.sm;
                     alignment: end;
-                    LoomButton { label: "Cancel"; variant: "secondary"; clicked => { root.resize-doc-open = false; } }
+                    LoomButton { label: "Cancel"; variant: "secondary"; clicked => { root.resize-doc-error = ""; root.resize-doc-open = false; } }
                     LoomButton {
                         label: "Resize";
                         variant: "primary";
                         clicked => {
-                            root.resize-doc-open = false;
-                            root.commit-resize-document(root.resize-width.to-float(), root.resize-height.to-float());
+                            if (root.resize-width.is-float() && root.resize-height.is-float() && root.resize-width.to-float() >= 1 && root.resize-width.to-float() <= 8192 && root.resize-height.to-float() >= 1 && root.resize-height.to-float() <= 8192) {
+                                root.resize-doc-error = "";
+                                root.resize-doc-open = false;
+                                root.commit-resize-document(root.resize-width.to-float(), root.resize-height.to-float());
+                            } else {
+                                root.resize-doc-error = "Width and height must be 1–8192 px";
+                            }
                         }
                     }
                 }
@@ -280,13 +336,25 @@ export component PhotoOverlays inherits Rectangle {
             }
         }
     }
+    changed save-changes-open => {
+        if (root.save-changes-open) { save-changes-focus.focus(); }
+    }
     save-changes-focus := FocusScope {
         enabled: root.save-changes-open;
         focus-on-click: false;
         key-pressed(event) => { if (event.text == Key.Escape) { root.save-changes-cancel(); return accept; } return reject; }
     }
 
-    LocalMenuPopup { }
+    LocalMenuPopup {
+        menu-enabled: root.local-menu-visible;
+        labels: root.local-menu-labels;
+        items: root.local-menu-popup-items;
+        open-index <=> root.local-menu-open-index;
+        selected-index: root.local-menu-popup-selected-index;
+        menu-opened(idx) => { root.local-menu-opened(idx); }
+        menu-move(dir) => { root.local-menu-move(dir); }
+        menu-action(id) => { root.local-menu-action(id); }
+    }
 
     if LoomToasts.items.length > 0 : LoomToastStack {
         x: parent.width - self.width - 16px;

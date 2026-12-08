@@ -13,12 +13,23 @@ component RailToolButton inherits Rectangle {
     border-radius: Theme.tokens.metrics.radius-small;
     background: root.selected ? Theme.palette().selection-soft
         : touch.has-hover ? Theme.palette().surface-raised : transparent;
-    border-width: root.selected ? 1px : 0px;
-    border-color: Theme.palette().selection;
+    border-width: focus.has-focus ? 2px : root.selected ? 1px : 0px;
+    border-color: focus.has-focus ? Theme.palette().focus : Theme.palette().selection;
     accessible-role: button;
     accessible-label: root.tooltip;
+    accessible-description: root.tooltip;
+    accessible-action-default => { root.clicked(); }
 
-    touch := TouchArea { clicked => { root.clicked(); } }
+    focus := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Space || event.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    touch := TouchArea { clicked => { focus.focus(); root.clicked(); } }
     PhotoToolIcon {
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
@@ -83,9 +94,21 @@ export component PhotoToolRail inherits Rectangle {
                 height: 20px;
                 border-radius: 3px;
                 background: root.bg-color;
-                border-width: 1.5px;
-                border-color: Theme.palette().border-strong;
-                TouchArea { clicked => { root.swap-colors(); } }
+                border-width: swap-focus.has-focus ? 2px : 1.5px;
+                border-color: swap-focus.has-focus ? Theme.palette().focus : Theme.palette().border-strong;
+                accessible-role: button;
+                accessible-label: "Swap foreground and background colors";
+                accessible-action-default => { root.swap-colors(); }
+                swap-focus := FocusScope {
+                    key-pressed(event) => {
+                        if (event.text == Key.Space || event.text == Key.Return) {
+                            root.swap-colors();
+                            return accept;
+                        }
+                        return reject;
+                    }
+                }
+                TouchArea { clicked => { swap-focus.focus(); root.swap-colors(); } }
             }
             Rectangle {
                 x: 2px;
@@ -95,8 +118,21 @@ export component PhotoToolRail inherits Rectangle {
                 border-radius: 4px;
                 background: root.brush-color;
                 border-width: 2px;
-                border-color: root.swatch-open ? Theme.palette().accent : Theme.palette().border-strong;
-                TouchArea { clicked => { root.swatch-open = !root.swatch-open; } }
+                border-color: fg-focus.has-focus ? Theme.palette().focus
+                    : root.swatch-open ? Theme.palette().accent : Theme.palette().border-strong;
+                accessible-role: button;
+                accessible-label: "Choose foreground brush color";
+                accessible-action-default => { root.swatch-open = !root.swatch-open; }
+                fg-focus := FocusScope {
+                    key-pressed(event) => {
+                        if (event.text == Key.Space || event.text == Key.Return) {
+                            root.swatch-open = !root.swatch-open;
+                            return accept;
+                        }
+                        return reject;
+                    }
+                }
+                TouchArea { clicked => { fg-focus.focus(); root.swatch-open = !root.swatch-open; } }
             }
         }
 

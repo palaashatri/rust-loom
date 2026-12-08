@@ -15,7 +15,7 @@ use loom_desktop::{
 use loom_photo_core::{
     decode_raster, encode_jpeg, encode_png, load_photo_canvas, resize_bilinear,
     resize_fast_preview, save_photo_canvas, AffineTransform2D, BlendMode, ImageHistogram, Layer,
-    PhotoCanvas, PhotoDocument, PhotoSession, Rect, RgbaImage, ToneCurveLUT,
+    LayerKind, PhotoCanvas, PhotoDocument, PhotoSession, Rect, RgbaImage, ToneCurveLUT,
 };
 use loom_test_support::capture::{set_platform, snapshot_component};
 use loom_test_support::journey::{record_keyboard_palette_journey, PaletteProbe};
@@ -106,7 +106,11 @@ fn parse_args() -> Result<Args, String> {
             "--perf-hud" => args.perf_hud = true,
             "--text-scale" => {
                 let val = it.next().ok_or("--text-scale needs a float")?;
-                args.text_scale = Some(val.parse().map_err(|_| "bad text-scale")?);
+                let parsed: f32 = val.parse().map_err(|_| "bad text-scale")?;
+                if !parsed.is_finite() || parsed <= 0.0 {
+                    return Err("bad text-scale".into());
+                }
+                args.text_scale = Some(parsed);
             }
             other if !other.starts_with('-') && args.open.is_none() => {
                 args.open = Some(other.to_string());
@@ -250,8 +254,12 @@ fn refresh_photo_with_cache(
             .layers
             .iter()
             .map(|layer| {
-                let thumb =
-                    layer_ops::render_layer_thumbnail(layer, session.canvas.layer_image(&layer.id));
+                let thumb = layer_ops::render_layer_thumbnail(
+                    layer,
+                    session.canvas.layer_image(&layer.id),
+                    document.width,
+                    document.height,
+                );
                 PhotoLayerItem {
                     id: layer.id.as_str().into(),
                     name: layer.name.as_str().into(),
@@ -357,6 +365,9 @@ fn refresh_photo_with_cache(
             .active_layer()
             .is_some_and(|l| session.canvas.layer_mask(&l.id).is_some());
         app.set_active_has_mask(active_mask);
+        if !active_mask {
+            app.set_edit_mask(false);
+        }
     }
 
     let layers_len = document.layers.len();
@@ -480,7 +491,12 @@ fn refresh_photo_with_cache(
     }
     app.set_preview_image(histogram::preview_with_checkerboard(&preview, dark_theme));
     desktop_polish::finish_perf_frame(perf_start);
-    app.set_has_preview(pixel_payloads > 0);
+    let has_renderable_content = pixel_payloads > 0
+        || document
+            .layers
+            .iter()
+            .any(|l| matches!(l.kind, LayerKind::Text | LayerKind::Vector));
+    app.set_has_preview(has_renderable_content);
     if mode == RefreshMode::Full {
         app.set_status_left(SharedString::from(format!(
             "{} layers · {} pixel payloads · nondestructive preview",
@@ -519,11 +535,15 @@ fn responsive_toolbar_state(app: &PhotoApp, width: u32) -> ResponsiveToolbarStat
 }
 
 fn configure_responsive_width(app: &PhotoApp, width: u32) {
+    let was_compact = app.get_icon_only_toolbar();
     let state = responsive_toolbar_state(app, width);
     app.set_icon_only_toolbar(state.icon_only);
     app.set_overflow_toolbar(state.overflow);
     app.set_labeled_toolbar(state.labeled);
     app.set_inspector_action_labeled(state.inspector_action_labeled);
+    if !was_compact && state.icon_only {
+        app.set_show_layers(false);
+    }
     // Keep the Format/Review route usable in compact windows. The inspector
     // remains optional chrome, but the button must not become a dead control.
     app.set_inspector_available(true);
@@ -597,6 +617,7 @@ fn render_headless(args: &Args, output: &str) -> Result<(), String> {
     set_platform();
     let app = PhotoApp::new().map_err(|error| error.to_string())?;
     macos_chrome::install_macos_app_icon();
+    app.set_local_menu_visible(!cfg!(target_os = "macos"));
     configure_direction(&app, args.rtl);
     apply_theme(&app, &args.theme);
     configure_responsive_layout(&app, args.size);
@@ -661,11 +682,12 @@ struct GuiState {
 #[derive(Clone, Copy)]
 enum PendingReplacement {
     New,
+    NewDialog,
     Open,
 }
 
 fn photo_is_dirty(state: &GuiState) -> bool {
-    state.mutation_rev.get() != state.saved_rev.get()
+    state.session.borrow().current_revision() != state.saved_rev.get()
 }
 
 pub(crate) fn mark_mutated(state: &Rc<GuiState>) {
@@ -678,7 +700,9 @@ pub(crate) fn mark_mutated(state: &Rc<GuiState>) {
 }
 
 pub(crate) fn mark_clean(state: &GuiState) {
-    state.saved_rev.set(state.mutation_rev.get());
+    state
+        .saved_rev
+        .set(state.session.borrow().current_revision());
 }
 
 pub(crate) fn refresh_photo_mode(
@@ -872,6 +896,7 @@ fn replace_with_blank_project(app: &PhotoApp, state: &GuiState) -> Result<(), St
     let canvas = blank_canvas()?;
     *state.session.borrow_mut() = PhotoSession::new(canvas);
     *state.save_path.borrow_mut() = None;
+    state.interaction.borrow_mut().wand_mask = None;
     mark_clean(state);
     refresh_photo_with_state(app, state)?;
     set_status(app, "Created unsaved photo project");
@@ -887,6 +912,7 @@ fn open_project_from_picker(app: &PhotoApp, state: &GuiState) {
             Ok(canvas) => {
                 *state.session.borrow_mut() = PhotoSession::new(canvas);
                 *state.save_path.borrow_mut() = Some(path.clone());
+                state.interaction.borrow_mut().wand_mask = None;
                 mark_clean(state);
                 if let Err(error) = refresh_photo_with_state(app, state) {
                     set_status(app, format!("Open preview failed: {error}"));
@@ -1283,6 +1309,7 @@ fn wire_selection_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
         let app_ref = app.as_weak();
         app.on_select_layer_bounds(move || {
             if let Some(app) = app_ref.upgrade() {
+                state.interaction.borrow_mut().wand_mask = None;
                 if let Err(error) = select_active_layer_bounds(&state, &app) {
                     set_status(&app, format!("Selection failed: {error}"));
                 }
@@ -1294,6 +1321,7 @@ fn wire_selection_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
         let app_ref = app.as_weak();
         app.on_crop_to_selection(move || {
             if let Some(app) = app_ref.upgrade() {
+                state.interaction.borrow_mut().wand_mask = None;
                 if let Err(error) = crop_to_selection(&state, &app) {
                     set_status(&app, format!("Crop failed: {error}"));
                 }
@@ -1305,6 +1333,7 @@ fn wire_selection_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
         let app_ref = app.as_weak();
         app.on_clear_selection(move || {
             if let Some(app) = app_ref.upgrade() {
+                state.interaction.borrow_mut().wand_mask = None;
                 if let Err(error) = clear_selection(&state, &app) {
                     set_status(&app, format!("Clear selection failed: {error}"));
                 }
@@ -1475,6 +1504,7 @@ fn main() -> Result<(), String> {
 
     let app = PhotoApp::new().map_err(|error| error.to_string())?;
     macos_chrome::install_macos_app_icon();
+    app.set_local_menu_visible(!cfg!(target_os = "macos"));
     configure_direction(&app, args.rtl);
     apply_theme(&app, &args.theme);
     app.window()
@@ -1504,6 +1534,8 @@ fn main() -> Result<(), String> {
     gui_state.recovery_enabled.set(true);
     let state = Rc::new(gui_state);
 
+    app.set_local_menu_visible(!cfg!(target_os = "macos"));
+    menus::wire_keyboard(&app);
     wire_all_callbacks(&app, &state);
     if args.perf_hud {
         desktop_polish::enable_perf_hud(&app, true);
@@ -1519,6 +1551,7 @@ fn main() -> Result<(), String> {
             schedule_menu_action(&app_ref, action)
         }))
         .map_err(|error| error.to_string())?;
+    menus::wire_action(&app, menu_service.clone());
 
     refresh_photo_with_state(&app, &state)?;
     if args.palette {
@@ -1542,13 +1575,16 @@ fn wire_all_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
             let app_ref = app.as_weak();
             app.$callback(move || {
                 if let Some(app) = app_ref.upgrade() {
-                    {
+                    state.slider_drag_checkpointed.set(false);
+                    let changed = {
                         let mut session = state.session.borrow_mut();
-                        ($body)(&mut session);
-                    }
-                    mark_mutated(&state);
-                    if let Err(error) = refresh_photo_with_state(&app, &state) {
-                        set_status(&app, format!("Operation failed: {error}"));
+                        ($body)(&mut session)
+                    };
+                    if changed {
+                        mark_mutated(&state);
+                        if let Err(error) = refresh_photo_with_state(&app, &state) {
+                            set_status(&app, format!("Operation failed: {error}"));
+                        }
                     }
                 }
             });
@@ -1569,6 +1605,24 @@ fn wire_all_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
                 if let Err(error) = replace_with_blank_project(&app, &state) {
                     set_status(&app, format!("New project failed: {error}"));
                 }
+            }
+        });
+    }
+
+    {
+        let state = state.clone();
+        let app_ref = app.as_weak();
+        app.on_request_new_dialog(move || {
+            if let Some(app) = app_ref.upgrade() {
+                if photo_is_dirty(&state) {
+                    state
+                        .pending_replacement
+                        .set(Some(PendingReplacement::NewDialog));
+                    app.set_save_changes_document(SharedString::from("current photo"));
+                    app.set_save_changes_open(true);
+                    return;
+                }
+                app.set_new_doc_open(true);
             }
         });
     }
@@ -1614,6 +1668,7 @@ fn wire_all_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
                             set_status(&app, format!("New project failed: {error}"));
                         }
                     }
+                    Some(PendingReplacement::NewDialog) => app.set_new_doc_open(true),
                     Some(PendingReplacement::Open) => open_project_from_picker(&app, &state),
                     None => {}
                 }
@@ -1635,6 +1690,7 @@ fn wire_all_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
                                     set_status(&app, format!("New project failed: {error}"));
                                 }
                             }
+                            Some(PendingReplacement::NewDialog) => app.set_new_doc_open(true),
                             Some(PendingReplacement::Open) => {
                                 open_project_from_picker(&app, &state)
                             }
@@ -1682,15 +1738,11 @@ fn wire_all_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
         });
     }
 
-    mutate_and_refresh!(on_undo, |session: &mut PhotoSession| {
-        session.undo();
-    });
-    mutate_and_refresh!(on_redo, |session: &mut PhotoSession| {
-        session.redo();
-    });
+    mutate_and_refresh!(on_undo, |session: &mut PhotoSession| session.undo());
+    mutate_and_refresh!(on_redo, |session: &mut PhotoSession| session.redo());
     mutate_and_refresh!(on_remove_layer, |session: &mut PhotoSession| {
         let index = session.canvas.document.active_layer_index;
-        session.remove_layer(index);
+        session.remove_layer(index)
     });
 
     {
@@ -1742,16 +1794,28 @@ fn wire_all_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
         let app_ref = app.as_weak();
         app.on_opacity_changed(move |value| {
             if let Some(app) = app_ref.upgrade() {
-                {
+                let next_opacity = (value / 100.0).clamp(0.0, 1.0);
+                let changed = {
                     let mut session = state.session.borrow_mut();
                     let index = session.canvas.document.active_layer_index;
                     if index < session.canvas.document.layers.len() {
-                        if should_checkpoint_slider(&state) {
-                            session.checkpoint();
+                        if (session.canvas.document.layers[index].opacity - next_opacity).abs()
+                            < 1e-4
+                        {
+                            false
+                        } else {
+                            if should_checkpoint_slider(&state) {
+                                session.checkpoint();
+                            }
+                            session.canvas.document.layers[index].opacity = next_opacity;
+                            true
                         }
-                        session.canvas.document.layers[index].opacity =
-                            (value / 100.0).clamp(0.0, 1.0);
+                    } else {
+                        false
                     }
+                };
+                if !changed {
+                    return;
                 }
                 mark_mutated(&state);
                 let mode = if state.in_slider_drag.get() {
@@ -1784,6 +1848,8 @@ fn wire_all_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
                         desktop_polish::schedule_debounced_recovery(state.clone());
                     }
                 }
+            } else {
+                desktop_polish::flush_recovery_if_pending(&state);
             }
         });
     }
@@ -1840,34 +1906,28 @@ fn wire_all_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
     }
 
     {
-        let app_ref = app.as_weak();
-        app.on_local_menu_invoked(move |id| {
-            if let Some(app) = app_ref.upgrade() {
-                let _ = menus::dispatch_command(&app, id.as_str());
-            }
-        });
-    }
-
-    {
         let state = state.clone();
         let app_ref = app.as_weak();
         app.on_blend_mode_changed(move |value| {
             if let Some(app) = app_ref.upgrade() {
+                let next_mode = match value.as_str() {
+                    "Multiply" => BlendMode::Multiply,
+                    "Screen" => BlendMode::Screen,
+                    "Overlay" => BlendMode::Overlay,
+                    "Darken" => BlendMode::Darken,
+                    "Lighten" => BlendMode::Lighten,
+                    "Difference" => BlendMode::Difference,
+                    "Hard Light" => BlendMode::HardLight,
+                    _ => BlendMode::Normal,
+                };
                 let changed = {
                     let mut session = state.session.borrow_mut();
                     let index = session.canvas.document.active_layer_index;
-                    if index < session.canvas.document.layers.len() {
+                    if index < session.canvas.document.layers.len()
+                        && session.canvas.document.layers[index].blend_mode != next_mode
+                    {
                         session.checkpoint();
-                        session.canvas.document.layers[index].blend_mode = match value.as_str() {
-                            "Multiply" => BlendMode::Multiply,
-                            "Screen" => BlendMode::Screen,
-                            "Overlay" => BlendMode::Overlay,
-                            "Darken" => BlendMode::Darken,
-                            "Lighten" => BlendMode::Lighten,
-                            "Difference" => BlendMode::Difference,
-                            "Hard Light" => BlendMode::HardLight,
-                            _ => BlendMode::Normal,
-                        };
+                        session.canvas.document.layers[index].blend_mode = next_mode;
                         true
                     } else {
                         false
@@ -1875,8 +1935,8 @@ fn wire_all_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
                 };
                 if changed {
                     mark_mutated(&state);
+                    let _ = refresh_photo_with_state(&app, &state);
                 }
-                let _ = refresh_photo_with_state(&app, &state);
             }
         });
     }

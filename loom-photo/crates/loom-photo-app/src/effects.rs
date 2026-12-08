@@ -240,24 +240,73 @@ pub(crate) fn rotate_arbitrary_filter(
     session: &mut PhotoSession,
     degrees: f32,
 ) -> Result<(), String> {
-    mutate_active_pixel_layer(session, |img| {
-        let rotated = rotate_image_arbitrary(img, f64::from(degrees))?;
-        let mut fitted = RgbaImage::transparent(img.width, img.height)?;
-        let ox = (img.width as i32 - rotated.width as i32) / 2;
-        let oy = (img.height as i32 - rotated.height as i32) / 2;
-        for y in 0..rotated.height {
-            for x in 0..rotated.width {
-                let dx = x as i32 + ox;
-                let dy = y as i32 + oy;
+    let (layer_id, img, mask_opt) = {
+        let active = session
+            .canvas
+            .document
+            .active_layer()
+            .ok_or_else(|| "no active layer".to_string())?;
+        if active.locked {
+            return Err("Active layer is locked".into());
+        }
+        if active.kind != LayerKind::Pixel {
+            return Err("select a pixel layer first".into());
+        }
+        let id = active.id.clone();
+        let img = session
+            .canvas
+            .layer_image(&id)
+            .ok_or_else(|| "active pixel layer has no raster payload".to_string())?
+            .clone();
+        let mask = session.canvas.layer_mask(&id).map(|m| m.to_vec());
+        (id, img, mask)
+    };
+    let rotated = rotate_image_arbitrary(&img, f64::from(degrees))?;
+    let mut fitted = RgbaImage::transparent(img.width, img.height)?;
+    let ox = (img.width as i32 - rotated.width as i32) / 2;
+    let oy = (img.height as i32 - rotated.height as i32) / 2;
+    for y in 0..rotated.height {
+        for x in 0..rotated.width {
+            let dx = x as i32 + ox;
+            let dy = y as i32 + oy;
+            if dx >= 0 && dy >= 0 && dx < img.width as i32 && dy < img.height as i32 {
+                if let Some(px) = rotated.pixel(x, y) {
+                    fitted.set_pixel(dx as u32, dy as u32, px);
+                }
+            }
+        }
+    }
+    let fitted_mask = if let Some(mask) = mask_opt {
+        let mut mask_img = RgbaImage::transparent(img.width, img.height)?;
+        for (i, &m) in mask.iter().enumerate() {
+            let off = i * 4;
+            mask_img.pixels[off..off + 4].copy_from_slice(&[m, m, m, 255]);
+        }
+        let rot_mask = rotate_image_arbitrary(&mask_img, f64::from(degrees))?;
+        let mut out_mask = vec![0u8; img.width as usize * img.height as usize];
+        let m_ox = (img.width as i32 - rot_mask.width as i32) / 2;
+        let m_oy = (img.height as i32 - rot_mask.height as i32) / 2;
+        for y in 0..rot_mask.height {
+            for x in 0..rot_mask.width {
+                let dx = x as i32 + m_ox;
+                let dy = y as i32 + m_oy;
                 if dx >= 0 && dy >= 0 && dx < img.width as i32 && dy < img.height as i32 {
-                    if let Some(px) = rotated.pixel(x, y) {
-                        fitted.set_pixel(dx as u32, dy as u32, px);
+                    if let Some(px) = rot_mask.pixel(x, y) {
+                        out_mask[dy as usize * img.width as usize + dx as usize] = px[0];
                     }
                 }
             }
         }
-        Ok(fitted)
-    })
+        Some(out_mask)
+    } else {
+        None
+    };
+    session.checkpoint();
+    session.canvas.set_layer_image(&layer_id, fitted)?;
+    if let Some(m) = fitted_mask {
+        session.canvas.set_layer_mask(&layer_id, m)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn rotate_active_90_cw(session: &mut PhotoSession) -> Result<(), String> {
@@ -295,6 +344,44 @@ pub(crate) fn rotate_active_90_cw(session: &mut PhotoSession) -> Result<(), Stri
             crop.height,
             crop.width,
         );
+    }
+
+    let rot_fwd = loom_photo_core::AffineTransform2D {
+        a: 0.0,
+        b: 1.0,
+        c: -1.0,
+        d: 0.0,
+        tx: old_h as f32,
+        ty: 0.0,
+    };
+    let rot_inv = rot_fwd.inverse().unwrap_or_default();
+
+    for layer in &mut session.canvas.document.layers {
+        if let Some(crop) = layer.crop.as_mut() {
+            *crop = loom_photo_core::Rect::new(
+                (old_h as f32 - crop.bottom()).max(0.0),
+                crop.x,
+                crop.height,
+                crop.width,
+            );
+        }
+        if layer.kind == LayerKind::Pixel {
+            layer.transform = rot_fwd.compose(layer.transform).compose(rot_inv);
+        }
+        if let Some(spec) = layer.vector_spec.as_mut() {
+            spec.rect = loom_photo_core::Rect::new(
+                old_h as f32 - spec.rect.bottom(),
+                spec.rect.x,
+                spec.rect.height,
+                spec.rect.width,
+            );
+        }
+        if let Some(spec) = layer.text_spec.as_mut() {
+            let nx = old_h as f32 - spec.y;
+            let ny = spec.x;
+            spec.x = nx;
+            spec.y = ny;
+        }
     }
 
     let ids: Vec<String> = session

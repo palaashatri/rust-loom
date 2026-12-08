@@ -95,10 +95,18 @@ pub fn erase_stroke(
     let delta = (to.0 - from.0, to.1 - from.1);
     let length = (delta.0 * delta.0 + delta.1 * delta.1).sqrt();
     let spacing = spacing.abs().max(1e-3);
-    let steps = (length / spacing).ceil().max(1.0);
+    let steps = if length <= 1e-4 {
+        0u32
+    } else {
+        (length / spacing).ceil().max(1.0) as u32
+    };
     let op = opacity.clamp(0.0, 1.0) as f64;
-    for step in 0..=steps as u32 {
-        let t = step as f32 / steps;
+    for step in 0..=steps {
+        let t = if steps == 0 {
+            0.0
+        } else {
+            step as f32 / steps as f32
+        };
         let cx = from.0 + delta.0 * t;
         let cy = from.1 + delta.1 * t;
         let min_x = ((cx - radius).floor() as i64).max(0);
@@ -150,10 +158,18 @@ pub fn paint_mask_stroke(
     let delta = (to.0 - from.0, to.1 - from.1);
     let length = (delta.0 * delta.0 + delta.1 * delta.1).sqrt();
     let spacing = spacing.abs().max(1e-3);
-    let steps = (length / spacing).ceil().max(1.0);
+    let steps = if length <= 1e-4 {
+        0u32
+    } else {
+        (length / spacing).ceil().max(1.0) as u32
+    };
     let op = opacity.clamp(0.0, 1.0) as f64;
-    for step in 0..=steps as u32 {
-        let t = step as f32 / steps;
+    for step in 0..=steps {
+        let t = if steps == 0 {
+            0.0
+        } else {
+            step as f32 / steps as f32
+        };
         let cx = from.0 + delta.0 * t;
         let cy = from.1 + delta.1 * t;
         let min_x = ((cx - radius).floor() as i64).max(0);

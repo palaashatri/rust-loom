@@ -95,39 +95,61 @@ fn pick_bundled_face(bold: bool, italic: bool) -> Result<Arc<LoadedFace>, String
     slot.get_or_init(|| load_bundled_face(bold, italic)).clone()
 }
 
-fn raster_cache() -> &'static Mutex<Vec<(u64, RgbaImage)>> {
-    static CACHE: OnceLock<Mutex<Vec<(u64, RgbaImage)>>> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(Vec::new()))
+const MAX_RASTER_CACHE_BYTES: usize = 32 * 1024 * 1024;
+const MAX_TEXT_TILE_DIM: u32 = 2048;
+
+struct RasterCache {
+    entries: Vec<(u64, Arc<RgbaImage>)>,
+    total_bytes: usize,
 }
 
-fn cache_lookup(key: u64) -> Option<RgbaImage> {
+fn raster_cache() -> &'static Mutex<RasterCache> {
+    static CACHE: OnceLock<Mutex<RasterCache>> = OnceLock::new();
+    CACHE.get_or_init(|| {
+        Mutex::new(RasterCache {
+            entries: Vec::new(),
+            total_bytes: 0,
+        })
+    })
+}
+
+fn cache_lookup(key: u64) -> Option<Arc<RgbaImage>> {
     let mut guard = raster_cache().lock().ok()?;
-    let pos = guard.iter().position(|(k, _)| *k == key)?;
-    let item = guard.remove(pos);
+    let pos = guard.entries.iter().position(|(k, _)| *k == key)?;
+    let item = guard.entries.remove(pos);
     let img = item.1.clone();
-    guard.push(item);
+    guard.entries.push(item);
     Some(img)
 }
 
-fn cache_insert(key: u64, image: &RgbaImage) {
+fn cache_insert(key: u64, image: Arc<RgbaImage>) {
+    let bytes = image.pixels.len();
+    if bytes > MAX_RASTER_CACHE_BYTES {
+        return;
+    }
     if let Ok(mut guard) = raster_cache().lock() {
-        if guard.len() >= 16 {
-            guard.remove(0);
+        while guard.entries.len() >= 16 || guard.total_bytes + bytes > MAX_RASTER_CACHE_BYTES {
+            if guard.entries.is_empty() {
+                break;
+            }
+            let (_, evicted) = guard.entries.remove(0);
+            guard.total_bytes = guard.total_bytes.saturating_sub(evicted.pixels.len());
         }
-        guard.push((key, image.clone()));
+        guard.total_bytes += bytes;
+        guard.entries.push((key, image));
     }
 }
 
-/// Rasterizes a `TextLayerSpec` into a straight-alpha `RgbaImage` of size `doc_w x doc_h`.
-pub fn rasterize_text_layer(
+/// Rasterizes a `TextLayerSpec` into a shared cached `Arc<RgbaImage>`.
+pub(crate) fn rasterize_text_layer_cached(
     spec: &TextLayerSpec,
     doc_w: u32,
     doc_h: u32,
-) -> Result<RgbaImage, String> {
+) -> Result<Arc<RgbaImage>, String> {
     let w = doc_w.max(1);
     let h = doc_h.max(1);
     if spec.text.trim().is_empty() || spec.font_size <= 0.0 {
-        return RgbaImage::transparent(w, h);
+        return Ok(Arc::new(RgbaImage::transparent(w, h)?));
     }
     let mut hasher = DefaultHasher::new();
     0u8.hash(&mut hasher);
@@ -151,12 +173,6 @@ pub fn rasterize_text_layer(
     let line_height = font_size * 1.25;
     let settings = ShapeSettings::default();
     let limits = RasterLimits::default();
-    let bounds = RasterTileBounds {
-        origin_x_px: 0,
-        origin_y_px: 0,
-        width_px: out.width,
-        height_px: out.height,
-    };
 
     for (line_idx, line) in spec.text.split('\n').enumerate() {
         if line.is_empty() {
@@ -165,53 +181,101 @@ pub fn rasterize_text_layer(
         let shaped = face.shape(line, font_size, &settings);
         let baseline_y =
             f64::from(spec.y) + f64::from(font_size) + (line_idx as f64) * f64::from(line_height);
-        let run = RasterRun {
-            face: &face,
-            shaped: &shaped,
-            font_size_units: font_size,
-            pixels_per_unit: 1.0,
-            origin_x_px: f64::from(spec.x),
-            baseline_y_px: baseline_y,
-            variations: &[],
-            synthetic_bold: false,
-            synthetic_italic: false,
-            color: spec.color,
-        };
-        let tile = rasterize_glyph_tile(&[run], bounds, limits)
-            .map_err(|e| format!("text rasterization failed: {e}"))?;
-        // Un-premultiply and alpha-over onto `out`.
-        for (dst, src) in out
-            .pixels
-            .chunks_exact_mut(4)
-            .zip(tile.rgba_premultiplied.chunks_exact(4))
-        {
-            let sa = src[3];
-            if sa == 0 {
-                continue;
+        let est_w = (line.chars().count() as f32 * font_size * 0.9 + font_size * 2.0).ceil();
+        let line_x0 = (spec.x.floor() as i64 - font_size.ceil() as i64).clamp(0, w as i64) as u32;
+        let line_y0 =
+            ((baseline_y - f64::from(font_size) * 1.3).floor() as i64).clamp(0, h as i64) as u32;
+        let line_x1 = ((spec.x + est_w).ceil() as i64).clamp(0, w as i64) as u32;
+        let line_y1 =
+            ((baseline_y + f64::from(font_size) * 0.5).ceil() as i64).clamp(0, h as i64) as u32;
+        if line_x0 >= line_x1 || line_y0 >= line_y1 {
+            continue;
+        }
+
+        let mut ty = line_y0;
+        while ty < line_y1 {
+            let th = (line_y1 - ty).min(MAX_TEXT_TILE_DIM);
+            let mut tx = line_x0;
+            while tx < line_x1 {
+                let tw = (line_x1 - tx).min(MAX_TEXT_TILE_DIM);
+                let bounds = RasterTileBounds {
+                    origin_x_px: i64::from(tx),
+                    origin_y_px: i64::from(ty),
+                    width_px: tw,
+                    height_px: th,
+                };
+                let run = RasterRun {
+                    face: &face,
+                    shaped: &shaped,
+                    font_size_units: font_size,
+                    pixels_per_unit: 1.0,
+                    origin_x_px: f64::from(spec.x),
+                    baseline_y_px: baseline_y,
+                    variations: &[],
+                    synthetic_bold: false,
+                    synthetic_italic: false,
+                    color: spec.color,
+                };
+                let tile = rasterize_glyph_tile(&[run], bounds, limits)
+                    .map_err(|e| format!("text rasterization failed: {e}"))?;
+                for row in 0..th {
+                    let dst_y = (ty + row) as usize;
+                    let src_row_start = row as usize * tw as usize * 4;
+                    let dst_row_start = (dst_y * w as usize + tx as usize) * 4;
+                    for col in 0..tw as usize {
+                        let si = src_row_start + col * 4;
+                        let sa = tile.rgba_premultiplied[si + 3];
+                        if sa == 0 {
+                            continue;
+                        }
+                        let di = dst_row_start + col * 4;
+                        let s_alpha = f32::from(sa) / 255.0;
+                        let sr =
+                            (f32::from(tile.rgba_premultiplied[si]) / s_alpha).clamp(0.0, 255.0);
+                        let sg = (f32::from(tile.rgba_premultiplied[si + 1]) / s_alpha)
+                            .clamp(0.0, 255.0);
+                        let sb = (f32::from(tile.rgba_premultiplied[si + 2]) / s_alpha)
+                            .clamp(0.0, 255.0);
+                        let d_alpha = f32::from(out.pixels[di + 3]) / 255.0;
+                        let out_a = s_alpha + d_alpha * (1.0 - s_alpha);
+                        if out_a <= f32::EPSILON {
+                            continue;
+                        }
+                        out.pixels[di] = ((sr * s_alpha
+                            + f32::from(out.pixels[di]) * d_alpha * (1.0 - s_alpha))
+                            / out_a)
+                            .round()
+                            .clamp(0.0, 255.0) as u8;
+                        out.pixels[di + 1] = ((sg * s_alpha
+                            + f32::from(out.pixels[di + 1]) * d_alpha * (1.0 - s_alpha))
+                            / out_a)
+                            .round()
+                            .clamp(0.0, 255.0) as u8;
+                        out.pixels[di + 2] = ((sb * s_alpha
+                            + f32::from(out.pixels[di + 2]) * d_alpha * (1.0 - s_alpha))
+                            / out_a)
+                            .round()
+                            .clamp(0.0, 255.0) as u8;
+                        out.pixels[di + 3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
+                    }
+                }
+                tx += tw;
             }
-            let s_alpha = f32::from(sa) / 255.0;
-            let sr = (f32::from(src[0]) / s_alpha).clamp(0.0, 255.0);
-            let sg = (f32::from(src[1]) / s_alpha).clamp(0.0, 255.0);
-            let sb = (f32::from(src[2]) / s_alpha).clamp(0.0, 255.0);
-            let d_alpha = f32::from(dst[3]) / 255.0;
-            let out_a = s_alpha + d_alpha * (1.0 - s_alpha);
-            if out_a <= f32::EPSILON {
-                continue;
-            }
-            dst[0] = ((sr * s_alpha + f32::from(dst[0]) * d_alpha * (1.0 - s_alpha)) / out_a)
-                .round()
-                .clamp(0.0, 255.0) as u8;
-            dst[1] = ((sg * s_alpha + f32::from(dst[1]) * d_alpha * (1.0 - s_alpha)) / out_a)
-                .round()
-                .clamp(0.0, 255.0) as u8;
-            dst[2] = ((sb * s_alpha + f32::from(dst[2]) * d_alpha * (1.0 - s_alpha)) / out_a)
-                .round()
-                .clamp(0.0, 255.0) as u8;
-            dst[3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
+            ty += th;
         }
     }
-    cache_insert(cache_key, &out);
-    Ok(out)
+    let arc = Arc::new(out);
+    cache_insert(cache_key, arc.clone());
+    Ok(arc)
+}
+
+/// Rasterizes a `TextLayerSpec` into a straight-alpha `RgbaImage` of size `doc_w x doc_h`.
+pub fn rasterize_text_layer(
+    spec: &TextLayerSpec,
+    doc_w: u32,
+    doc_h: u32,
+) -> Result<RgbaImage, String> {
+    Ok((*rasterize_text_layer_cached(spec, doc_w, doc_h)?).clone())
 }
 
 fn sdf_rounded_rect(px: f32, py: f32, rect: Rect, radius: f32) -> f32 {
@@ -234,8 +298,14 @@ fn sdf_ellipse(px: f32, py: f32, rect: Rect) -> f32 {
     let ry = (rect.height * 0.5).max(0.5);
     let nx = (px - cx) / rx;
     let ny = (py - cy) / ry;
-    let d = (nx * nx + ny * ny).sqrt();
-    (d - 1.0) * rx.min(ry)
+    let k0 = (nx * nx + ny * ny).sqrt();
+    if k0 <= 1e-6 {
+        return -rx.min(ry);
+    }
+    let gx = nx / rx;
+    let gy = ny / ry;
+    let k1 = (gx * gx + gy * gy).sqrt();
+    k0 * (k0 - 1.0) / k1.max(1e-6)
 }
 
 fn sdf_segment(px: f32, py: f32, x0: f32, y0: f32, x1: f32, y1: f32) -> f32 {
@@ -254,12 +324,12 @@ fn sdf_segment(px: f32, py: f32, x0: f32, y0: f32, x1: f32, y1: f32) -> f32 {
     (dx * dx + dy * dy).sqrt()
 }
 
-/// Rasterizes a `VectorLayerSpec` with 2x2 supersampled antialiasing.
-pub fn rasterize_vector_layer(
+/// Rasterizes a `VectorLayerSpec` into a shared cached `Arc<RgbaImage>`.
+pub(crate) fn rasterize_vector_layer_cached(
     spec: &VectorLayerSpec,
     doc_w: u32,
     doc_h: u32,
-) -> Result<RgbaImage, String> {
+) -> Result<Arc<RgbaImage>, String> {
     let w = doc_w.max(1);
     let h = doc_h.max(1);
     let mut hasher = DefaultHasher::new();
@@ -364,6 +434,16 @@ pub fn rasterize_vector_layer(
             }
         }
     }
-    cache_insert(cache_key, &out);
-    Ok(out)
+    let arc = Arc::new(out);
+    cache_insert(cache_key, arc.clone());
+    Ok(arc)
+}
+
+/// Rasterizes a `VectorLayerSpec` with 2x2 supersampled antialiasing.
+pub fn rasterize_vector_layer(
+    spec: &VectorLayerSpec,
+    doc_w: u32,
+    doc_h: u32,
+) -> Result<RgbaImage, String> {
+    Ok((*rasterize_vector_layer_cached(spec, doc_w, doc_h)?).clone())
 }

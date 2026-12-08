@@ -53,6 +53,10 @@ export component PhotoInspector inherits LoomPanel {
     in property <bool> compare-original: false;
     in property <bool> active-has-mask: false;
     in-out property <bool> edit-mask: false;
+    in-out property <string> text-draft: "Loom Photo";
+    in-out property <float> text-size: 36.0;
+    in-out property <bool> text-bold: true;
+    in-out property <bool> text-italic: false;
     in-out property <float> jpeg-quality: 90.0;
     in-out property <float> brush-size: 10.0;
     in-out property <float> brush-hardness: 75.0;
@@ -256,6 +260,10 @@ export component PhotoInspector inherits LoomPanel {
                     active-is-pixel: root.active-layer-transform-enabled;
                     active-has-mask: root.active-has-mask;
                     edit-mask <=> root.edit-mask;
+                    text-draft <=> root.text-draft;
+                    text-size <=> root.text-size;
+                    text-bold <=> root.text-bold;
+                    text-italic <=> root.text-italic;
                     brush-size <=> root.brush-size;
                     brush-hardness <=> root.brush-hardness;
                     brush-opacity <=> root.brush-opacity;

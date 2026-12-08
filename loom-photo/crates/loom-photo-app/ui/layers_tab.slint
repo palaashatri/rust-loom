@@ -51,14 +51,12 @@ export component PhotoLayersTab inherits VerticalLayout {
         LoomIconButton { icon: "trash"; tooltip: "Delete Layer"; enabled: root.layer-labels.length > 1; clicked => { root.remove-layer(); } }
     }
     HorizontalLayout {
-        height: 28px;
         vertical-stretch: 0;
         spacing: Theme.tokens.space.xs;
         LoomButton { label: "Rename..."; size: "sm"; clicked => { root.rename-layer(); } }
         LoomButton { label: root.active-layer-locked ? "Unlock" : "Lock"; size: "sm"; selected: root.active-layer-locked; clicked => { root.toggle-layer-lock(); } }
     }
     HorizontalLayout {
-        height: 28px;
         vertical-stretch: 0;
         spacing: Theme.tokens.space.xs;
         LoomButton { label: "Merge Down"; size: "sm"; enabled: root.can-move-down; clicked => { root.merge-down(); } }
@@ -68,9 +66,10 @@ export component PhotoLayersTab inherits VerticalLayout {
     LoomSectionHeader { title: "Compositing"; }
     LoomSegmentedControl {
         items: ["Normal", "Multiply", "Screen", "Overlay"];
-        current: root.active-blend-mode == "Multiply" ? 1
+        current: root.active-blend-mode == "Normal" ? 0
+            : root.active-blend-mode == "Multiply" ? 1
             : root.active-blend-mode == "Screen" ? 2
-            : root.active-blend-mode == "Overlay" ? 3 : 0;
+            : root.active-blend-mode == "Overlay" ? 3 : -1;
         selected(idx) => {
             root.blend-mode-changed(idx == 1 ? "Multiply" : idx == 2 ? "Screen" : idx == 3 ? "Overlay" : "Normal");
         }

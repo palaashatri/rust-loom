@@ -8,6 +8,64 @@ use loom_desktop::{
     MenuBarService, MenuItem, MenuShortcut, NativeMenuBar,
 };
 
+pub(crate) const SUPPORTED_COMMANDS: &[&str] = &[
+    "file.new",
+    "file.open",
+    "file.save",
+    "file.save_as",
+    "file.import_image",
+    "file.export_png",
+    "file.export_jpeg",
+    "file.export_ora",
+    "edit.undo",
+    "edit.redo",
+    "edit.select_all",
+    "edit.deselect",
+    "edit.delete_selection",
+    "image.auto_enhance",
+    "image.auto_levels",
+    "image.flip_h",
+    "image.flip_v",
+    "image.rotate_90",
+    "image.flatten",
+    "layer.new",
+    "layer.adjustment",
+    "layer.duplicate",
+    "layer.rename",
+    "layer.lock",
+    "layer.merge_down",
+    "layer.delete",
+    "layer.move_up",
+    "layer.move_down",
+    "filter.blur",
+    "filter.sharpen",
+    "filter.high_pass",
+    "filter.vignette",
+    "filter.grain",
+    "filter.split_toning",
+    "view.inspector",
+    "view.layers",
+    "view.compare",
+    "view.grid",
+    "view.perf_hud",
+    "view.zoom_in",
+    "view.zoom_out",
+    "view.zoom_actual",
+    "theme.dark",
+    "theme.light",
+    "theme.high-contrast",
+    "theme.high-contrast-light",
+    "theme.nord",
+    "theme.catppuccin-mocha",
+    "theme.catppuccin-latte",
+    "theme.monokai-dark",
+    "theme.monokai-light",
+    "theme.solarized-dark",
+    "theme.solarized-light",
+    "theme.system",
+    "app.palette",
+];
+
 pub(crate) fn build_photo_menu_bar(app: &PhotoApp) -> MenuBar {
     let mut menu_bar = build_standard_menu_bar(
         "Loom Photo",
@@ -99,63 +157,16 @@ pub(crate) fn build_photo_menu_bar(app: &PhotoApp) -> MenuBar {
             ),
         ],
     );
-    menu_bar.disable_items_except([
-        "file.new",
-        "file.open",
-        "file.save",
-        "file.save_as",
-        "file.import_image",
-        "file.export_png",
-        "file.export_jpeg",
-        "file.export_ora",
-        "edit.undo",
-        "edit.redo",
-        "edit.select_all",
-        "edit.deselect",
-        "edit.delete_selection",
-        "image.auto_enhance",
-        "image.auto_levels",
-        "image.flip_h",
-        "image.flip_v",
-        "image.rotate_90",
-        "image.flatten",
-        "layer.new",
-        "layer.adjustment",
-        "layer.duplicate",
-        "layer.rename",
-        "layer.lock",
-        "layer.merge_down",
-        "layer.delete",
-        "layer.move_up",
-        "layer.move_down",
-        "filter.blur",
-        "filter.sharpen",
-        "filter.high_pass",
-        "filter.vignette",
-        "filter.grain",
-        "filter.split_toning",
-        "view.inspector",
-        "view.layers",
-        "view.compare",
-        "view.grid",
-        "view.perf_hud",
-        "view.zoom_in",
-        "view.zoom_out",
-        "view.zoom_actual",
-        "theme.dark",
-        "theme.light",
-        "theme.high-contrast",
-        "theme.high-contrast-light",
-        "theme.nord",
-        "theme.catppuccin-mocha",
-        "theme.catppuccin-latte",
-        "theme.monokai-dark",
-        "theme.monokai-light",
-        "theme.solarized-dark",
-        "theme.solarized-light",
-        "theme.system",
-        "app.palette",
-    ]);
+    menu_bar.disable_items_except(SUPPORTED_COMMANDS.iter().copied());
+    for menu in &mut menu_bar.menus {
+        for item in &mut menu.items {
+            if let MenuItem::Action { id, label, .. } = item {
+                if id == "view.zoom_actual" {
+                    *label = "Fit to Window".into();
+                }
+            }
+        }
+    }
     menu_bar
 }
 
@@ -245,7 +256,9 @@ pub(crate) fn sync_menu_state_result(
 ) -> Result<(), DesktopError> {
     rebuild_palette(app, app.get_palette_query().as_str());
     let projection = menu_projection(menu_service, app, state)?;
-    menu_service.sync_command_states(&projection)
+    menu_service.sync_command_states(&projection)?;
+    let _ = sync(app, menu_service);
+    Ok(())
 }
 
 pub(crate) fn sync_menu_state(menu_service: &NativeMenuBar, app: &PhotoApp, state: &GuiState) {
@@ -303,7 +316,11 @@ pub(crate) fn dispatch_command(app: &PhotoApp, id: &str) -> bool {
             let z = app.get_zoom_value();
             app.set_zoom_value((z - 25.0).max(25.0));
         }
-        "view.zoom_actual" => app.set_zoom_value(100.0),
+        "view.zoom_actual" => {
+            app.set_zoom_value(72.0);
+            app.set_viewport_pan_x(0.0);
+            app.set_viewport_pan_y(0.0);
+        }
         id if id.starts_with("theme.") => {
             app.invoke_apply_theme((&id["theme.".len()..]).into());
         }
@@ -398,3 +415,5 @@ pub(crate) fn schedule_menu_action(
             ))
         })
 }
+
+loom_desktop::local_menu_bindings!(PhotoApp, SUPPORTED_COMMANDS, set_status_right);

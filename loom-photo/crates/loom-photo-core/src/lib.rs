@@ -996,9 +996,9 @@ impl RgbaImage {
                 let src_y = cy + (dy * distortion * config.scale) * norm_factor;
 
                 if src_x >= 0.0
-                    && src_x < (self.width - 1) as f32
+                    && src_x <= (self.width - 1) as f32
                     && src_y >= 0.0
-                    && src_y < (self.height - 1) as f32
+                    && src_y <= (self.height - 1) as f32
                 {
                     let x0 = src_x.floor() as u32;
                     let y0 = src_y.floor() as u32;
@@ -1869,7 +1869,18 @@ impl PhotoCanvas {
                 let spec = layer.vector_spec.as_ref()?;
                 let transform = self.document.canvas_transform.compose(layer.transform);
                 transform.validate().ok()?;
-                spec.rect.transformed_bounds(transform)
+                let stroke_half = if spec.stroke.is_some() {
+                    spec.stroke_width.max(0.0) * 0.5
+                } else {
+                    0.0
+                };
+                let rect = Rect::new(
+                    spec.rect.x - stroke_half,
+                    spec.rect.y - stroke_half,
+                    spec.rect.width + stroke_half * 2.0,
+                    spec.rect.height + stroke_half * 2.0,
+                );
+                rect.transformed_bounds(transform)
             }
             LayerKind::Text => {
                 let spec = layer.text_spec.as_ref()?;
@@ -1982,8 +1993,10 @@ impl PhotoCanvas {
 pub struct PhotoSession {
     /// Current nondestructive canvas.
     pub canvas: PhotoCanvas,
-    undo: Vec<PhotoCanvas>,
-    redo: Vec<PhotoCanvas>,
+    undo: Vec<(u64, PhotoCanvas)>,
+    redo: Vec<(u64, PhotoCanvas)>,
+    current_rev: u64,
+    next_rev: u64,
     history_limit: usize,
 }
 
@@ -1994,8 +2007,21 @@ impl PhotoSession {
             canvas,
             undo: Vec::new(),
             redo: Vec::new(),
+            current_rev: 0,
+            next_rev: 1,
             history_limit: 32,
         }
+    }
+
+    /// Returns the current history revision ID (restored on undo/redo).
+    pub fn current_revision(&self) -> u64 {
+        self.current_rev
+    }
+
+    /// Advances the current revision ID for an uncheckpointed edit.
+    pub fn bump_revision(&mut self) {
+        self.current_rev = self.next_rev;
+        self.next_rev = self.next_rev.wrapping_add(1);
     }
 
     /// Returns whether undo is currently possible.
@@ -2010,29 +2036,36 @@ impl PhotoSession {
 
     /// Stores the current canvas before a mutation.
     pub fn checkpoint(&mut self) {
-        self.undo.push(self.canvas.clone());
+        self.undo.push((self.current_rev, self.canvas.clone()));
         if self.undo.len() > self.history_limit {
             self.undo.remove(0);
         }
+        self.current_rev = self.next_rev;
+        self.next_rev = self.next_rev.wrapping_add(1);
         self.redo.clear();
     }
 
     /// Restores the previous canvas state.
     pub fn undo(&mut self) -> bool {
-        let Some(previous) = self.undo.pop() else {
+        let Some((prev_rev, previous)) = self.undo.pop() else {
             return false;
         };
+        let cur_rev = self.current_rev;
         self.redo
-            .push(std::mem::replace(&mut self.canvas, previous));
+            .push((cur_rev, std::mem::replace(&mut self.canvas, previous)));
+        self.current_rev = prev_rev;
         true
     }
 
     /// Reapplies the next canvas state.
     pub fn redo(&mut self) -> bool {
-        let Some(next) = self.redo.pop() else {
+        let Some((next_rev, next)) = self.redo.pop() else {
             return false;
         };
-        self.undo.push(std::mem::replace(&mut self.canvas, next));
+        let cur_rev = self.current_rev;
+        self.undo
+            .push((cur_rev, std::mem::replace(&mut self.canvas, next)));
+        self.current_rev = next_rev;
         true
     }
 
@@ -2478,7 +2511,27 @@ pub fn clone_stamp(
     if config.radius <= 0.0 || config.opacity.clamp(0.0, 1.0) <= 0.0 {
         return;
     }
-    let snapshot = canvas.clone();
+    let min_dx = (from.0.min(to.0) - config.radius).floor() as i64;
+    let min_dy = (from.1.min(to.1) - config.radius).floor() as i64;
+    let max_dx = (from.0.max(to.0) + config.radius).ceil() as i64;
+    let max_dy = (from.1.max(to.1) + config.radius).ceil() as i64;
+    let src_x0 = (min_dx + source_offset.0.floor() as i64).clamp(0, canvas.width as i64);
+    let src_y0 = (min_dy + source_offset.1.floor() as i64).clamp(0, canvas.height as i64);
+    let src_x1 = (max_dx + source_offset.0.ceil() as i64 + 1).clamp(0, canvas.width as i64);
+    let src_y1 = (max_dy + source_offset.1.ceil() as i64 + 1).clamp(0, canvas.height as i64);
+    if src_x0 >= src_x1 || src_y0 >= src_y1 {
+        return;
+    }
+    let crop_w = (src_x1 - src_x0) as usize;
+    let crop_h = (src_y1 - src_y0) as usize;
+    let mut src_crop = vec![0u8; crop_w * crop_h * 4];
+    for ry in 0..crop_h {
+        let sy = src_y0 as usize + ry;
+        let src_start = (sy * canvas.width as usize + src_x0 as usize) * 4;
+        let dst_start = ry * crop_w * 4;
+        src_crop[dst_start..dst_start + crop_w * 4]
+            .copy_from_slice(&canvas.pixels[src_start..src_start + crop_w * 4]);
+    }
     let delta = (to.0 - from.0, to.1 - from.1);
     let length = (delta.0 * delta.0 + delta.1 * delta.1).sqrt();
     let spacing = spacing.abs().max(1e-3);
@@ -2508,12 +2561,16 @@ pub fn clone_stamp(
                 // Source sample coordinates (integer center sampling)
                 let sx = (x as f32 + source_offset.0) as i64;
                 let sy = (y as f32 + source_offset.1) as i64;
-                if sx < 0 || sy < 0 || sx >= snapshot.width as i64 || sy >= snapshot.height as i64 {
+                if sx < src_x0 || sy < src_y0 || sx >= src_x1 || sy >= src_y1 {
                     continue;
                 }
-                let Some(sample) = snapshot.pixel(sx as u32, sy as u32) else {
-                    continue;
-                };
+                let ci = ((sy - src_y0) as usize * crop_w + (sx - src_x0) as usize) * 4;
+                let sample = [
+                    src_crop[ci],
+                    src_crop[ci + 1],
+                    src_crop[ci + 2],
+                    src_crop[ci + 3],
+                ];
                 let x = x as u32;
                 let y = y as u32;
                 let Some(destination) = canvas.pixel(x, y) else {
@@ -3005,7 +3062,7 @@ impl PhotoDocument {
                 .map(|kind| format!(" adjustment=\"{}\"", kind))
                 .unwrap_or_default();
             xml.push_str(&format!(
-                "    <layer name=\"{}\"{} opacity=\"{:.2}\" visibility=\"{}\"{}\n",
+                "    <layer name=\"{}\"{} opacity=\"{:.2}\" visibility=\"{}\"{} />\n",
                 xml_escape_attr(&layer.name),
                 src,
                 layer.opacity.clamp(0.0, 1.0),
@@ -4242,9 +4299,9 @@ mod tests {
         let xml = doc.to_openraster_stack_xml();
         let expected = "<image w=\"800\" h=\"600\" xres=\"300\" yres=\"300\">\n\
                         \x20 <stack>\n\
-                        \x20   <layer name=\"Background\" src=\"layers/layer-bg.png\" opacity=\"1.00\" visibility=\"visible\"\n\
-                        \x20   <layer name=\"Title &amp; &lt;Sub&gt;\" src=\"layers/layer-title.png\" opacity=\"0.50\" visibility=\"visible\"\n\
-                        \x20   <layer name=\"Notes\" src=\"layers/layer-notes.png\" opacity=\"1.00\" visibility=\"hidden\"\n\
+                        \x20   <layer name=\"Background\" src=\"layers/layer-bg.png\" opacity=\"1.00\" visibility=\"visible\" />\n\
+                        \x20   <layer name=\"Title &amp; &lt;Sub&gt;\" src=\"layers/layer-title.png\" opacity=\"0.50\" visibility=\"visible\" />\n\
+                        \x20   <layer name=\"Notes\" src=\"layers/layer-notes.png\" opacity=\"1.00\" visibility=\"hidden\" />\n\
                         \x20 </stack>\n\
                         </image>\n";
         assert_eq!(xml, expected, "manifest mismatch:\n{xml}");

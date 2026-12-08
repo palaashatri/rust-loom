@@ -416,12 +416,13 @@ fn photo_menu_uses_canonical_commands_and_disables_unhandled_items() {
         "view.zoom_actual",
         "layer.duplicate",
     ] {
-        if let Some(item) = menu.find_item(id) {
-            assert!(
-                item.is_enabled(),
-                "handled Photo command {id} must be enabled"
-            );
-        }
+        let item = menu
+            .find_item(id)
+            .unwrap_or_else(|| panic!("missing Photo command {id}"));
+        assert!(
+            item.is_enabled(),
+            "handled Photo command {id} must be enabled"
+        );
     }
 }
 

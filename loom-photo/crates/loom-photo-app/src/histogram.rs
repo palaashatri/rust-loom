@@ -70,10 +70,16 @@ pub(crate) fn render_histogram_from_bins(
         }
     }
 
-    let mut peak = 1.0f32;
+    let mut peak = 0.0f32;
     for bin in 2..254 {
         peak = peak.max(r_s[bin]).max(g_s[bin]).max(b_s[bin]).max(l_s[bin]);
     }
+    if peak <= 1.0 {
+        for bin in 0..256 {
+            peak = peak.max(r_s[bin]).max(g_s[bin]).max(b_s[bin]).max(l_s[bin]);
+        }
+    }
+    let peak = peak.max(1.0);
 
     for x in 0..HIST_WIDTH {
         let bin = (((x as f32 / (HIST_WIDTH - 1) as f32) * 255.0).round() as usize).min(255);

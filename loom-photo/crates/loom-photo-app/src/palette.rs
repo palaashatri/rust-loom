@@ -18,6 +18,7 @@ pub(crate) fn palette_action_enabled(app: &PhotoApp, action: &PaletteAction) -> 
             }
         }
         PaletteAction::ToggleInspector => app.get_inspector_available(),
+        PaletteAction::RemoveLayer => app.get_layer_labels().row_count() > 1,
         _ => true,
     }
 }
@@ -187,6 +188,14 @@ pub(crate) fn master_palette(app: &PhotoApp) -> Vec<PaletteCommand> {
 }
 
 pub(crate) fn rebuild_palette(app: &PhotoApp, query: &str) {
+    let prev_idx = app.get_palette_selected();
+    let prev_id = if prev_idx >= 0 {
+        app.get_palette_commands()
+            .row_data(prev_idx as usize)
+            .map(|item| item.id)
+    } else {
+        None
+    };
     let query_lower = query.trim().to_lowercase();
     let items: Vec<CommandPaletteItem> = master_palette(app)
         .into_iter()
@@ -202,14 +211,18 @@ pub(crate) fn rebuild_palette(app: &PhotoApp, query: &str) {
             enabled: true,
         })
         .collect();
+    let next_selected = prev_id
+        .and_then(|id| items.iter().position(|item| item.id == id))
+        .map(|idx| idx as i32)
+        .unwrap_or_else(|| {
+            if items.is_empty() {
+                0
+            } else {
+                prev_idx.clamp(0, items.len() as i32 - 1)
+            }
+        });
     app.set_palette_commands(Rc::new(VecModel::from(items)).into());
-    let count = app.get_palette_commands().row_count() as i32;
-    let selected = app.get_palette_selected();
-    if selected >= count && count > 0 {
-        app.set_palette_selected(count - 1);
-    } else if count == 0 {
-        app.set_palette_selected(0);
-    }
+    app.set_palette_selected(next_selected);
 }
 
 pub(crate) fn wire_palette(app: &PhotoApp) {

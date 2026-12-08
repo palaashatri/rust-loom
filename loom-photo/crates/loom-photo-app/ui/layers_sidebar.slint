@@ -151,7 +151,7 @@ export component PhotoLayersSidebar inherits LoomPanel {
             LoomIconButton { icon: "trash"; tooltip: "Delete Layer"; enabled: root.layers.length > 1; clicked => { root.remove-layer(); } }
         }
 
-        Flickable {
+        layer-scroll := Flickable {
             min-height: 80px;
             max-height: 10000px;
             vertical-stretch: 1;
@@ -168,7 +168,7 @@ export component PhotoLayersSidebar inherits LoomPanel {
                     edit-mask: root.edit-mask;
                     clicked-row => { root.select-layer(idx); }
                     toggle-visibility => { root.toggle-layer-visibility(idx); }
-                    context-menu(mx, my) => { root.layer-context-menu(idx, mx, my + idx * 48px); }
+                    context-menu(mx, my) => { root.layer-context-menu(idx, mx, my + idx * 48px + layer-scroll.viewport-y); }
                 }
             }
         }
