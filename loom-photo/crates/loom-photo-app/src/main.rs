@@ -32,6 +32,7 @@ mod layer_ops;
 mod macos_chrome;
 mod menus;
 mod palette;
+mod pixelmator_callbacks;
 mod pro_callbacks;
 mod sample_doc;
 use journey::run_journey;
@@ -495,6 +496,7 @@ fn refresh_photo_with_cache(
         composite
     };
     app.set_preview_image(histogram::preview_with_checkerboard(&preview, dark_theme));
+    pixelmator_callbacks::sync_studio_state(app, session, dark_theme, mode);
     desktop_polish::finish_perf_frame(perf_start);
     let has_renderable_content = pixel_payloads > 0
         || document
@@ -558,9 +560,7 @@ fn configure_direction(app: &PhotoApp, rtl: bool) {
     app.set_rtl(rtl);
 }
 
-/// Resolve a tool command into the independent paint/select index and viewport
-/// pan mode. Pan must not reuse the Brush index: doing so makes a palette Pan
-/// invocation silently change the active toolbar tool.
+/// Resolve a tool command into `(active_tool, pan_mode)`.
 fn photo_tool_state(tool: &str) -> (i32, bool) {
     match tool.trim().to_ascii_lowercase().as_str() {
         "pan" => (0, true),
@@ -572,6 +572,7 @@ fn photo_tool_state(tool: &str) -> (i32, bool) {
         "wand" => (2, false),
         "text" => (7, false),
         "shape" | "vector" => (8, false),
+        "repair" => (9, false),
         _ => (0, false),
     }
 }
@@ -1992,6 +1993,7 @@ fn wire_all_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
     wire_export_callbacks(app, state);
     desktop_polish::wire_desktop_polish(app);
     pro_callbacks::wire_pro_callbacks(app, state);
+    pixelmator_callbacks::wire(app, state);
 
     wire_responsive_layout(app, state.clone());
     wire_add_layer_callback(app, state);

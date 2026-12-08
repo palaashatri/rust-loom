@@ -74,6 +74,7 @@ export component PhotoToolRail inherits Rectangle {
         LoomIconButton { icon: "brush"; tooltip: "Brush (B)"; selected: root.active-tool == 1 && !root.pan-mode; clicked => { root.select-tool("brush"); } }
         RailToolButton { icon: "eraser"; tooltip: "Eraser (E)"; selected: root.active-tool == 4 && !root.pan-mode; clicked => { root.select-tool("eraser"); } }
         RailToolButton { icon: "stamp"; tooltip: "Clone Stamp (S)"; selected: root.active-tool == 5 && !root.pan-mode; clicked => { root.select-tool("clone"); } }
+        RailToolButton { icon: "repair"; tooltip: "Repair / Spot Heal (R)"; selected: root.active-tool == 9 && !root.pan-mode; clicked => { root.select-tool("repair"); } }
         RailToolButton { icon: "eyedropper"; tooltip: "Eyedropper (I)"; selected: root.active-tool == 3 && !root.pan-mode; clicked => { root.select-tool("eyedropper"); } }
         LoomIconButton { icon: "text"; tooltip: "Text Tool (T)"; selected: root.active-tool == 7 && !root.pan-mode; clicked => { root.select-tool("text"); } }
         LoomIconButton { icon: "shape"; tooltip: "Shape Tool (U)"; selected: root.active-tool == 8 && !root.pan-mode; clicked => { root.select-tool("shape"); } }

@@ -6,58 +6,33 @@ import { PhotoCanvas, PhotoStatusBar } from "photo_components.slint";
 import { PhotoLayerItem } from "layers_sidebar.slint";
 import { PhotoWorkspacePane } from "canvas_pane.slint";
 import { PhotoOverlays } from "overlays.slint";
-import {
-    LoomButton, LocalMenu, LocalMenuBar, LocalMenuEntry,
-} from "foundation.slint";
-
+import { PhotoStudioState } from "studio_state.slint";
+import { LoomButton, LocalMenu, LocalMenuBar, LocalMenuEntry } from "foundation.slint";
 export { Theme, ResponsivePolicy } from "theme.slint";
-export {
-    LocalMenu, LocalMenuEntry, LoomToasts, LoomToastItem, LoomPerfHudState, LoomPanelLayout,
-} from "foundation.slint";
+export { PhotoStudioState } from "studio_state.slint";
+export { LocalMenu, LocalMenuEntry, LoomToasts, LoomToastItem, LoomPerfHudState, LoomPanelLayout } from "foundation.slint";
 
 export component PhotoApp inherits Window {
-    title: "Loom Photo";
-    default-font-family: Theme.ui-font-family;
-    init => { Theme.application = "photo"; }
-    min-width: 1024px;
-    min-height: 720px;
-    preferred-width: 1280px;
-    preferred-height: 800px;
-    background: Theme.palette().canvas;
+    title: "Loom Photo"; default-font-family: Theme.ui-font-family; init => { Theme.application = "photo"; }
+    min-width: 1024px; min-height: 720px; preferred-width: 1280px; preferred-height: 800px; background: Theme.palette().canvas;
 
     in property <bool> rtl: false; changed rtl => { Theme.rtl = root.rtl; }
     in property <bool> inspector-available: true; in property <bool> icon-only-toolbar: false;
     in property <bool> labeled-toolbar: false; in property <bool> overflow-toolbar: false;
     in property <bool> inspector-action-labeled: false;
-    in-out property <bool> show-inspector: true; in-out property <bool> show-layers: true;
-    in-out property <length> layers-width: 224px; in-out property <length> inspector-width: 300px;
-    property <bool> inspector-visible: root.show-inspector && root.inspector-available; property <bool> layers-visible: root.show-layers;
-    property <bool> rail-visible: !root.icon-only-toolbar; in-out property <bool> toolbar-overflow-open: false;
+    in-out property <bool> show-inspector: true; in-out property <bool> show-layers: true; in-out property <length> layers-width: 224px; in-out property <length> inspector-width: 300px;
+    property <bool> inspector-visible: root.show-inspector && root.inspector-available; property <bool> layers-visible: root.show-layers; property <bool> rail-visible: !root.icon-only-toolbar; in-out property <bool> toolbar-overflow-open: false;
 
-    in property <bool> local-menu-visible: false;
-    in property <[string]> local-menu-labels: [];
-    in property <[LocalMenuEntry]> local-menu-items: [];
-    in property <[LocalMenuEntry]> local-menu-popup-items: [];
-    in-out property <int> local-menu-open-index: -1;
-    in-out property <int> local-menu-selected-index: -1;
+    in property <bool> local-menu-visible: false; in property <[string]> local-menu-labels: [];
+    in property <[LocalMenuEntry]> local-menu-items: []; in property <[LocalMenuEntry]> local-menu-popup-items: [];
+    in-out property <int> local-menu-open-index: -1; in-out property <int> local-menu-selected-index: -1;
     in-out property <int> local-menu-popup-selected-index: -1;
-    callback local-menu-opened(int);
-    callback local-menu-move(int);
-    callback local-menu-action(string);
-    callback request-new-dialog; callback request-quit;
+    callback local-menu-opened(int); callback local-menu-move(int); callback local-menu-action(string);
+    callback request-new-dialog; callback request-quit; callback window-resized(length);
+    changed width => { root.window-resized(root.width); if (!ResponsivePolicy.priority-2-overflow(root.width)) { root.toolbar-overflow-open = false; } }
 
-    callback window-resized(length);
-    changed width => {
-        root.window-resized(root.width);
-        if (!ResponsivePolicy.priority-2-overflow(root.width)) {
-            root.toolbar-overflow-open = false;
-        }
-    }
-
-    in property <string> project-name: "Untitled Photo"; in property <string> dimensions-text: "0 × 0";
-    in property <string> status-left: "Ready"; in property <string> status-right: "Local";
-    in property <[string]> layer-labels: []; in property <[bool]> layer-visibilities: [];
-    in property <int> active-layer-index: 0; in property <bool> can-move-up: false; in property <bool> can-move-down: false;
+    in property <string> project-name: "Untitled Photo"; in property <string> dimensions-text: "0 × 0"; in property <string> status-left: "Ready"; in property <string> status-right: "Local";
+    in property <[string]> layer-labels: []; in property <[bool]> layer-visibilities: []; in property <int> active-layer-index: 0; in property <bool> can-move-up: false; in property <bool> can-move-down: false;
     in property <string> active-blend-mode: "Normal"; in-out property <float> active-layer-opacity: 100.0;
     in property <bool> active-layer-locked: false; in property <image> preview-image;
     in property <bool> can-undo: false; in property <bool> can-redo: false; in property <bool> has-preview: false;
@@ -73,58 +48,33 @@ export component PhotoApp inherits Window {
     in property <float> selected-layer-bounds-x: 0.0; in property <float> selected-layer-bounds-y: 0.0;
     in property <float> selected-layer-bounds-width: 1.0; in property <float> selected-layer-bounds-height: 1.0;
     in property <bool> has-selected-layer-bounds: false;
-    in property <string> selection-geometry: "None";
-    in property <string> crop-geometry: "None";
+    in property <string> selection-geometry: "None"; in property <string> crop-geometry: "None";
     in property <string> active-layer-crop-geometry: "None";
-    in property <bool> has-selection: false;
-    in property <bool> has-crop: false;
-    in property <bool> has-active-layer-crop: false;
+    in property <bool> has-selection: false; in property <bool> has-crop: false; in property <bool> has-active-layer-crop: false;
 
-    in-out property <int> active-tool: 0;
-    in-out property <bool> pan-mode: false;
-    in-out property <int> inspector-tab: 0;
-    in-out property <length> inspector-scroll-y: 0px;
+    in-out property <int> active-tool: 0; in-out property <bool> pan-mode: false;
+    in-out property <int> inspector-tab: 0; in-out property <length> inspector-scroll-y: 0px;
     changed inspector-tab => { root.inspector-scroll-y = 0px; }
 
-    in-out property <float> brightness-value: 0.0;
-    in-out property <float> contrast-value: 0.0;
-    in-out property <float> saturation-value: 0.0;
-    in property <bool> brightness-enabled: false;
-    in property <bool> contrast-enabled: false;
-    in property <bool> saturation-enabled: false;
-    in property <bool> active-adj-enabled: false;
-    in property <string> active-adj-label: "Adjustment";
-    in property <string> active-adj-unit: "";
-    in property <float> active-adj-min: -100.0;
-    in property <float> active-adj-max: 100.0;
-    in-out property <float> active-adj-value: 0.0;
-    in-out property <float> curve-strength: 35.0;
-    in-out property <float> zoom-value: 72.0;
+    in-out property <float> brightness-value: 0.0; in-out property <float> contrast-value: 0.0; in-out property <float> saturation-value: 0.0;
+    in property <bool> brightness-enabled: false; in property <bool> contrast-enabled: false; in property <bool> saturation-enabled: false;
+    in property <bool> active-adj-enabled: false; in property <string> active-adj-label: "Adjustment";
+    in property <string> active-adj-unit: ""; in property <float> active-adj-min: -100.0;
+    in property <float> active-adj-max: 100.0; in-out property <float> active-adj-value: 0.0;
+    in-out property <float> curve-strength: 35.0; in-out property <float> zoom-value: 72.0;
 
-    in-out property <length> viewport-pan-x: 0px;
-    in-out property <length> viewport-pan-y: 0px;
-    in-out property <bool> show-grid: false;
-    in-out property <bool> compare-original: false;
-    in-out property <color> brush-color: #f8f7f4;
-    in-out property <color> bg-color: #18181b;
-    in-out property <float> brush-size: 10.0;
-    in-out property <float> brush-hardness: 75.0;
-    in-out property <float> brush-opacity: 90.0;
-    in-out property <float> wand-tolerance: 24.0;
-    in-out property <bool> edit-mask: false;
-    in-out property <float> jpeg-quality: 90.0;
-    in property <[PhotoLayerItem]> layer-items: [];
-    in property <image> histogram-image;
-    in property <bool> has-histogram: false;
-    in property <bool> active-has-mask: false;
+    in-out property <length> viewport-pan-x: 0px; in-out property <length> viewport-pan-y: 0px;
+    in-out property <bool> show-grid: false; in-out property <bool> compare-original: false;
+    in-out property <color> brush-color: #f8f7f4; in-out property <color> bg-color: #18181b;
+    in-out property <float> brush-size: 10.0; in-out property <float> brush-hardness: 75.0;
+    in-out property <float> brush-opacity: 90.0; in-out property <float> wand-tolerance: 24.0;
+    in-out property <bool> edit-mask: false; in-out property <float> jpeg-quality: 90.0;
+    in property <[PhotoLayerItem]> layer-items: []; in property <image> histogram-image;
+    in property <bool> has-histogram: false; in property <bool> active-has-mask: false;
     in property <string> cursor-readout: "";
-    in property <float> selection-norm-x: 0.0;
-    in property <float> selection-norm-y: 0.0;
-    in property <float> selection-norm-w: 0.0;
-    in property <float> selection-norm-h: 0.0;
-    in property <bool> has-clone-source: false;
-    in property <float> clone-src-norm-x: 0.0;
-    in property <float> clone-src-norm-y: 0.0;
+    in property <float> selection-norm-x: 0.0; in property <float> selection-norm-y: 0.0;
+    in property <float> selection-norm-w: 0.0; in property <float> selection-norm-h: 0.0;
+    in property <bool> has-clone-source: false; in property <float> clone-src-norm-x: 0.0; in property <float> clone-src-norm-y: 0.0;
 
     in-out property <bool> new-doc-open: false;
     in-out property <bool> resize-doc-open: false;
@@ -150,103 +100,42 @@ export component PhotoApp inherits Window {
     callback remove-layer;
     callback move-layer(int);
     callback select-layer(int);
-    callback toggle-layer-visibility(int);
-    callback layer-context-menu(int, length, length);
-    callback opacity-changed(float);
-    callback blend-mode-changed(string);
-    callback select-tool(string);
-    callback swap-colors;
-    callback brightness-changed(float);
-    callback contrast-changed(float);
-    callback saturation-changed(float);
-    callback active-adjustment-changed(float);
-    callback curve-preview-changed(float);
-    callback apply-tone-curve(float);
-    callback apply-invert-curve;
-    callback apply-levels(float, float, float);
-    callback apply-color-grade(float, float, float);
-    callback apply-grade-preset(string);
+    callback toggle-layer-visibility(int); callback layer-context-menu(int, length, length);
+    callback opacity-changed(float); callback blend-mode-changed(string);
+    callback select-tool(string); callback swap-colors;
+    callback brightness-changed(float); callback contrast-changed(float); callback saturation-changed(float);
+    callback active-adjustment-changed(float); callback curve-preview-changed(float);
+    callback apply-tone-curve(float); callback apply-invert-curve;
+    callback apply-levels(float, float, float); callback apply-color-grade(float, float, float); callback apply-grade-preset(string);
     callback layer-transform-changed(float, float, float, float, float);
-    callback select-layer-bounds;
-    callback apply-aspect-preset(string);
-    callback crop-to-selection;
-    callback crop-active-layer-to-selection;
-    callback clear-selection;
-    callback clear-crop;
-    callback clear-active-layer-crop;
-    callback delete-selection;
-    callback select-all-canvas;
-    callback import-image;
-    callback export-png;
-    callback export-jpeg;
-    callback export-ora;
-    callback toggle-inspector;
-    callback toggle-layers;
-    callback toggle-grid;
-    callback toggle-perf-hud;
-    callback apply-theme(string);
-    callback slider-drag-started;
-    callback slider-drag-ended;
-    callback auto-enhance;
-    callback auto-levels;
-    callback toggle-compare;
-    callback brush-color-selected(string);
-    callback brush-settings-changed(float, float, float);
-    callback wand-tolerance-changed(float);
-    callback add-text-layer(string, float, bool, bool);
-    callback add-vector-layer(int, float);
-    callback flip-horizontal;
-    callback flip-vertical;
-    callback rotate-90-cw;
-    callback rotate-arbitrary(float);
-    callback apply-blur(int);
-    callback apply-sharpen(float);
-    callback apply-high-pass(int);
-    callback apply-vignette(float);
-    callback apply-grain(float, bool);
-    callback apply-split-toning(string);
-    callback apply-lens-distortion(float);
-    callback apply-chromatic-aberration(float);
-    callback add-mask;
-    callback add-radial-mask;
-    callback mask-from-selection;
-    callback invert-mask;
-    callback remove-mask;
-    callback canvas-pointer-down(float, float, bool);
-    callback canvas-pointer-move(float, float);
-    callback canvas-pointer-up(float, float);
-    callback canvas-hover(float, float);
-    callback canvas-context-menu(length, length);
-    callback layer-handle-drag-start(int, float, float);
-    callback layer-handle-drag-move(int, float, float);
-    callback layer-handle-drag-end;
+    callback select-layer-bounds; callback apply-aspect-preset(string);
+    callback crop-to-selection; callback crop-active-layer-to-selection;
+    callback clear-selection; callback clear-crop; callback clear-active-layer-crop;
+    callback delete-selection; callback select-all-canvas;
+    callback import-image; callback export-png; callback export-jpeg; callback export-ora;
+    callback toggle-inspector; callback toggle-layers; callback toggle-grid; callback toggle-perf-hud;
+    callback apply-theme(string); callback slider-drag-started;
+    callback slider-drag-ended; callback auto-enhance; callback auto-levels; callback toggle-compare;
+    callback brush-color-selected(string); callback brush-settings-changed(float, float, float); callback wand-tolerance-changed(float);
+    callback add-text-layer(string, float, bool, bool); callback add-vector-layer(int, float);
+    callback flip-horizontal; callback flip-vertical; callback rotate-90-cw; callback rotate-arbitrary(float);
+    callback apply-blur(int); callback apply-sharpen(float); callback apply-high-pass(int); callback apply-vignette(float);
+    callback apply-grain(float, bool); callback apply-split-toning(string); callback apply-lens-distortion(float); callback apply-chromatic-aberration(float);
+    callback add-mask; callback add-radial-mask; callback mask-from-selection; callback invert-mask; callback remove-mask;
+    callback canvas-pointer-down(float, float, bool); callback canvas-pointer-move(float, float); callback canvas-pointer-up(float, float);
+    callback canvas-hover(float, float); callback canvas-context-menu(length, length);
+    callback layer-handle-drag-start(int, float, float); callback layer-handle-drag-move(int, float, float); callback layer-handle-drag-end;
     callback local-menu-invoked(string);
 
-    in-out property <[CommandPaletteItem]> palette-commands: [];
-    in-out property <bool> palette-open: false;
-    in-out property <bool> save-changes-open: false;
-    in-out property <string> save-changes-document: "";
-    callback save-changes-cancel;
-    callback save-changes-discard;
-    callback save-changes-save;
-    in-out property <string> palette-query: "";
-    in-out property <int> palette-selected: 0;
-    callback palette-invoked(int);
-    callback palette-query-changed(string);
-    callback palette-move(int);
-    callback palette-key-text(string);
-    callback palette-backspace;
-    callback palette-close;
+    in-out property <[CommandPaletteItem]> palette-commands: []; in-out property <bool> palette-open: false;
+    in-out property <bool> save-changes-open: false; in-out property <string> save-changes-document: "";
+    callback save-changes-cancel; callback save-changes-discard; callback save-changes-save;
+    in-out property <string> palette-query: ""; in-out property <int> palette-selected: 0;
+    callback palette-invoked(int); callback palette-query-changed(string); callback palette-move(int);
+    callback palette-key-text(string); callback palette-backspace; callback palette-close;
 
-    public function open-palette() {
-        root.palette-open = true;
-        root.palette-query = "";
-        palette.grab-focus();
-    }
-
-    app-focus := FocusScope {
-        width: root.width;
-        height: root.height;
+    public function open-palette() { root.palette-open = true; root.palette-query = ""; palette.grab-focus(); }
+    app-focus := FocusScope { width: root.width; height: root.height;
         key-pressed(event) => {
             if (root.save-changes-open && event.text == Key.Escape) { root.save-changes-cancel(); return accept; }
             if (root.palette-open || root.save-changes-open || root.new-doc-open || root.resize-doc-open || root.rename-layer-open) {
@@ -263,6 +152,8 @@ export component PhotoApp inherits Window {
             if (primary && (event.text == "o" || event.text == "O")) { root.open-project(); return accept; }
             if (primary && event.modifiers.shift && (event.text == "n" || event.text == "N")) { root.add-layer(); return accept; }
             if (primary && !event.modifiers.shift && (event.text == "n" || event.text == "N")) { root.request-new-dialog(); return accept; }
+            if (primary && (event.text == "j" || event.text == "J")) { PhotoStudioState.duplicate-selection-to-layer(); return accept; }
+            if (primary && event.modifiers.shift && (event.text == "i" || event.text == "I")) { PhotoStudioState.invert-selection(); return accept; }
             if (primary && (event.text == "e" || event.text == "E")) { root.export-png(); return accept; }
             if (primary && (event.text == "a" || event.text == "A")) { root.select-all-canvas(); return accept; }
             if (primary && (event.text == "d" || event.text == "D")) { root.clear-selection(); return accept; }
@@ -276,6 +167,7 @@ export component PhotoApp inherits Window {
                 if (event.text == "b" || event.text == "B") { root.pan-mode = false; root.select-tool("brush"); return accept; }
                 if (event.text == "e" || event.text == "E") { root.pan-mode = false; root.select-tool("eraser"); return accept; }
                 if (event.text == "s" || event.text == "S") { root.pan-mode = false; root.select-tool("clone"); return accept; }
+                if (event.text == "r" || event.text == "R") { root.pan-mode = false; root.select-tool("repair"); return accept; }
                 if (event.text == "i" || event.text == "I") { root.pan-mode = false; root.select-tool("eyedropper"); return accept; }
                 if (event.text == "t" || event.text == "T") { root.pan-mode = false; root.select-tool("text"); return accept; }
                 if (event.text == "u" || event.text == "U") { root.pan-mode = false; root.select-tool("shape"); return accept; }
@@ -291,11 +183,7 @@ export component PhotoApp inherits Window {
             return reject;
         }
 
-        VerticalLayout {
-            width: root.width;
-            height: root.height;
-            spacing: 0px;
-            padding: 0px;
+        VerticalLayout { width: root.width; height: root.height; spacing: 0px; padding: 0px;
 
             if root.local-menu-visible : LocalMenuBar { labels: root.local-menu-labels; open-index <=> root.local-menu-open-index; }
 

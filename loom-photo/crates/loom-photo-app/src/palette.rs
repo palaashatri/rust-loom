@@ -181,6 +181,12 @@ pub(crate) fn master_palette(app: &PhotoApp) -> Vec<PaletteCommand> {
             label: "Tool: Shape",
             shortcut: "U",
         },
+        PaletteCommand {
+            action: PaletteAction::SelectTool("Repair"),
+            id: "photo.tool.repair",
+            label: "Tool: Repair",
+            shortcut: "R",
+        },
     ]
     .into_iter()
     .filter(|command| palette_action_enabled(app, &command.action))

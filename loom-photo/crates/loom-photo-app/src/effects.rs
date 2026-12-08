@@ -129,9 +129,10 @@ pub(crate) fn apply_gaussian_blur_filter(
     session: &mut PhotoSession,
     radius: u32,
 ) -> Result<(), String> {
-    let r = radius.clamp(1, 12);
-    let sigma = (r as f32 * 0.6).max(0.5);
-    mutate_active_pixel_layer(session, |img| img.gaussian_blur(r, sigma))
+    let r = radius.clamp(1, 24);
+    mutate_active_pixel_layer(session, |img| {
+        Ok(loom_photo_core::gaussian_blur_premultiplied(img, r))
+    })
 }
 
 pub(crate) fn apply_sharpen_filter(session: &mut PhotoSession, amount: f32) -> Result<(), String> {

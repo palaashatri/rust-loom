@@ -3,6 +3,7 @@ import {
 } from "foundation.slint";
 import { Theme } from "theme.slint";
 import { PhotoPropertyRow } from "inspector_rows.slint";
+import { PhotoStudioState } from "studio_state.slint";
 
 export component PhotoAdjustPanel inherits VerticalLayout {
     in property <bool> has-histogram: false;
@@ -332,6 +333,53 @@ export component PhotoAdjustPanel inherits VerticalLayout {
         drag-started => { root.slider-drag-started(); }
         drag-ended => { root.slider-drag-ended(); }
         changed(v) => { root.saturation-changed(v); }
+    }
+    PhotoPropertyRow {
+        label: "Highlights"; unit: "%"; minimum: -100; maximum: 100;
+        value <=> PhotoStudioState.highlights-value;
+        drag-started => { root.slider-drag-started(); }
+        drag-ended => { root.slider-drag-ended(); }
+        changed(v) => { PhotoStudioState.named-adjustment-changed("highlights", v); }
+    }
+    PhotoPropertyRow {
+        label: "Shadows"; unit: "%"; minimum: -100; maximum: 100;
+        value <=> PhotoStudioState.shadows-value;
+        drag-started => { root.slider-drag-started(); }
+        drag-ended => { root.slider-drag-ended(); }
+        changed(v) => { PhotoStudioState.named-adjustment-changed("shadows", v); }
+    }
+    PhotoPropertyRow {
+        label: "Vibrance"; unit: "%"; minimum: -100; maximum: 100;
+        value <=> PhotoStudioState.vibrance-value;
+        drag-started => { root.slider-drag-started(); }
+        drag-ended => { root.slider-drag-ended(); }
+        changed(v) => { PhotoStudioState.named-adjustment-changed("vibrance", v); }
+    }
+    PhotoPropertyRow {
+        label: "Fade"; unit: "%"; minimum: 0; maximum: 100;
+        value <=> PhotoStudioState.fade-value;
+        drag-started => { root.slider-drag-started(); }
+        drag-ended => { root.slider-drag-ended(); }
+        changed(v) => { PhotoStudioState.named-adjustment-changed("fade", v); }
+    }
+    PhotoPropertyRow {
+        label: "B&W"; unit: "%"; minimum: 0; maximum: 100;
+        value <=> PhotoStudioState.monochrome-value;
+        drag-started => { root.slider-drag-started(); }
+        drag-ended => { root.slider-drag-ended(); }
+        changed(v) => { PhotoStudioState.named-adjustment-changed("monochrome", v); }
+    }
+    HorizontalLayout {
+        spacing: 4px;
+        LoomButton { label: "Vivid"; size: "sm"; clicked => { PhotoStudioState.apply-photo-preset("vivid"); } }
+        LoomButton { label: "Cine"; size: "sm"; clicked => { PhotoStudioState.apply-photo-preset("cinematic"); } }
+        LoomButton { label: "Matte"; size: "sm"; clicked => { PhotoStudioState.apply-photo-preset("matte"); } }
+        LoomButton { label: "B&W"; size: "sm"; clicked => { PhotoStudioState.apply-photo-preset("bw"); } }
+    }
+    HorizontalLayout {
+        spacing: 4px;
+        LoomButton { label: "Split Compare"; size: "sm"; selected: PhotoStudioState.split-compare; clicked => { PhotoStudioState.toggle-split-compare(); } }
+        LoomButton { label: "Reset All"; size: "sm"; clicked => { PhotoStudioState.reset-all-adjustments(); } }
     }
 
     LoomSectionHeader { title: "Tone Curve"; }

@@ -318,6 +318,72 @@ pub(crate) fn apply_adjustment(
                 adjusted[1] = g + (sepia_g - g) * sepia_t;
                 adjusted[2] = b + (sepia_b - b) * sepia_t;
             }
+            "highlights" => {
+                let luma =
+                    (0.299 * original[0] + 0.587 * original[1] + 0.114 * original[2]) / 255.0;
+                let t = ((luma - 0.45) / 0.55).clamp(0.0, 1.0);
+                let w = t * t * (3.0 - 2.0 * t);
+                let delta = value.clamp(-1.0, 1.0) * 110.0 * w;
+                for channel in &mut adjusted {
+                    *channel += delta;
+                }
+            }
+            "shadows" => {
+                let luma =
+                    (0.299 * original[0] + 0.587 * original[1] + 0.114 * original[2]) / 255.0;
+                let t = ((0.55 - luma) / 0.55).clamp(0.0, 1.0);
+                let w = t * t * (3.0 - 2.0 * t);
+                let delta = value.clamp(-1.0, 1.0) * 110.0 * w;
+                for channel in &mut adjusted {
+                    *channel += delta;
+                }
+            }
+            "black_point" => {
+                let bp = value.clamp(-1.0, 1.0) * 60.0;
+                for channel in &mut adjusted {
+                    *channel = (*channel - bp) * (255.0 / (255.0 - bp).max(1.0));
+                }
+            }
+            "vibrance" => {
+                let vib = value.clamp(-1.0, 1.0);
+                let r = original[0] / 255.0;
+                let g = original[1] / 255.0;
+                let b = original[2] / 255.0;
+                let max_c = r.max(g).max(b);
+                let min_c = r.min(g).min(b);
+                let sat = if max_c > 1e-5 {
+                    (max_c - min_c) / max_c
+                } else {
+                    0.0
+                };
+                let skin_protect = if r > g && g > b { 0.5 } else { 1.0 };
+                let factor = 1.0 + vib * (1.0 - sat) * skin_protect;
+                let luma = 0.299 * original[0] + 0.587 * original[1] + 0.114 * original[2];
+                for channel in &mut adjusted {
+                    *channel = luma + (*channel - luma) * factor;
+                }
+            }
+            "fade" => {
+                let f = value.clamp(0.0, 1.0);
+                let lift = f * 38.0;
+                let scale = 1.0 - f * 0.15;
+                for channel in &mut adjusted {
+                    *channel = *channel * scale + lift;
+                }
+            }
+            "hue" => {
+                let shift = value.clamp(-1.0, 1.0) * 180.0;
+                let (h, s, v) = rgb_to_hsv(original[0], original[1], original[2]);
+                let (r, g, b) = hsv_to_rgb((h + shift).rem_euclid(360.0), s, v);
+                adjusted = [r, g, b];
+            }
+            "monochrome" => {
+                let m = value.clamp(0.0, 1.0);
+                let luma = 0.2126 * original[0] + 0.7152 * original[1] + 0.0722 * original[2];
+                for channel in &mut adjusted {
+                    *channel = *channel + (luma - *channel) * m;
+                }
+            }
             _ => {
                 for channel in &mut adjusted {
                     *channel += brightness_offset;
@@ -330,5 +396,154 @@ pub(crate) fn apply_adjustment(
                 .round()
                 .clamp(0.0, 255.0) as u8;
         }
+    }
+}
+
+fn rgb_to_hsv(r: f32, g: f32, b: f32) -> (f32, f32, f32) {
+    let (r, g, b) = (r / 255.0, g / 255.0, b / 255.0);
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let d = max - min;
+    let h = if d < 1e-6 {
+        0.0
+    } else if (max - r).abs() < 1e-6 {
+        60.0 * (((g - b) / d).rem_euclid(6.0))
+    } else if (max - g).abs() < 1e-6 {
+        60.0 * ((b - r) / d + 2.0)
+    } else {
+        60.0 * ((r - g) / d + 4.0)
+    };
+    let s = if max < 1e-6 { 0.0 } else { d / max };
+    (h, s, max)
+}
+
+fn hsv_to_rgb(h: f32, s: f32, v: f32) -> (f32, f32, f32) {
+    let c = v * s;
+    let x = c * (1.0 - ((h / 60.0).rem_euclid(2.0) - 1.0).abs());
+    let m = v - c;
+    let (r, g, b) = match (h / 60.0).floor() as i32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    ((r + m) * 255.0, (g + m) * 255.0, (b + m) * 255.0)
+}
+
+/// Fast O(W*H) 3-pass separable premultiplied-alpha Gaussian blur approximation.
+pub fn gaussian_blur_premultiplied(image: &RgbaImage, radius: u32) -> RgbaImage {
+    if radius == 0 || image.width == 0 || image.height == 0 {
+        return image.clone();
+    }
+    let w = image.width as usize;
+    let h = image.height as usize;
+    let mut premul = vec![0.0f32; w * h * 4];
+    for (i, px) in image.pixels.chunks_exact(4).enumerate() {
+        let a = px[3] as f32 / 255.0;
+        premul[i * 4] = px[0] as f32 * a;
+        premul[i * 4 + 1] = px[1] as f32 * a;
+        premul[i * 4 + 2] = px[2] as f32 * a;
+        premul[i * 4 + 3] = px[3] as f32;
+    }
+    let r = (radius as usize).max(1);
+    let mut tmp = vec![0.0f32; w * h * 4];
+    for _pass in 0..3 {
+        for y in 0..h {
+            for x in 0..w {
+                let x0 = x.saturating_sub(r);
+                let x1 = (x + r).min(w - 1);
+                let count = (x1 - x0 + 1) as f32;
+                let mut acc = [0.0f32; 4];
+                for sx in x0..=x1 {
+                    let idx = (y * w + sx) * 4;
+                    for c in 0..4 {
+                        acc[c] += premul[idx + c];
+                    }
+                }
+                let dst = (y * w + x) * 4;
+                for c in 0..4 {
+                    tmp[dst + c] = acc[c] / count;
+                }
+            }
+        }
+        for y in 0..h {
+            for x in 0..w {
+                let y0 = y.saturating_sub(r);
+                let y1 = (y + r).min(h - 1);
+                let count = (y1 - y0 + 1) as f32;
+                let mut acc = [0.0f32; 4];
+                for sy in y0..=y1 {
+                    let idx = (sy * w + x) * 4;
+                    for c in 0..4 {
+                        acc[c] += tmp[idx + c];
+                    }
+                }
+                let dst = (y * w + x) * 4;
+                for c in 0..4 {
+                    premul[dst + c] = acc[c] / count;
+                }
+            }
+        }
+    }
+    let mut out = image.clone();
+    for (i, px) in out.pixels.chunks_exact_mut(4).enumerate() {
+        let a_byte = premul[i * 4 + 3].round().clamp(0.0, 255.0) as u8;
+        if a_byte == 0 {
+            px.copy_from_slice(&[0, 0, 0, 0]);
+        } else {
+            let a = a_byte as f32 / 255.0;
+            px[0] = (premul[i * 4] / a).round().clamp(0.0, 255.0) as u8;
+            px[1] = (premul[i * 4 + 1] / a).round().clamp(0.0, 255.0) as u8;
+            px[2] = (premul[i * 4 + 2] / a).round().clamp(0.0, 255.0) as u8;
+            px[3] = a_byte;
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn seven_new_adjustments_modify_rgb_and_preserve_alpha() {
+        let mut base = RgbaImage::solid(2, 1, [240, 220, 200, 180]).unwrap();
+        base.set_pixel(1, 0, [40, 120, 200, 255]);
+        for (kind, val) in [
+            ("highlights", -0.6),
+            ("shadows", 0.6),
+            ("black_point", 0.5),
+            ("vibrance", 0.7),
+            ("fade", 0.6),
+            ("hue", 0.4),
+            ("monochrome", 1.0),
+        ] {
+            let mut img = base.clone();
+            apply_adjustment(&mut img, kind, val, 1.0, None);
+            assert_eq!(img.pixels[3], 180, "{kind} must preserve alpha");
+            assert_eq!(img.pixels[7], 255, "{kind} must preserve alpha");
+            assert_ne!(img.pixels, base.pixels, "{kind} must alter RGB");
+        }
+    }
+
+    #[test]
+    fn gaussian_blur_premultiplied_avoids_black_halo_on_transparent_edges() {
+        let mut img = RgbaImage::transparent(5, 5).unwrap();
+        for y in 1..=3 {
+            for x in 1..=3 {
+                img.set_pixel(x, y, [255, 255, 255, 255]);
+            }
+        }
+        let blurred = gaussian_blur_premultiplied(&img, 1);
+        // Edge pixel (0, 2) was transparent black [0,0,0,0]; after premultiplied blur its
+        // unpremultiplied RGB should stay white (255,255,255), not darkened toward 0.
+        let edge = blurred.pixel(0, 2).unwrap();
+        assert!(edge[3] > 0);
+        assert!(
+            edge[0] >= 250 && edge[1] >= 250 && edge[2] >= 250,
+            "got {edge:?}"
+        );
     }
 }

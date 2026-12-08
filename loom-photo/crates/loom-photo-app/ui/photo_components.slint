@@ -3,6 +3,7 @@ import {
 } from "foundation.slint";
 import { Icon } from "icons.slint";
 import { Theme } from "theme.slint";
+import { PhotoStudioState } from "studio_state.slint";
 
 export component PhotoCanvas inherits Rectangle {
     in property <bool> has-preview: false;
@@ -104,13 +105,38 @@ export component PhotoCanvas inherits Rectangle {
                 image-fit: fill;
             }
 
+            if PhotoStudioState.split-compare : Rectangle {
+                x: viewport.image-content-x;
+                y: viewport.image-content-y;
+                width: viewport.image-content-width * PhotoStudioState.split-position;
+                height: viewport.image-content-height;
+                clip: true;
+                Image {
+                    source: PhotoStudioState.original-preview-image;
+                    x: 0px;
+                    y: 0px;
+                    width: viewport.image-content-width;
+                    height: viewport.image-content-height;
+                    image-fit: fill;
+                }
+            }
+
+            if PhotoStudioState.show-mask-overlay : Image {
+                source: PhotoStudioState.mask-overlay-image;
+                x: viewport.image-content-x;
+                y: viewport.image-content-y;
+                width: viewport.image-content-width;
+                height: viewport.image-content-height;
+                image-fit: fill;
+            }
+
             tool-touch := TouchArea {
                 enabled: root.has-preview && !root.pan-mode && viewport.image-content-width > 0px && viewport.image-content-height > 0px;
                 x: viewport.image-content-x;
                 y: viewport.image-content-y;
                 width: viewport.image-content-width;
                 height: viewport.image-content-height;
-                mouse-cursor: root.active-tool == 1 || root.active-tool == 2 || root.active-tool == 3 || root.active-tool == 4 || root.active-tool == 5 || root.active-tool == 6 || root.active-tool == 8
+                mouse-cursor: root.active-tool == 1 || root.active-tool == 2 || root.active-tool == 3 || root.active-tool == 4 || root.active-tool == 5 || root.active-tool == 6 || root.active-tool == 8 || root.active-tool == 9
                     ? MouseCursor.crosshair
                     : root.active-tool == 7 ? MouseCursor.text : MouseCursor.default;
                 pointer-event(event) => {
@@ -149,6 +175,24 @@ export component PhotoCanvas inherits Rectangle {
                         return accept;
                     }
                     return reject;
+                }
+            }
+
+            if PhotoStudioState.split-compare : Rectangle {
+                x: viewport.image-content-x + viewport.image-content-width * PhotoStudioState.split-position - 1px;
+                y: viewport.image-content-y;
+                width: 2px;
+                height: viewport.image-content-height;
+                background: Theme.palette().accent;
+                TouchArea {
+                    x: -11px;
+                    width: 24px;
+                    mouse-cursor: MouseCursor.ew-resize;
+                    moved => {
+                        if (self.pressed) {
+                            PhotoStudioState.split-position = clamp((parent.x + self.x + self.mouse-x - viewport.image-content-x) / max(1px, viewport.image-content-width), 0.05, 0.95);
+                        }
+                    }
                 }
             }
 
@@ -221,7 +265,7 @@ export component PhotoCanvas inherits Rectangle {
             }
 
             // Brush / Eraser / Clone cursor ring
-            if tool-touch.has-hover && (root.active-tool == 1 || root.active-tool == 4 || root.active-tool == 5) && !root.pan-mode : Rectangle {
+            if tool-touch.has-hover && (root.active-tool == 1 || root.active-tool == 4 || root.active-tool == 5 || root.active-tool == 9) && !root.pan-mode : Rectangle {
                 property <length> ring-d: max(8px, (root.brush-size * 2.0 / max(1.0, root.document-width)) * viewport.image-content-width);
                 x: viewport.image-content-width * root.hover-nx - self.ring-d / 2;
                 y: viewport.image-content-height * root.hover-ny - self.ring-d / 2;

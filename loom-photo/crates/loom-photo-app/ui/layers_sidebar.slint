@@ -3,6 +3,8 @@ import {
 } from "foundation.slint";
 import { Icon } from "icons.slint";
 import { Theme } from "theme.slint";
+import { PhotoStudioState } from "studio_state.slint";
+import { PhotoRangeSlider } from "inspector_rows.slint";
 
 export struct PhotoLayerItem {
     id: string,
@@ -162,18 +164,53 @@ export component PhotoLayersSidebar inherits LoomPanel {
                 width: parent.viewport-width;
                 alignment: start;
                 spacing: 4px;
-                for item[idx] in root.layers : PhotoSidebarLayerRow {
-                    item: item;
+                for slot in root.layers.length : PhotoSidebarLayerRow {
+                    property <int> idx: root.layers.length - 1 - slot;
+                    item: root.layers[idx];
                     selected: idx == root.active-layer-index;
                     edit-mask: root.edit-mask;
                     clicked-row => { root.select-layer(idx); }
                     toggle-visibility => { root.toggle-layer-visibility(idx); }
-                    context-menu(mx, my) => { root.layer-context-menu(idx, mx, my + idx * 48px + layer-scroll.viewport-y); }
+                    context-menu(mx, my) => { root.layer-context-menu(idx, mx, my + slot * 48px + layer-scroll.viewport-y); }
                 }
             }
         }
 
         Rectangle { height: 1px; background: Theme.palette().border; }
+
+        HorizontalLayout {
+            spacing: 4px;
+            LoomButton {
+                label: PhotoStudioState.sidebar-blend-mode;
+                size: "sm";
+                horizontal-stretch: 1;
+                clicked => {
+                    PhotoStudioState.sidebar-blend-mode-changed(
+                        PhotoStudioState.sidebar-blend-mode == "Normal" ? "Multiply"
+                        : PhotoStudioState.sidebar-blend-mode == "Multiply" ? "Screen"
+                        : PhotoStudioState.sidebar-blend-mode == "Screen" ? "Overlay"
+                        : PhotoStudioState.sidebar-blend-mode == "Overlay" ? "Darken"
+                        : PhotoStudioState.sidebar-blend-mode == "Darken" ? "Lighten"
+                        : "Normal"
+                    );
+                }
+            }
+            Text {
+                text: Math.round(PhotoStudioState.sidebar-opacity) + "%";
+                font-size: Theme.tokens.typography.caption;
+                color: Theme.palette().ink-secondary;
+                vertical-alignment: center;
+            }
+        }
+        PhotoRangeSlider {
+            label: "Layer Opacity";
+            minimum: 0;
+            maximum: 100;
+            value <=> PhotoStudioState.sidebar-opacity;
+            drag-started => { PhotoStudioState.slider-drag-started(); }
+            drag-ended => { PhotoStudioState.slider-drag-ended(); }
+            changed(v) => { PhotoStudioState.sidebar-opacity-changed(v); }
+        }
 
         HorizontalLayout {
             height: 28px;

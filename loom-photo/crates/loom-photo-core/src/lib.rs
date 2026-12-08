@@ -1,4 +1,4 @@
-//! Core nondestructive photo and image editing engine for Loom Photo.
+//! Core nondestructive photo engine.
 pub mod canvas_ops;
 mod compositing;
 mod mask_ops;
@@ -7,12 +7,14 @@ pub mod vector_text;
 pub use canvas_ops::*;
 #[cfg(test)]
 use compositing::blend_channel;
+pub use compositing::gaussian_blur_premultiplied;
 use compositing::{apply_adjustment, bilinear_sample, blend_transformed_image};
 use image::ImageEncoder;
 use loom_package::manifest::{
     json as pkg_json, Checksum, Manifest, ManifestEntry, MimeType, PackageKind, SchemaVersion,
 };
 use loom_package::zip::{self, PackageArchive};
+pub use mask_ops::{clone_stamp_from_snapshot, invert_selection_mask};
 pub use selection_ops::*;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -26,7 +28,6 @@ pub enum LayerKind {
     Text,
     Vector,
 }
-
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum BlendMode {
     Normal,
@@ -1340,7 +1341,7 @@ impl ToneCurveLUT {
     }
 }
 
-/// 3-way color grading controls (Lift, Gamma, Gain) for shadows, midtones, and highlights.
+/// 3-way color grading (Lift, Gamma, Gain).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LiftGammaGain {
     /// Lift (shadows RGB offset, default: (0.0, 0.0, 0.0)).
@@ -1385,7 +1386,7 @@ impl Default for VignetteConfig {
     }
 }
 
-/// Optical lens distortion correction and simulation parameters (Brown-Conrady radial model).
+/// Optical lens distortion parameters.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LensDistortionConfig {
     /// Radial quadratic coefficient (negative: barrel, positive: pincushion).

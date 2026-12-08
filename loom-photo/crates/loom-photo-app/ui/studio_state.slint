@@ -1,0 +1,56 @@
+export global PhotoStudioState {
+    in-out property <bool> split-compare: false;
+    in-out property <float> split-position: 0.5;
+    in property <image> original-preview-image;
+    callback toggle-split-compare;
+
+    in-out property <bool> show-mask-overlay: false;
+    in property <image> mask-overlay-image;
+    in-out property <float> mask-feather: 4.0;
+    callback toggle-mask-overlay;
+    callback feather-mask(int);
+    callback invert-selection;
+    callback duplicate-selection-to-layer;
+    callback slider-drag-started;
+    callback slider-drag-ended;
+
+    in-out property <string> text-draft: "Loom Photo";
+    in-out property <float> text-size: 36.0;
+    in-out property <bool> text-bold: true;
+    in-out property <bool> text-italic: false;
+    in-out property <int> shape-kind: 1;
+    in-out property <float> shape-stroke: 2.0;
+    in-out property <float> shape-corner-radius: 12.0;
+    callback update-selected-text(string, float, bool, bool);
+    callback update-selected-shape(int, float, float);
+
+    in-out property <float> free-rotate-deg: 0.0;
+    in-out property <float> blur-radius: 2.0;
+    in-out property <float> sharpen-amount: 1.0;
+    in-out property <float> highpass-radius: 2.0;
+    in-out property <float> vignette-strength: 45.0;
+    in-out property <float> grain-amount: 25.0;
+    in-out property <bool> grain-colored: false;
+    in-out property <float> lens-distortion: -12.0;
+    in-out property <float> ca-shift: 2.0;
+
+    in-out property <float> highlights-value: 0.0;
+    in-out property <float> shadows-value: 0.0;
+    in-out property <float> black-point-value: 0.0;
+    in-out property <float> vibrance-value: 0.0;
+    in-out property <float> fade-value: 0.0;
+    in-out property <float> hue-value: 0.0;
+    in-out property <float> monochrome-value: 0.0;
+    callback named-adjustment-changed(string, float);
+    callback apply-photo-preset(string);
+    callback reset-all-adjustments;
+
+    in-out property <string> sidebar-blend-mode: "Normal";
+    in-out property <float> sidebar-opacity: 100.0;
+    in-out property <bool> sidebar-locked: false;
+    callback sidebar-blend-mode-changed(string);
+    callback sidebar-opacity-changed(float);
+    callback sidebar-toggle-lock;
+    callback sidebar-rename-layer;
+    callback sidebar-toggle-edit-mask;
+}
