@@ -2456,21 +2456,29 @@ fn stamp_dab(canvas: &mut RgbaImage, cx: f32, cy: f32, config: &BrushConfig) {
             let Some(destination) = canvas.pixel(x, y) else {
                 continue;
             };
-            let inverse = 1.0 - alpha;
-            let blended = [
-                (config.color[0] as f64 * alpha + destination[0] as f64 * inverse)
-                    .round()
-                    .clamp(0.0, 255.0) as u8,
-                (config.color[1] as f64 * alpha + destination[1] as f64 * inverse)
-                    .round()
-                    .clamp(0.0, 255.0) as u8,
-                (config.color[2] as f64 * alpha + destination[2] as f64 * inverse)
-                    .round()
-                    .clamp(0.0, 255.0) as u8,
-                (alpha * 255.0 + destination[3] as f64 * inverse)
-                    .round()
-                    .clamp(0.0, 255.0) as u8,
-            ];
+            let src_a = alpha * (config.color[3] as f64 / 255.0);
+            if src_a <= 0.0 {
+                continue;
+            }
+            let dst_a = destination[3] as f64 / 255.0;
+            let out_a = src_a + dst_a * (1.0 - src_a);
+            let blended = if out_a <= 1e-6 {
+                [0, 0, 0, 0]
+            } else {
+                let inv = 1.0 - src_a;
+                [
+                    ((config.color[0] as f64 * src_a + destination[0] as f64 * dst_a * inv) / out_a)
+                        .round()
+                        .clamp(0.0, 255.0) as u8,
+                    ((config.color[1] as f64 * src_a + destination[1] as f64 * dst_a * inv) / out_a)
+                        .round()
+                        .clamp(0.0, 255.0) as u8,
+                    ((config.color[2] as f64 * src_a + destination[2] as f64 * dst_a * inv) / out_a)
+                        .round()
+                        .clamp(0.0, 255.0) as u8,
+                    (out_a * 255.0).round().clamp(0.0, 255.0) as u8,
+                ]
+            };
             canvas.set_pixel(x, y, blended);
         }
     }

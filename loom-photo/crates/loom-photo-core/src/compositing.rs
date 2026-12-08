@@ -257,6 +257,9 @@ pub(crate) fn apply_adjustment(
     };
 
     for (pixel_index, pixel) in image.pixels.chunks_exact_mut(4).enumerate() {
+        if pixel[3] == 0 {
+            continue;
+        }
         let mask_alpha = mask
             .and_then(|m| m.get(pixel_index).copied())
             .map(|v| v as f32 / 255.0)

@@ -46,7 +46,7 @@ export component PhotoCanvas inherits Rectangle {
     callback layer-handle-drag-end;
     callback toggle-compare;
 
-    background: Theme.is-dark ? #161618 : #e4e4e8;
+    background: Theme.palette().canvas;
 
     stage := Rectangle {
         width: parent.width;
@@ -160,14 +160,21 @@ export component PhotoCanvas inherits Rectangle {
                 background: transparent;
 
                 for corner in [0, 1, 2, 3] : Rectangle {
-                    x: corner == 1 || corner == 3 ? bounds-width - 5px : -5px;
-                    y: corner >= 2 ? bounds-height - 5px : -5px;
-                    width: 10px;
-                    height: 10px;
-                    border-radius: Theme.tokens.metrics.radius-small;
-                    background: Theme.palette().paper;
-                    border-width: 1.5px;
-                    border-color: Theme.palette().accent;
+                    x: corner == 1 || corner == 3 ? bounds-width - 12px : -12px;
+                    y: corner >= 2 ? bounds-height - 12px : -12px;
+                    width: 24px;
+                    height: 24px;
+                    background: transparent;
+                    Rectangle {
+                        x: 7px;
+                        y: 7px;
+                        width: 10px;
+                        height: 10px;
+                        border-radius: Theme.tokens.metrics.radius-small;
+                        background: Theme.palette().paper;
+                        border-width: 1.5px;
+                        border-color: Theme.palette().accent;
+                    }
 
                     TouchArea {
                         mouse-cursor: corner == 0 || corner == 3 ? MouseCursor.nwse-resize : MouseCursor.nesw-resize;
@@ -198,13 +205,13 @@ export component PhotoCanvas inherits Rectangle {
                 height: max(2px, viewport.image-content-height * root.selection-norm-h);
                 border-width: 1.5px;
                 border-color: Theme.palette().accent;
-                background: #2563eb1e;
+                background: Theme.palette().selection-soft;
 
                 // Rule-of-Thirds overlay
-                Rectangle { x: parent.width / 3; width: 1px; height: parent.height; background: #ffffff55; }
-                Rectangle { x: parent.width * 2 / 3; width: 1px; height: parent.height; background: #ffffff55; }
-                Rectangle { y: parent.height / 3; width: parent.width; height: 1px; background: #ffffff55; }
-                Rectangle { y: parent.height * 2 / 3; width: parent.width; height: 1px; background: #ffffff55; }
+                Rectangle { x: parent.width / 3; width: 1px; height: parent.height; background: Theme.palette().grid-major; }
+                Rectangle { x: parent.width * 2 / 3; width: 1px; height: parent.height; background: Theme.palette().grid-major; }
+                Rectangle { y: parent.height / 3; width: parent.width; height: 1px; background: Theme.palette().grid-major; }
+                Rectangle { y: parent.height * 2 / 3; width: parent.width; height: 1px; background: Theme.palette().grid-major; }
             }
 
             // Brush / Eraser / Clone cursor ring
@@ -216,7 +223,7 @@ export component PhotoCanvas inherits Rectangle {
                 height: self.ring-d;
                 border-radius: self.ring-d / 2;
                 border-width: 1.5px;
-                border-color: #ffffffcc;
+                border-color: Theme.palette().ink;
                 background: transparent;
             }
 

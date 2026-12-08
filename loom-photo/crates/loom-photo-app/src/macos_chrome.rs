@@ -8,7 +8,7 @@ use crate::{PhotoApp, Theme};
 
 pub(crate) fn install_macos_app_icon() {
     let icon_bytes =
-        include_bytes!("../../../../loom-core/crates/loom-ui/ui/app-icons/loom-photo.png");
+        include_bytes!("../../../../loom-core/crates/loom-ui/ui/app-icons/loom-photo.512.png");
     loom_desktop::macos_window::set_app_icon(icon_bytes);
 }
 

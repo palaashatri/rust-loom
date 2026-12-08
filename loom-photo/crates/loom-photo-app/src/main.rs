@@ -616,7 +616,6 @@ struct PaletteCommand {
 fn render_headless(args: &Args, output: &str) -> Result<(), String> {
     set_platform();
     let app = PhotoApp::new().map_err(|error| error.to_string())?;
-    macos_chrome::install_macos_app_icon();
     app.set_local_menu_visible(!cfg!(target_os = "macos"));
     configure_direction(&app, args.rtl);
     apply_theme(&app, &args.theme);
@@ -684,6 +683,7 @@ enum PendingReplacement {
     New,
     NewDialog,
     Open,
+    Close,
 }
 
 fn photo_is_dirty(state: &GuiState) -> bool {
@@ -1421,38 +1421,44 @@ fn wire_tool_callback(app: &PhotoApp) {
     });
 }
 
+fn import_image_from_picker(app: &PhotoApp, state: &GuiState) {
+    match state.dialogs.open_file(&import_image_request(state)) {
+        Ok(Some(path)) => match load_raster_canvas(&path) {
+            Ok(canvas) => {
+                let layer_id = canvas
+                    .document
+                    .active_layer()
+                    .map(|layer| layer.id.clone())
+                    .unwrap_or_else(|| "unknown".into());
+                let mut session = PhotoSession::new(canvas);
+                session.bump_revision();
+                *state.session.borrow_mut() = session;
+                *state.save_path.borrow_mut() = None;
+                state.interaction.borrow_mut().wand_mask = None;
+                if let Err(error) = refresh_photo_with_state(app, state) {
+                    set_status(app, format!("Import preview failed: {error}"));
+                } else {
+                    set_status(
+                        app,
+                        format!(
+                            "Imported real raster layer {layer_id}; save as a Loom Photo project to preserve edits"
+                        ),
+                    );
+                }
+            }
+            Err(error) => set_status(app, format!("Import failed: {error}")),
+        },
+        Ok(None) => set_status(app, "Import cancelled"),
+        Err(error) => set_status(app, format!("Import dialog failed: {error}")),
+    }
+}
+
 fn wire_import_callback(app: &PhotoApp, state: &Rc<GuiState>) {
     let state = state.clone();
     let app_ref = app.as_weak();
     app.on_import_image(move || {
         if let Some(app) = app_ref.upgrade() {
-            match state.dialogs.open_file(&import_image_request(&state)) {
-                Ok(Some(path)) => match load_raster_canvas(&path) {
-                    Ok(canvas) => {
-                        let layer_id = canvas
-                            .document
-                            .active_layer()
-                            .map(|layer| layer.id.clone())
-                            .unwrap_or_else(|| "unknown".into());
-                        *state.session.borrow_mut() = PhotoSession::new(canvas);
-                        *state.save_path.borrow_mut() = None;
-                        mark_mutated(&state);
-                        if let Err(error) = refresh_photo_with_state(&app, &state) {
-                            set_status(&app, format!("Import preview failed: {error}"));
-                        } else {
-                            set_status(
-                                &app,
-                                format!(
-                                    "Imported real raster layer {layer_id}; save as a Loom Photo project to preserve edits"
-                                ),
-                            );
-                        }
-                    }
-                    Err(error) => set_status(&app, format!("Import failed: {error}")),
-                },
-                Ok(None) => set_status(&app, "Import cancelled"),
-                Err(error) => set_status(&app, format!("Import dialog failed: {error}")),
-            }
+            import_image_from_picker(&app, &state);
         }
     });
 }
@@ -1511,25 +1517,32 @@ fn main() -> Result<(), String> {
         .set_size(PhysicalSize::new(args.size.0, args.size.1));
     configure_responsive_layout(&app, args.size);
     let recovered = initialize_snapshot_recovery()?;
+    let mut restored_from_recovery = false;
     let initial = if args.open.is_some() {
         initial_canvas(&args)?
+    } else if let Some(canvas) = recovered
+        .as_deref()
+        .and_then(|bytes| load_photo_canvas(bytes).ok())
+    {
+        restored_from_recovery = true;
+        canvas
     } else {
-        recovered
-            .as_deref()
-            .and_then(|bytes| load_photo_canvas(bytes).ok())
-            .unwrap_or(initial_canvas(&args)?)
+        initial_canvas(&args)?
     };
     let initial_path = args
         .open
         .as_ref()
         .map(PathBuf::from)
         .filter(|path| is_native_project(path));
-    let menu_service = Rc::new(NativeMenuBar::new());
+    let menu_service = Rc::new(NativeMenuBar::new().with_command_routed_quit());
     let mut gui_state = new_gui_state(
         PhotoSession::new(initial),
         initial_path,
         Rc::new(NativeFileDialogs),
     )?;
+    if restored_from_recovery {
+        gui_state.saved_rev.set(u64::MAX);
+    }
     gui_state.menu_service = Some(menu_service.clone());
     gui_state.recovery_enabled.set(true);
     let state = Rc::new(gui_state);
@@ -1560,11 +1573,26 @@ fn main() -> Result<(), String> {
         app.set_palette_selected(0);
         app.set_palette_open(true);
     }
+    {
+        let state = state.clone();
+        let app_ref = app.as_weak();
+        app.window().on_close_requested(move || {
+            if let Some(app) = app_ref.upgrade() {
+                if photo_is_dirty(&state) {
+                    state
+                        .pending_replacement
+                        .set(Some(PendingReplacement::Close));
+                    app.set_save_changes_document(SharedString::from("current photo"));
+                    app.set_save_changes_open(true);
+                    return slint::CloseRequestResponse::KeepWindowShown;
+                }
+            }
+            slint::CloseRequestResponse::HideWindow
+        });
+    }
     app.show().map_err(|error| error.to_string())?;
     let res = slint::run_event_loop().map_err(|error| error.to_string());
-    if let Ok(bytes) = save_photo_canvas(&state.session.borrow().canvas) {
-        let _ = checkpoint_snapshot_recovery(bytes);
-    }
+    let _ = checkpoint_snapshot_recovery(Vec::new());
     res
 }
 
@@ -1670,6 +1698,10 @@ fn wire_all_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
                     }
                     Some(PendingReplacement::NewDialog) => app.set_new_doc_open(true),
                     Some(PendingReplacement::Open) => open_project_from_picker(&app, &state),
+                    Some(PendingReplacement::Close) => {
+                        mark_clean(&state);
+                        let _ = slint::quit_event_loop();
+                    }
                     None => {}
                 }
             }
@@ -1693,6 +1725,9 @@ fn wire_all_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
                             Some(PendingReplacement::NewDialog) => app.set_new_doc_open(true),
                             Some(PendingReplacement::Open) => {
                                 open_project_from_picker(&app, &state)
+                            }
+                            Some(PendingReplacement::Close) => {
+                                let _ = slint::quit_event_loop();
                             }
                             None => {}
                         }
