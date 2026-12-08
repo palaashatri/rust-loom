@@ -84,8 +84,8 @@ pub(super) fn run_journey(args: &Args, out_dir: &str) -> Result<(), String> {
     wire_add_adjustment_callback(&app, &state);
     wire_adjustment_callbacks(&app, &state);
     wire_tool_callback(&app);
-    wire_import_callback(&app, &state);
-    wire_export_callbacks(&app, &state);
+    crate::lifecycle::wire_import_callback(&app, &state);
+    crate::lifecycle::wire_export_callbacks(&app, &state);
     refresh_photo_with_state(&app, &state)?;
     app.window()
         .set_size(PhysicalSize::new(args.size.0, args.size.1));

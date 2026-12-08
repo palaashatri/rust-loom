@@ -53,6 +53,13 @@ export component PhotoCanvas inherits Rectangle {
         width: parent.width;
         height: parent.height;
         clip: true;
+        property <float> document-aspect: root.document-height > 0 ? root.document-width / root.document-height : 1.0;
+        property <length> max-w: max(120px, self.width * root.zoom-value / 100.0);
+        property <length> max-h: max(90px, self.height * root.zoom-value / 100.0);
+        property <length> vp-w: min(max-w, max-h * document-aspect);
+        property <length> vp-h: min(max-h, max-w / document-aspect);
+        property <length> vp-x: (self.width - self.vp-w) / 2 + root.viewport-pan-x;
+        property <length> vp-y: (self.height - self.vp-h) / 2 + root.viewport-pan-y;
 
         if root.show-grid : Rectangle { x: parent.width / 2; width: 1px; height: parent.height; background: Theme.palette().grid-major; }
         if root.show-grid : Rectangle { y: parent.height / 2; width: parent.width; height: 1px; background: Theme.palette().grid-major; }
@@ -65,6 +72,7 @@ export component PhotoCanvas inherits Rectangle {
             enabled: root.has-preview;
             focus-on-click: false;
             key-pressed(event) => {
+                if (event.modifiers.meta || event.modifiers.control) { return reject; }
                 if (event.text == Key.LeftArrow) { root.viewport-pan-x -= 1px; return accept; }
                 if (event.text == Key.RightArrow) { root.viewport-pan-x += 1px; return accept; }
                 if (event.text == Key.UpArrow) { root.viewport-pan-y -= 1px; return accept; }
@@ -74,20 +82,15 @@ export component PhotoCanvas inherits Rectangle {
         }
 
         if root.has-preview : viewport := Rectangle {
-            property <float> document-aspect: root.document-height > 0 ? root.document-width / root.document-height : 1.0;
-            property <length> max-w: max(120px, stage.width * root.zoom-value / 100.0);
-            property <length> max-h: max(90px, stage.height * root.zoom-value / 100.0);
-            property <length> scaled-width: min(max-w, max-h * document-aspect);
-            property <length> scaled-height: min(max-h, max-w / document-aspect);
             property <length> image-content-width: self.width;
             property <length> image-content-height: self.height;
             property <length> image-content-x: 0px;
             property <length> image-content-y: 0px;
 
-            x: (stage.width - self.scaled-width) / 2 + root.viewport-pan-x;
-            y: (stage.height - self.scaled-height) / 2 + root.viewport-pan-y;
-            width: self.scaled-width;
-            height: self.scaled-height;
+            x: stage.vp-x;
+            y: stage.vp-y;
+            width: stage.vp-w;
+            height: stage.vp-h;
             background: transparent;
             border-width: 1px;
             border-color: Theme.palette().border;
@@ -183,10 +186,30 @@ export component PhotoCanvas inherits Rectangle {
                 y: viewport.image-content-y;
                 width: 2px;
                 height: viewport.image-content-height;
-                background: Theme.palette().accent;
+                background: #ffffffd8;
+                drop-shadow-blur: 4px;
+                drop-shadow-color: #00000099;
+                Rectangle {
+                    x: -13px;
+                    y: parent.height / 2 - 14px;
+                    width: 28px;
+                    height: 28px;
+                    border-radius: 14px;
+                    background: #18181bcc;
+                    border-width: 1.5px;
+                    border-color: #ffffffea;
+                    Text {
+                        text: "◁▷";
+                        font-size: 9px;
+                        font-weight: 700;
+                        color: #ffffff;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
                 TouchArea {
-                    x: -11px;
-                    width: 24px;
+                    x: -13px;
+                    width: 28px;
                     mouse-cursor: MouseCursor.ew-resize;
                     moved => {
                         if (self.pressed) {
@@ -196,56 +219,26 @@ export component PhotoCanvas inherits Rectangle {
                 }
             }
 
-            if root.has-selected-layer-bounds : Rectangle {
-                property <length> bounds-x: viewport.image-content-x + viewport.image-content-width * root.selected-layer-bounds-x;
-                property <length> bounds-y: viewport.image-content-y + viewport.image-content-height * root.selected-layer-bounds-y;
-                property <length> bounds-width: viewport.image-content-width * root.selected-layer-bounds-width;
-                property <length> bounds-height: viewport.image-content-height * root.selected-layer-bounds-height;
-                x: bounds-x;
-                y: bounds-y;
-                width: max(2px, bounds-width);
-                height: max(2px, bounds-height);
-                border-width: 2px;
-                border-color: Theme.palette().selection;
-                background: transparent;
+            if PhotoStudioState.split-compare : Rectangle {
+                x: 10px;
+                y: 10px;
+                width: 68px;
+                height: 20px;
+                border-radius: 10px;
+                background: #18181bcc;
+                border-width: 1px;
+                border-color: #ffffff44;
+                Text { text: "ORIGINAL"; font-size: 9px; font-weight: 700; color: #ffffff; horizontal-alignment: center; vertical-alignment: center; }
+            }
 
-                for corner in [0, 1, 2, 3] : Rectangle {
-                    x: corner == 1 || corner == 3 ? bounds-width - 12px : -12px;
-                    y: corner >= 2 ? bounds-height - 12px : -12px;
-                    width: 24px;
-                    height: 24px;
-                    background: transparent;
-                    Rectangle {
-                        x: 7px;
-                        y: 7px;
-                        width: 10px;
-                        height: 10px;
-                        border-radius: Theme.tokens.metrics.radius-small;
-                        background: Theme.palette().paper;
-                        border-width: 1.5px;
-                        border-color: Theme.palette().accent;
-                    }
-
-                    TouchArea {
-                        mouse-cursor: corner == 0 || corner == 3 ? MouseCursor.nwse-resize : MouseCursor.nesw-resize;
-                        pointer-event(event) => {
-                            let nx = (viewport.x + bounds-x + parent.x + self.mouse-x - viewport.x) / max(1px, viewport.width);
-                            let ny = (viewport.y + bounds-y + parent.y + self.mouse-y - viewport.y) / max(1px, viewport.height);
-                            if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
-                                root.layer-handle-drag-start(corner, nx, ny);
-                            } else if ((event.button == PointerEventButton.left && event.kind == PointerEventKind.up) || event.kind == PointerEventKind.cancel) {
-                                root.layer-handle-drag-end();
-                            }
-                        }
-                        moved => {
-                            if (self.pressed) {
-                                let nx = (bounds-x + parent.x + self.mouse-x) / max(1px, viewport.width);
-                                let ny = (bounds-y + parent.y + self.mouse-y) / max(1px, viewport.height);
-                                root.layer-handle-drag-move(corner, nx, ny);
-                            }
-                        }
-                    }
-                }
+            if PhotoStudioState.split-compare : Rectangle {
+                x: viewport.width - 66px;
+                y: 10px;
+                width: 56px;
+                height: 20px;
+                border-radius: 10px;
+                background: Theme.palette().accent.with-alpha(0.88);
+                Text { text: "EDITED"; font-size: 9px; font-weight: 700; color: #18181b; horizontal-alignment: center; vertical-alignment: center; }
             }
 
             if root.has-selection : Rectangle {
@@ -255,7 +248,7 @@ export component PhotoCanvas inherits Rectangle {
                 height: max(2px, viewport.image-content-height * root.selection-norm-h);
                 border-width: 1.5px;
                 border-color: Theme.palette().accent;
-                background: Theme.palette().selection-soft;
+                background: Theme.palette().accent.with-alpha(0.14);
 
                 // Rule-of-Thirds overlay
                 Rectangle { x: parent.width / 3; width: 1px; height: parent.height; background: Theme.palette().grid-major; }
@@ -264,7 +257,7 @@ export component PhotoCanvas inherits Rectangle {
                 Rectangle { y: parent.height * 2 / 3; width: parent.width; height: 1px; background: Theme.palette().grid-major; }
             }
 
-            // Brush / Eraser / Clone cursor ring
+            // Brush / Eraser / Clone / Repair dual-ring high-contrast cursor
             if tool-touch.has-hover && (root.active-tool == 1 || root.active-tool == 4 || root.active-tool == 5 || root.active-tool == 9) && !root.pan-mode : Rectangle {
                 property <length> ring-d: max(8px, (root.brush-size * 2.0 / max(1.0, root.document-width)) * viewport.image-content-width);
                 x: viewport.image-content-width * root.hover-nx - self.ring-d / 2;
@@ -273,8 +266,18 @@ export component PhotoCanvas inherits Rectangle {
                 height: self.ring-d;
                 border-radius: self.ring-d / 2;
                 border-width: 1.5px;
-                border-color: Theme.palette().ink;
+                border-color: #000000cc;
                 background: transparent;
+                Rectangle {
+                    x: 1px;
+                    y: 1px;
+                    width: max(4px, parent.width - 2px);
+                    height: max(4px, parent.height - 2px);
+                    border-radius: self.width / 2;
+                    border-width: 1px;
+                    border-color: #ffffffea;
+                    background: transparent;
+                }
             }
 
             // Clone Stamp source anchor reticle
@@ -289,6 +292,62 @@ export component PhotoCanvas inherits Rectangle {
                 background: transparent;
                 Rectangle { x: 6px; y: 2px; width: 2px; height: 10px; background: Theme.palette().accent; }
                 Rectangle { x: 2px; y: 6px; width: 10px; height: 2px; background: Theme.palette().accent; }
+            }
+        }
+
+        if root.has-selected-layer-bounds && root.has-preview : Rectangle {
+            property <length> bounds-x: stage.vp-x;
+            property <length> bounds-y: stage.vp-y;
+            property <length> vp-w: stage.vp-w;
+            property <length> vp-h: stage.vp-h;
+            property <length> bx: bounds-x + vp-w * root.selected-layer-bounds-x;
+            property <length> by: bounds-y + vp-h * root.selected-layer-bounds-y;
+            property <length> bounds-width: vp-w * root.selected-layer-bounds-width;
+            property <length> bounds-height: vp-h * root.selected-layer-bounds-height;
+            x: bx;
+            y: by;
+            width: max(2px, bounds-width);
+            height: max(2px, bounds-height);
+            border-width: 2px;
+            border-color: Theme.palette().selection;
+            background: transparent;
+
+            for corner in [0, 1, 2, 3] : Rectangle {
+                x: corner == 1 || corner == 3 ? bounds-width - 12px : -12px;
+                y: corner >= 2 ? bounds-height - 12px : -12px;
+                width: 24px;
+                height: 24px;
+                background: transparent;
+                Rectangle {
+                    x: 7px;
+                    y: 7px;
+                    width: 10px;
+                    height: 10px;
+                    border-radius: Theme.tokens.metrics.radius-small;
+                    background: Theme.palette().paper;
+                    border-width: 1.5px;
+                    border-color: Theme.palette().accent;
+                }
+
+                TouchArea {
+                    mouse-cursor: corner == 0 || corner == 3 ? MouseCursor.nwse-resize : MouseCursor.nesw-resize;
+                    pointer-event(event) => {
+                        let nx = (bx + parent.x + self.mouse-x - bounds-x) / max(1px, vp-w);
+                        let ny = (by + parent.y + self.mouse-y - bounds-y) / max(1px, vp-h);
+                        if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
+                            root.layer-handle-drag-start(corner, nx, ny);
+                        } else if ((event.button == PointerEventButton.left && event.kind == PointerEventKind.up) || event.kind == PointerEventKind.cancel) {
+                            root.layer-handle-drag-end();
+                        }
+                    }
+                    moved => {
+                        if (self.pressed) {
+                            let nx = (bx + parent.x + self.mouse-x - bounds-x) / max(1px, vp-w);
+                            let ny = (by + parent.y + self.mouse-y - bounds-y) / max(1px, vp-h);
+                            root.layer-handle-drag-move(corner, nx, ny);
+                        }
+                    }
+                }
             }
         }
 

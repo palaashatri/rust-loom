@@ -218,6 +218,7 @@ impl PhotoCanvas {
         let tw = (dw as f32 * scale).max(1.0).round() as u32;
         let th = (dh as f32 * scale).max(1.0).round() as u32;
         let mut img = RgbaImage::transparent(tw, th).ok()?;
+        let mut any_masked = false;
         for y in 0..th {
             let sy = ((y as f32 / th as f32) * dh as f32) as u32;
             let sy = sy.min(dh - 1);
@@ -228,7 +229,17 @@ impl PhotoCanvas {
                 let inv = 255u8.saturating_sub(m);
                 let alpha = ((inv as f32 / 255.0) * 145.0).round() as u8;
                 if alpha > 0 {
+                    any_masked = true;
                     let _ = img.set_pixel(x, y, [225, 48, 64, alpha]);
+                }
+            }
+        }
+        if !any_masked {
+            for y in 0..th {
+                for x in 0..tw {
+                    if x < 3 || y < 3 || x + 3 >= tw || y + 3 >= th {
+                        let _ = img.set_pixel(x, y, [230, 45, 70, 180]);
+                    }
                 }
             }
         }

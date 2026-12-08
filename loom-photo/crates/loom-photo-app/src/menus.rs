@@ -56,6 +56,7 @@ pub(crate) const SUPPORTED_COMMANDS: &[&str] = &[
     "view.zoom_actual",
     "view.zoom_fit",
     "app.quit",
+    "loom photo.quit",
     "theme.dark",
     "theme.light",
     "theme.high-contrast",
@@ -357,7 +358,7 @@ pub(crate) fn dispatch_command(app: &PhotoApp, id: &str) -> bool {
             app.set_viewport_pan_x(0.0);
             app.set_viewport_pan_y(0.0);
         }
-        "app.quit" => app.invoke_request_quit(),
+        "app.quit" | "loom photo.quit" => app.invoke_request_quit(),
         id if id.starts_with("theme.") => {
             app.invoke_apply_theme((&id["theme.".len()..]).into());
         }
@@ -417,6 +418,7 @@ pub(crate) fn is_photo_menu_command(id: &str) -> bool {
             | "view.zoom_actual"
             | "view.zoom_fit"
             | "app.quit"
+            | "loom photo.quit"
             | "theme.dark"
             | "theme.light"
             | "theme.high-contrast"

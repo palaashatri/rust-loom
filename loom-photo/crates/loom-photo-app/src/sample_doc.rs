@@ -24,7 +24,7 @@ pub(crate) fn sample_canvas() -> Result<PhotoCanvas, String> {
     let image = decode_raster(&source)?;
     let width = image.width;
     let height = image.height;
-    let mut document = PhotoDocument::new("photo-sample", "Copper Light Study", width, height);
+    let mut document = PhotoDocument::new("photo-sample", "Alpine Golden Hour", width, height);
     document.dpi = 144;
     document.add_layer(Layer::new_adjustment(
         "adjust-brightness",
@@ -50,33 +50,103 @@ pub(crate) fn sample_canvas() -> Result<PhotoCanvas, String> {
     Ok(canvas)
 }
 
-/// Encodes the deterministic sample as an actual PNG payload, then exercises the same decode
-/// path as an imported file.
+/// Encodes a deterministic 960x600 "Alpine Golden Hour" landscape as a real PNG payload.
 pub(crate) fn sample_raster_payload() -> Result<Vec<u8>, String> {
-    let width = 480;
-    let height = 300;
-    let mut image = RgbaImage::solid(width, height, [24, 29, 39, 255])?;
-    for y in 34..266 {
-        for x in 28..452 {
-            let edge = !(40..440).contains(&x) || !(46..254).contains(&y);
-            let band = ((x / 28 + y / 24) % 2) == 0;
-            let color = if edge {
-                [194, 113, 66, 255]
-            } else if band {
-                [53, 67, 79, 255]
+    let width = 960u32;
+    let height = 600u32;
+    let mut image = RgbaImage::solid(width, height, [18, 22, 34, 255])?;
+    let horizon_y = 372.0f32;
+    let sun_x = 640.0f32;
+    let sun_y = 264.0f32;
+    let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t.clamp(0.0, 1.0);
+    let lerp_rgb = |c0: [f32; 3], c1: [f32; 3], t: f32| -> [f32; 3] {
+        [
+            lerp(c0[0], c1[0], t),
+            lerp(c0[1], c1[1], t),
+            lerp(c0[2], c1[2], t),
+        ]
+    };
+
+    for y in 0..height {
+        let fy = y as f32;
+        for x in 0..width {
+            let fx = x as f32;
+            let nx = fx / width as f32;
+            let sky_t = (fy / horizon_y).clamp(0.0, 1.0);
+            let mut rgb = if fy <= horizon_y {
+                if sky_t < 0.45 {
+                    lerp_rgb([22.0, 28.0, 58.0], [92.0, 56.0, 108.0], sky_t / 0.45)
+                } else if sky_t < 0.8 {
+                    lerp_rgb(
+                        [92.0, 56.0, 108.0],
+                        [214.0, 108.0, 74.0],
+                        (sky_t - 0.45) / 0.35,
+                    )
+                } else {
+                    lerp_rgb(
+                        [214.0, 108.0, 74.0],
+                        [248.0, 192.0, 104.0],
+                        (sky_t - 0.8) / 0.2,
+                    )
+                }
             } else {
-                [39, 49, 61, 255]
+                let water_t = ((fy - horizon_y) / (height as f32 - horizon_y)).clamp(0.0, 1.0);
+                let shimmer = ((fx * 0.045 + fy * 0.35).sin() * 0.5 + 0.5) * 14.0 * (1.0 - water_t);
+                let base = lerp_rgb([168.0, 102.0, 72.0], [18.0, 26.0, 44.0], water_t.powf(0.65));
+                [
+                    base[0] + shimmer,
+                    base[1] + shimmer * 0.7,
+                    base[2] + shimmer * 0.4,
+                ]
             };
-            image.set_pixel(x, y, color);
-        }
-    }
-    for y in 84..216 {
-        for x in 148..332 {
-            let dx = x as i32 - 240;
-            let dy = y as i32 - 150;
-            if dx * dx + dy * dy <= 66 * 66 {
-                image.set_pixel(x, y, [224, 150, 72, 255]);
+
+            // Sun disc and warm atmospheric halo
+            let ref_y = if fy <= horizon_y {
+                fy
+            } else {
+                horizon_y - (fy - horizon_y) * 0.85
+            };
+            let dist = ((fx - sun_x).powi(2) + (ref_y - sun_y).powi(2)).sqrt();
+            let halo = (-dist / 135.0).exp() * 0.55;
+            let disc = if fy <= horizon_y && dist < 34.0 {
+                ((34.0 - dist) / 8.0).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            rgb = lerp_rgb(rgb, [255.0, 224.0, 156.0], halo.min(0.65));
+            rgb = lerp_rgb(rgb, [255.0, 246.0, 214.0], disc);
+
+            // Three layered alpine mountain ridges above horizon
+            if fy <= horizon_y {
+                let r1 =
+                    horizon_y - 115.0 - (nx * 7.2).sin().abs() * 58.0 - (nx * 19.0).cos() * 14.0;
+                let r2 = horizon_y
+                    - 68.0
+                    - (nx * 5.4 + 1.1).sin().abs() * 44.0
+                    - (nx * 23.0).sin() * 10.0;
+                let r3 = horizon_y
+                    - 26.0
+                    - (nx * 9.0 + 2.3).cos().abs() * 24.0
+                    - (nx * 31.0).sin() * 6.0;
+                if fy >= r3 {
+                    rgb = [22.0, 26.0, 38.0];
+                } else if fy >= r2 {
+                    rgb = lerp_rgb([46.0, 44.0, 68.0], [120.0, 78.0, 96.0], halo * 0.5);
+                } else if fy >= r1 {
+                    rgb = lerp_rgb([74.0, 62.0, 92.0], [176.0, 108.0, 104.0], halo * 0.65);
+                }
             }
+
+            image.set_pixel(
+                x,
+                y,
+                [
+                    rgb[0].round().clamp(0.0, 255.0) as u8,
+                    rgb[1].round().clamp(0.0, 255.0) as u8,
+                    rgb[2].round().clamp(0.0, 255.0) as u8,
+                    255,
+                ],
+            );
         }
     }
     encode_png(&image)

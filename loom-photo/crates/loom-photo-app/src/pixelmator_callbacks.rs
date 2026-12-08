@@ -13,6 +13,8 @@ use crate::{
 
 pub(crate) fn wire(app: &PhotoApp, state: &Rc<GuiState>) {
     let studio = app.global::<PhotoStudioState>();
+    studio.set_header_title(app.get_project_name());
+    studio.set_header_meta(app.get_dimensions_text());
 
     {
         let state = state.clone();
@@ -424,6 +426,8 @@ pub(crate) fn sync_studio_state(
     mode: RefreshMode,
 ) {
     let studio = app.global::<PhotoStudioState>();
+    studio.set_header_title(app.get_project_name());
+    studio.set_header_meta(app.get_dimensions_text());
     if let Some(active) = session.canvas.document.active_layer() {
         studio.set_sidebar_blend_mode(app.get_active_blend_mode());
         studio.set_sidebar_opacity((active.opacity * 100.0).clamp(0.0, 100.0));
@@ -456,8 +460,10 @@ pub(crate) fn sync_studio_state(
     };
     studio.set_highlights_value(adj_val("highlights"));
     studio.set_shadows_value(adj_val("shadows"));
+    studio.set_black_point_value(adj_val("black_point"));
     studio.set_vibrance_value(adj_val("vibrance"));
     studio.set_fade_value(adj_val("fade"));
+    studio.set_hue_value(adj_val("hue") * 1.8);
     studio.set_monochrome_value(adj_val("monochrome"));
     if studio.get_split_compare() && mode != RefreshMode::SelectionOnly {
         if let Ok(orig) = session.canvas.composite_without_adjustments() {

@@ -33,9 +33,7 @@ export component PhotoApp inherits Window {
 
     in property <string> project-name: "Untitled Photo"; in property <string> dimensions-text: "0 × 0"; in property <string> status-left: "Ready"; in property <string> status-right: "Local";
     in property <[string]> layer-labels: []; in property <[bool]> layer-visibilities: []; in property <int> active-layer-index: 0; in property <bool> can-move-up: false; in property <bool> can-move-down: false;
-    in property <string> active-blend-mode: "Normal"; in-out property <float> active-layer-opacity: 100.0;
-    in property <bool> active-layer-locked: false; in property <image> preview-image;
-    in property <bool> can-undo: false; in property <bool> can-redo: false; in property <bool> has-preview: false;
+    in property <string> active-blend-mode: "Normal"; in-out property <float> active-layer-opacity: 100.0; in property <bool> active-layer-locked: false; in property <image> preview-image; in property <bool> can-undo: false; in property <bool> can-redo: false; in property <bool> has-preview: false;
     in property <float> document-width: 1.0; in property <float> document-height: 1.0;
     in property <string> active-layer-id: ""; in property <string> active-layer-kind: "Pixel";
     in property <bool> active-layer-transform-enabled: true; in property <bool> active-layer-crop-enabled: true;
@@ -63,12 +61,9 @@ export component PhotoApp inherits Window {
     in property <float> active-adj-max: 100.0; in-out property <float> active-adj-value: 0.0;
     in-out property <float> curve-strength: 35.0; in-out property <float> zoom-value: 72.0;
 
-    in-out property <length> viewport-pan-x: 0px; in-out property <length> viewport-pan-y: 0px;
-    in-out property <bool> show-grid: false; in-out property <bool> compare-original: false;
-    in-out property <color> brush-color: #f8f7f4; in-out property <color> bg-color: #18181b;
-    in-out property <float> brush-size: 10.0; in-out property <float> brush-hardness: 75.0;
-    in-out property <float> brush-opacity: 90.0; in-out property <float> wand-tolerance: 24.0;
-    in-out property <bool> edit-mask: false; in-out property <float> jpeg-quality: 90.0;
+    in-out property <length> viewport-pan-x: 0px; in-out property <length> viewport-pan-y: 0px; in-out property <bool> show-grid: false; in-out property <bool> compare-original: false;
+    in-out property <color> brush-color: #f8f7f4; in-out property <color> bg-color: #18181b; in-out property <float> brush-size: 10.0; in-out property <float> brush-hardness: 75.0;
+    in-out property <float> brush-opacity: 90.0; in-out property <float> wand-tolerance: 24.0; in-out property <bool> edit-mask: false; in-out property <float> jpeg-quality: 90.0;
     in property <[PhotoLayerItem]> layer-items: []; in property <image> histogram-image;
     in property <bool> has-histogram: false; in property <bool> active-has-mask: false;
     in property <string> cursor-readout: "";
@@ -76,25 +71,10 @@ export component PhotoApp inherits Window {
     in property <float> selection-norm-w: 0.0; in property <float> selection-norm-h: 0.0;
     in property <bool> has-clone-source: false; in property <float> clone-src-norm-x: 0.0; in property <float> clone-src-norm-y: 0.0;
 
-    in-out property <bool> new-doc-open: false;
-    in-out property <bool> resize-doc-open: false;
-    in-out property <bool> rename-layer-open: false;
-    in-out property <string> rename-layer-text: "";
-
-    callback new-project;
-    callback open-project;
-    callback save-project;
-    callback save-as-project;
-    callback create-new-document(int, int, int, int);
-    callback commit-resize-document(int, int);
-    callback commit-rename-layer(string);
-    callback undo;
-    callback redo;
-    callback add-layer;
-    callback add-adjustment;
-    callback add-typed-adjustment(string);
-    callback duplicate-layer;
-    callback toggle-layer-lock;
+    in-out property <bool> new-doc-open: false; in-out property <bool> resize-doc-open: false; in-out property <bool> rename-layer-open: false; in-out property <string> rename-layer-text: "";
+    callback new-project; callback open-project; callback save-project; callback save-as-project;
+    callback create-new-document(int, int, int, int); callback commit-resize-document(int, int); callback commit-rename-layer(string);
+    callback undo; callback redo; callback add-layer; callback add-adjustment; callback add-typed-adjustment(string); callback duplicate-layer; callback toggle-layer-lock;
     callback merge-down;
     callback flatten-image;
     callback remove-layer;
@@ -134,6 +114,7 @@ export component PhotoApp inherits Window {
     callback palette-invoked(int); callback palette-query-changed(string); callback palette-move(int);
     callback palette-key-text(string); callback palette-backspace; callback palette-close;
 
+    public function focus-app() { app-focus.focus(); }
     public function open-palette() { root.palette-open = true; root.palette-query = ""; palette.grab-focus(); }
     app-focus := FocusScope { width: root.width; height: root.height;
         key-pressed(event) => {
@@ -144,7 +125,7 @@ export component PhotoApp inherits Window {
             let menu-idx = LocalMenu.target(event);
             if (root.local-menu-visible && menu-idx >= 0) { root.local-menu-open-index = menu-idx; return accept; }
             let primary = event.modifiers.control || event.modifiers.meta;
-            if (primary && (event.text == Key.K || event.text == "k")) { root.open-palette(); return accept; }
+            if (primary && (event.text == Key.K || event.text == "k" || event.text == "K")) { root.open-palette(); return accept; }
             if (primary && event.modifiers.shift && (event.text == "z" || event.text == "Z")) { if (root.can-redo) { root.redo(); } return accept; }
             if (primary && (event.text == "z" || event.text == "Z")) { if (root.can-undo) { root.undo(); } return accept; }
             if (primary && event.modifiers.shift && (event.text == "s" || event.text == "S")) { root.save-as-project(); return accept; }

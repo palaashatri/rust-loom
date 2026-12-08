@@ -503,6 +503,63 @@ pub fn gaussian_blur_premultiplied(image: &RgbaImage, radius: u32) -> RgbaImage 
     out
 }
 
+pub(crate) fn stamp_dab(canvas: &mut RgbaImage, cx: f32, cy: f32, config: &crate::BrushConfig) {
+    if config.radius <= 0.0 {
+        return;
+    }
+    let opacity = config.opacity.clamp(0.0, 1.0) as f64;
+    if opacity <= 0.0 {
+        return;
+    }
+    let radius = config.radius;
+    let min_x = ((cx - radius).floor() as i64).max(0);
+    let min_y = ((cy - radius).floor() as i64).max(0);
+    let max_x = ((cx + radius).ceil() as i64).min(canvas.width as i64 - 1);
+    let max_y = ((cy + radius).ceil() as i64).min(canvas.height as i64 - 1);
+    if min_x > max_x || min_y > max_y {
+        return;
+    }
+    for y in min_y..=max_y {
+        for x in min_x..=max_x {
+            let dx = x as f32 + 0.5 - cx;
+            let dy = y as f32 + 0.5 - cy;
+            let alpha = crate::brush_dab_alpha((dx * dx + dy * dy).sqrt(), config) * opacity;
+            if alpha <= 0.0 {
+                continue;
+            }
+            let x = x as u32;
+            let y = y as u32;
+            let Some(destination) = canvas.pixel(x, y) else {
+                continue;
+            };
+            let src_a = alpha * (config.color[3] as f64 / 255.0);
+            if src_a <= 0.0 {
+                continue;
+            }
+            let dst_a = destination[3] as f64 / 255.0;
+            let out_a = src_a + dst_a * (1.0 - src_a);
+            let blended = if out_a <= 1e-6 {
+                [0, 0, 0, 0]
+            } else {
+                let inv = 1.0 - src_a;
+                [
+                    ((config.color[0] as f64 * src_a + destination[0] as f64 * dst_a * inv) / out_a)
+                        .round()
+                        .clamp(0.0, 255.0) as u8,
+                    ((config.color[1] as f64 * src_a + destination[1] as f64 * dst_a * inv) / out_a)
+                        .round()
+                        .clamp(0.0, 255.0) as u8,
+                    ((config.color[2] as f64 * src_a + destination[2] as f64 * dst_a * inv) / out_a)
+                        .round()
+                        .clamp(0.0, 255.0) as u8,
+                    (out_a * 255.0).round().clamp(0.0, 255.0) as u8,
+                ]
+            };
+            canvas.set_pixel(x, y, blended);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

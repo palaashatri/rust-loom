@@ -357,6 +357,7 @@ export component PhotoOverlays inherits Rectangle {
     }
 
     if LoomToasts.items.length > 0 : LoomToastStack {
+        width: min(360px, parent.width - 32px);
         x: parent.width - self.width - 16px;
         y: parent.height - self.height - 40px;
         toasts: LoomToasts.items;

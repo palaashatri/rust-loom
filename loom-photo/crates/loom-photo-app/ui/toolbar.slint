@@ -3,6 +3,7 @@ import {
     LoomButton, LoomIconButton, LoomOverflowButton,
 } from "foundation.slint";
 import { PhotoToolIcon } from "photo_icons.slint";
+import { PhotoStudioState } from "studio_state.slint";
 import { Theme } from "theme.slint";
 
 export component PhotoActionToolbar inherits LoomToolbar {
@@ -86,8 +87,14 @@ export component PhotoActionToolbar inherits LoomToolbar {
 
     if root.show-tools : LoomToolbarDivider { }
 
-    // Actions Group: Add Layer, Adjustment, Import
+    // Actions Group: Layers Toggle, Add Layer, Adjustment, Import
     LoomToolbarGroup {
+        LoomIconButton {
+            icon: "layers";
+            tooltip: "Toggle Layers Sidebar";
+            selected: root.layers-visible;
+            clicked => { root.toggle-layers(); }
+        }
         LoomIconButton {
             icon: "plus";
             tooltip: "Add Pixel Layer";
@@ -102,6 +109,26 @@ export component PhotoActionToolbar inherits LoomToolbar {
             icon: "import";
             tooltip: "Import Image";
             clicked => { root.import-image(); }
+        }
+    }
+
+    LoomToolbarSpacer { }
+
+    VerticalLayout {
+        alignment: center;
+        spacing: 1px;
+        Text {
+            text: PhotoStudioState.header-title;
+            font-size: Theme.tokens.typography.caption;
+            font-weight: 700;
+            color: Theme.palette().ink;
+            horizontal-alignment: center;
+        }
+        if PhotoStudioState.header-meta != "" : Text {
+            text: PhotoStudioState.header-meta;
+            font-size: Theme.tokens.typography.micro;
+            color: Theme.palette().ink-secondary;
+            horizontal-alignment: center;
         }
     }
 

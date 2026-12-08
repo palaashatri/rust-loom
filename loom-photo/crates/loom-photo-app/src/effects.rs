@@ -136,7 +136,10 @@ pub(crate) fn apply_gaussian_blur_filter(
 }
 
 pub(crate) fn apply_sharpen_filter(session: &mut PhotoSession, amount: f32) -> Result<(), String> {
-    let amt = amount.clamp(0.1, 3.0);
+    if amount <= 0.001 {
+        return Ok(());
+    }
+    let amt = amount.clamp(0.01, 3.0);
     mutate_active_pixel_layer(session, |img| img.unsharp_mask(1, 1.0, amt, 0))
 }
 

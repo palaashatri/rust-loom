@@ -29,6 +29,7 @@ mod effects;
 mod histogram;
 mod journey;
 mod layer_ops;
+mod lifecycle;
 mod macos_chrome;
 mod menus;
 mod palette;
@@ -506,8 +507,14 @@ fn refresh_photo_with_cache(
     app.set_has_preview(has_renderable_content);
     if mode == RefreshMode::Full {
         app.set_status_left(SharedString::from(format!(
-            "{} layers · {} pixel payloads · nondestructive preview",
-            layers_len, pixel_payloads
+            "{} layers · {} {} · nondestructive preview",
+            layers_len,
+            pixel_payloads,
+            if pixel_payloads == 1 {
+                "pixel payload"
+            } else {
+                "pixel payloads"
+            }
         )));
         app.set_status_right("Local compositor".into());
     }
@@ -1428,60 +1435,6 @@ fn wire_tool_callback(app: &PhotoApp) {
     });
 }
 
-fn wire_import_callback(app: &PhotoApp, state: &Rc<GuiState>) {
-    let (state, app_ref) = (state.clone(), app.as_weak());
-    app.on_import_image(move || {
-        let Some(app) = app_ref.upgrade() else { return };
-        match state.dialogs.open_file(&import_image_request(&state)) {
-            Ok(Some(path)) => match load_raster_canvas(&path) {
-                Ok(canvas) => {
-                    let mut session = PhotoSession::new(canvas);
-                    session.bump_revision();
-                    *state.session.borrow_mut() = session;
-                    *state.save_path.borrow_mut() = None;
-                    state.interaction.borrow_mut().wand_mask = None;
-                    let _ = refresh_photo_with_state(&app, &state);
-                    set_status(&app, format!("Imported {}", path.display()));
-                }
-                Err(error) => set_status(&app, format!("Import failed: {error}")),
-            },
-            Ok(None) => set_status(&app, "Import cancelled"),
-            Err(error) => set_status(&app, format!("Import dialog failed: {error}")),
-        }
-    });
-}
-
-fn wire_export_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
-    {
-        let state = state.clone();
-        let app_ref = app.as_weak();
-        app.on_export_png(move || {
-            if let Some(app) = app_ref.upgrade() {
-                if let Err(error) = export_current_image(&app, &state, ExportKind::Png) {
-                    set_status(&app, format!("PNG export failed: {error}"));
-                }
-                if let Some(menu_service) = &state.menu_service {
-                    sync_menu_state(menu_service, &app, &state);
-                }
-            }
-        });
-    }
-    {
-        let state = state.clone();
-        let app_ref = app.as_weak();
-        app.on_export_jpeg(move || {
-            if let Some(app) = app_ref.upgrade() {
-                if let Err(error) = export_current_image(&app, &state, ExportKind::Jpeg) {
-                    set_status(&app, format!("JPEG export failed: {error}"));
-                }
-                if let Some(menu_service) = &state.menu_service {
-                    sync_menu_state(menu_service, &app, &state);
-                }
-            }
-        });
-    }
-}
-
 fn main() -> Result<(), String> {
     let args = parse_args()?;
     if let Some(output) = &args.screenshot {
@@ -1599,6 +1552,25 @@ fn main() -> Result<(), String> {
         });
     }
     app.show().map_err(|error| error.to_string())?;
+    #[cfg(target_os = "macos")]
+    {
+        let weak = app.as_weak();
+        let initial_dirty = photo_is_dirty(&state);
+        let initial_path = state.save_path.borrow().clone();
+        slint::invoke_from_event_loop(move || {
+            macos_chrome::install_macos_app_icon();
+            if let Some(app) = weak.upgrade() {
+                loom_desktop::macos_window::apply(
+                    &app.window().window_handle(),
+                    app.global::<Theme>().get_active_theme().as_str(),
+                );
+                macos_chrome::sync_macos_window(&app, initial_dirty, initial_path.as_deref());
+                app.invoke_focus_app();
+            }
+        })
+        .ok();
+    }
+    app.invoke_focus_app();
     let res = slint::run_event_loop().map_err(|error| error.to_string());
     desktop_polish::clear_recovery_on_clean_exit();
     res
@@ -1989,8 +1961,8 @@ fn wire_all_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
     wire_add_adjustment_callback(app, state);
     wire_adjustment_callbacks(app, state);
     wire_tool_callback(app);
-    wire_import_callback(app, state);
-    wire_export_callbacks(app, state);
+    lifecycle::wire_import_callback(app, state);
+    lifecycle::wire_export_callbacks(app, state);
     desktop_polish::wire_desktop_polish(app);
     pro_callbacks::wire_pro_callbacks(app, state);
     pixelmator_callbacks::wire(app, state);
