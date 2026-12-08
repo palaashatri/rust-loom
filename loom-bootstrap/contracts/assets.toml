@@ -84,6 +84,14 @@ redistributable = true
 attribution_required = false
 
 [[allow]]
+glob = "docs/qa/linux-2026-12-08/*.png"
+origin = "Loom project-generated Linux Xvfb hostile-review screenshot (2026-12-08)"
+license = "Repository project license"
+commercial = true
+redistributable = true
+attribution_required = false
+
+[[allow]]
 glob = "docs/qa-live-windows/*.png"
 origin = "Loom project-generated live-window QA screenshot"
 license = "Repository project license"
