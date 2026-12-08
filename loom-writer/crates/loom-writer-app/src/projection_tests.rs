@@ -417,3 +417,55 @@ fn high_contrast_medium_1_table_header_projects_dark_ink() {
         .expect("high-contrast header row");
     assert!(!hc_header.has_color);
 }
+
+use i_slint_backend_testing::{AccessibleRole, ElementHandle};
+use loom_test_support::capture::snapshot_component;
+
+/// Window position of the editor's text box, where page coordinates start.
+fn editor_origin(app: &WriterApp) -> (f32, f32) {
+    let label = app.get_document_accessible_label().to_string();
+    let body = ElementHandle::find_by_accessible_label(app, label.as_str())
+        .find(|element| element.accessible_role() == Some(AccessibleRole::TextInput))
+        .expect("the document editor");
+    let origin = body.absolute_position();
+    (origin.x, origin.y)
+}
+
+#[test]
+fn the_drawn_caret_sits_on_the_projected_insertion_point() {
+    let mut document = text_document("Hello");
+    document.set_selection(TextSelection::caret(5));
+    let (app, state) = test_state(
+        document,
+        Rc::new(loom_desktop::ScriptedFileDialogs::new([], [])),
+    );
+    app.window().set_size(PhysicalSize::new(1280, 800));
+    apply_layout_breakpoints(&app, 1280);
+    apply_theme(&app, "light");
+    apply_state(&app, &state);
+
+    let frame = snapshot_component(&app, 1280.0, 800.0, 1.0).expect("render the caret");
+    let rects = app.get_selection_rects();
+    let caret = (0..rects.row_count())
+        .filter_map(|index| rects.row_data(index))
+        .find(|rect| rect.caret)
+        .expect("the collapsed caret is projected");
+
+    let (origin_x, origin_y) = editor_origin(&app);
+    let zoom = app.get_page_zoom();
+    let x = (origin_x + caret.x * zoom).round() as u32;
+    let top = (origin_y + caret.y * zoom).round() as u32;
+    let bottom = (origin_y + (caret.y + caret.height) * zoom).round() as u32;
+
+    let dark = (top..bottom)
+        .filter(|&y| {
+            let [r, g, b, _] = frame.get_pixel(x, y).0;
+            u32::from(r) + u32::from(g) + u32::from(b) < 3 * 128
+        })
+        .count();
+    let total = (bottom - top) as usize;
+    assert!(
+        dark * 4 >= total * 3,
+        "the caret ink must fill the projected column at x={x}: {dark}/{total} dark pixels"
+    );
+}

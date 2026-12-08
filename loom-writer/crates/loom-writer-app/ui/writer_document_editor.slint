@@ -104,6 +104,8 @@ export component WriterDocumentEditor inherits Rectangle {
     in property <length> font-size: Theme.tokens.typography.body;
     in property <int> selection-anchor: 0;
     in property <int> selection-focus: 0;
+    // Caret blink phase: typing, clicking or moving the caret makes it solid.
+    in-out property <bool> caret-on: true;
     // Estimate relative luminance for contrast checks.
     pure function luminance(c: color) -> float {
         return (0.2126 * c.red * c.red + 0.7152 * c.green * c.green + 0.0722 * c.blue * c.blue) / 65025.0;
@@ -390,11 +392,10 @@ export component WriterDocumentEditor inherits Rectangle {
             page-zoom: root.page-zoom;
         }
         for selection in root.selection-rects : Rectangle {
-            // Keep the caret clear of its glyph at every zoom.
+            // The caret sits exactly on the insertion point; a 1px mark never
+            // needs to be nudged into the preceding glyph.
             property <length> mark-width: max(1px, selection.width * root.page-zoom);
-            x: selection.caret
-                ? selection.x * root.page-zoom - 2px * root.page-zoom - mark-width
-                : selection.x * root.page-zoom;
+            x: selection.x * root.page-zoom;
             y: selection.y * root.page-zoom;
             width: mark-width;
             height: max(1px, selection.height * root.page-zoom);
@@ -403,7 +404,8 @@ export component WriterDocumentEditor inherits Rectangle {
                 : selection.has-color ? selection.color
                 : Theme.active-theme == "high-contrast" ? Theme.palette().paper-ink
                 : root.page-appearance == "black" ? #FFFFFF : #000000;
-            visible: selection.caret && (editor.has-focus || root.selection-anchor == root.selection-focus);
+            visible: selection.caret && root.caret-on
+                && (editor.has-focus || root.selection-anchor == root.selection-focus);
             accessible-role: none;
         }
     }
@@ -430,12 +432,22 @@ export component WriterDocumentEditor inherits Rectangle {
         text-cursor-width: 0px;
         accessible-role: none;
         edited => {
+            root.caret-on = true;
             root.edited(editor.text, editor.anchor-position-byte-offset, editor.cursor-position-byte-offset);
         }
         cursor-position-changed(_) => {
+            root.caret-on = true;
             root.selection-changed(editor.anchor-position-byte-offset, editor.cursor-position-byte-offset);
         }
         key-pressed(event) => { return root.key-pressed(event); }
+        changed has-focus => { root.caret-on = true; }
+    }
+
+    // Standard ~530 ms caret blink, paused while the editor is not focused.
+    caret-blink := Timer {
+        interval: 530ms;
+        running: editor.has-focus && root.enabled;
+        triggered => { root.caret-on = !root.caret-on; }
     }
 
     pointer-surface := TouchArea {
