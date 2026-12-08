@@ -1589,6 +1589,10 @@ fn wire_all_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
                         ($body)(&mut session)
                     };
                     if changed {
+                        let sel = state.session.borrow().canvas.document.selection;
+                        let mut inter = state.interaction.borrow_mut();
+                        inter.wand_mask.take_if(|(r, _)| Some(*r) != sel);
+                        drop(inter);
                         mark_mutated(&state);
                         if let Err(error) = refresh_photo_with_state(&app, &state) {
                             set_status(&app, format!("Operation failed: {error}"));

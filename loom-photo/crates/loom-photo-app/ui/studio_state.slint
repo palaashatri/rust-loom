@@ -55,4 +55,15 @@ export global PhotoStudioState {
     callback sidebar-toggle-lock;
     callback sidebar-rename-layer;
     callback sidebar-toggle-edit-mask;
+
+    in-out property <string> active-layer-kind: "Pixel";
+    in-out property <float> wand-tolerance: 24.0;
+    callback flip-horizontal;
+    callback flip-vertical;
+    callback rotate-90-cw;
+    callback crop-to-selection;
+    callback clear-selection;
+    callback mask-from-selection;
+    callback brush-size-changed(float);
+    callback wand-tolerance-changed(float);
 }

@@ -73,17 +73,17 @@ export component PhotoToolOptionsBar inherits Rectangle {
 
         if root.active-tool == 0 && !root.pan-mode : HorizontalLayout {
             spacing: Theme.tokens.space.xs;
-            LoomButton { label: "Flip H"; size: "sm"; clicked => { root.flip-horizontal(); } }
-            LoomButton { label: "Flip V"; size: "sm"; clicked => { root.flip-vertical(); } }
-            LoomButton { label: "Rot 90°"; size: "sm"; clicked => { root.rotate-90-cw(); } }
+            LoomButton { label: "Flip H"; size: "sm"; clicked => { PhotoStudioState.flip-horizontal(); } }
+            LoomButton { label: "Flip V"; size: "sm"; clicked => { PhotoStudioState.flip-vertical(); } }
+            LoomButton { label: "Rot 90°"; size: "sm"; clicked => { PhotoStudioState.rotate-90-cw(); } }
             LoomButton { label: "Split"; size: "sm"; selected: PhotoStudioState.split-compare; clicked => { PhotoStudioState.toggle-split-compare(); } }
         }
 
         if (root.active-tool == 1 || root.active-tool == 4 || root.active-tool == 5 || root.active-tool == 9) && !root.pan-mode : HorizontalLayout {
             spacing: Theme.tokens.space.xs;
-            LoomButton { label: "-"; size: "sm"; clicked => { root.brush-size = max(2.0, root.brush-size - 4.0); root.brush-settings-changed(root.brush-size, root.brush-opacity); } }
+            LoomButton { label: "-"; size: "sm"; clicked => { PhotoStudioState.brush-size-changed(max(2.0, root.brush-size - 4.0)); } }
             Text { text: Math.round(root.brush-size) + " px"; font-size: Theme.tokens.typography.caption; color: Theme.palette().ink; vertical-alignment: center; }
-            LoomButton { label: "+"; size: "sm"; clicked => { root.brush-size = min(64.0, root.brush-size + 4.0); root.brush-settings-changed(root.brush-size, root.brush-opacity); } }
+            LoomButton { label: "+"; size: "sm"; clicked => { PhotoStudioState.brush-size-changed(min(64.0, root.brush-size + 4.0)); } }
             if root.active-has-mask : LoomButton {
                 label: "Edit Mask";
                 size: "sm";
@@ -100,14 +100,14 @@ export component PhotoToolOptionsBar inherits Rectangle {
 
         if (root.active-tool == 2 || root.active-tool == 6) && !root.pan-mode : HorizontalLayout {
             spacing: Theme.tokens.space.xs;
-            if root.active-tool == 2 : LoomButton { label: "Tol-"; size: "sm"; clicked => { root.wand-tolerance = max(0.0, root.wand-tolerance - 8.0); root.wand-tolerance-changed(root.wand-tolerance); } }
-            if root.active-tool == 2 : Text { text: "Tol " + Math.round(root.wand-tolerance); font-size: Theme.tokens.typography.caption; color: Theme.palette().ink; vertical-alignment: center; }
-            if root.active-tool == 2 : LoomButton { label: "Tol+"; size: "sm"; clicked => { root.wand-tolerance = min(128.0, root.wand-tolerance + 8.0); root.wand-tolerance-changed(root.wand-tolerance); } }
-            LoomButton { label: "Crop"; size: "sm"; enabled: root.has-selection; clicked => { root.crop-to-selection(); } }
+            if root.active-tool == 2 : LoomButton { label: "Tol-"; size: "sm"; clicked => { PhotoStudioState.wand-tolerance-changed(max(0.0, PhotoStudioState.wand-tolerance - 8.0)); } }
+            if root.active-tool == 2 : Text { text: "Tol " + Math.round(PhotoStudioState.wand-tolerance); font-size: Theme.tokens.typography.caption; color: Theme.palette().ink; vertical-alignment: center; }
+            if root.active-tool == 2 : LoomButton { label: "Tol+"; size: "sm"; clicked => { PhotoStudioState.wand-tolerance-changed(min(128.0, PhotoStudioState.wand-tolerance + 8.0)); } }
+            LoomButton { label: "Crop"; size: "sm"; enabled: root.has-selection; clicked => { PhotoStudioState.crop-to-selection(); } }
             LoomButton { label: "To Layer"; size: "sm"; enabled: root.has-selection; clicked => { PhotoStudioState.duplicate-selection-to-layer(); } }
             LoomButton { label: "Invert"; size: "sm"; enabled: root.has-selection; clicked => { PhotoStudioState.invert-selection(); } }
-            LoomButton { label: "To Mask"; size: "sm"; enabled: root.has-selection; clicked => { root.mask-from-selection(); } }
-            LoomButton { label: "Clear"; size: "sm"; enabled: root.has-selection; clicked => { root.clear-selection(); } }
+            LoomButton { label: "To Mask"; size: "sm"; enabled: root.has-selection; clicked => { PhotoStudioState.mask-from-selection(); } }
+            LoomButton { label: "Clear"; size: "sm"; enabled: root.has-selection; clicked => { PhotoStudioState.clear-selection(); } }
         }
 
         if root.active-tool == 7 && !root.pan-mode : HorizontalLayout {
@@ -118,7 +118,7 @@ export component PhotoToolOptionsBar inherits Rectangle {
                 label: "Update Text";
                 size: "sm";
                 variant: "primary";
-                enabled: root.active-layer-kind == "Text";
+                enabled: PhotoStudioState.active-layer-kind == "Text";
                 clicked => { PhotoStudioState.update-selected-text(PhotoStudioState.text-draft, PhotoStudioState.text-size, PhotoStudioState.text-bold, PhotoStudioState.text-italic); }
             }
         }
@@ -129,7 +129,7 @@ export component PhotoToolOptionsBar inherits Rectangle {
                 label: "Update Shape";
                 size: "sm";
                 variant: "primary";
-                enabled: root.active-layer-kind == "Vector";
+                enabled: PhotoStudioState.active-layer-kind == "Vector";
                 clicked => { PhotoStudioState.update-selected-shape(PhotoStudioState.shape-kind, PhotoStudioState.shape-stroke, PhotoStudioState.shape-corner-radius); }
             }
         }

@@ -11,10 +11,51 @@ use crate::{
     set_status, should_checkpoint_slider, GuiState, PhotoApp, PhotoStudioState, RefreshMode,
 };
 
+fn wire_tool_options(app: &PhotoApp, state: &Rc<GuiState>) {
+    let studio = app.global::<PhotoStudioState>();
+    macro_rules! forward {
+        ($on:ident, $invoke:ident) => {{
+            let app_ref = app.as_weak();
+            studio.$on(move || {
+                if let Some(app) = app_ref.upgrade() {
+                    app.$invoke();
+                }
+            });
+        }};
+    }
+    forward!(on_flip_horizontal, invoke_flip_horizontal);
+    forward!(on_flip_vertical, invoke_flip_vertical);
+    forward!(on_rotate_90_cw, invoke_rotate_90_cw);
+    forward!(on_crop_to_selection, invoke_crop_to_selection);
+    forward!(on_clear_selection, invoke_clear_selection);
+    forward!(on_mask_from_selection, invoke_mask_from_selection);
+    let app_ref = app.as_weak();
+    studio.on_brush_size_changed(move |size| {
+        if let Some(app) = app_ref.upgrade() {
+            app.set_brush_size(size);
+            app.invoke_brush_settings_changed(
+                size,
+                app.get_brush_hardness(),
+                app.get_brush_opacity(),
+            );
+        }
+    });
+    let app_ref = app.as_weak();
+    studio.on_wand_tolerance_changed(move |tol| {
+        if let Some(app) = app_ref.upgrade() {
+            app.set_wand_tolerance(tol);
+            app.global::<PhotoStudioState>().set_wand_tolerance(tol);
+            app.invoke_wand_tolerance_changed(tol);
+        }
+    });
+    let _ = state;
+}
+
 pub(crate) fn wire(app: &PhotoApp, state: &Rc<GuiState>) {
     let studio = app.global::<PhotoStudioState>();
     studio.set_header_title(app.get_project_name());
     studio.set_header_meta(app.get_dimensions_text());
+    wire_tool_options(app, state);
 
     {
         let state = state.clone();
@@ -434,6 +475,7 @@ pub(crate) fn sync_studio_state(
         studio.set_sidebar_blend_mode(app.get_active_blend_mode());
         studio.set_sidebar_opacity((active.opacity * 100.0).clamp(0.0, 100.0));
         studio.set_sidebar_locked(active.locked);
+        studio.set_active_layer_kind(app.get_active_layer_kind());
         if mode == RefreshMode::Full {
             if let Some(spec) = &active.text_spec {
                 studio.set_text_draft(SharedString::from(spec.text.as_str()));
