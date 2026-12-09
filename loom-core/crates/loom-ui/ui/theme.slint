@@ -125,14 +125,15 @@ export global Theme {
     // speaker notes. Always the bundled Inter, so layout and pagination never
     // depend on which fonts a machine has installed.
     out property <string> document-font-family: "Inter";
-    // Width of one in-window menu label; grows with text so labels never touch.
-    // 76px at scale 1: the longest menu word in use ("Organize") measured
-    // nearly as wide as the old 64px slot, so it nearly touched its
-    // neighbour while short words had a wide gap (#111). The slope is
-    // deliberately shallow: at double text scale the slot is 104px, the
-    // width the menu row was laid out for, so nine menus still fit a
-    // 1024px window and the row mirrors exactly in RTL instead of
-    // anchoring to its overflowing content width (48px slope overflowed).
+    // Legacy fixed pitch of one in-window menu label, retained only where a
+    // measured content width is unavailable: the title-bar title offset in
+    // window_chrome estimates the menu row from it, and the menu popup falls
+    // back to it past the twelve labels it measures. Menu buttons themselves
+    // size to their label text with one fixed gap (#111 tails), so their
+    // widths no longer come from this token. 76px at scale 1 was the width
+    // the longest menu word in use ("Organize") needed at the old 64px pitch,
+    // and the shallow slope kept nine menus fitting a 1024px window at double
+    // text scale while the row mirrored exactly in RTL.
     out property <length> menu-label-width: 76px + 28px * (max(1.0, root.text-scale) - 1.0);
     // Standard control height grown by the extra line height scaled body text needs.
     out property <length> scaled-control-height: tokens.metrics.control-height + (type.body - tokens.typography.body) * 1.0;

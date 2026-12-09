@@ -40,3 +40,38 @@ export component LocalMenuProbeWindow inherits Window {
         }
     }
 }
+
+/// Content-sized labels of very different widths ("Organize" vs "File"), for
+/// pinning that the popup opens under the open menu's own button, in both
+/// reading directions.
+export component LocalMenuAlignProbeWindow inherits Window {
+    title: "Local menu align probe";
+    width: 520px;
+    height: 300px;
+    background: Theme.palette().canvas;
+
+    in-out property <int> open-index: -1;
+
+    LocalMenuBar {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: 36px;
+        labels: ["File", "Organize", "Help"];
+        open-index <=> root.open-index;
+    }
+
+    LocalMenuPopup {
+        x: 0px;
+        y: 36px;
+        width: parent.width;
+        height: parent.height - 36px;
+        labels: ["File", "Organize", "Help"];
+        items: [
+            { menu_index: 0, label: "Open", command_id: "file.open", shortcut: "", enabled: true, checked: false, checkable: false, separator: false },
+            { menu_index: 1, label: "Paste", command_id: "edit.paste", shortcut: "", enabled: true, checked: false, checkable: false, separator: false },
+            { menu_index: 2, label: "About", command_id: "help.about", shortcut: "", enabled: true, checked: false, checkable: false, separator: false },
+        ];
+        open-index <=> root.open-index;
+    }
+}
