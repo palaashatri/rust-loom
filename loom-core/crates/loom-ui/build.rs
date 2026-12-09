@@ -18,6 +18,7 @@ fn main() {
         "foundation/numeric_field_probe.slint",
         "foundation/local_menu_probe.slint",
         "foundation/font_picker_probe.slint",
+        "foundation/welcome_guide_probe.slint",
         "foundation/gpui_primitives_probe.slint",
         "foundation/rtl-specimen.slint",
         "smoke.slint",

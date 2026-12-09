@@ -14,6 +14,7 @@ use std::sync::Mutex;
 
 pub mod appearance;
 pub mod appearance_bindings;
+pub mod first_run;
 pub mod macos_menu;
 pub use macos_menu::show_native_context_menu;
 #[cfg(target_os = "macos")]
@@ -111,6 +112,10 @@ pub enum DesktopError {
     InvalidRequest(String),
     /// A deterministic test script did not contain another response.
     ScriptExhausted(&'static str),
+    /// No dialog backend could show a dialog at all (Linux hosts without a
+    /// session bus / portal service / `zenity`). This is distinct from the
+    /// user cancelling: callers must not report it as a cancellation (#110).
+    DialogUnavailable(String),
 }
 
 impl fmt::Display for DesktopError {
@@ -125,6 +130,9 @@ impl fmt::Display for DesktopError {
                     "scripted desktop service exhausted during {operation}"
                 )
             }
+            Self::DialogUnavailable(reason) => {
+                write!(formatter, "file dialog unavailable: {reason}")
+            }
         }
     }
 }
@@ -133,10 +141,14 @@ impl std::error::Error for DesktopError {}
 
 /// Injectable native file-dialog interface.
 pub trait FileDialogService: Send + Sync {
-    /// Opens a platform file picker. `Ok(None)` means the user cancelled.
+    /// Opens a platform file picker. `Ok(None)` means the user cancelled;
+    /// `Err(DialogUnavailable)` means no dialog could be shown at all and
+    /// must never be reported as a cancellation.
     fn open_file(&self, request: &OpenFileRequest) -> Result<Option<PathBuf>, DesktopError>;
 
-    /// Opens a platform save picker. `Ok(None)` means the user cancelled.
+    /// Opens a platform save picker. `Ok(None)` means the user cancelled;
+    /// `Err(DialogUnavailable)` means no dialog could be shown at all and
+    /// must never be reported as a cancellation.
     fn save_file(&self, request: &SaveFileRequest) -> Result<Option<PathBuf>, DesktopError>;
 }
 
@@ -147,13 +159,99 @@ pub struct NativeFileDialogs;
 impl FileDialogService for NativeFileDialogs {
     fn open_file(&self, request: &OpenFileRequest) -> Result<Option<PathBuf>, DesktopError> {
         validate_open_request(request)?;
+        ensure_native_dialog_available()?;
         Ok(configure_open_dialog(request).pick_file())
     }
 
     fn save_file(&self, request: &SaveFileRequest) -> Result<Option<PathBuf>, DesktopError> {
         validate_save_request(request)?;
+        ensure_native_dialog_available()?;
         Ok(configure_save_dialog(request).save_file())
     }
+}
+
+/// Rejects the dialog before `rfd` collapses "no backend" into the same
+/// `None` as a user cancellation (#110). `rfd`'s `gtk3` feature is not a
+/// fallback here: in rfd 0.17 it *replaces* the portal backend on Linux
+/// (the portal modules are `cfg(not(feature = "gtk3"))`), so enabling it
+/// would drop the portal and add a build-time GTK dependency instead of
+/// helping hosts that have neither backend. The portal stays the default
+/// and unavailable hosts get a truthful error.
+fn ensure_native_dialog_available() -> Result<(), DesktopError> {
+    #[cfg(target_os = "linux")]
+    if let Some(reason) = linux_dialog_unavailable() {
+        return Err(DesktopError::DialogUnavailable(reason));
+    }
+    Ok(())
+}
+
+/// Pure backend-availability rule, separated from the host probes so it can
+/// be tested on every platform: a dialog can appear when `zenity` is
+/// installed (rfd's subprocess fallback) or when a session bus can reach
+/// an installed xdg-desktop-portal service.
+#[allow(dead_code)]
+fn dialog_unavailable_reason(
+    has_session_bus: bool,
+    has_portal_service: bool,
+    has_zenity_fallback: bool,
+) -> Option<&'static str> {
+    if has_zenity_fallback || (has_session_bus && has_portal_service) {
+        None
+    } else {
+        Some(
+            "no Linux file-dialog backend is available (install \
+             xdg-desktop-portal with a backend such as xdg-desktop-portal-gtk, \
+             or zenity); the dialog could not be shown",
+        )
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn linux_dialog_unavailable() -> Option<String> {
+    dialog_unavailable_reason(
+        linux_has_session_bus(),
+        linux_has_portal_service(),
+        linux_has_zenity(),
+    )
+    .map(str::to_string)
+}
+
+#[cfg(target_os = "linux")]
+fn linux_has_session_bus() -> bool {
+    if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some_and(|value| !value.is_empty()) {
+        return true;
+    }
+    std::env::var_os("XDG_RUNTIME_DIR")
+        .map(|directory| Path::new(&directory).join("bus").exists())
+        .unwrap_or(false)
+}
+
+#[cfg(target_os = "linux")]
+fn linux_has_portal_service() -> bool {
+    const SERVICE_FILE: &str = "org.freedesktop.portal.Desktop.service";
+    let mut directories: Vec<PathBuf> = Vec::new();
+    if let Some(data_home) = std::env::var_os("XDG_DATA_HOME") {
+        directories.push(PathBuf::from(data_home));
+    }
+    let data_dirs =
+        std::env::var_os("XDG_DATA_DIRS").unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+    directories.extend(std::env::split_paths(&data_dirs));
+    directories.push(PathBuf::from("/usr/share"));
+    directories.iter().any(|dir| {
+        dir.join("dbus-1")
+            .join("services")
+            .join(SERVICE_FILE)
+            .is_file()
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn linux_has_zenity() -> bool {
+    std::env::var_os("PATH")
+        .map(|path| {
+            std::env::split_paths(&path).any(|directory| directory.join("zenity").is_file())
+        })
+        .unwrap_or(false)
 }
 
 fn configure_open_dialog(request: &OpenFileRequest) -> rfd::FileDialog {
@@ -325,6 +423,36 @@ mod tests {
             dialogs.save_file(&save),
             Err(DesktopError::ScriptExhausted("save_file"))
         );
+    }
+
+    #[test]
+    fn missing_linux_dialog_backend_is_unavailable_not_a_cancellation() {
+        // No session bus, no portal service, no zenity: rfd would return
+        // None, which every app renders as "Save cancelled". The shared
+        // rule must instead produce DialogUnavailable (#110).
+        let reason = dialog_unavailable_reason(false, false, false)
+            .expect("no backend anywhere must be unavailable");
+        let error = DesktopError::DialogUnavailable(reason.to_string());
+        let message = error.to_string();
+        assert!(message.contains("file dialog unavailable"), "{message}");
+        assert!(message.contains("xdg-desktop-portal"), "{message}");
+        assert!(
+            !message.to_ascii_lowercase().contains("cancelled"),
+            "unavailable must not read as a cancellation: {message}"
+        );
+        // A session bus alone does not help without a portal service.
+        assert!(dialog_unavailable_reason(true, false, false).is_some());
+        // A portal service without a bus to reach it does not help either.
+        assert!(dialog_unavailable_reason(false, true, false).is_some());
+    }
+
+    #[test]
+    fn present_linux_dialog_backends_are_available() {
+        // Portal path: session bus + installed portal service.
+        assert_eq!(dialog_unavailable_reason(true, true, false), None);
+        // Zenity path: rfd's subprocess fallback, no bus needed.
+        assert_eq!(dialog_unavailable_reason(false, false, true), None);
+        assert_eq!(dialog_unavailable_reason(true, true, true), None);
     }
 
     #[test]
