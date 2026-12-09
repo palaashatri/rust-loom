@@ -771,3 +771,23 @@ fn photo_overflow_palette_invocation_mutates_zoom_and_inspector_state() {
     app.invoke_palette_invoked(0);
     assert_ne!(app.get_show_inspector(), before);
 }
+
+#[test]
+fn failed_backdrop_dependent_merge_pushes_no_undo_entry() {
+    let mut document = loom_photo_core::PhotoDocument::new("merge-test", "Merge Test", 4, 4);
+    document.add_layer(loom_photo_core::Layer::new_pixel("mid", "Mid"));
+    document.add_layer(loom_photo_core::Layer::new_pixel("top", "Top"));
+    document.layers[2].blend_mode = loom_photo_core::BlendMode::Screen;
+    document.active_layer_index = 2;
+    let mut session = loom_photo_core::PhotoSession::new(
+        loom_photo_core::PhotoCanvas::new(document).expect("canvas"),
+    );
+    assert!(!session.can_undo());
+    let result = crate::layer_ops::merge_down_active(&mut session);
+    assert!(result.is_err(), "backdrop-dependent merge must be rejected");
+    assert!(
+        !session.can_undo(),
+        "a rejected merge must not create an undo entry"
+    );
+    assert_eq!(session.canvas.document.layers.len(), 3);
+}

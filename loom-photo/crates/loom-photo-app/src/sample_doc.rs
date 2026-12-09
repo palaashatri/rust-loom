@@ -184,7 +184,17 @@ pub(crate) fn load_raster_canvas(path: &Path) -> Result<PhotoCanvas, String> {
 
 pub(crate) fn initial_canvas(args: &Args) -> Result<PhotoCanvas, String> {
     match args.open.as_deref() {
-        Some(path) => load_project(Path::new(path)),
+        Some(path) => {
+            let path = Path::new(path);
+            if super::is_native_project(path) {
+                load_project(path)
+            } else {
+                // A raster handed over at launch (file manager "Open With",
+                // dock drop, `--open photo.png`) goes through the same image
+                // import path as the Start Hub's Import Image action.
+                load_raster_canvas(path)
+            }
+        }
         None => sample_canvas(),
     }
 }

@@ -1360,8 +1360,20 @@ fn main() -> Result<(), String> {
     configure_responsive_layout(&app, args.size);
     let recovered = desktop_polish::initialize_recovery()?;
     let mut restored_from_recovery = false;
+    let mut open_error: Option<String> = None;
     let initial = if args.open.is_some() {
-        initial_canvas(&args)?
+        match initial_canvas(&args) {
+            Ok(canvas) => canvas,
+            Err(error) => {
+                // Keep the window open with an actionable message instead of
+                // exiting before any window appears (issue #106).
+                open_error = Some(format!(
+                    "Couldn't open '{}': {error}",
+                    args.open.as_deref().unwrap_or_default()
+                ));
+                blank_canvas()?
+            }
+        }
     } else if let Some(canvas) = recovered
         .as_deref()
         .and_then(|bytes| load_photo_canvas(bytes).ok())
@@ -1369,13 +1381,18 @@ fn main() -> Result<(), String> {
         restored_from_recovery = true;
         canvas
     } else {
-        initial_canvas(&args)?
+        // A fresh launch starts from a blank canvas behind the Start Hub,
+        // not from the Alpine Golden Hour sample.
+        blank_canvas()?
     };
-    let initial_path = args
-        .open
-        .as_ref()
-        .map(PathBuf::from)
-        .filter(|path| is_native_project(path));
+    let initial_path = if open_error.is_some() {
+        None
+    } else {
+        args.open
+            .as_ref()
+            .map(PathBuf::from)
+            .filter(|path| is_native_project(path))
+    };
     let menu_service = Rc::new(NativeMenuBar::new().with_command_routed_quit());
     let mut gui_state = new_gui_state(
         PhotoSession::new(initial),
@@ -1406,6 +1423,9 @@ fn main() -> Result<(), String> {
         .map_err(|error| error.to_string())?;
     menus::wire_action(&app, menu_service.clone());
     refresh_photo_with_state(&app, &state)?;
+    if let Some(error) = &open_error {
+        set_status(&app, error.as_str());
+    }
     if args.palette {
         app.set_palette_query(SharedString::from("ex"));
         rebuild_palette(&app, "ex");

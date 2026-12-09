@@ -5,6 +5,16 @@ use loom_photo_core::{
 };
 use std::env;
 
+fn parse_dimension(value: &str, flag: &str) -> Result<u32, String> {
+    let parsed: i64 = value
+        .parse()
+        .map_err(|_| format!("invalid {flag} '{value}': expected a positive integer"))?;
+    u32::try_from(parsed)
+        .ok()
+        .filter(|dimension| *dimension > 0)
+        .ok_or_else(|| format!("invalid {flag} '{value}': expected a positive integer"))
+}
+
 fn main() -> Result<(), String> {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 {
@@ -20,8 +30,14 @@ fn main() -> Result<(), String> {
         "create" => {
             let out_path = args.get(2).ok_or("missing output path")?;
             let name = args.get(3).map(|s| s.as_str()).unwrap_or("Untitled Image");
-            let width: u32 = args.get(4).and_then(|s| s.parse().ok()).unwrap_or(1920);
-            let height: u32 = args.get(5).and_then(|s| s.parse().ok()).unwrap_or(1080);
+            let width: u32 = match args.get(4) {
+                Some(value) => parse_dimension(value, "width")?,
+                None => 1920,
+            };
+            let height: u32 = match args.get(5) {
+                Some(value) => parse_dimension(value, "height")?,
+                None => 1080,
+            };
             let mut doc = PhotoDocument::new("cli-photo", name, width, height);
             doc.add_layer(Layer::new_adjustment("adj-1", "Curves", "Curves", 1.0));
             let bytes = save_photo(&doc)?;
@@ -30,14 +46,14 @@ fn main() -> Result<(), String> {
         }
         "render-demo" => {
             let out_path = args.get(2).ok_or("missing output path")?;
-            let width = args
-                .get(3)
-                .and_then(|value| value.parse().ok())
-                .unwrap_or(640);
-            let height = args
-                .get(4)
-                .and_then(|value| value.parse().ok())
-                .unwrap_or(360);
+            let width: u32 = match args.get(3) {
+                Some(value) => parse_dimension(value, "width")?,
+                None => 640,
+            };
+            let height: u32 = match args.get(4) {
+                Some(value) => parse_dimension(value, "height")?,
+                None => 360,
+            };
             let mut document =
                 PhotoDocument::new("render-demo", "Reference Composite", width, height);
             document.layers[0].blend_mode = BlendMode::Normal;
@@ -87,4 +103,20 @@ fn main() -> Result<(), String> {
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_dimension;
+
+    #[test]
+    fn dimensions_reject_non_positive_and_non_numeric_values() {
+        assert_eq!(parse_dimension("10", "width"), Ok(10));
+        for value in ["-5", "0", "abc", "1.5"] {
+            assert!(
+                parse_dimension(value, "width").is_err(),
+                "{value} must be rejected instead of falling back to a default"
+            );
+        }
+    }
 }

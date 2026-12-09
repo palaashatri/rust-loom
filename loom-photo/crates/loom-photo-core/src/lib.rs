@@ -3209,6 +3209,52 @@ mod tests {
     }
 
     #[test]
+    fn adjustment_stack_entries_round_trip_as_re_editable_parameters() {
+        // Non-destructive adjustment entries are stored as stack parameters,
+        // not baked pixels: order, type, value, opacity and visibility all
+        // survive a save/load cycle, and editing a reloaded entry changes
+        // the composite without touching the base layer.
+        let mut doc = PhotoDocument::new("photo-adj-stack", "Adjustment Stack", 2, 1);
+        doc.add_layer(Layer::new_adjustment(
+            "adj-bright",
+            "Brightness",
+            "brightness",
+            0.25,
+        ));
+        let mut hidden = Layer::new_adjustment("adj-sat", "Saturation", "saturation", -0.4);
+        hidden.visible = false;
+        hidden.opacity = 0.6;
+        doc.add_layer(hidden);
+        let bytes = save_photo(&doc).expect("save adjustment stack");
+        let loaded = load_photo(&bytes).expect("load adjustment stack");
+        assert_eq!(loaded.len(), 3);
+        let bright = &loaded.layers[1];
+        assert_eq!(bright.kind, LayerKind::Adjustment);
+        assert_eq!(bright.adjustment_type.as_deref(), Some("brightness"));
+        assert_eq!(bright.adjustment_value, 0.25);
+        let saturation = &loaded.layers[2];
+        assert_eq!(saturation.adjustment_type.as_deref(), Some("saturation"));
+        assert_eq!(saturation.adjustment_value, -0.4);
+        assert!(!saturation.visible);
+        assert_eq!(saturation.opacity, 0.6);
+
+        let mut canvas = PhotoCanvas::new(loaded).expect("canvas");
+        canvas
+            .set_layer_image(
+                "layer-bg",
+                RgbaImage::solid(2, 1, [100, 100, 100, 255]).unwrap(),
+            )
+            .unwrap();
+        let before = canvas.composite().expect("composite").pixel(0, 0).unwrap();
+        canvas.document.layers[1].adjustment_value = -0.25;
+        let after = canvas.composite().expect("composite").pixel(0, 0).unwrap();
+        assert_ne!(
+            before, after,
+            "re-editing a reloaded entry must change the composite"
+        );
+    }
+
+    #[test]
     fn photo_integrity_digests() {
         // Pixel digest: stable across calls, sensitive to pixel edits, dimension-aware.
         let image = RgbaImage::solid(4, 2, [10, 20, 30, 255]).expect("solid image");

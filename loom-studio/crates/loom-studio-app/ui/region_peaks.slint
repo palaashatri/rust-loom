@@ -1,0 +1,45 @@
+import { Icon } from "icons.slint";
+import { Theme } from "theme.slint";
+
+/// Waveform peak bars for one arrangement region. The host projects the
+/// region's slice of its asset into normalized peaks (0..=1); each bar
+/// stretches to share the row width and rises in proportion to its peak.
+export component RegionPeaks inherits Rectangle {
+    in property <[float]> peaks: [];
+
+    HorizontalLayout {
+        spacing: 1px;
+        cross-axis-alignment: center;
+        for peak in root.peaks : Rectangle {
+            horizontal-stretch: 1;
+            height: max(1px, 11px * peak);
+            background: Theme.palette().paper-line;
+            opacity: 0.85;
+        }
+    }
+}
+
+/// Caption row inside an arrangement region: kind icon plus the region name.
+export component RegionCaption inherits HorizontalLayout {
+    in property <string> name: "";
+    in property <bool> is-midi: false;
+
+    spacing: Theme.tokens.space.sm;
+    padding-left: Theme.tokens.space.sm;
+    padding-right: Theme.tokens.space.sm;
+    cross-axis-alignment: center;
+
+    Icon {
+        icon: root.is-midi ? "keyboard" : "waveform";
+        size: 18px;
+        tint: Theme.palette().paper;
+    }
+    Text {
+        text: root.name;
+        horizontal-stretch: 1;
+        color: Theme.palette().paper;
+        font-size: Theme.tokens.typography.micro;
+        font-weight: 650;
+        overflow: elide;
+    }
+}

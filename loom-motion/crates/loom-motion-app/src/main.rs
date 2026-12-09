@@ -10,8 +10,9 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use loom_desktop::{
-    build_standard_menu_bar, FileDialogService, FileFilter, Menu, MenuBarService, MenuItem,
-    MenuShortcut, NativeFileDialogs, NativeMenuBar, OpenFileRequest, SaveFileRequest,
+    build_standard_menu_bar, CommandAction, DesktopError, FileDialogService, FileFilter, Menu,
+    MenuActionSink, MenuBarService, MenuItem, MenuShortcut, NativeFileDialogs, NativeMenuBar,
+    OpenFileRequest, SaveFileRequest,
 };
 use loom_motion_core::{
     load_motion, save_motion, CompositionClock, CompositionDocument, MotionLayer,
@@ -22,6 +23,7 @@ use slint::{ComponentHandle, Image, Model, ModelRc, PhysicalSize, SharedString, 
 slint::include_modules!();
 
 mod journey;
+mod menus;
 use journey::run_journey;
 
 const DEFAULT_SIZE: (u32, u32) = (1280, 800);
@@ -811,6 +813,8 @@ impl MotionHistory {
 
 struct GuiState {
     current: RefCell<CompositionDocument>,
+    /// Last loaded/saved document; the composition is dirty when it differs.
+    saved: RefCell<CompositionDocument>,
     clock: RefCell<CompositionClock>,
     history: RefCell<MotionHistory>,
     selected_keyframe: RefCell<Option<SelectedKeyframe>>,
@@ -829,6 +833,10 @@ struct SelectedKeyframe {
 }
 
 impl GuiState {
+    fn is_dirty(&self) -> bool {
+        *self.current.borrow() != *self.saved.borrow()
+    }
+
     fn checkpoint(&self, key: impl Into<String>) {
         let current = self.current.borrow();
         self.history.borrow_mut().checkpoint(&current, key);
@@ -841,6 +849,7 @@ impl GuiState {
     }
 
     fn replace(&self, document: CompositionDocument) -> Result<(), String> {
+        *self.saved.borrow_mut() = document.clone();
         *self.current.borrow_mut() = document;
         *self.clock.borrow_mut() = clock_for_document(&self.current.borrow());
         *self.history.borrow_mut() = MotionHistory::default();
@@ -1060,6 +1069,7 @@ fn persist_current_motion(
     loom_storage::atomic_write(&path, &bytes)
         .map_err(|error| format!("failed to atomic write '{}': {error}", path.display()))?;
     *state.save_path.borrow_mut() = Some(path.clone());
+    *state.saved.borrow_mut() = state.current.borrow().clone();
     Ok(Some((path, bytes)))
 }
 
@@ -1114,6 +1124,7 @@ fn main() -> Result<(), String> {
     };
     let initial_clock = clock_for_document(&initial);
     let state = Rc::new(GuiState {
+        saved: RefCell::new(initial.clone()),
         current: RefCell::new(initial),
         clock: RefCell::new(initial_clock),
         history: RefCell::new(MotionHistory::default()),
@@ -1484,7 +1495,7 @@ fn main() -> Result<(), String> {
         });
     }
 
-    let menu_bar = build_standard_menu_bar(
+    let mut menu_bar = build_standard_menu_bar(
         "Loom Motion",
         vec![MenuItem::action_with_shortcut(
             "file.export_frame",
@@ -1506,8 +1517,35 @@ fn main() -> Result<(), String> {
             ],
         )],
     );
-    let menu_service = NativeMenuBar::new();
+    // Duplicate/Delete Layer have no wired callback yet, so they stay
+    // disabled instead of appearing as working commands.
+    menu_bar.disable_items_except(menus::SUPPORTED_COMMANDS.iter().copied());
+    let menu_service = std::sync::Arc::new(NativeMenuBar::new());
     let _ = menu_service.install_menu_bar(&menu_bar);
+    app.set_local_menu_visible(!cfg!(target_os = "macos"));
+    {
+        let weak = app.as_weak();
+        let service = menu_service.clone();
+        let sink: MenuActionSink = std::sync::Arc::new(move |action: CommandAction| {
+            let id = action.id;
+            let service = service.clone();
+            weak.upgrade_in_event_loop(move |app| {
+                if !menus::dispatch_motion_command(&app, &id) {
+                    set_status(&app, format!("Unsupported menu command: {id}"));
+                }
+                menus::sync_motion_menu_state(&app, &service);
+            })
+            .map_err(|error| {
+                DesktopError::InvalidRequest(format!(
+                    "failed to schedule Motion menu command: {error}"
+                ))
+            })
+        });
+        let _ = menu_service.register_action_sink(sink);
+    }
+    crate::menus::wire_action(&app, menu_service.clone());
+    menus::sync_motion_menu_state(&app, &menu_service);
+    menus::wire_close_guard(&app, &state);
 
     wire_palette(&app);
 

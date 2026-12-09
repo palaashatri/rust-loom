@@ -158,6 +158,45 @@ jobs:
         working-directory: loom-present
         run: cargo test --workspace --locked
 
+  photo:
+    name: Photo (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # PRs run Linux only; pushes to main add Windows.
+        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-24.04"]') || fromJSON('["ubuntu-24.04", "windows-2022"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install native UI dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config libasound2-dev libfontconfig1-dev \
+            libx11-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev libglu1-mesa-dev
+      - name: Select Rust stable
+        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            loom-photo -> target
+            loom-core -> target
+          shared-key: loom-photo-${{ matrix.os }}
+      - name: Format Photo workspace
+        working-directory: loom-photo
+        run: cargo fmt --all --check
+      - name: Clippy Photo workspace
+        working-directory: loom-photo
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Test Photo workspace
+        working-directory: loom-photo
+        env:
+          CARGO_PROFILE_TEST_DEBUG: 1
+          CARGO_BUILD_JOBS: 2
+        run: cargo test --workspace --locked
+
   sheets-scroll-budget:
     name: Sheets scroll budget (${{ matrix.os }})
     # A release-mode benchmark: too slow for every PR, so it runs on main.

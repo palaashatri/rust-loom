@@ -11,9 +11,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use loom_desktop::{
-    build_standard_menu_bar, FileDialogService, FileFilter, Menu, MenuBarService, MenuItem,
-    MenuShortcut, NativeFileDialogs, NativeMenuBar, OpenFileRequest, SaveFileRequest,
-    ScriptedFileDialogs,
+    FileDialogService, FileFilter, MenuBarService, NativeFileDialogs, NativeMenuBar,
+    OpenFileRequest, SaveFileRequest, ScriptedFileDialogs,
 };
 use loom_encode_core::{
     execute_job_with_cancel, load_encode_queue, probe_duration, save_encode_queue, AudioSettings,
@@ -26,6 +25,7 @@ use slint::private_unstable_api::re_exports::DataTransfer;
 use slint::{ComponentHandle, Model, ModelRc, PhysicalSize, SharedString, VecModel};
 
 mod media_setup;
+mod menus;
 
 slint::include_modules!();
 
@@ -963,6 +963,7 @@ fn run_journey(args: &Args, out_dir: &str) -> Result<(), String> {
     app.window()
         .set_size(PhysicalSize::new(args.size.0, args.size.1));
     let state = Arc::new(AppState {
+        saved_queue: Mutex::new(sample_queue()),
         queue: Mutex::new(sample_queue()),
         history: Mutex::new(QueueHistory::default()),
         save_path: Mutex::new(None),
@@ -976,29 +977,7 @@ fn run_journey(args: &Args, out_dir: &str) -> Result<(), String> {
     rebuild_palette(&app, "");
     refresh_journey(&app, &state);
 
-    let menu_bar = build_standard_menu_bar(
-        "Loom Encode",
-        vec![],
-        vec![],
-        vec![MenuItem::check("view.inspector", "Inspector", true)],
-        vec![Menu::new(
-            "Queue",
-            vec![
-                MenuItem::action_with_shortcut(
-                    "queue.add_job",
-                    "Add Transcode Job",
-                    MenuShortcut::primary_shift("N"),
-                ),
-                MenuItem::action("queue.remove_job", "Remove Selected Job"),
-                MenuItem::action_with_shortcut(
-                    "queue.start",
-                    "Start Queue",
-                    MenuShortcut::primary("R"),
-                ),
-                MenuItem::action("queue.cancel", "Cancel Queue"),
-            ],
-        )],
-    );
+    let menu_bar = menus::standard_menu_bar();
     let menu_service = NativeMenuBar::new();
     let _ = menu_service.install_menu_bar(&menu_bar);
 
@@ -1350,6 +1329,8 @@ impl QueueHistory {
 
 struct AppState {
     queue: Mutex<EncodeQueue>,
+    /// Last loaded/saved queue; dirty when the live queue differs.
+    saved_queue: Mutex<EncodeQueue>,
     history: Mutex<QueueHistory>,
     save_path: Mutex<Option<PathBuf>>,
     dialogs: Arc<dyn FileDialogService + Send + Sync>,
@@ -1547,6 +1528,7 @@ fn wire_application(app: &EncodeApp, state: Arc<AppState>) {
                     .history
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner()) = QueueHistory::default();
+                state.mark_saved();
                 *state
                     .save_path
                     .lock()
@@ -1597,6 +1579,7 @@ fn wire_application(app: &EncodeApp, state: Arc<AppState>) {
                                     .lock()
                                     .unwrap_or_else(|poisoned| poisoned.into_inner()) =
                                     Some(path.clone());
+                                state.mark_saved();
                                 let queue = snapshot(&state);
                                 refresh(&app, &queue, state.backend().as_ref(), false);
                                 update_history_controls(&app, &state);
@@ -1665,6 +1648,7 @@ fn wire_application(app: &EncodeApp, state: Arc<AppState>) {
                                 .lock()
                                 .unwrap_or_else(|poisoned| poisoned.into_inner()) =
                                 Some(path.clone());
+                            state.mark_saved();
                             refresh(
                                 &app,
                                 &queue,
@@ -1711,6 +1695,7 @@ fn wire_application(app: &EncodeApp, state: Arc<AppState>) {
                                     .lock()
                                     .unwrap_or_else(|poisoned| poisoned.into_inner()) =
                                     Some(path.clone());
+                                state.mark_saved();
                                 refresh(
                                     &app,
                                     &queue,
@@ -2427,6 +2412,7 @@ fn main() -> Result<(), String> {
     };
     initial.recover_interrupted();
     let state = Arc::new(AppState {
+        saved_queue: Mutex::new(initial.clone()),
         queue: Mutex::new(initial),
         history: Mutex::new(QueueHistory::default()),
         save_path: Mutex::new(save_path),
@@ -2437,31 +2423,7 @@ fn main() -> Result<(), String> {
     });
 
     wire_application(&app, state.clone());
-    let menu_bar = build_standard_menu_bar(
-        "Loom Encode",
-        vec![],
-        vec![],
-        vec![MenuItem::check("view.inspector", "Inspector", true)],
-        vec![Menu::new(
-            "Queue",
-            vec![
-                MenuItem::action_with_shortcut(
-                    "queue.add_job",
-                    "Add Transcode Job",
-                    MenuShortcut::primary_shift("N"),
-                ),
-                MenuItem::action("queue.remove_job", "Remove Selected Job"),
-                MenuItem::action_with_shortcut(
-                    "queue.start",
-                    "Start Queue",
-                    MenuShortcut::primary("R"),
-                ),
-                MenuItem::action("queue.cancel", "Cancel Queue"),
-            ],
-        )],
-    );
-    let menu_service = NativeMenuBar::new();
-    let _ = menu_service.install_menu_bar(&menu_bar);
+    let _menu_service = menus::install_encode_menu(&app, &state);
 
     wire_palette(&app);
     let queue = snapshot(&state);

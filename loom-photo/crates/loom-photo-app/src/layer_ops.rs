@@ -1,8 +1,9 @@
 //! Collision-proof layer management, masks, and layer thumbnail rendering.
 
 use loom_photo_core::{
-    generate_radial_gradient, rasterize_text_layer, rasterize_vector_layer, Layer, LayerKind,
-    PhotoDocument, PhotoSession, Rect, RgbaImage, TextLayerSpec, VectorLayerSpec, VectorShapeKind,
+    generate_radial_gradient, rasterize_text_layer, rasterize_vector_layer, BlendMode, Layer,
+    LayerKind, PhotoDocument, PhotoSession, Rect, RgbaImage, TextLayerSpec, VectorLayerSpec,
+    VectorShapeKind,
 };
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
@@ -256,6 +257,14 @@ pub(crate) fn merge_down_active(session: &mut PhotoSession) -> Result<(), String
     }
     if upper.kind != LayerKind::Pixel || lower.kind != LayerKind::Pixel {
         return Err("merge down requires two pixel layers".into());
+    }
+    // Mirror the compositor's backdrop-dependent rejection here, before
+    // checkpointing, so a failed merge never pushes a phantom undo entry.
+    if idx >= 2 && (upper.blend_mode != BlendMode::Normal || lower.blend_mode != BlendMode::Normal)
+    {
+        return Err(
+            "cannot merge backdrop-dependent layer in isolation; flatten image instead".into(),
+        );
     }
     session.checkpoint();
     session.canvas.merge_down(idx).map(|_| ())

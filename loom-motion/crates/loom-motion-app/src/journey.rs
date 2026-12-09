@@ -56,6 +56,7 @@ pub(super) fn run_journey(args: &Args, out_dir: &str) -> Result<(), String> {
     }
     let initial_clock = clock_for_document(&document);
     let state = GuiState {
+        saved: RefCell::new(document.clone()),
         current: RefCell::new(document),
         clock: RefCell::new(initial_clock),
         history: RefCell::new(MotionHistory::default()),

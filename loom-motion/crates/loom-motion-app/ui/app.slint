@@ -6,8 +6,10 @@ import { MotionInspector } from "inspector.slint";
 import { MotionStage } from "stage.slint";
 import { MotionTimeline } from "timeline.slint";
 import { MotionLayersPanel, MotionStatusBar } from "motion_components.slint";
+import { LoomButton, LocalMenu, LocalMenuBar, LocalMenuEntry, LocalMenuPopup } from "foundation.slint";
 
 export { Theme, ResponsivePolicy } from "theme.slint";
+export { LocalMenu, LocalMenuEntry } from "foundation.slint";
 
 export component MotionApp inherits Window {
     title: "Loom Motion";
@@ -27,6 +29,23 @@ export component MotionApp inherits Window {
 
     callback window-resized(length);
     changed width => { root.window-resized(root.width); }
+
+    in property <bool> local-menu-visible: false;
+    in property <[string]> local-menu-labels: [];
+    in property <[LocalMenuEntry]> local-menu-items: [];
+    in property <[LocalMenuEntry]> local-menu-popup-items: [];
+    in-out property <int> local-menu-open-index: -1;
+    in-out property <int> local-menu-selected-index: -1;
+    in-out property <int> local-menu-popup-selected-index: -1;
+    callback local-menu-opened(int);
+    callback local-menu-move(int);
+    callback local-menu-action(string);
+
+    in-out property <bool> save-changes-open: false;
+    in property <string> save-changes-document: "";
+    callback save-changes-cancel;
+    callback save-changes-discard;
+    callback save-changes-save;
 
     property <length> layer-column-width: root.compact-layout ? 200px : 246px;
 
@@ -109,7 +128,9 @@ export component MotionApp inherits Window {
 
     app-focus := FocusScope {
         key-pressed(event) => {
-            if (root.palette-open) { return reject; }
+            if (root.palette-open || root.save-changes-open) { return reject; }
+            let menu-idx = LocalMenu.target(event);
+            if (root.local-menu-visible && menu-idx >= 0) { root.local-menu-open-index = menu-idx; return accept; }
             if (event.modifiers.control || event.modifiers.meta) {
                 if (event.text == Key.K || event.text == "k") {
                     root.open-palette();
@@ -150,6 +171,8 @@ export component MotionApp inherits Window {
         VerticalLayout {
             spacing: 0px;
             padding: 0px;
+
+            if root.local-menu-visible : LocalMenuBar { labels: root.local-menu-labels; open-index <=> root.local-menu-open-index; }
 
             // Top Action Toolbar
             MotionActionToolbar {
@@ -192,7 +215,7 @@ export component MotionApp inherits Window {
                     compact-layout: root.compact-layout;
                     expanded <=> root.inspector-expanded;
                     inspector-tab <=> root.inspector-tab;
-                    layer-detail: root.layer-labels.length > 0 ? "Layer " + (root.active-layer-index + 1) : "";
+                    layer-detail: root.active-layer-index >= 0 && root.active-layer-index < root.layer-labels.length ? root.layer-labels[root.active-layer-index] : "";
                     pos-x <=> root.pos-x;
                     pos-y <=> root.pos-y;
                     scale-val <=> root.scale-val;
@@ -244,7 +267,7 @@ export component MotionApp inherits Window {
                     compact-layout: root.compact-layout;
                     expanded <=> root.inspector-expanded;
                     inspector-tab <=> root.inspector-tab;
-                    layer-detail: root.layer-labels.length > 0 ? "Layer " + (root.active-layer-index + 1) : "";
+                    layer-detail: root.active-layer-index >= 0 && root.active-layer-index < root.layer-labels.length ? root.layer-labels[root.active-layer-index] : "";
                     pos-x <=> root.pos-x;
                     pos-y <=> root.pos-y;
                     scale-val <=> root.scale-val;
@@ -320,5 +343,44 @@ export component MotionApp inherits Window {
             root.palette-open = false;
             app-focus.focus();
         }
+    }
+
+    if root.save-changes-open : Rectangle {
+        width: parent.width; height: parent.height; background: #00000066;
+        TouchArea { clicked => { save-changes-focus.focus(); } }
+        Rectangle {
+            width: min(440px, parent.width - 48px); height: save-changes-layout.preferred-height;
+            x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+            border-radius: Theme.tokens.metrics.radius-large; border-width: 1px;
+            border-color: Theme.palette().border; background: Theme.palette().surface;
+            save-changes-layout := VerticalLayout { spacing: Theme.tokens.space.md; padding: Theme.tokens.space.xl;
+                Text { text: "Save changes?"; font-size: Theme.tokens.typography.heading; font-weight: 700; color: Theme.palette().ink; }
+                Text { text: "Save changes to " + root.save-changes-document + " before closing?"; color: Theme.palette().ink-secondary; wrap: word-wrap; vertical-stretch: 1; }
+                HorizontalLayout { spacing: Theme.tokens.space.sm; alignment: end;
+                    LoomButton { label: "Cancel"; variant: "secondary"; clicked => { root.save-changes-cancel(); } }
+                    LoomButton { label: "Discard"; variant: "danger"; clicked => { root.save-changes-discard(); } }
+                    LoomButton { label: "Save"; variant: "primary"; clicked => { root.save-changes-save(); } }
+                }
+            }
+        }
+    }
+    changed save-changes-open => {
+        if (root.save-changes-open) { save-changes-focus.focus(); }
+    }
+    save-changes-focus := FocusScope {
+        enabled: root.save-changes-open;
+        focus-on-click: false;
+        key-pressed(event) => { if (event.text == Key.Escape) { root.save-changes-cancel(); return accept; } return reject; }
+    }
+
+    LocalMenuPopup {
+        menu-enabled: root.local-menu-visible;
+        labels: root.local-menu-labels;
+        items: root.local-menu-popup-items;
+        open-index <=> root.local-menu-open-index;
+        selected-index: root.local-menu-popup-selected-index;
+        menu-opened(idx) => { root.local-menu-opened(idx); }
+        menu-move(dir) => { root.local-menu-move(dir); }
+        menu-action(id) => { root.local-menu-action(id); }
     }
 }

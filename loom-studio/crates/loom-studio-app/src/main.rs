@@ -4,7 +4,9 @@
     windows_subsystem = "windows"
 )]
 
+mod assets;
 mod audio_io;
+mod menus;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
@@ -17,9 +19,8 @@ use std::time::{Duration, Instant};
 
 use audio_io::AudioIo;
 use loom_desktop::{
-    build_standard_menu_bar, CommandAction, FileDialogService, FileFilter, Menu, MenuActionSink,
-    MenuBarService, MenuItem, MenuShortcut, NativeFileDialogs, NativeMenuBar, OpenFileRequest,
-    SaveFileRequest,
+    build_standard_menu_bar, FileDialogService, FileFilter, Menu, MenuActionSink, MenuBarService,
+    MenuItem, MenuShortcut, NativeFileDialogs, NativeMenuBar, OpenFileRequest, SaveFileRequest,
 };
 use loom_studio_core::{
     bounce_mix_with_cancel, decode_wav, load_studio_bundle, save_studio_bundle, synthesize_notes,
@@ -175,7 +176,7 @@ fn sample_session() -> Result<(StudioSession, AudioAssetStore), String> {
     synth.pan = 0.16;
     synth.add_region(AudioRegion {
         id: "region-synth".into(),
-        name: "Copper Keys.wav".into(),
+        name: "Copper Keys (MIDI)".into(),
         start_sample: 48_000 * 2,
         length_samples: 48_000 * 8,
     });
@@ -191,7 +192,7 @@ fn sample_session() -> Result<(StudioSession, AudioAssetStore), String> {
         AudioBuffer::sine(48_000, 2, 329.63, 8.0, 0.09)?,
     )?;
     assets.insert(
-        "Copper Keys.wav",
+        "Copper Keys (MIDI)",
         synthesize_notes(
             48_000,
             &[
@@ -248,6 +249,9 @@ fn initial_session(
 struct GuiState {
     session: RefCell<StudioSession>,
     assets: RefCell<AudioAssetStore>,
+    /// Last loaded/saved project and assets; dirty when either differs.
+    saved_project: RefCell<StudioProject>,
+    saved_assets: RefCell<AudioAssetStore>,
     save_path: RefCell<Option<PathBuf>>,
     dialogs: Rc<dyn FileDialogService>,
     audio: RefCell<Option<AudioIo>>,
@@ -257,6 +261,18 @@ struct GuiState {
     gesture: RefCell<Option<RegionGesture>>,
     job: RefCell<JobUiState>,
     models: StableModels,
+}
+
+impl GuiState {
+    fn is_dirty(&self) -> bool {
+        self.session.borrow().project != *self.saved_project.borrow()
+            || *self.assets.borrow() != *self.saved_assets.borrow()
+    }
+
+    fn mark_saved(&self) {
+        *self.saved_project.borrow_mut() = self.session.borrow().project.clone();
+        *self.saved_assets.borrow_mut() = self.assets.borrow().clone();
+    }
 }
 
 /// Models are installed once and then updated row-by-row.  Replacing a
@@ -523,6 +539,11 @@ fn refresh(app: &StudioApp, state: &GuiState) {
                 duration_seconds: region.length_samples as f32 / project.sample_rate.max(1) as f32,
                 selected: session.selection.track_index == Some(track_index)
                     && session.selection.region_id.as_deref() == Some(region.id.as_str()),
+                peaks: ModelRc::new(VecModel::from(assets::region_peaks(
+                    state.assets.borrow().get(&region.name),
+                    region.start_sample,
+                    region.length_samples,
+                ))),
             });
         }
     }
@@ -615,27 +636,13 @@ fn refresh(app: &StudioApp, state: &GuiState) {
     } else {
         app.set_audio_available(false);
         app.set_input_available(false);
-        app.set_output_device(
-            state
-                .audio_error
-                .borrow()
-                .as_deref()
-                .map(|error| format!("Unavailable · {error}"))
-                .unwrap_or_else(|| "No audio output device".into())
-                .into(),
-        );
+        // Show a friendly state, never the raw backend error (which names
+        // CPAL configuration details the user cannot act on here).
+        app.set_output_device("No audio output device available".into());
         app.set_input_device("No audio input device".into());
         app.set_is_playing(false);
         app.set_is_recording(false);
-        app.set_status_right(
-            state
-                .audio_error
-                .borrow()
-                .as_deref()
-                .map(|error| format!("Audio unavailable · {error}"))
-                .unwrap_or_else(|| "Audio unavailable".into())
-                .into(),
-        );
+        app.set_status_right("Audio unavailable — editing still works".into());
     }
     app.set_midi_status(state.midi_status.borrow().as_str().into());
     let path_label = state
@@ -647,9 +654,10 @@ fn refresh(app: &StudioApp, state: &GuiState) {
         .unwrap_or_else(|| "Untitled".into());
     app.set_status_left(
         format!(
-            "{path_label} · {} tracks · {} audio assets",
+            "{path_label} · {} tracks · {} audio assets · {} MIDI assets",
             project.tracks.len(),
-            state.assets.borrow().names().count()
+            assets::asset_count_for_kind(&project, &state.assets.borrow(), TrackKind::Audio),
+            assets::asset_count_for_kind(&project, &state.assets.borrow(), TrackKind::Midi),
         )
         .into(),
     );
@@ -1148,6 +1156,8 @@ fn render_headless(args: &Args, output: &str) -> Result<(), String> {
     apply_theme(&app, &args.theme);
     let ((session, assets), save_path) = initial_session(args)?;
     let state = GuiState {
+        saved_project: RefCell::new(session.project.clone()),
+        saved_assets: RefCell::new(assets.clone()),
         session: RefCell::new(session),
         assets: RefCell::new(assets),
         save_path: RefCell::new(save_path),
@@ -1252,6 +1262,8 @@ fn run_journey(args: &Args, out_dir: &str) -> Result<(), String> {
         vec![Some(project_path.clone())],
     );
     let state = Rc::new(GuiState {
+        saved_project: RefCell::new(session.project.clone()),
+        saved_assets: RefCell::new(assets.clone()),
         session: RefCell::new(session),
         assets: RefCell::new(assets),
         save_path: RefCell::new(save_path),
@@ -1473,91 +1485,6 @@ impl PaletteProbe for StudioApp {
     }
 }
 
-/// Queue an accepted native-menu action on Slint's event-loop thread.  The
-/// native adapter may receive callbacks from a platform bridge thread, while
-/// every Studio callback and document mutation must stay on the UI thread.
-fn schedule_studio_menu_action(
-    app_ref: &slint::Weak<StudioApp>,
-    action: CommandAction,
-) -> Result<(), loom_desktop::DesktopError> {
-    let id = action.id;
-    let error_id = id.clone();
-    app_ref
-        .upgrade_in_event_loop(move |app| {
-            let handled = match id.as_str() {
-                "file.new" => {
-                    app.invoke_new_song();
-                    true
-                }
-                "file.open" => {
-                    app.invoke_open_song();
-                    true
-                }
-                "file.save" => {
-                    app.invoke_save_song();
-                    true
-                }
-                "file.save_as" => {
-                    app.invoke_save_as_song();
-                    true
-                }
-                "edit.undo" => {
-                    app.invoke_undo();
-                    true
-                }
-                "edit.redo" => {
-                    app.invoke_redo();
-                    true
-                }
-                "app.palette" => {
-                    app.invoke_open_palette();
-                    true
-                }
-                "file.export_wav" => {
-                    app.invoke_export_mix(app.get_export_path());
-                    true
-                }
-                "track.new" => {
-                    app.invoke_add_track();
-                    true
-                }
-                "transport.play_pause" => {
-                    app.invoke_play_pause();
-                    true
-                }
-                "transport.record" => {
-                    app.invoke_toggle_record();
-                    true
-                }
-                "transport.metronome" => {
-                    app.invoke_toggle_metronome();
-                    true
-                }
-                "view.zoom_in" => {
-                    app.set_timeline_zoom((app.get_timeline_zoom() + 0.25).min(4.0));
-                    true
-                }
-                "view.zoom_out" => {
-                    app.set_timeline_zoom((app.get_timeline_zoom() - 0.25).max(0.5));
-                    true
-                }
-                "view.zoom_actual" => {
-                    app.set_timeline_zoom(1.0);
-                    true
-                }
-                _ => false,
-            };
-            if !handled {
-                app.set_status_right(format!("Unsupported menu command: {id}").into());
-            }
-        })
-        .map_err(|error| {
-            loom_desktop::DesktopError::InvalidRequest(format!(
-                "failed to schedule Studio menu command {error_id}: {error}"
-            ))
-        })
-}
-
 fn wire_application(app: &StudioApp, state: Rc<GuiState>) {
     // Context-menu callbacks carry the region captured when the surface was
     // opened.  Slint property change handlers run on the event-loop turn, so
@@ -1614,6 +1541,7 @@ fn wire_application(app: &StudioApp, state: Rc<GuiState>) {
                 let (session, assets) = empty_session();
                 *state.session.borrow_mut() = session;
                 *state.assets.borrow_mut() = assets;
+                state.mark_saved();
                 *state.save_path.borrow_mut() = None;
                 // A replacement is a durable recovery boundary: a crash
                 // after New must never resurrect the previous document.
@@ -1641,6 +1569,7 @@ fn wire_application(app: &StudioApp, state: Rc<GuiState>) {
                             *state.session.borrow_mut() =
                                 StudioSession::with_assets(project, assets.clone());
                             *state.assets.borrow_mut() = assets;
+                            state.mark_saved();
                             *state.save_path.borrow_mut() = Some(path.clone());
                             // Record the loaded bundle immediately so a crash
                             // after Open can only recover this document.
@@ -1698,6 +1627,7 @@ fn wire_application(app: &StudioApp, state: Rc<GuiState>) {
                         Ok(()) => {
                             drop(session);
                             drop(assets);
+                            state.mark_saved();
                             *state.save_path.borrow_mut() = Some(path.clone());
                             refresh(&app, &state);
                             app.set_status_left(
@@ -1732,6 +1662,7 @@ fn wire_application(app: &StudioApp, state: Rc<GuiState>) {
                             Ok(()) => {
                                 drop(session);
                                 drop(assets);
+                                state.mark_saved();
                                 *state.save_path.borrow_mut() = Some(path.clone());
                                 refresh(&app, &state);
                                 app.set_status_left(
@@ -2727,6 +2658,8 @@ fn main() -> Result<(), String> {
             .collect::<Vec<_>>(),
     )));
     let state = Rc::new(GuiState {
+        saved_project: RefCell::new(session.project.clone()),
+        saved_assets: RefCell::new(assets.clone()),
         session: RefCell::new(session),
         assets: RefCell::new(assets),
         save_path: RefCell::new(save_path),
@@ -2809,33 +2742,21 @@ fn main() -> Result<(), String> {
     // Keep unsupported standard/extra entries visibly disabled until a real
     // controller callback exists.  Every enabled entry below is routed to an
     // existing Studio callback through the registered native-menu sink.
-    menu_bar.disable_items_except([
-        "file.new",
-        "file.open",
-        "file.save",
-        "file.save_as",
-        "edit.undo",
-        "edit.redo",
-        "app.palette",
-        "file.export_wav",
-        "track.new",
-        "transport.play_pause",
-        "transport.record",
-        "transport.metronome",
-        "view.zoom_in",
-        "view.zoom_out",
-        "view.zoom_actual",
-    ]);
-    let menu_service = NativeMenuBar::new();
+    menu_bar.disable_items_except(menus::SUPPORTED_COMMANDS.iter().copied());
+    let menu_service = Arc::new(NativeMenuBar::new());
     menu_service
         .install_menu_bar(&menu_bar)
         .map_err(|error| error.to_string())?;
     let app_ref = app.as_weak();
     let sink: MenuActionSink =
-        Arc::new(move |action| schedule_studio_menu_action(&app_ref, action));
+        Arc::new(move |action| menus::schedule_studio_menu_action(&app_ref, action));
     menu_service
         .register_action_sink(sink)
         .map_err(|error| error.to_string())?;
+    app.set_local_menu_visible(!cfg!(target_os = "macos"));
+    menus::wire_action(&app, menu_service.clone());
+    let _ = menus::sync(&app, &menu_service);
+    menus::wire_close_guard(&app, &state);
 
     wire_palette(&app);
     refresh(&app, &state);
