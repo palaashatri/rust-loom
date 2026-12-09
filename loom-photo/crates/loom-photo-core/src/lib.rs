@@ -1,15 +1,20 @@
 //! Core nondestructive photo engine.
 pub mod canvas_ops;
 mod compositing;
+pub mod dng;
+pub mod filters;
 mod mask_ops;
 pub mod paint_tools;
+pub mod psd;
 pub mod selection_ops;
 pub mod vector_text;
+pub mod vision_ops;
 pub use canvas_ops::*;
 #[cfg(test)]
 use compositing::blend_channel;
 pub use compositing::gaussian_blur_premultiplied;
 use compositing::{apply_adjustment, bilinear_sample, blend_transformed_image, stamp_dab};
+pub use filters::{generate_gaussian_kernel, generate_radial_gradient, FilterKind, FilterSpec};
 use image::ImageEncoder;
 use loom_package::manifest::{
     json as pkg_json, Checksum, Manifest, ManifestEntry, MimeType, PackageKind, SchemaVersion,
@@ -26,6 +31,7 @@ pub use vector_text::*;
 pub enum LayerKind {
     Pixel,
     Adjustment,
+    Filter,
     Text,
     Vector,
 }
@@ -149,6 +155,9 @@ pub struct Layer {
     /// Optional vector shape specification for `LayerKind::Vector`.
     #[serde(default)]
     pub vector_spec: Option<VectorLayerSpec>,
+    /// Optional filter specification for `LayerKind::Filter`.
+    #[serde(default)]
+    pub filter_spec: Option<FilterSpec>,
 }
 
 impl Layer {
@@ -168,6 +177,7 @@ impl Layer {
             locked: false,
             text_spec: None,
             vector_spec: None,
+            filter_spec: None,
         }
     }
 
@@ -192,6 +202,7 @@ impl Layer {
             locked: false,
             text_spec: None,
             vector_spec: None,
+            filter_spec: None,
         }
     }
 
@@ -211,6 +222,7 @@ impl Layer {
             locked: false,
             text_spec: Some(spec),
             vector_spec: None,
+            filter_spec: None,
         }
     }
 
@@ -234,6 +246,7 @@ impl Layer {
             locked: false,
             text_spec: None,
             vector_spec: Some(spec),
+            filter_spec: None,
         }
     }
 }
@@ -352,6 +365,7 @@ impl PhotoDocument {
                     layer.id
                 ));
             }
+            layer.validate_filter_spec()?;
             if layer.kind != LayerKind::Pixel
                 && (!layer.transform.is_identity() || layer.crop.is_some())
             {
@@ -1241,67 +1255,6 @@ impl CropAspectRatio {
     }
 }
 
-/// Generates a 1D normalized Gaussian kernel of length `2 * radius + 1`.
-pub fn generate_gaussian_kernel(radius: u32, sigma: f32) -> Vec<f32> {
-    if radius == 0 {
-        return vec![1.0];
-    }
-    let s = if sigma > 0.0 {
-        sigma
-    } else {
-        radius as f32 / 2.0
-    };
-    let size = (radius * 2 + 1) as usize;
-    let mut kernel = Vec::with_capacity(size);
-    let mut sum = 0.0_f32;
-
-    for i in -(radius as i32)..=(radius as i32) {
-        let x = i as f32;
-        let weight = (-x * x / (2.0 * s * s)).exp();
-        kernel.push(weight);
-        sum += weight;
-    }
-
-    if sum > 0.0 {
-        for w in &mut kernel {
-            *w /= sum;
-        }
-    }
-    kernel
-}
-
-/// Generates a radial gradient image from center_x, center_y outward to radius.
-pub fn generate_radial_gradient(
-    width: u32,
-    height: u32,
-    center_x: f32,
-    center_y: f32,
-    radius: f32,
-    inner_color: [u8; 4],
-    outer_color: [u8; 4],
-) -> Result<RgbaImage, String> {
-    let mut img = RgbaImage::transparent(width, height)?;
-    let rad = radius.max(1.0);
-
-    for y in 0..height {
-        for x in 0..width {
-            let dx = x as f32 - center_x;
-            let dy = y as f32 - center_y;
-            let dist = (dx * dx + dy * dy).sqrt();
-            let t = (dist / rad).clamp(0.0, 1.0);
-
-            let r = (inner_color[0] as f32 * (1.0 - t) + outer_color[0] as f32 * t).round() as u8;
-            let g = (inner_color[1] as f32 * (1.0 - t) + outer_color[1] as f32 * t).round() as u8;
-            let b = (inner_color[2] as f32 * (1.0 - t) + outer_color[2] as f32 * t).round() as u8;
-            let a = (inner_color[3] as f32 * (1.0 - t) + outer_color[3] as f32 * t).round() as u8;
-
-            img.set_pixel(x, y, [r, g, b, a]);
-        }
-    }
-
-    Ok(img)
-}
-
 /// 256-entry lookup table for tone curve mapping.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToneCurveLUT {
@@ -1927,7 +1880,7 @@ impl PhotoCanvas {
                 transform.validate().ok()?;
                 rect.transformed_bounds(transform)
             }
-            LayerKind::Adjustment => None,
+            LayerKind::Adjustment | LayerKind::Filter => None,
         }
     }
 
@@ -1967,6 +1920,13 @@ impl PhotoCanvas {
                     layer.opacity,
                     self.layer_masks.get(&layer.id),
                 ),
+                LayerKind::Filter => filters::apply_filter(
+                    &mut output,
+                    layer.filter_spec.as_ref().expect("validated filter layer"),
+                    layer.opacity,
+                    &layer.blend_mode,
+                    self.layer_masks.get(&layer.id),
+                )?,
                 LayerKind::Text => {
                     if let Some(spec) = &layer.text_spec {
                         let source = rasterize_text_layer_cached(
@@ -2363,17 +2323,10 @@ pub fn load_photo_canvas(bytes: &[u8]) -> Result<PhotoCanvas, String> {
 }
 
 /// Decodes a supported raster file into the reference RGBA representation.
+/// PSD and DNG inputs are sniffed by header (see [`dng::decode_raster_any`]);
+/// proprietary RAW signatures error with DNG guidance.
 pub fn decode_raster(bytes: &[u8]) -> Result<RgbaImage, String> {
-    let decoded = image::load_from_memory(bytes)
-        .map_err(|error| format!("decode image: {error}"))?
-        .into_rgba8();
-    let result = RgbaImage {
-        width: decoded.width(),
-        height: decoded.height(),
-        pixels: decoded.into_raw(),
-    };
-    result.validate()?;
-    Ok(result)
+    dng::decode_raster_any(bytes, None)
 }
 
 /// Encodes an RGBA image as PNG.
@@ -3030,7 +2983,7 @@ impl PhotoDocument {
         for layer in &self.layers {
             let visibility = if layer.visible { "visible" } else { "hidden" };
             let src = match layer.kind {
-                LayerKind::Adjustment => String::new(),
+                LayerKind::Adjustment | LayerKind::Filter => String::new(),
                 _ => format!(" src=\"layers/{}.png\"", layer.id),
             };
             let adjustment = layer
@@ -3093,6 +3046,7 @@ fn layer_kind_marker(kind: &LayerKind) -> &'static str {
     match kind {
         LayerKind::Pixel => "pixel",
         LayerKind::Adjustment => "adjustment",
+        LayerKind::Filter => "filter",
         LayerKind::Text => "text",
         LayerKind::Vector => "vector",
     }
@@ -3115,7 +3069,7 @@ fn blend_mode_marker(mode: &BlendMode) -> &'static str {
 impl PhotoDocument {
     /// Integrity digest over document metadata only: geometry (width, height, dpi, colour
     /// space), canvas/selection/crop geometry, layer metadata (id, name, kind, visibility,
-    /// opacity, blend mode, adjustment type/value, transform, crop, and source identity) in
+    /// opacity, blend mode, adjustment type/value, filter spec, transform, crop, and source identity) in
     /// document order, and the active layer index.
     ///
     /// Pixels are deliberately NOT hashed here — they live in [`RgbaImage::pixel_digest`] —
@@ -3150,6 +3104,7 @@ impl PhotoDocument {
                 layer.text_spec,
                 layer.vector_spec,
             ));
+            feed.push_str(&layer.filter_digest_fragment());
         }
         let active = self.active_layer_index;
         feed.push_str(&format!("active:{active}\n"));

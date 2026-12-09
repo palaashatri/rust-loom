@@ -1,9 +1,9 @@
 //! Collision-proof layer management, masks, and layer thumbnail rendering.
 
 use loom_photo_core::{
-    generate_radial_gradient, rasterize_text_layer, rasterize_vector_layer, BlendMode, Layer,
-    LayerKind, PhotoDocument, PhotoSession, Rect, RgbaImage, TextLayerSpec, VectorLayerSpec,
-    VectorShapeKind,
+    generate_radial_gradient, rasterize_text_layer, rasterize_vector_layer, BlendMode, FilterKind,
+    FilterSpec, Layer, LayerKind, PhotoDocument, PhotoSession, Rect, RgbaImage, TextLayerSpec,
+    VectorLayerSpec, VectorShapeKind,
 };
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
@@ -57,6 +57,45 @@ pub(crate) fn add_typed_adjustment(
     );
     let idx = session.canvas.document.layers.len().saturating_sub(1);
     session.canvas.document.select_layer(idx);
+    id
+}
+
+/// Creates a non-destructive filter stack entry, mirroring
+/// `add_typed_adjustment`. The entry is inserted directly above the active
+/// layer — above any filter entries already stacked on it, so successive
+/// applies evaluate in application order — and the active layer stays
+/// selected, where the destructive effects used to bake into it. One
+/// checkpoint, so creation is a single undo step.
+pub(crate) fn add_typed_filter(
+    session: &mut PhotoSession,
+    spec: FilterSpec,
+    display_name: &str,
+) -> String {
+    let id = next_unique_layer_id(&session.canvas.document, "filter");
+    let count = session
+        .canvas
+        .document
+        .layers
+        .iter()
+        .filter(|l| l.kind == LayerKind::Filter)
+        .count()
+        + 1;
+    let len = session.canvas.document.layers.len();
+    let active_idx = session
+        .canvas
+        .document
+        .active_layer_index
+        .min(len.saturating_sub(1));
+    let mut insert_idx = (active_idx + 1).min(len);
+    while insert_idx < len && session.canvas.document.layers[insert_idx].kind == LayerKind::Filter {
+        insert_idx += 1;
+    }
+    session.checkpoint();
+    session.canvas.document.layers.insert(
+        insert_idx,
+        Layer::new_filter(id.clone(), format!("{display_name} {count}"), spec),
+    );
+    session.canvas.document.select_layer(active_idx);
     id
 }
 
@@ -386,13 +425,19 @@ pub(crate) fn render_layer_thumbnail(
             }
         }
     } else {
-        let accent = match layer.adjustment_type.as_deref() {
-            Some("brightness") => [235, 175, 65, 255],
-            Some("contrast") => [120, 175, 240, 255],
-            Some("saturation") => [225, 105, 145, 255],
-            Some("exposure") => [245, 200, 95, 255],
-            Some("temperature") => [230, 130, 75, 255],
-            _ => [145, 130, 220, 255],
+        let accent = match layer.filter_spec.map(|spec| spec.kind) {
+            Some(FilterKind::GaussianBlur) => [120, 190, 240, 255],
+            Some(FilterKind::Sharpen) => [240, 160, 90, 255],
+            Some(FilterKind::Vignette) => [105, 105, 125, 255],
+            Some(FilterKind::Noise) => [205, 205, 205, 255],
+            None => match layer.adjustment_type.as_deref() {
+                Some("brightness") => [235, 175, 65, 255],
+                Some("contrast") => [120, 175, 240, 255],
+                Some("saturation") => [225, 105, 145, 255],
+                Some("exposure") => [245, 200, 95, 255],
+                Some("temperature") => [230, 130, 75, 255],
+                _ => [145, 130, 220, 255],
+            },
         };
         for ty in 0..TH {
             for tx in 0..TW {

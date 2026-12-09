@@ -1,7 +1,8 @@
 //! Command line interface for Loom Photo.
 
 use loom_photo_core::{
-    load_photo, save_photo, BlendMode, Layer, PhotoCanvas, PhotoDocument, RgbaImage,
+    load_photo, load_photo_canvas, save_photo, save_photo_canvas, BlendMode, Layer, PhotoCanvas,
+    PhotoDocument, RgbaImage,
 };
 use std::env;
 
@@ -23,6 +24,8 @@ fn main() -> Result<(), String> {
         println!("  loom-photo-cli create <output.loomphoto> <name> [width] [height]");
         println!("  loom-photo-cli inspect <input.loomphoto>");
         println!("  loom-photo-cli render-demo <output.ppm> [width] [height]");
+        println!("  loom-photo-cli import-image <input.psd|dng|png|...> <output.loomphoto>");
+        println!("  loom-photo-cli export-psd <input.loomphoto> <output.psd>");
         return Ok(());
     }
 
@@ -98,6 +101,66 @@ fn main() -> Result<(), String> {
                     layer.opacity * 100.0
                 );
             }
+        }
+        "import-image" => {
+            let in_path = args.get(2).ok_or("missing input path")?;
+            let out_path = args.get(3).ok_or("missing output path")?;
+            let bytes = std::fs::read(in_path).map_err(|e| format!("read error: {e}"))?;
+            let path = std::path::Path::new(in_path);
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("Imported Image");
+            let extension = path.extension().and_then(|ext| ext.to_str());
+            let is_psd = bytes.starts_with(b"8BPS")
+                || extension.is_some_and(|ext| ext.eq_ignore_ascii_case("psd"));
+            let canvas = if is_psd {
+                let import = loom_photo_core::psd::import_psd_named(&bytes, Some(name))?;
+                for warning in &import.warnings {
+                    println!("warning: {warning}");
+                }
+                import.canvas
+            } else {
+                let image = loom_photo_core::dng::decode_raster_any(&bytes, extension)?;
+                let digest = image.pixel_digest();
+                let layer_id = format!("layer-imported-{digest:016x}");
+                let mut document =
+                    PhotoDocument::new("imported-photo", name, image.width, image.height);
+                document.layers[0] =
+                    Layer::new_pixel(layer_id.clone(), format!("Imported · {name}"));
+                document.layers[0].source_digest = Some(digest);
+                let mut canvas = PhotoCanvas::new(document)?;
+                canvas.set_layer_image(&layer_id, image)?;
+                canvas
+            };
+            let layers = canvas.document.layers.len();
+            let saved = save_photo_canvas(&canvas)?;
+            std::fs::write(out_path, saved).map_err(|e| format!("write error: {e}"))?;
+            println!(
+                "Imported {in_path} -> {out_path} ({layers} layers, {}x{})",
+                canvas.document.width, canvas.document.height
+            );
+        }
+        "export-psd" => {
+            let in_path = args.get(2).ok_or("missing input path")?;
+            let out_path = args.get(3).ok_or("missing output path")?;
+            let bytes = std::fs::read(in_path).map_err(|e| format!("read error: {e}"))?;
+            let canvas = load_photo_canvas(&bytes).or_else(|_| {
+                let document = load_photo(&bytes)?;
+                PhotoCanvas::new(document)
+            })?;
+            let exported = loom_photo_core::psd::export_psd_reported(&canvas)?;
+            for warning in &exported.warnings {
+                println!("warning: {warning}");
+            }
+            std::fs::write(out_path, &exported.bytes).map_err(|e| format!("write error: {e}"))?;
+            println!(
+                "Exported PSD: {out_path} ({} layers, {}x{}, {} bytes)",
+                canvas.document.layers.len(),
+                canvas.document.width,
+                canvas.document.height,
+                exported.bytes.len()
+            );
         }
         cmd => return Err(format!("unknown command: {cmd}")),
     }

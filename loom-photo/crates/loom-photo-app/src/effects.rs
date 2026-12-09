@@ -1,9 +1,9 @@
 //! Nondestructive/undoable creative filters, tone curve, levels, 3-way grading, and geometry transforms.
 
 use loom_photo_core::{
-    apply_levels, auto_contrast_levels, rotate_image_arbitrary, ChromaticAberrationConfig,
-    FilmGrainConfig, LayerKind, LensDistortionConfig, LevelsConfig, LiftGammaGain, PhotoSession,
-    RgbaImage, SplitToningConfig, ToneCurveLUT, VignetteConfig,
+    apply_levels, rotate_image_arbitrary, ChromaticAberrationConfig, FilterSpec, LayerKind,
+    LensDistortionConfig, LevelsConfig, LiftGammaGain, PhotoSession, RgbaImage, SplitToningConfig,
+    ToneCurveLUT,
 };
 
 fn mutate_active_pixel_layer<F>(session: &mut PhotoSession, op: F) -> Result<(), String>
@@ -34,9 +34,14 @@ where
 }
 
 pub(crate) fn apply_auto_enhance(session: &mut PhotoSession) -> Result<(), String> {
+    // Runs the loom-vision-core classical AutoEnhanceProvider (percentile
+    // black/white stretch + mild contrast/saturation) via the photo-core
+    // vision glue. This is the existing Auto Enhance UI entry (Adjust
+    // panel button and Image menu); undo comes from
+    // mutate_active_pixel_layer's checkpoint, as for the other filters.
+    // It is a classical reference algorithm, not an ML model.
     mutate_active_pixel_layer(session, |img| {
-        let levels = auto_contrast_levels(img, 0.01)?;
-        apply_levels(img, &levels)
+        loom_photo_core::vision_ops::auto_enhance(img)
     })
 }
 
@@ -125,14 +130,16 @@ pub(crate) fn apply_grade_preset(session: &mut PhotoSession, preset: &str) -> Re
     })
 }
 
+/// Creates a Gaussian Blur filter stack entry above the active layer
+/// instead of baking the blur into its pixels (see
+/// `layer_ops::add_typed_filter`); the kernels are unchanged.
 pub(crate) fn apply_gaussian_blur_filter(
     session: &mut PhotoSession,
     radius: u32,
 ) -> Result<(), String> {
     let r = radius.clamp(1, 24);
-    mutate_active_pixel_layer(session, |img| {
-        Ok(loom_photo_core::gaussian_blur_premultiplied(img, r))
-    })
+    crate::layer_ops::add_typed_filter(session, FilterSpec::gaussian_blur(r), "Gaussian Blur");
+    Ok(())
 }
 
 pub(crate) fn apply_sharpen_filter(session: &mut PhotoSession, amount: f32) -> Result<(), String> {
@@ -140,7 +147,8 @@ pub(crate) fn apply_sharpen_filter(session: &mut PhotoSession, amount: f32) -> R
         return Ok(());
     }
     let amt = amount.clamp(0.01, 3.0);
-    mutate_active_pixel_layer(session, |img| img.unsharp_mask(1, 1.0, amt, 0))
+    crate::layer_ops::add_typed_filter(session, FilterSpec::sharpen(amt), "Sharpen");
+    Ok(())
 }
 
 pub(crate) fn apply_high_pass_filter(
@@ -157,17 +165,12 @@ pub(crate) fn apply_vignette_filter(
     session: &mut PhotoSession,
     strength: f32,
 ) -> Result<(), String> {
-    let cfg = VignetteConfig {
-        amount: -strength.clamp(0.0, 1.0),
-        midpoint: 0.45,
-        feather: 0.45,
-        roundness: 1.0,
-    };
-    mutate_active_pixel_layer(session, |img| {
-        let mut out = img.clone();
-        out.apply_vignette(&cfg);
-        Ok(out)
-    })
+    crate::layer_ops::add_typed_filter(
+        session,
+        FilterSpec::vignette(strength.clamp(0.0, 1.0)),
+        "Vignette",
+    );
+    Ok(())
 }
 
 pub(crate) fn apply_film_grain_filter(
@@ -175,12 +178,12 @@ pub(crate) fn apply_film_grain_filter(
     amount: f32,
     is_colored: bool,
 ) -> Result<(), String> {
-    let cfg = FilmGrainConfig {
-        amount: amount.clamp(0.0, 1.0),
-        is_colored,
-        seed: 42,
-    };
-    mutate_active_pixel_layer(session, |img| img.apply_film_grain(&cfg))
+    crate::layer_ops::add_typed_filter(
+        session,
+        FilterSpec::noise(amount.clamp(0.0, 1.0), is_colored, 42),
+        "Film Grain",
+    );
+    Ok(())
 }
 
 pub(crate) fn apply_split_toning_filter(

@@ -181,6 +181,7 @@ fn layer_kind_label(layer: &Layer) -> &'static str {
     match layer.kind {
         loom_photo_core::LayerKind::Pixel => "Pixel",
         loom_photo_core::LayerKind::Adjustment => "Adjustment",
+        loom_photo_core::LayerKind::Filter => "Filter",
         loom_photo_core::LayerKind::Text => "Text",
         loom_photo_core::LayerKind::Vector => "Vector",
     }

@@ -219,12 +219,16 @@ impl PhotoCanvas {
         self.layer_masks.get_mut(layer_id).map(Vec::as_mut_slice)
     }
 
-    /// Composites visible non-adjustment layers without document crop (fast Compare Original).
+    /// Composites visible non-adjustment/non-filter layers without document crop (fast Compare Original).
     pub fn composite_without_adjustments(&self) -> Result<RgbaImage, String> {
         self.document.validate()?;
         let mut output = RgbaImage::transparent(self.document.width, self.document.height)?;
         for layer in &self.document.layers {
-            if !layer.visible || layer.opacity <= 0.0 || layer.kind == LayerKind::Adjustment {
+            if !layer.visible
+                || layer.opacity <= 0.0
+                || layer.kind == LayerKind::Adjustment
+                || layer.kind == LayerKind::Filter
+            {
                 continue;
             }
             match layer.kind {
@@ -272,7 +276,7 @@ impl PhotoCanvas {
                         )?;
                     }
                 }
-                LayerKind::Adjustment => {
+                LayerKind::Adjustment | LayerKind::Filter => {
                     let _ = apply_adjustment;
                 }
             }
@@ -396,8 +400,10 @@ impl PhotoCanvas {
         }
         if index >= 2
             && (upper.kind == LayerKind::Adjustment
+                || upper.kind == LayerKind::Filter
                 || upper.blend_mode != BlendMode::Normal
                 || lower.kind == LayerKind::Adjustment
+                || lower.kind == LayerKind::Filter
                 || lower.blend_mode != BlendMode::Normal)
         {
             return Err(
@@ -433,6 +439,7 @@ impl PhotoCanvas {
         dst.vector_spec = None;
         dst.adjustment_type = None;
         dst.adjustment_value = 0.0;
+        dst.filter_spec = None;
         self.set_layer_image(&lower.id, merged)?;
         self.document.active_layer_index = index - 1;
         Ok(true)
@@ -511,7 +518,7 @@ pub fn export_openraster(canvas: &PhotoCanvas) -> Result<Vec<u8>, String> {
         .map_err(|e| format!("ora mergedimage.png: {e}"))?;
 
     for layer in &canvas.document.layers {
-        if layer.kind == LayerKind::Adjustment {
+        if layer.kind == LayerKind::Adjustment || layer.kind == LayerKind::Filter {
             continue;
         }
         let mut single_layer = layer.clone();
@@ -564,7 +571,7 @@ pub fn export_openraster(canvas: &PhotoCanvas) -> Result<Vec<u8>, String> {
                     )?;
                 }
             }
-            LayerKind::Adjustment => {}
+            LayerKind::Adjustment | LayerKind::Filter => {}
         }
         let mut png_bytes = Vec::new();
         image::codecs::png::PngEncoder::new(&mut png_bytes)
