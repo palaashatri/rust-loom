@@ -18,10 +18,9 @@ use std::{
 };
 
 use loom_desktop::{
-    build_standard_menu_bar, CommandAction, CommandStateProjection, DesktopError,
-    FileDialogService, FileFilter, Menu, MenuActionSink, MenuBar, MenuBarService, MenuItem,
-    MenuShortcut, NativeFileDialogs, NativeMenuBar, OpenFileRequest, SaveFileRequest,
-    ScriptedFileDialogs,
+    build_standard_menu_bar, CommandStateProjection, DesktopError, FileDialogService, FileFilter,
+    Menu, MenuBarService, MenuItem, MenuShortcut, NativeFileDialogs, NativeMenuBar,
+    OpenFileRequest, SaveFileRequest, ScriptedFileDialogs,
 };
 use loom_test_support::capture::{set_platform, snapshot_component};
 use loom_test_support::journey::PaletteProbe;
@@ -40,6 +39,7 @@ use slint::{
 };
 
 mod media_setup;
+mod menus;
 
 slint::include_modules!();
 
@@ -186,6 +186,8 @@ fn initial_session(args: &Args) -> Result<(VideoSession, Option<PathBuf>), Strin
 
 struct AppState {
     session: Mutex<VideoSession>,
+    /// Last loaded/saved project; dirty when the live project differs.
+    saved_project: Mutex<VideoProject>,
     save_path: Mutex<Option<PathBuf>>,
     dialogs: Arc<dyn FileDialogService>,
     selected_clip: Mutex<usize>,
@@ -1280,6 +1282,7 @@ fn render_headless(args: &Args, output: &str) -> Result<(), String> {
     apply_theme(&app, &args.theme);
     let (initial_proj, initial_path) = initial_session(args)?;
     let state = AppState {
+        saved_project: Mutex::new(initial_proj.project.clone()),
         session: Mutex::new(initial_proj),
         save_path: Mutex::new(initial_path),
         dialogs: Arc::new(NativeFileDialogs),
@@ -1433,6 +1436,7 @@ fn run_journey(args: &Args, out_dir: &str) -> Result<(), String> {
     let (initial_proj, initial_path) = initial_session(args)?;
     let dialogs = ScriptedFileDialogs::new([Some(project_path.clone())], []);
     let state = Arc::new(AppState {
+        saved_project: Mutex::new(initial_proj.project.clone()),
         session: Mutex::new(initial_proj),
         save_path: Mutex::new(initial_path),
         dialogs: Arc::new(dialogs),
@@ -1475,7 +1479,7 @@ fn run_journey(args: &Args, out_dir: &str) -> Result<(), String> {
             ],
         )],
     );
-    let menu_service = install_video_menu(&app, menu_bar);
+    let menu_service = menus::install_video_menu(&app, menu_bar);
     refresh(&app, &state);
     sync_menu_state(&menu_service, &app);
 
@@ -2192,6 +2196,7 @@ fn wire_application(app: &VideoApp, state: Arc<AppState>) {
                 *lock(&state.playback_clock) = None;
                 app.set_is_playing(false);
                 *lock(&state.session) = VideoSession::new(empty_project());
+                state.mark_saved();
                 *lock(&state.save_path) = None;
                 *lock(&state.selected_clip) = 0;
                 *lock(&state.preview) = Some(procedural_preview());
@@ -2220,6 +2225,7 @@ fn wire_application(app: &VideoApp, state: Arc<AppState>) {
                             *lock(&state.playback_clock) = None;
                             app.set_is_playing(false);
                             *lock(&state.session) = VideoSession::new(project);
+                            state.mark_saved();
                             *lock(&state.save_path) = Some(path.clone());
                             state.preview_synthetic.store(true, Ordering::Relaxed);
                             refresh(&app, &state);
@@ -2283,6 +2289,7 @@ fn wire_application(app: &VideoApp, state: Arc<AppState>) {
                     match result {
                         Ok(()) => {
                             *lock(&state.save_path) = Some(path.clone());
+                            state.mark_saved();
                             refresh(&app, &state);
                             app.set_status_left(
                                 format!("Saved {}", path.file_name().unwrap().to_string_lossy())
@@ -2315,6 +2322,7 @@ fn wire_application(app: &VideoApp, state: Arc<AppState>) {
                         match result {
                             Ok(()) => {
                                 *lock(&state.save_path) = Some(path.clone());
+                                state.mark_saved();
                                 refresh(&app, &state);
                                 app.set_status_left(
                                     format!(
@@ -3261,87 +3269,14 @@ fn sync_menu_state_result(
     app: &VideoApp,
 ) -> Result<(), DesktopError> {
     let projection = menu_projection(menu_service, app)?;
-    menu_service.sync_command_states(&projection)
+    menu_service.sync_command_states(&projection)?;
+    menus::sync(app, menu_service)
 }
 
 fn sync_menu_state(menu_service: &NativeMenuBar, app: &VideoApp) {
     if let Err(error) = sync_menu_state_result(menu_service, app) {
         app.set_status_right(format!("Menu update failed: {error}").into());
     }
-}
-
-fn install_video_menu(app: &VideoApp, mut menu_bar: MenuBar) -> Arc<NativeMenuBar> {
-    menu_bar.disable_items_except([
-        "file.new",
-        "file.open",
-        "file.save",
-        "file.save_as",
-        "edit.undo",
-        "edit.redo",
-        "app.palette",
-        "file.export_video",
-        "clip.split",
-        "clip.delete",
-        "view.inspector",
-        "view.zoom_in",
-        "view.zoom_out",
-        "view.zoom_actual",
-        "app.quit",
-        "window.minimize",
-        "window.zoom",
-        "window.bring_all_to_front",
-        "help.documentation",
-        "help.shortcuts",
-        "help.feedback",
-    ]);
-    let service = Arc::new(NativeMenuBar::new());
-    let _ = service.install_menu_bar(&menu_bar);
-    let weak = app.as_weak();
-    let menu_service = Arc::downgrade(&service);
-    let inspector_app = weak.clone();
-    let inspector_menu_service = menu_service.clone();
-    app.on_inspector_visibility_changed(move |_visible| {
-        if let (Some(app), Some(menu_service)) =
-            (inspector_app.upgrade(), inspector_menu_service.upgrade())
-        {
-            sync_menu_state(&menu_service, &app);
-        }
-    });
-    let sink: MenuActionSink = Arc::new(move |action: CommandAction| {
-        let Some(app) = weak.upgrade() else {
-            return Ok(());
-        };
-        match action.id.as_str() {
-            "file.new" => app.invoke_new_project(),
-            "file.open" => app.invoke_open_project(),
-            "file.save" => app.invoke_save_project(),
-            "file.save_as" => app.invoke_save_as_project(),
-            "edit.undo" => app.invoke_undo(),
-            "edit.redo" => app.invoke_redo(),
-            "app.palette" => app.invoke_open_palette(),
-            "file.export_video" => app.invoke_export_timeline(app.get_export_path()),
-            "clip.split" => app.invoke_split_clip(),
-            "clip.delete" => app.invoke_remove_clip(),
-            "view.inspector" => {
-                if app.get_inspector_available() {
-                    app.set_show_inspector(!app.get_show_inspector());
-                }
-            }
-            "view.zoom_in" => app.set_timeline_zoom((app.get_timeline_zoom() + 0.5).min(4.0)),
-            "view.zoom_out" => app.set_timeline_zoom((app.get_timeline_zoom() - 0.5).max(1.0)),
-            "view.zoom_actual" => app.set_timeline_zoom(1.0),
-            "help.documentation" => app.set_status_left("Loom Video documentation is local".into()),
-            "help.shortcuts" => app.set_status_left("Use Ctrl/Cmd+K for commands".into()),
-            "help.feedback" => app.set_status_left("Feedback is unavailable offline".into()),
-            _ => {}
-        }
-        if let Some(menu_service) = menu_service.upgrade() {
-            sync_menu_state(&menu_service, &app);
-        }
-        Ok(())
-    });
-    let _ = service.register_action_sink(sink);
-    service
 }
 
 fn main() -> Result<(), String> {
@@ -3376,6 +3311,7 @@ fn main() -> Result<(), String> {
         }
     };
     let state = Arc::new(AppState {
+        saved_project: Mutex::new(initial_proj.project.clone()),
         session: Mutex::new(initial_proj),
         save_path: Mutex::new(initial_path),
         dialogs: Arc::new(NativeFileDialogs),
@@ -3417,7 +3353,10 @@ fn main() -> Result<(), String> {
             ],
         )],
     );
-    let menu_service = install_video_menu(&app, menu_bar);
+    let menu_service = menus::install_video_menu(&app, menu_bar);
+    app.set_local_menu_visible(!cfg!(target_os = "macos"));
+    menus::wire_action(&app, menu_service.clone());
+    menus::wire_close_guard(&app, &state);
 
     wire_responsive_layout(&app, menu_service.clone());
     wire_palette(&app);

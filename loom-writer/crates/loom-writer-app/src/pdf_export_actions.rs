@@ -35,7 +35,7 @@ pub(super) fn register(app: &WriterApp, state: &Rc<GuiState>) {
             let guard = state
                 .registry
                 .lock()
-                .unwrap()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .invoke(&CommandInvocation::new(
                     "file.export_pdf",
                     InvocationSource::Toolbar,

@@ -637,6 +637,69 @@ impl<V: StoredValue> BandedMap<V> {
         self.iter().map(|(at, _)| at)
     }
 
+    /// Iterate stored entries within the inclusive rectangular range `start..=end`
+    /// in row-major order, touching only bands that intersect the row span.
+    pub fn iter_range(
+        &self,
+        start: CellRef,
+        end: CellRef,
+    ) -> impl Iterator<Item = (&CellRef, &V)> + '_ {
+        let min_row = start.row.min(end.row);
+        let max_row = start.row.max(end.row);
+        let min_col = start.col.min(end.col);
+        let max_col = start.col.max(end.col);
+        let first_band = min_row / BAND_ROWS;
+        let last_band = max_row / BAND_ROWS;
+        self.bands
+            .range(first_band..=last_band)
+            .flat_map(move |(_, band)| {
+                let b_start = min_row.saturating_sub(band.base_row) as usize;
+                let b_end = (max_row - band.base_row).min(BAND_ROWS - 1) as usize;
+                band.rows[b_start..=b_end]
+                    .iter()
+                    .flatten()
+                    .flat_map(move |row_data| {
+                        let lo = row_data.coords.partition_point(|c| c.col < min_col);
+                        let hi = row_data.coords.partition_point(|c| c.col <= max_col);
+                        row_data.coords[lo..hi].iter().zip(&row_data.values[lo..hi])
+                    })
+            })
+    }
+
+    /// Iterate stored formula entries within `start..=end`, skipping bands/rows
+    /// that contain zero formulas.
+    pub fn iter_range_formulas(
+        &self,
+        start: CellRef,
+        end: CellRef,
+    ) -> impl Iterator<Item = (&CellRef, &V)> + '_ {
+        let min_row = start.row.min(end.row);
+        let max_row = start.row.max(end.row);
+        let min_col = start.col.min(end.col);
+        let max_col = start.col.max(end.col);
+        let first_band = min_row / BAND_ROWS;
+        let last_band = max_row / BAND_ROWS;
+        self.bands
+            .range(first_band..=last_band)
+            .filter(|(_, band)| band.formulas > 0)
+            .flat_map(move |(_, band)| {
+                let b_start = min_row.saturating_sub(band.base_row) as usize;
+                let b_end = (max_row - band.base_row).min(BAND_ROWS - 1) as usize;
+                band.rows[b_start..=b_end]
+                    .iter()
+                    .flatten()
+                    .filter(|row_data| row_data.formulas > 0)
+                    .flat_map(move |row_data| {
+                        let lo = row_data.coords.partition_point(|c| c.col < min_col);
+                        let hi = row_data.coords.partition_point(|c| c.col <= max_col);
+                        row_data.coords[lo..hi]
+                            .iter()
+                            .zip(&row_data.values[lo..hi])
+                            .filter(|(_, v)| v.is_formula())
+                    })
+            })
+    }
+
     /// Values in coordinate order.
     pub fn values(&self) -> impl Iterator<Item = &V> + '_ {
         self.iter().map(|(_, value)| value)

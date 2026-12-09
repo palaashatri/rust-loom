@@ -6,6 +6,8 @@ fn test_app_and_state(scripted: ScriptedFileDialogs) -> (StudioApp, Rc<GuiState>
     let app = StudioApp::new().expect("create StudioApp");
     let (session, assets) = sample_session().expect("sample_session");
     let state = Rc::new(GuiState {
+        saved_project: RefCell::new(session.project.clone()),
+        saved_assets: RefCell::new(assets.clone()),
         session: RefCell::new(session),
         assets: RefCell::new(assets),
         save_path: RefCell::new(None),
@@ -549,4 +551,59 @@ fn import_job_adds_a_selected_region_and_device_failure_is_visible() {
     app.invoke_play_pause();
     assert!(app.get_status_left().contains("No audio output device"));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn midi_asset_is_named_and_counted_as_midi_not_audio() {
+    let (app, state) = test_app_and_state(ScriptedFileDialogs::default());
+    let project = &state.session.borrow().project;
+    let assets = state.assets.borrow();
+    assert_eq!(
+        crate::assets::asset_count_for_kind(project, &assets, TrackKind::Audio),
+        2,
+        "Vocal Guide and Acoustic Guitar are the audio assets"
+    );
+    assert_eq!(
+        crate::assets::asset_count_for_kind(project, &assets, TrackKind::Midi),
+        1,
+        "Copper Keys is the single MIDI asset"
+    );
+    drop(assets);
+    drop(project);
+    let status = app.get_status_left().to_string();
+    assert!(status.contains("2 audio assets"), "{status}");
+    assert!(status.contains("1 MIDI assets"), "{status}");
+
+    let regions = app.get_regions();
+    let synth = regions.row_data(2).expect("synth region");
+    assert_eq!(synth.name.as_str(), "Copper Keys (MIDI)");
+    assert!(
+        regions.row_data(0).expect("vocal region").peaks.row_count() > 0,
+        "audio regions carry waveform peaks"
+    );
+}
+
+#[test]
+fn missing_audio_device_shows_friendly_message_not_backend_error() {
+    let (app, _state) = test_app_and_state(ScriptedFileDialogs::default());
+    assert_eq!(
+        app.get_output_device().as_str(),
+        "No audio output device available"
+    );
+    let status_right = app.get_status_right().to_string();
+    assert!(status_right.contains("Audio unavailable"), "{status_right}");
+    assert!(
+        !status_right.contains("test harness") && !status_right.contains("output configuration"),
+        "raw backend error must not reach the status bar: {status_right}"
+    );
+}
+
+#[test]
+fn dirty_state_tracks_session_edits_until_saved() {
+    let (_app, state) = test_app_and_state(ScriptedFileDialogs::default());
+    assert!(!state.is_dirty(), "sample session starts clean");
+    state.session.borrow_mut().project.bpm = 99.0;
+    assert!(state.is_dirty(), "changing tempo is an unsaved edit");
+    state.mark_saved();
+    assert!(!state.is_dirty());
 }

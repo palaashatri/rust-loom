@@ -4,8 +4,8 @@ use std::rc::Rc;
 
 use loom_desktop::ScriptedFileDialogs;
 use loom_photo_core::{
-    encode_jpeg, load_photo_canvas, save_photo_canvas, BlendMode, LayerKind, PhotoDocument,
-    PhotoSession, RgbaImage,
+    encode_jpeg, load_photo_canvas, save_photo_canvas, BlendMode, FilterKind, FilterSpec,
+    LayerKind, PhotoDocument, PhotoSession, RgbaImage,
 };
 
 use crate::{
@@ -97,7 +97,7 @@ fn marquee_drag_creates_undoable_selection() {
 }
 
 #[test]
-fn auto_enhance_and_creative_filters_mutate_pixels_and_undo() {
+fn auto_enhance_and_creative_filters_stack_and_undo() {
     let (app, state) = test_photo_app();
     let orig = state
         .session
@@ -119,6 +119,48 @@ fn auto_enhance_and_creative_filters_mutate_pixels_and_undo() {
     app.invoke_apply_sharpen(0.8);
     app.invoke_apply_vignette(0.4);
     app.invoke_apply_grain(0.2, false);
+    // Blur/sharpen/vignette/grain create non-destructive filter stack
+    // entries above the background instead of baking into it: the base
+    // layer is unchanged while the composite still moves.
+    {
+        let session = state.session.borrow();
+        assert_eq!(
+            session
+                .canvas
+                .layer_image("layer-bg")
+                .unwrap()
+                .pixel_digest(),
+            enhanced,
+            "filter applies must not bake into the base layer"
+        );
+        let specs: Vec<FilterSpec> = session
+            .canvas
+            .document
+            .layers
+            .iter()
+            .filter_map(|layer| layer.filter_spec)
+            .collect();
+        assert_eq!(
+            specs.iter().map(|spec| spec.kind).collect::<Vec<_>>(),
+            vec![
+                FilterKind::GaussianBlur,
+                FilterKind::Sharpen,
+                FilterKind::Vignette,
+                FilterKind::Noise
+            ]
+        );
+        assert_eq!(specs[0], FilterSpec::gaussian_blur(2));
+        assert_eq!(specs[3], FilterSpec::noise(0.2, false, 42));
+        assert_eq!(
+            session.canvas.document.active_layer_index, 0,
+            "entries stack above the still-active background"
+        );
+        assert_ne!(
+            session.canvas.composite().unwrap().pixel_digest(),
+            enhanced,
+            "the live composite reflects the filter stack"
+        );
+    }
     app.invoke_apply_split_toning("warm-cool".into());
     assert_ne!(
         enhanced,

@@ -697,6 +697,19 @@ fn palette_swatch_selection_and_automatic_reset_round_trip_with_undo() {
 }
 
 #[test]
+fn empty_document_reports_the_default_ink_instead_of_automatic() {
+    // #111: an empty document reported "Automatic" while the same body
+    // text after typing reported "Black". With no runs to inherit from,
+    // the well now reports the document default ink new text receives.
+    typing_style::clear();
+    let (app, _state) = session(WriterDocument::new("empty", "Empty"));
+    render_format_inspector(&app);
+    let global = app.global::<WriterFormatState>();
+    assert_eq!(global.get_foreground_color_label().as_str(), "Black");
+    typing_style::clear();
+}
+
+#[test]
 fn format_inspector_exposes_real_foreground_and_script_actions() {
     let (app, _) = session(text_document("Selected text"));
     render_format_inspector(&app);

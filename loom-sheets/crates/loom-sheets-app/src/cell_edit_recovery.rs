@@ -144,6 +144,7 @@ pub(crate) struct CellEditRecovery {
     identity: Option<RecoveryIdentity>,
     last_sequence: u64,
     failed: Option<String>,
+    crash_loop_quarantined: bool,
     cadence: super::recovery_policy::CheckpointCadence,
     #[cfg(test)]
     migration_limits_override: Option<(u64, u64, u64)>,
@@ -369,6 +370,9 @@ impl CellEditRecovery {
             super::legacy_migration::persist_receipt(&versioned_directory, &receipt)?;
         }
 
+        let crash_loop_quarantined = restored_payload.as_deref().is_some_and(|bytes| {
+            crate::recovery_crash_guard::enter_replay_guard(&versioned_directory, bytes)
+        });
         Ok((
             Self {
                 journal,
@@ -377,6 +381,7 @@ impl CellEditRecovery {
                 identity,
                 last_sequence,
                 failed: None,
+                crash_loop_quarantined,
                 cadence,
                 #[cfg(test)]
                 migration_limits_override: None,
@@ -391,6 +396,24 @@ impl CellEditRecovery {
 
     pub(crate) fn needs_initial_checkpoint(&self) -> bool {
         self.identity.is_none() && self.failed.is_none()
+    }
+
+    pub(crate) fn is_crash_loop_quarantined(&self) -> bool {
+        self.crash_loop_quarantined
+    }
+
+    pub(crate) fn mark_recovery_eval_succeeded(&mut self) {
+        self.crash_loop_quarantined = false;
+        crate::recovery_crash_guard::clear_replay_guard(self.journal.directory());
+    }
+
+    /// Clear the in-memory quarantine after a user edit, but immediately
+    /// re-arm the on-disk guard for the edited payload before it is
+    /// evaluated, so a crash during that evaluation re-quarantines on the
+    /// next launch instead of looping crash/clean alternately.
+    pub(crate) fn rearm_recovery_eval(&mut self, payload: &[u8]) {
+        self.crash_loop_quarantined = false;
+        crate::recovery_crash_guard::arm_replay_guard(self.journal.directory(), payload);
     }
 
     pub(crate) fn record_cells(

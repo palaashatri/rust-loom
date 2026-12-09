@@ -28,7 +28,15 @@ pub(crate) fn selection_state(
 ) -> InlineSelectionState {
     let styles = selected_character_styles(document, selection);
     if styles.is_empty() {
-        return InlineSelectionState::default();
+        // No text to inherit from (an empty document): new text there
+        // takes the document default ink, so report that instead of
+        // "Automatic" — the same black the first typed character gets
+        // (#111). An explicit Automatic typing choice still overrides
+        // this via the pending typing style in project_document_controls.
+        return InlineSelectionState {
+            foreground_color: CharacterStyle::default().color,
+            ..InlineSelectionState::default()
+        };
     }
 
     let (superscript, superscript_mixed) = boolean_state(&styles, |style| style.superscript);

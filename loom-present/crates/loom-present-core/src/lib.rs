@@ -19,6 +19,7 @@ pub mod morph;
 mod pdf_export;
 mod pictures;
 pub mod pptx_export;
+mod pptx_layout;
 mod pptx_titles;
 pub mod presenter_model;
 pub mod print_layout;

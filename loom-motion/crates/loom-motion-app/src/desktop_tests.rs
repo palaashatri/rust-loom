@@ -8,6 +8,7 @@ fn test_state_with_dialogs(
     save_path: Option<PathBuf>,
 ) -> GuiState {
     GuiState {
+        saved: RefCell::new(empty_motion()),
         current: RefCell::new(empty_motion()),
         clock: RefCell::new(clock_for_document(&empty_motion())),
         history: RefCell::new(MotionHistory::default()),
@@ -19,6 +20,7 @@ fn test_state_with_dialogs(
         composition_filter: FileFilter::new("Loom Motion composition", ["loommotion"])
             .expect("filter"),
         svg_filter: FileFilter::new("SVG image", ["svg"]).expect("filter"),
+        png_filter: FileFilter::new("PNG image", ["png"]).expect("filter"),
     }
 }
 
@@ -640,4 +642,29 @@ fn motion_overflow_palette_exposes_and_invokes_zoom() {
     rebuild_palette(&app, "zoom");
     app.invoke_palette_invoked(0);
     assert_eq!(app.get_zoom_value(), 100.0);
+}
+
+#[test]
+fn dirty_state_tracks_edits_and_menu_dispatch_toggles_inspector() {
+    set_platform();
+    let app = MotionApp::new().expect("create MotionApp");
+    let state = test_state();
+    assert!(!state.is_dirty(), "freshly loaded composition is clean");
+    state.current.borrow_mut().name = "Edited Composition".into();
+    assert!(state.is_dirty(), "an edit after load is dirty");
+
+    assert!(crate::menus::dispatch_motion_command(
+        &app,
+        "view.inspector"
+    ));
+    assert!(!app.get_inspector_expanded());
+    assert!(crate::menus::dispatch_motion_command(
+        &app,
+        "view.inspector"
+    ));
+    assert!(app.get_inspector_expanded());
+    assert!(!crate::menus::dispatch_motion_command(
+        &app,
+        "comp.delete_layer"
+    ));
 }

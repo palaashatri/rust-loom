@@ -55,6 +55,7 @@ mod tests {
         set_platform();
         let app = VideoApp::new().expect("create VideoApp");
         let state = Arc::new(AppState {
+            saved_project: Mutex::new(sample_project()),
             session: Mutex::new(VideoSession::new(sample_project())),
             save_path: Mutex::new(None),
             dialogs,
@@ -85,6 +86,7 @@ mod tests {
         set_platform();
         let app = VideoApp::new().expect("create VideoApp");
         let state = Arc::new(AppState {
+            saved_project: Mutex::new(project.clone()),
             session: Mutex::new(VideoSession::new(project)),
             save_path: Mutex::new(None),
             dialogs: Arc::new(ScriptedFileDialogs::default()),
@@ -119,8 +121,9 @@ mod tests {
             let mut current = 0;
             for y in 0..image.height() {
                 let pixel = image.get_pixel(x, y).0;
-                let button_fill = (pixel[0] > 180 && (50..=120).contains(&pixel[1]) && pixel[2] < 70)
-                    || (pixel[2] > 180 && pixel[0] < 180 && pixel[1] > 100);
+                let button_fill =
+                    (pixel[0] > 180 && (50..=120).contains(&pixel[1]) && pixel[2] < 70)
+                        || (pixel[2] > 180 && pixel[0] < 180 && pixel[1] > 100);
                 if button_fill {
                     current += 1;
                     longest = longest.max(current);
@@ -490,7 +493,7 @@ mod tests {
         set_platform();
         let app = VideoApp::new().expect("create VideoApp");
         configure_responsive_layout(&app, 1179);
-        let menu = install_video_menu(
+        let menu = menus::install_video_menu(
             &app,
             build_standard_menu_bar(
                 "Loom Video",
@@ -576,7 +579,7 @@ mod tests {
         set_platform();
         let app = VideoApp::new().expect("create VideoApp");
         configure_responsive_layout(&app, 1180);
-        let menu = install_video_menu(
+        let menu = menus::install_video_menu(
             &app,
             build_standard_menu_bar(
                 "Loom Video",
@@ -622,7 +625,7 @@ mod tests {
         set_platform();
         let app = VideoApp::new().expect("create VideoApp");
         configure_responsive_layout(&app, 1180);
-        let menu = install_video_menu(
+        let menu = menus::install_video_menu(
             &app,
             build_standard_menu_bar(
                 "Loom Video",
@@ -1068,6 +1071,7 @@ mod tests {
         project.tracks[0].clips[0].duration = 4.0;
         project.tracks[0].clips[0].out_point = 4.0;
         let state = Arc::new(AppState {
+            saved_project: Mutex::new(project.clone()),
             session: Mutex::new(VideoSession::new(project)),
             save_path: Mutex::new(None),
             dialogs: Arc::new(ScriptedFileDialogs::default()),
@@ -1166,5 +1170,15 @@ mod tests {
             .contains(&format!("waveform {} bins", first_peaks.len())));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dirty_state_tracks_project_edits_until_saved() {
+        let (_app, state) = test_app_and_state(ScriptedFileDialogs::default());
+        assert!(!state.is_dirty(), "freshly loaded sample project is clean");
+        lock(&state.session).project.name = "Edited Timeline".into();
+        assert!(state.is_dirty(), "renaming the project is an unsaved edit");
+        state.mark_saved();
+        assert!(!state.is_dirty(), "saving clears the dirty state");
     }
 }

@@ -112,7 +112,7 @@ export component PhotoAdjustPanel inherits VerticalLayout {
                 clicked => { root.auto-levels(); }
             }
             LoomButton {
-                label: root.compare-original ? "Edited" : "Compare";
+                label: root.compare-original ? "Show Edited" : "Compare Original";
                 size: "sm";
                 selected: root.compare-original;
                 clicked => { root.toggle-compare(); }

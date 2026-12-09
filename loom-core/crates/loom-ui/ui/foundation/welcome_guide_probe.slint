@@ -1,0 +1,56 @@
+import { Theme } from "../theme.slint";
+export { Theme } from "../theme.slint";
+import { LoomWelcomeGuide } from "../foundation.slint";
+
+/// Test host for the shared Welcome Guide shell: counts close invocations
+/// and records the last try-action id so Rust tests can drive the contract.
+export component WelcomeGuideProbeWindow inherits Window {
+    width: 1280px;
+    height: 800px;
+    background: Theme.palette().canvas;
+
+    in-out property <bool> guide-open: true;
+    in-out property <int> guide-step: 0;
+    in-out property <int> close-count: 0;
+    in-out property <string> last-try-id: "";
+
+    LoomWelcomeGuide {
+        open <=> root.guide-open;
+        step <=> root.guide-step;
+        mod-key: "Ctrl+";
+        app-name: "Probe Guide";
+        step-titles: ["Probe One", "Probe Two", "Probe Three"];
+        step-subtitles: [
+            "First probe subtitle.",
+            "Second probe subtitle.",
+            "Third probe subtitle.",
+        ];
+        step-bullets-one: ["Alpha bullet", "Beta bullet", "Gamma bullet"];
+        step-bullets-two: ["Delta bullet", "Epsilon bullet", "Zeta bullet"];
+        step-bullets-three: ["Eta bullet", "Theta bullet", "Iota bullet"];
+        step-try-labels: ["Try: Alpha", "Try: Beta", "Try: Gamma"];
+        step-try-ids: ["alpha", "beta", "gamma"];
+        step-try-icons: ["grid", "layers", "table"];
+        close-guide => {
+            root.close-count += 1;
+        }
+        try-action(id) => {
+            root.last-try-id = id;
+        }
+
+        // Illustration slot sample.
+        Rectangle {
+            height: 80px;
+            border-radius: Theme.tokens.metrics.radius-large;
+            background: Theme.palette().selection-soft;
+            Text {
+                text: "Probe illustration";
+                color: Theme.palette().ink;
+                font-family: Theme.ui-font-family;
+                font-size: Theme.type.body;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+}

@@ -20,6 +20,7 @@ loom-color = { path = "../loom-core/crates/loom-color" }
 loom-ui = { path = "../loom-core/crates/loom-ui" }
 loom-fonts = { path = "../loom-core/crates/loom-fonts", default-features = false, features = ["bundled-inter-text", "glyph-raster"] }
 loom-test-support = { path = "../loom-core/crates/loom-test-support" }
+loom-vision-core = { path = "../loom-vision/crates/loom-vision-core" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }

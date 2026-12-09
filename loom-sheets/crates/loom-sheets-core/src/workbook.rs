@@ -10,7 +10,8 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::{
-    collect_refs, eval_expr, parse_formula, parse_literal, CalcError, CellRef, Expr, Sheet, Value,
+    collect_dep_targets, eval_context, eval_expr, parse_formula, parse_literal, CalcError, CellRef,
+    Expr, Sheet, Value,
 };
 
 /// A node in the combined workbook dependency graph.
@@ -48,6 +49,7 @@ pub fn evaluate_workbook(sheets: &[Sheet]) -> Vec<HashMap<CellRef, Value>> {
         }
     }
 
+    let _eval_guard = eval_context::enter_session(sheets, 0);
     // Parse every formula cell; failures record immediately like single-sheet.
     let mut parsed: HashMap<Node, crate::Formula> = HashMap::new();
     let mut deps: HashMap<Node, HashSet<Node>> = HashMap::new();
@@ -61,7 +63,8 @@ pub fn evaluate_workbook(sheets: &[Sheet]) -> Vec<HashMap<CellRef, Value>> {
         match parse_formula(&body) {
             Ok(formula) => {
                 let mut local = HashSet::new();
-                collect_refs(&formula.root, &mut local);
+                let mut local_ranges = Vec::new();
+                collect_dep_targets(&formula.root, &mut local, &mut local_ranges);
                 let mut edges: HashSet<Node> = HashSet::new();
                 for dep in local {
                     if sheets[index]
@@ -73,7 +76,18 @@ pub fn evaluate_workbook(sheets: &[Sheet]) -> Vec<HashMap<CellRef, Value>> {
                         edges.insert((index, dep));
                     }
                 }
-                for (name, dep) in collect_foreign_refs(&formula.root) {
+                for range in local_ranges {
+                    for (dep, _) in sheets[index]
+                        .cells
+                        .iter_range_formulas(range.start, range.end)
+                    {
+                        edges.insert((index, *dep));
+                    }
+                }
+                let mut foreign_ranges: Vec<(String, CellRef, CellRef)> = Vec::new();
+                let mut foreign_singles: Vec<(String, CellRef)> = Vec::new();
+                collect_foreign_nodes(&formula.root, &mut foreign_ranges, &mut foreign_singles);
+                for (name, dep) in foreign_singles {
                     if let Some(&target) = names.get(&name.to_ascii_lowercase()) {
                         if sheets[target]
                             .cells
@@ -85,8 +99,23 @@ pub fn evaluate_workbook(sheets: &[Sheet]) -> Vec<HashMap<CellRef, Value>> {
                         }
                     }
                 }
+                for (name, start, end) in foreign_ranges {
+                    if let Some(&target) = names.get(&name.to_ascii_lowercase()) {
+                        for (dep, _) in sheets[target].cells.iter_range_formulas(start, end) {
+                            edges.insert((target, *dep));
+                        }
+                    }
+                }
                 deps.insert((index, cell), edges);
                 parsed.insert((index, cell), formula);
+            }
+            Err(error @ (CalcError::Parse | CalcError::Name)) => {
+                let fallback = sheets[index]
+                    .cells
+                    .get(&cell)
+                    .and_then(|c| c.cached_value.as_ref())
+                    .map(crate::CachedFormulaValue::to_value);
+                results[index].insert(cell, fallback.unwrap_or(Value::Error(error)));
             }
             Err(error) => {
                 results[index].insert(cell, Value::Error(error));
@@ -167,7 +196,8 @@ pub fn evaluate_workbook(sheets: &[Sheet]) -> Vec<HashMap<CellRef, Value>> {
                     }
                     evaluated.insert(node);
                     if let Some(formula) = parsed.get(&node) {
-                        let (value, seen) = eval_workbook_node(
+                        eval_context::set_active_cell(node.0, Some(node.1));
+                        let (mut value, seen) = eval_workbook_node(
                             sheets,
                             &names,
                             &results,
@@ -175,6 +205,15 @@ pub fn evaluate_workbook(sheets: &[Sheet]) -> Vec<HashMap<CellRef, Value>> {
                             &formula.root,
                             track_spill_dependencies,
                         );
+                        if matches!(value, Value::Error(CalcError::Parse | CalcError::Name)) {
+                            if let Some(cached) = sheets[node.0]
+                                .cells
+                                .get(&node.1)
+                                .and_then(|c| c.cached_value.as_ref())
+                            {
+                                value = cached.to_value();
+                            }
+                        }
                         if let Some(seen) = seen {
                             reads.insert(node, seen);
                         }
@@ -269,8 +308,10 @@ fn eval_workbook_node(
     track_reads: bool,
 ) -> (Value, Option<HashMap<Node, Value>>) {
     let seen = track_reads.then(|| RefCell::new(HashMap::<Node, Value>::new()));
-    let foreign = collect_foreign_refs(root);
-    if foreign.is_empty() {
+    let mut range_blocks: Vec<(String, CellRef, CellRef)> = Vec::new();
+    let mut single_cells: Vec<(String, CellRef)> = Vec::new();
+    collect_foreign_nodes(root, &mut range_blocks, &mut single_cells);
+    if range_blocks.is_empty() && single_cells.is_empty() {
         let lookup = |cell: CellRef| -> Value {
             let value = results[index].get(&cell).cloned().unwrap_or(Value::Empty);
             if let Some(seen) = &seen {
@@ -285,18 +326,31 @@ fn eval_workbook_node(
     let mut overlay: HashMap<CellRef, Value> = HashMap::new();
     let mut taken: BTreeSet<(u32, u32)> =
         sheets[index].cells.keys().map(|c| (c.row, c.col)).collect();
-    // Group contiguous foreign ranges so one synthetic block serves each.
-    let mut range_blocks: Vec<(String, CellRef, CellRef)> = Vec::new();
-    let mut single_cells: Vec<(String, CellRef)> = Vec::new();
-    collect_foreign_nodes(root, &mut range_blocks, &mut single_cells);
     let mut rewritten = root.clone();
     for (name, start, end) in range_blocks {
-        let min_row = start.row.min(end.row);
-        let max_row = start.row.max(end.row);
-        let min_col = start.col.min(end.col);
-        let max_col = start.col.max(end.col);
+        let (min_row, max_row, min_col, max_col) =
+            if let Some(&target) = names.get(&name.to_ascii_lowercase()) {
+                if let Some((u_min_c, u_min_r, u_max_c, u_max_r)) = sheets[target].used_range() {
+                    let r0 = start.row.min(end.row).max(u_min_r);
+                    let r1 = start.row.max(end.row).min(u_max_r);
+                    let c0 = start.col.min(end.col).max(u_min_c);
+                    let c1 = start.col.max(end.col).min(u_max_c);
+                    if r0 > r1 || c0 > c1 {
+                        (0, 0, 0, 0)
+                    } else {
+                        (r0, r1, c0, c1)
+                    }
+                } else {
+                    (0, 0, 0, 0)
+                }
+            } else {
+                return (Value::Error(CalcError::Ref), seen.map(RefCell::into_inner));
+            };
         let height = (max_row - min_row + 1) as usize;
         let width = (max_col - min_col + 1) as usize;
+        if height.saturating_mul(width) > eval_context::MAX_DENSE_RANGE_CELLS {
+            return (Value::Error(CalcError::Num), seen.map(RefCell::into_inner));
+        }
         let (block_row, block_col) = claim_block(&mut taken, width, height);
         for dr in 0..height {
             for dc in 0..width {
@@ -348,7 +402,9 @@ fn eval_workbook_node(
         }
         value
     };
+    eval_context::set_temp_overlay(overlay.keys().copied());
     let value = formula_result(eval_expr(&rewritten, &lookup));
+    eval_context::clear_temp_overlay();
     (value, seen.map(RefCell::into_inner))
 }
 
@@ -457,6 +513,7 @@ fn place_spill(
     for (target, element) in targets {
         claims.insert(target, owner);
         placed.insert(target);
+        eval_context::record_spilled_cell(target.0, target.1);
         results[target.0].insert(target.1, element);
     }
 }
@@ -504,6 +561,7 @@ fn claim_block(taken: &mut BTreeSet<(u32, u32)>, width: usize, height: usize) ->
 }
 
 /// Collect every foreign cell touched by an expression, ranges expanded.
+#[cfg(test)]
 fn collect_foreign_refs(root: &Expr) -> Vec<(String, CellRef)> {
     let mut ranges = Vec::new();
     let mut singles = Vec::new();

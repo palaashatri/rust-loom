@@ -6,6 +6,8 @@ use crate::PresentApp;
 
 /// Commands Present's menu bar enables; the same list gates the native menu.
 pub(crate) const SUPPORTED_COMMANDS: &[&str] = &[
+    "app.quit",
+    "loom present.quit",
     "file.new",
     "file.new_sample",
     "file.start_hub",

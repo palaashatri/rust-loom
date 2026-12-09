@@ -459,7 +459,7 @@ fn every_template_card_creates_its_advertised_sheet() {
         (7, "Budget", "B4", "2100"),
         (8, "Monthly Goal", "B4", "7000"),
         (9, "Portfolio", "D4", "5150"),
-        (10, "Net Worth", "B6", "19300"),
+        (10, "Net Worth", "B7", "19300"),
     ];
     for (idx, name, probe, expected) in cases {
         app.invoke_create_template(idx);

@@ -106,6 +106,9 @@ export component WriterDocumentEditor inherits Rectangle {
     in property <int> selection-focus: 0;
     // Caret blink phase: typing, clicking or moving the caret makes it solid.
     in-out property <bool> caret-on: true;
+    // Set false to freeze the caret phase (e.g. screenshot tests comparing
+    // pixels across themes; also the hook for reduced-motion preferences).
+    in property <bool> caret-blink-enabled: true;
     // Estimate relative luminance for contrast checks.
     pure function luminance(c: color) -> float {
         return (0.2126 * c.red * c.red + 0.7152 * c.green * c.green + 0.0722 * c.blue * c.blue) / 65025.0;
@@ -446,7 +449,7 @@ export component WriterDocumentEditor inherits Rectangle {
     // Standard ~530 ms caret blink, paused while the editor is not focused.
     caret-blink := Timer {
         interval: 530ms;
-        running: editor.has-focus && root.enabled;
+        running: editor.has-focus && root.enabled && root.caret-blink-enabled;
         triggered => { root.caret-on = !root.caret-on; }
     }
 

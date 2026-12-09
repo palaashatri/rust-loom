@@ -105,6 +105,34 @@ pub(crate) fn startup_documents_with_prepared_docx(
     Ok((document, saved, prepared_docx))
 }
 
+/// The documents to show when the file requested at launch cannot be
+/// opened: a recovered draft if there is one (it was never saved, so the
+/// blank/template baseline stays its "saved" snapshot), otherwise the
+/// blank/template document. The window always opens (issue #106); the
+/// caller reports the failure in its status line instead of exiting.
+pub(crate) fn fallback_startup_documents(
+    recovered: Option<crate::recovery_draft::RecoveredDraft>,
+    template: Option<crate::TemplateId>,
+) -> (WriterDocument, WriterDocument) {
+    let fresh = template
+        .map(crate::template_document)
+        .unwrap_or_else(crate::blank_startup_document);
+    match recovered {
+        Some(draft) => (draft.document, fresh),
+        None => (fresh.clone(), fresh),
+    }
+}
+
+/// The status-line message for a file that could not be opened at launch.
+pub(crate) fn startup_open_error_message(open: Option<&str>, error: &str) -> String {
+    match open {
+        Some(path) => {
+            format!("Couldn't open {path}: {error}. Use Open… or New to choose another document.")
+        }
+        None => error.to_string(),
+    }
+}
+
 /// Starts or stages an already prepared DOCX import without reading it again.
 pub(crate) fn open_prepared_docx_import(
     app: &WriterApp,
@@ -307,6 +335,32 @@ mod tests {
             loom_clipboard::set_mock_clipboard_fails(false);
             loom_clipboard::set_mock_clipboard_enabled(false);
         }
+    }
+
+    #[test]
+    fn startup_fallback_keeps_the_window_document_when_the_launch_file_fails() {
+        // Issue #106: an unopenable launch file falls back to a blank
+        // baseline (with any recovered draft on top) instead of exiting.
+        let (document, saved) = fallback_startup_documents(None, None);
+        assert_eq!(document, saved);
+        assert_eq!(document, crate::blank_startup_document());
+
+        let mut recovered_document = WriterDocument::new("recovered", "Recovered");
+        recovered_document.replace_paragraphs("Recovered draft text");
+        let recovered = crate::recovery_draft::RecoveredDraft {
+            document: recovered_document.clone(),
+            source: None,
+        };
+        let (document, saved) = fallback_startup_documents(Some(recovered), None);
+        assert_eq!(document, recovered_document);
+        assert_eq!(saved, crate::blank_startup_document());
+
+        let message = startup_open_error_message(Some("bad.docx"), "inspect docx bad.docx: junk");
+        assert!(
+            message.starts_with("Couldn't open bad.docx: inspect docx bad.docx: junk"),
+            "{message}"
+        );
+        assert!(message.contains("Open…"), "{message}");
     }
 
     #[test]

@@ -1,0 +1,436 @@
+// Shared Welcome Guide shell for every Loom desktop application (#90).
+//
+// Before this component Writer, Present and Sheets each hand-drew their own
+// first-run guide with different layouts, typography and chrome. The shell
+// now owns the common contract exactly once:
+//   * open / step / mod-key / focus-request state, close-guide and
+//     try-action callbacks,
+//   * per-step title, subtitle, three bullets, try label/id/icon,
+//   * footer step dots plus Previous/Next, the keyboard hint, and
+//     Esc / arrow / Tab handling (RTL-aware).
+// Only step content, the app name, the optional header icon and the
+// illustration (supplied through the @children slot) differ per app.
+// The accent comes from Theme.palette().accent, which each app already
+// brands via its application accent, so no accent prop is needed.
+import { LoomButton } from "controls.slint";
+import { Icon } from "../icons.slint";
+import { Theme } from "../theme.slint";
+
+component WelcomeStepBullet inherits Rectangle {
+    in property <string> text-value;
+    height: max(Theme.tokens.metrics.icon-small + 4px, bullet-text.preferred-height);
+
+    Rectangle {
+        x: Theme.rtl ? parent.width - self.width : 0px;
+        y: 2px;
+        width: max(18px, Theme.tokens.metrics.icon-small + 4px);
+        height: self.width;
+        border-radius: self.width / 2;
+        background: Theme.palette().selection-soft;
+
+        Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            icon: "check";
+            tint: Theme.palette().accent;
+            size: max(10px, Theme.tokens.metrics.icon-small - 2px);
+        }
+    }
+
+    bullet-text := Text {
+        property <length> lead-w: max(18px, Theme.tokens.metrics.icon-small + 4px) + Theme.tokens.space.md;
+        x: Theme.rtl ? 0px : self.lead-w;
+        y: (parent.height - self.height) / 2;
+        width: max(40px, parent.width - self.lead-w);
+        height: self.preferred-height;
+        text: root.text-value;
+        color: Theme.palette().ink;
+        font-family: Theme.ui-font-family;
+        font-size: Theme.type.body;
+        wrap: word-wrap;
+        horizontal-alignment: Theme.rtl ? right : left;
+    }
+}
+
+/// The shared first-run guide. Apps bind `open`/`step` to their own state,
+/// supply the per-step arrays (all parallel, indexed by `step`) and drop
+/// their illustration into the @children slot inside the scrolling lesson.
+export component LoomWelcomeGuide inherits Rectangle {
+    in-out property <bool> open: false;
+    in-out property <int> step: 0;
+    /// Platform modifier prefix (e.g. `"Cmd+"`/`"Ctrl+"`) kept in the common
+    /// contract so apps compose shortcut hints in their step data the same way.
+    in property <string> mod-key: "Ctrl+";
+    in property <bool> focus-request: false;
+    /// Header prefix, e.g. `"Loom Present Guide"`; the shell appends the step
+    /// position (`Step X of N`).
+    in property <string> app-name: "Welcome Guide";
+    in property <bool> has-header-icon: false;
+    in property <image> header-icon;
+    in property <[string]> step-titles: [];
+    in property <[string]> step-subtitles: [];
+    in property <[string]> step-bullets-one: [];
+    in property <[string]> step-bullets-two: [];
+    in property <[string]> step-bullets-three: [];
+    in property <[string]> step-try-labels: [];
+    in property <[string]> step-try-ids: [];
+    in property <[string]> step-try-icons: [];
+    callback close-guide();
+    callback try-action(string);
+
+    property <int> step-count: root.step-titles.length;
+    property <bool> guide-open: root.open;
+
+    width: 100%;
+    height: 100%;
+    visible: root.open;
+    background: Theme.palette().scrim;
+
+    public function focus-guide() {
+        key-handler.focus();
+    }
+
+    pure function clamped-step() -> int {
+        root.step-count <= 0 ? 0
+            : root.step < 0 ? 0
+            : root.step > root.step-count - 1 ? root.step-count - 1
+            : root.step
+    }
+
+    pure function dot-step(idx: int) -> int {
+        Theme.rtl ? (root.step-count - 1 - idx) : idx
+    }
+
+    pure function title-at(s: int) -> string {
+        s >= 0 && s < root.step-titles.length ? root.step-titles[s] : ""
+    }
+
+    pure function subtitle-at(s: int) -> string {
+        s >= 0 && s < root.step-subtitles.length ? root.step-subtitles[s] : ""
+    }
+
+    pure function bullet-one-at(s: int) -> string {
+        s >= 0 && s < root.step-bullets-one.length ? root.step-bullets-one[s] : ""
+    }
+
+    pure function bullet-two-at(s: int) -> string {
+        s >= 0 && s < root.step-bullets-two.length ? root.step-bullets-two[s] : ""
+    }
+
+    pure function bullet-three-at(s: int) -> string {
+        s >= 0 && s < root.step-bullets-three.length ? root.step-bullets-three[s] : ""
+    }
+
+    pure function try-label-at(s: int) -> string {
+        s >= 0 && s < root.step-try-labels.length ? root.step-try-labels[s] : ""
+    }
+
+    pure function try-id-at(s: int) -> string {
+        s >= 0 && s < root.step-try-ids.length ? root.step-try-ids[s] : ""
+    }
+
+    pure function try-icon-at(s: int) -> string {
+        s >= 0 && s < root.step-try-icons.length ? root.step-try-icons[s] : ""
+    }
+
+    function step-prev() {
+        if root.step > 0 {
+            root.step -= 1;
+        }
+    }
+
+    function step-next() {
+        if root.step + 1 < root.step-count {
+            root.step += 1;
+        } else {
+            root.close-guide();
+        }
+    }
+
+    changed step => {
+        lesson-scroll.viewport-y = 0px;
+    }
+
+    changed guide-open => {
+        if root.guide-open {
+            key-handler.focus();
+        }
+    }
+
+    changed focus-request => {
+        if root.guide-open {
+            key-handler.focus();
+        }
+    }
+
+    TouchArea { width: 100%; height: 100%; }
+
+    key-handler := FocusScope {
+        width: min(820px, max(440px, parent.width - Theme.tokens.space.xl * 2));
+        height: min(636px, max(430px, parent.height - Theme.tokens.space.xl * 2));
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        enabled: root.open;
+
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.close-guide();
+                return accept;
+            }
+            if event.text == Key.RightArrow {
+                if Theme.rtl { root.step-prev(); } else { root.step-next(); }
+                return accept;
+            }
+            if event.text == Key.LeftArrow {
+                if Theme.rtl { root.step-next(); } else { root.step-prev(); }
+                return accept;
+            }
+            if event.text == Key.Tab || event.text == Key.Backtab {
+                // Tab cycles close -> try -> previous -> next and never
+                // leaves the guide (the Sheets dialog pattern).
+                if event.text == Key.Backtab || event.modifiers.shift {
+                    if next-btn.has-focus {
+                        if root.clamped-step() > 0 { prev-btn.grab-focus(); } else { try-btn.grab-focus(); }
+                    } else if prev-btn.has-focus {
+                        try-btn.grab-focus();
+                    } else if try-btn.has-focus {
+                        close-btn.grab-focus();
+                    } else {
+                        next-btn.grab-focus();
+                    }
+                } else {
+                    if close-btn.has-focus {
+                        try-btn.grab-focus();
+                    } else if try-btn.has-focus {
+                        if root.clamped-step() > 0 { prev-btn.grab-focus(); } else { next-btn.grab-focus(); }
+                    } else if prev-btn.has-focus {
+                        next-btn.grab-focus();
+                    } else {
+                        close-btn.grab-focus();
+                    }
+                }
+                return accept;
+            }
+            return reject;
+        }
+
+        card := Rectangle {
+            width: 100%;
+            height: 100%;
+            border-radius: Theme.tokens.metrics.radius-large;
+            background: Theme.palette().surface;
+            border-width: 1px;
+            border-color: Theme.palette().border-strong;
+            drop-shadow-blur: 28px;
+            drop-shadow-offset-y: 8px;
+            drop-shadow-color: Theme.palette().shadow;
+            clip: true;
+
+            VerticalLayout {
+                width: 100%;
+                height: 100%;
+
+                header-bar := Rectangle {
+                    height: 60px;
+                    background: Theme.palette().chrome;
+
+                    if root.has-header-icon : Image {
+                        x: Theme.rtl ? parent.width - 36px - Theme.tokens.space.xl : Theme.tokens.space.xl;
+                        y: (parent.height - self.height) / 2;
+                        width: 36px;
+                        height: 36px;
+                        source: root.header-icon;
+                        image-fit: contain;
+                    }
+
+                    Text {
+                        property <length> lead-x: root.has-header-icon
+                            ? Theme.tokens.space.xl + 36px + Theme.tokens.space.md
+                            : Theme.tokens.space.xl;
+                        x: Theme.rtl ? Theme.tokens.space.xl + 40px : self.lead-x;
+                        y: (parent.height - self.height) / 2;
+                        width: max(80px, parent.width - self.lead-x - Theme.tokens.space.xl - 40px);
+                        text: root.app-name + "  \u{2022}  Step " + (root.clamped-step() + 1) + " of " + root.step-count;
+                        color: Theme.palette().ink-secondary;
+                        font-family: Theme.ui-font-family;
+                        font-size: Theme.type.caption;
+                        font-weight: 600;
+                        horizontal-alignment: Theme.rtl ? right : left;
+                        overflow: elide;
+                    }
+
+                    close-btn := LoomButton {
+                        x: Theme.rtl ? Theme.tokens.space.lg : parent.width - self.width - Theme.tokens.space.lg;
+                        y: (parent.height - self.height) / 2;
+                        width: 32px;
+                        height: 32px;
+                        label: "";
+                        icon: "close";
+                        variant: "ghost";
+                        accessible-name: "Close Welcome Guide";
+                        clicked => { root.close-guide(); }
+                    }
+                }
+
+                Rectangle { height: 1px; background: Theme.palette().border; }
+
+                lesson-scroll := Flickable {
+                    vertical-stretch: 1;
+                    interactive: true;
+                    viewport-width: self.width;
+                    viewport-height: lesson-col.preferred-height + Theme.tokens.space.xl * 2;
+
+                    lesson-col := VerticalLayout {
+                        x: Theme.tokens.space.xl;
+                        y: Theme.tokens.space.lg;
+                        width: lesson-scroll.width - Theme.tokens.space.xl * 2;
+                        spacing: Theme.tokens.space.md;
+
+                        // App illustration slot: Present supplies its stage,
+                        // an app without artwork simply supplies nothing.
+                        @children
+
+                        Text {
+                            visible: root.title-at(root.clamped-step()) != "";
+                            text: root.title-at(root.clamped-step());
+                            color: Theme.palette().ink;
+                            font-family: Theme.ui-font-family;
+                            font-size: Theme.type.title;
+                            font-weight: 700;
+                            wrap: word-wrap;
+                            horizontal-alignment: Theme.rtl ? right : left;
+                        }
+
+                        Text {
+                            visible: root.subtitle-at(root.clamped-step()) != "";
+                            text: root.subtitle-at(root.clamped-step());
+                            color: Theme.palette().ink-secondary;
+                            font-family: Theme.ui-font-family;
+                            font-size: Theme.type.body;
+                            wrap: word-wrap;
+                            horizontal-alignment: Theme.rtl ? right : left;
+                        }
+
+                        if root.bullet-one-at(root.clamped-step()) != "" : WelcomeStepBullet {
+                            width: 100%;
+                            text-value: root.bullet-one-at(root.clamped-step());
+                        }
+                        if root.bullet-two-at(root.clamped-step()) != "" : WelcomeStepBullet {
+                            width: 100%;
+                            text-value: root.bullet-two-at(root.clamped-step());
+                        }
+                        if root.bullet-three-at(root.clamped-step()) != "" : WelcomeStepBullet {
+                            width: 100%;
+                            text-value: root.bullet-three-at(root.clamped-step());
+                        }
+
+                        HorizontalLayout {
+                            visible: root.try-label-at(root.clamped-step()) != "";
+                            alignment: Theme.rtl ? end : start;
+                            padding-top: Theme.tokens.space.xs;
+                            try-btn := LoomButton {
+                                label: root.try-label-at(root.clamped-step());
+                                icon: root.try-icon-at(root.clamped-step());
+                                variant: "secondary";
+                                accessible-name: root.try-label-at(root.clamped-step());
+                                clicked => { root.try-action(root.try-id-at(root.clamped-step())); }
+                            }
+                        }
+                    }
+                }
+
+                Rectangle { height: 1px; background: Theme.palette().border; }
+
+                footer-bar := Rectangle {
+                    height: max(56px, max(dots-row.preferred-height, nav-group.height) + Theme.tokens.space.xl);
+                    background: Theme.palette().chrome;
+
+                    footer-inner := Rectangle {
+                        x: Theme.tokens.space.xl;
+                        y: (parent.height - self.height) / 2;
+                        width: parent.width - 2 * Theme.tokens.space.xl;
+                        height: max(dots-row.preferred-height, nav-group.height);
+
+                        dots-row := HorizontalLayout {
+                            x: Theme.rtl ? parent.width - self.width : 0px;
+                            y: (parent.height - self.height) / 2;
+                            width: self.preferred-width;
+                            height: self.preferred-height;
+                            spacing: Theme.tokens.space.xs;
+
+                            for idx in root.step-count : TouchArea {
+                                width: 24px;
+                                height: 24px;
+                                accessible-role: button;
+                                accessible-label: "Welcome Guide Step " + (root.dot-step(idx) + 1);
+                                accessible-action-default => { root.step = root.dot-step(idx); }
+                                clicked => { root.step = root.dot-step(idx); }
+
+                                Rectangle {
+                                    width: root.dot-step(idx) == root.clamped-step() ? 22px : 8px;
+                                    height: 8px;
+                                    x: (parent.width - self.width) / 2;
+                                    y: (parent.height - self.height) / 2;
+                                    border-radius: 4px;
+                                    background: root.dot-step(idx) == root.clamped-step()
+                                        ? Theme.palette().accent : Theme.palette().ink-secondary;
+                                }
+                            }
+                        }
+
+                        if (Theme.rtl ? (dots-row.x - (nav-group.x + nav-group.width) >= 140px) : (nav-group.x - (dots-row.x + dots-row.width) >= 140px)) : Text {
+                            text: "\u{2190} \u{2192} Navigate  \u{2022}  Esc Close";
+                            color: Theme.palette().ink-secondary;
+                            font-family: Theme.ui-font-family;
+                            font-size: Theme.type.caption;
+                            x: Theme.rtl
+                                ? nav-group.x + nav-group.width + Theme.tokens.space.md
+                                : dots-row.x + dots-row.width + Theme.tokens.space.md;
+                            width: max(0px, Theme.rtl
+                                ? dots-row.x - Theme.tokens.space.md - self.x
+                                : nav-group.x - Theme.tokens.space.md - self.x);
+                            height: parent.height;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+
+                        nav-group := Rectangle {
+                            x: Theme.rtl ? 4px : parent.width - self.width - 4px;
+                            y: (parent.height - self.height) / 2;
+                            width: prev-btn.preferred-width + Theme.tokens.space.md + next-btn.preferred-width;
+                            height: max(prev-btn.height, next-btn.height);
+
+                            prev-btn := LoomButton {
+                                x: Theme.rtl ? next-btn.preferred-width + Theme.tokens.space.md : 0px;
+                                y: (parent.height - self.height) / 2;
+                                width: self.preferred-width;
+                                height: max(32px, self.preferred-height);
+                                label: "Previous";
+                                icon: Theme.rtl ? "chevron-right" : "chevron-left";
+                                variant: "secondary";
+                                enabled: root.clamped-step() > 0;
+                                accessible-name: "Previous Welcome Step";
+                                clicked => { root.step-prev(); }
+                            }
+
+                            next-btn := LoomButton {
+                                x: Theme.rtl ? 0px : prev-btn.preferred-width + Theme.tokens.space.md;
+                                y: (parent.height - self.height) / 2;
+                                width: self.preferred-width;
+                                height: max(32px, self.preferred-height);
+                                label: root.clamped-step() + 1 < root.step-count ? "Next" : "Get Started";
+                                icon: root.clamped-step() + 1 < root.step-count
+                                    ? (Theme.rtl ? "chevron-left" : "chevron-right") : "check";
+                                variant: "primary";
+                                accessible-name: root.clamped-step() + 1 < root.step-count
+                                    ? "Next Welcome Step" : "Finish Welcome Guide";
+                                clicked => { root.step-next(); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

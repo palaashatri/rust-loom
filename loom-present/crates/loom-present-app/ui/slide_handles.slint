@@ -224,3 +224,59 @@ export component SlideSelectionHandles inherits Rectangle {
         cancelled(h) => { root.handle-cancelled(h); }
     }
 }
+
+/// The rotated selection overlay: `SlideSelectionHandles` positioned over
+/// the active element's rotated axis-aligned bounding box, the same extent
+/// the SVG selection outline is drawn in. Positioning the handles on the
+/// unrotated box stranded them at the slide edges for a rotated wide
+/// element while its outline cut diagonally across. The canvas instantiates
+/// this outside the slide clip so the -34px rotate stem is never clipped
+/// at slide edges. Moved verbatim from slide_canvas.slint (structure audit).
+export component RotatedSelectionOverlay inherits Rectangle {
+    in property <int> active-index: -1;
+    in property <[float]> element-xs: [];
+    in property <[float]> element-ys: [];
+    in property <[float]> element-widths: [];
+    in property <[float]> element-heights: [];
+    in property <[float]> element-rotations: [];
+    in property <float> anim-dx: 0.0;
+    in property <float> anim-dy: 0.0;
+    in property <bool> is-rounded: false;
+    in property <length> slide-width;
+    in property <length> slide-height;
+    callback focus-slide;
+    callback handle-pressed(string, bool);
+    callback handle-moved(string, float, float);
+    callback handle-released(string);
+    callback handle-cancelled(string);
+
+    property <float> rot-deg: root.element-rotations.length > root.active-index ? root.element-rotations[root.active-index] : 0.0;
+    property <float> rot-cos: Math.cos(self.rot-deg * 1deg);
+    property <float> rot-sin: Math.sin(self.rot-deg * 1deg);
+    property <float> abs-cos: self.rot-cos >= 0 ? self.rot-cos : -self.rot-cos;
+    property <float> abs-sin: self.rot-sin >= 0 ? self.rot-sin : -self.rot-sin;
+    property <length> box-w: root.element-widths[root.active-index] * root.slide-width / 1000.0;
+    property <length> box-h: root.element-heights[root.active-index] * root.slide-height / 562.5;
+    property <length> aabb-w: self.box-w * self.abs-cos + self.box-h * self.abs-sin;
+    property <length> aabb-h: self.box-w * self.abs-sin + self.box-h * self.abs-cos;
+    property <length> center-x: (root.element-xs[root.active-index] + root.element-widths[root.active-index] / 2 + root.anim-dx) * root.slide-width / 1000.0;
+    property <length> center-y: (root.element-ys[root.active-index] + root.element-heights[root.active-index] / 2 + root.anim-dy) * root.slide-height / 562.5;
+
+    x: clamp(self.center-x - self.aabb-w / 2, 0px, max(0px, root.slide-width - 2px));
+    y: clamp(self.center-y - self.aabb-h / 2, 0px, max(0px, root.slide-height - 2px));
+    width: max(1px, min(self.center-x + self.aabb-w / 2, root.slide-width - 2px) - self.x);
+    height: max(1px, min(self.center-y + self.aabb-h / 2, root.slide-height - 2px) - self.y);
+
+    SlideSelectionHandles {
+        width: 100%;
+        height: 100%;
+        slide-width: root.slide-width;
+        slide-height: root.slide-height;
+        is-rounded: root.is-rounded;
+        focus-slide => { root.focus-slide(); }
+        handle-pressed(h, s) => { root.handle-pressed(h, s); }
+        handle-moved(h, dx, dy) => { root.handle-moved(h, dx, dy); }
+        handle-released(h) => { root.handle-released(h); }
+        handle-cancelled(h) => { root.handle-cancelled(h); }
+    }
+}

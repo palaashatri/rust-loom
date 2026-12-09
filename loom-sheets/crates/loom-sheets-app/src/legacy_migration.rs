@@ -475,7 +475,10 @@ fn validate_manifest(manifest: &LegacyManifest) -> Result<(), String> {
 fn is_known_recovery_file(name: &str) -> bool {
     matches!(
         name,
-        "operations.jsonl" | "checkpoint.bin" | "checkpoint.json"
+        "operations.jsonl"
+            | "checkpoint.bin"
+            | "checkpoint.json"
+            | crate::recovery_crash_guard::CRASH_GUARD_FILE
     ) || numbered_file(name, "checkpoint-generation-", &[".bin", ".json"])
         || numbered_file(name, "checkpoint-commit-", &[".json"])
 }

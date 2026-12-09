@@ -6,7 +6,7 @@ use loom_package::manifest::{json as pkg_json, Checksum, Manifest, ManifestEntry
 use loom_package::{MimeType, PackageArchive, PackageKind, SchemaVersion};
 use loom_sheets_core::{
     from_csv_sniffed, import_xlsx_sheets, sheet_from_json, workbook_from_json, workbook_to_json,
-    Sheet, XlsxImportWarning,
+    ChartKind, Sheet, SheetChart, XlsxImportWarning,
 };
 
 use crate::assets;
@@ -96,23 +96,44 @@ pub(crate) fn template_sheet(idx: i32) -> Sheet {
         return sheet;
     }
     match idx {
-        1 => seeded_sheet(
-            "Monthly Budget",
-            &[
-                ("A1", "Category"),
-                ("B1", "Projected"),
-                ("C1", "Actual"),
-                ("A2", "Housing"),
-                ("B2", "1200"),
-                ("C2", "1200"),
-                ("A3", "Food"),
-                ("B3", "400"),
-                ("C3", "450"),
-                ("A4", "Total"),
-                ("B4", "=SUM(B2:B3)"),
-                ("C4", "=SUM(C2:C3)"),
-            ],
-        ),
+        // `MonthlyBudgetPreview` leads with a donut; the created sheet
+        // must carry that chart over the Projected column (#92).
+        1 => {
+            let mut sheet = seeded_sheet(
+                "Monthly Budget",
+                &[
+                    ("A1", "Category"),
+                    ("B1", "Projected"),
+                    ("C1", "Actual"),
+                    ("A2", "Housing"),
+                    ("B2", "1200"),
+                    ("C2", "1200"),
+                    ("A3", "Food"),
+                    ("B3", "400"),
+                    ("C3", "450"),
+                    ("A4", "Total"),
+                    ("B4", "=SUM(B2:B3)"),
+                    ("C4", "=SUM(C2:C3)"),
+                ],
+            );
+            sheet.chart = Some(SheetChart {
+                kind: ChartKind::Donut,
+                title: "Projected".to_string(),
+                cat_col: 0,
+                val_col: 1,
+                extra_val_cols: Vec::new(),
+                start_row: 1,
+                end_row: Some(2),
+                series_name: "Projected".to_string(),
+                show_legend: true,
+                x_axis_label: "Category".to_string(),
+                y_axis_label: "Projected".to_string(),
+                bounds: None,
+            });
+            sheet
+        }
+        // `InvoicePreview` shows a total chip under the line items; the
+        // created invoice must total its Amount column (#92).
         2 => seeded_sheet(
             "Invoice",
             &[
@@ -124,6 +145,8 @@ pub(crate) fn template_sheet(idx: i32) -> Sheet {
                 ("B2", "20"),
                 ("C2", "85"),
                 ("D2", "=B2*C2"),
+                ("A3", "Total"),
+                ("D3", "=D2"),
             ],
         ),
         3 => seeded_sheet(
@@ -145,23 +168,45 @@ pub(crate) fn template_sheet(idx: i32) -> Sheet {
                 ("B8", "=COUNTA(A2:A5)"),
             ],
         ),
-        4 => seeded_sheet(
-            "Table and Chart",
-            &[
-                ("A1", "Quarter"),
-                ("B1", "Revenue"),
-                ("C1", "Expenses"),
-                ("A2", "Q1"),
-                ("B2", "15000"),
-                ("C2", "9200"),
-                ("A3", "Q2"),
-                ("B3", "18500"),
-                ("C3", "11000"),
-                ("A4", "Total"),
-                ("B4", "=SUM(B2:B3)"),
-                ("C4", "=SUM(C2:C3)"),
-            ],
-        ),
+        // `TableChartPreview` draws bars over the table; the created
+        // sheet must carry a bar chart over Revenue (#92).
+        4 => {
+            let mut sheet = seeded_sheet(
+                "Table and Chart",
+                &[
+                    ("A1", "Quarter"),
+                    ("B1", "Revenue"),
+                    ("C1", "Expenses"),
+                    ("A2", "Q1"),
+                    ("B2", "15000"),
+                    ("C2", "9200"),
+                    ("A3", "Q2"),
+                    ("B3", "18500"),
+                    ("C3", "11000"),
+                    ("A4", "Total"),
+                    ("B4", "=SUM(B2:B3)"),
+                    ("C4", "=SUM(C2:C3)"),
+                ],
+            );
+            sheet.chart = Some(SheetChart {
+                kind: ChartKind::Bar,
+                title: "Revenue".to_string(),
+                cat_col: 0,
+                val_col: 1,
+                extra_val_cols: Vec::new(),
+                start_row: 1,
+                end_row: Some(2),
+                series_name: "Revenue".to_string(),
+                show_legend: true,
+                x_axis_label: "Quarter".to_string(),
+                y_axis_label: "Revenue".to_string(),
+                bounds: None,
+            });
+            sheet
+        }
+        // `PivotPreview` promises a headed category summary. The detail
+        // table already had Total and Food subtotals; complete the
+        // summary for every category with SUMIF subtotals (#92).
         5 => seeded_sheet(
             "Expense Summary",
             &[
@@ -179,81 +224,166 @@ pub(crate) fn template_sheet(idx: i32) -> Sheet {
                 ("B7", "=SUM(B2:B5)"),
                 ("A8", "Food total"),
                 ("B8", "=SUMIF(A2:A5, \"Food\", B2:B5)"),
+                ("A9", "Travel total"),
+                ("B9", "=SUMIF(A2:A5, \"Travel\", B2:B5)"),
+                ("A10", "Utilities total"),
+                ("B10", "=SUMIF(A2:A5, \"Utilities\", B2:B5)"),
             ],
         ),
-        6 => seeded_sheet(
-            "Sales Chart",
-            &[
-                ("A1", "Month"),
-                ("B1", "Sales"),
-                ("A2", "Jan"),
-                ("B2", "4200"),
-                ("A3", "Feb"),
-                ("B3", "5100"),
-                ("A4", "Mar"),
-                ("B4", "4800"),
-                ("A5", "Apr"),
-                ("B5", "6300"),
-                ("A6", "Total"),
-                ("B6", "=SUM(B2:B5)"),
-            ],
-        ),
-        7 => seeded_sheet(
-            "Budget",
-            &[
-                ("A1", "Category"),
-                ("B1", "Budget"),
-                ("C1", "Spent"),
-                ("A2", "Housing"),
-                ("B2", "1500"),
-                ("C2", "1500"),
-                ("A3", "Food"),
-                ("B3", "600"),
-                ("C3", "520"),
-                ("A4", "Total"),
-                ("B4", "=SUM(B2:B3)"),
-                ("C4", "=SUM(C2:C3)"),
-            ],
-        ),
-        8 => seeded_sheet(
-            "Monthly Goal",
-            &[
-                ("A1", "Goal"),
-                ("B1", "Target"),
-                ("C1", "Saved"),
-                ("D1", "Progress"),
-                ("A2", "Emergency fund"),
-                ("B2", "5000"),
-                ("C2", "3250"),
-                ("D2", "=C2/B2"),
-                ("A3", "Vacation"),
-                ("B3", "2000"),
-                ("C3", "2000"),
-                ("D3", "=C3/B3"),
-                ("A4", "Totals"),
-                ("B4", "=SUM(B2:B3)"),
-                ("C4", "=SUM(C2:C3)"),
-            ],
-        ),
-        9 => seeded_sheet(
-            "Portfolio",
-            &[
-                ("A1", "Holding"),
-                ("B1", "Shares"),
-                ("C1", "Price"),
-                ("D1", "Value"),
-                ("A2", "LOOM"),
-                ("B2", "100"),
-                ("C2", "42.5"),
-                ("D2", "=B2*C2"),
-                ("A3", "ACME"),
-                ("B3", "50"),
-                ("C3", "18"),
-                ("D3", "=B3*C3"),
-                ("A4", "Total"),
-                ("D4", "=SUM(D2:D3)"),
-            ],
-        ),
+        // The card preview (`ChartingPreview`) shows a bar chart, so the
+        // created sheet must carry one; previously it was a bare table
+        // (#92). Rows 1..=4 are the Jan..Apr data rows (0-based).
+        6 => {
+            let mut sheet = seeded_sheet(
+                "Sales Chart",
+                &[
+                    ("A1", "Month"),
+                    ("B1", "Sales"),
+                    ("A2", "Jan"),
+                    ("B2", "4200"),
+                    ("A3", "Feb"),
+                    ("B3", "5100"),
+                    ("A4", "Mar"),
+                    ("B4", "4800"),
+                    ("A5", "Apr"),
+                    ("B5", "6300"),
+                    ("A6", "Total"),
+                    ("B6", "=SUM(B2:B5)"),
+                ],
+            );
+            sheet.chart = Some(SheetChart {
+                kind: ChartKind::Bar,
+                title: "Sales".to_string(),
+                cat_col: 0,
+                val_col: 1,
+                extra_val_cols: Vec::new(),
+                start_row: 1,
+                end_row: Some(4),
+                series_name: "Sales".to_string(),
+                show_legend: true,
+                x_axis_label: "Month".to_string(),
+                y_axis_label: "Sales".to_string(),
+                bounds: None,
+            });
+            sheet
+        }
+        // `BudgetPreview` leads with a donut; the created sheet must
+        // carry that chart over the Budget column (#92).
+        7 => {
+            let mut sheet = seeded_sheet(
+                "Budget",
+                &[
+                    ("A1", "Category"),
+                    ("B1", "Budget"),
+                    ("C1", "Spent"),
+                    ("A2", "Housing"),
+                    ("B2", "1500"),
+                    ("C2", "1500"),
+                    ("A3", "Food"),
+                    ("B3", "600"),
+                    ("C3", "520"),
+                    ("A4", "Total"),
+                    ("B4", "=SUM(B2:B3)"),
+                    ("C4", "=SUM(C2:C3)"),
+                ],
+            );
+            sheet.chart = Some(SheetChart {
+                kind: ChartKind::Donut,
+                title: "Budget".to_string(),
+                cat_col: 0,
+                val_col: 1,
+                extra_val_cols: Vec::new(),
+                start_row: 1,
+                end_row: Some(2),
+                series_name: "Budget".to_string(),
+                show_legend: true,
+                x_axis_label: "Category".to_string(),
+                y_axis_label: "Budget".to_string(),
+                bounds: None,
+            });
+            sheet
+        }
+        // `MonthlyGoalPreview` draws bars over the goal table; the
+        // created sheet must carry a bar chart over Saved (#92).
+        8 => {
+            let mut sheet = seeded_sheet(
+                "Monthly Goal",
+                &[
+                    ("A1", "Goal"),
+                    ("B1", "Target"),
+                    ("C1", "Saved"),
+                    ("D1", "Progress"),
+                    ("A2", "Emergency fund"),
+                    ("B2", "5000"),
+                    ("C2", "3250"),
+                    ("D2", "=C2/B2"),
+                    ("A3", "Vacation"),
+                    ("B3", "2000"),
+                    ("C3", "2000"),
+                    ("D3", "=C3/B3"),
+                    ("A4", "Totals"),
+                    ("B4", "=SUM(B2:B3)"),
+                    ("C4", "=SUM(C2:C3)"),
+                ],
+            );
+            sheet.chart = Some(SheetChart {
+                kind: ChartKind::Bar,
+                title: "Saved".to_string(),
+                cat_col: 0,
+                val_col: 2,
+                extra_val_cols: Vec::new(),
+                start_row: 1,
+                end_row: Some(2),
+                series_name: "Saved".to_string(),
+                show_legend: true,
+                x_axis_label: "Goal".to_string(),
+                y_axis_label: "Saved".to_string(),
+                bounds: None,
+            });
+            sheet
+        }
+        // `PortfolioPreview` draws an allocation bar over the holdings
+        // table; the created sheet must carry that allocation as a pie
+        // chart over Value (#92).
+        9 => {
+            let mut sheet = seeded_sheet(
+                "Portfolio",
+                &[
+                    ("A1", "Holding"),
+                    ("B1", "Shares"),
+                    ("C1", "Price"),
+                    ("D1", "Value"),
+                    ("A2", "LOOM"),
+                    ("B2", "100"),
+                    ("C2", "42.5"),
+                    ("D2", "=B2*C2"),
+                    ("A3", "ACME"),
+                    ("B3", "50"),
+                    ("C3", "18"),
+                    ("D3", "=B3*C3"),
+                    ("A4", "Total"),
+                    ("D4", "=SUM(D2:D3)"),
+                ],
+            );
+            sheet.chart = Some(SheetChart {
+                kind: ChartKind::Pie,
+                title: "Allocation".to_string(),
+                cat_col: 0,
+                val_col: 3,
+                extra_val_cols: Vec::new(),
+                start_row: 1,
+                end_row: Some(2),
+                series_name: "Value".to_string(),
+                show_legend: true,
+                x_axis_label: "Holding".to_string(),
+                y_axis_label: "Value".to_string(),
+                bounds: None,
+            });
+            sheet
+        }
+        // `NetWorthPreview` leads with two totals cards (assets /
+        // liabilities); the created sheet must contain both totals, not
+        // only the asset sum and the final net worth (#92).
         10 => seeded_sheet(
             "Net Worth",
             &[
@@ -267,8 +397,10 @@ pub(crate) fn template_sheet(idx: i32) -> Sheet {
                 ("B4", "=SUM(B2:B3)"),
                 ("A5", "Credit card"),
                 ("B5", "1200"),
-                ("A6", "Net worth"),
-                ("B6", "=B4-B5"),
+                ("A6", "Total liabilities"),
+                ("B6", "=B5"),
+                ("A7", "Net worth"),
+                ("B7", "=B4-B6"),
             ],
         ),
         _ => blank_sheet(),
@@ -506,5 +638,151 @@ mod extension_tests {
             let path = PathBuf::from("/work").join(name);
             assert_eq!(with_workbook_extension(path.clone()), path);
         }
+    }
+
+    #[test]
+    fn the_sales_chart_template_creates_the_chart_its_card_previews() {
+        // `ChartingPreview` (template_cards.slint index 6) draws a bar
+        // chart over the Month/Sales table; the created workbook must
+        // contain that chart, not a bare table (#92).
+        let sheet = template_sheet(6);
+        assert_eq!(sheet.name, "Sales Chart");
+        let chart = sheet.chart.as_ref().expect("Sales Chart template chart");
+        assert_eq!(chart.kind, ChartKind::Bar);
+        assert_eq!(chart.cat_col, 0);
+        assert_eq!(chart.val_col, 1);
+        assert_eq!(chart.start_row, 1);
+        assert_eq!(chart.end_row, Some(4));
+    }
+
+    #[test]
+    fn the_table_and_chart_template_creates_the_chart_its_card_previews() {
+        // `TableChartPreview` (index 4) draws bars over the Quarter table;
+        // the created workbook must contain a bar chart over Revenue.
+        let sheet = template_sheet(4);
+        assert_eq!(sheet.name, "Table and Chart");
+        let chart = sheet
+            .chart
+            .as_ref()
+            .expect("Table and Chart template chart");
+        assert_eq!(chart.kind, ChartKind::Bar);
+        assert_eq!(chart.cat_col, 0);
+        assert_eq!(chart.val_col, 1);
+        assert_eq!(chart.series_name, "Revenue");
+        assert_eq!(chart.start_row, 1);
+        assert_eq!(chart.end_row, Some(2));
+    }
+
+    #[test]
+    fn the_expense_summary_summarizes_every_category_the_preview_promises() {
+        // `PivotPreview` (index 5) promises a headed category summary.
+        // Every category in the detail rows must have a SUMIF subtotal,
+        // and each subtotal must evaluate to the sum of its detail rows.
+        let sheet = template_sheet(5);
+        assert_eq!(sheet.name, "Expense Summary");
+        let raw = |a1: &str| {
+            loom_sheets_core::CellRef::parse(a1)
+                .and_then(|cell| sheet.raw(cell))
+                .map(str::to_string)
+        };
+        assert_eq!(raw("B8").as_deref(), Some("=SUMIF(A2:A5, \"Food\", B2:B5)"));
+        assert_eq!(
+            raw("B9").as_deref(),
+            Some("=SUMIF(A2:A5, \"Travel\", B2:B5)")
+        );
+        assert_eq!(
+            raw("B10").as_deref(),
+            Some("=SUMIF(A2:A5, \"Utilities\", B2:B5)")
+        );
+        let vals = loom_sheets_core::evaluate(&sheet);
+        let display = |a1: &str| {
+            vals.get(&loom_sheets_core::CellRef::parse(a1).expect("valid cell"))
+                .map(|value| value.display())
+        };
+        assert_eq!(display("B7").as_deref(), Some("675"));
+        assert_eq!(display("B8").as_deref(), Some("405"));
+        assert_eq!(display("B9").as_deref(), Some("150"));
+        assert_eq!(display("B10").as_deref(), Some("120"));
+    }
+
+    #[test]
+    fn budget_templates_create_the_donut_charts_their_cards_preview() {
+        // `MonthlyBudgetPreview` (1) and `BudgetPreview` (7) both lead
+        // with a donut over the first value column.
+        for (idx, series) in [(1, "Projected"), (7, "Budget")] {
+            let sheet = template_sheet(idx);
+            let chart = sheet.chart.as_ref().expect("template donut chart");
+            assert_eq!(chart.kind, ChartKind::Donut, "template {idx}");
+            assert_eq!(chart.val_col, 1, "template {idx}");
+            assert_eq!(chart.series_name, series, "template {idx}");
+            assert_eq!(chart.end_row, Some(2), "template {idx}");
+        }
+    }
+
+    #[test]
+    fn monthly_goal_template_creates_the_bars_its_card_previews() {
+        // `MonthlyGoalPreview` (8) draws bars; the chart is over Saved.
+        let sheet = template_sheet(8);
+        let chart = sheet.chart.as_ref().expect("Monthly Goal template chart");
+        assert_eq!(chart.kind, ChartKind::Bar);
+        assert_eq!(chart.val_col, 2);
+        assert_eq!(chart.series_name, "Saved");
+        assert_eq!(chart.end_row, Some(2));
+    }
+
+    #[test]
+    fn portfolio_template_creates_the_allocation_chart_its_card_previews() {
+        // `PortfolioPreview` (9) draws an allocation bar over the holdings
+        // table; the created sheet must carry a pie chart over Value.
+        let sheet = template_sheet(9);
+        assert_eq!(sheet.name, "Portfolio");
+        let chart = sheet.chart.as_ref().expect("Portfolio template chart");
+        assert_eq!(chart.kind, ChartKind::Pie);
+        assert_eq!(chart.cat_col, 0);
+        assert_eq!(chart.val_col, 3);
+        assert_eq!(chart.series_name, "Value");
+        assert_eq!(chart.start_row, 1);
+        assert_eq!(chart.end_row, Some(2));
+    }
+
+    #[test]
+    fn net_worth_template_contains_the_totals_its_cards_preview() {
+        // `NetWorthPreview` (10) leads with assets/liabilities totals
+        // cards; the created sheet must contain both totals and derive
+        // net worth from them.
+        let sheet = template_sheet(10);
+        assert_eq!(sheet.name, "Net Worth");
+        let raw = |a1: &str| {
+            loom_sheets_core::CellRef::parse(a1)
+                .and_then(|cell| sheet.raw(cell))
+                .map(str::to_string)
+        };
+        assert_eq!(raw("A4").as_deref(), Some("Total assets"));
+        assert_eq!(raw("B4").as_deref(), Some("=SUM(B2:B3)"));
+        assert_eq!(raw("A6").as_deref(), Some("Total liabilities"));
+        assert_eq!(raw("B6").as_deref(), Some("=B5"));
+        assert_eq!(raw("A7").as_deref(), Some("Net worth"));
+        assert_eq!(raw("B7").as_deref(), Some("=B4-B6"));
+        let vals = loom_sheets_core::evaluate(&sheet);
+        let display = |a1: &str| {
+            vals.get(&loom_sheets_core::CellRef::parse(a1).expect("valid cell"))
+                .map(|value| value.display())
+        };
+        assert_eq!(display("B4").as_deref(), Some("20500"));
+        assert_eq!(display("B6").as_deref(), Some("1200"));
+        assert_eq!(display("B7").as_deref(), Some("19300"));
+    }
+
+    #[test]
+    fn invoice_template_totals_the_amount_its_preview_shows() {
+        // `InvoicePreview` (2) shows a total chip under the line items.
+        let sheet = template_sheet(2);
+        let cell = |a1: &str| {
+            loom_sheets_core::CellRef::parse(a1)
+                .and_then(|cell| sheet.raw(cell))
+                .map(str::to_string)
+        };
+        assert_eq!(cell("A3").as_deref(), Some("Total"));
+        assert_eq!(cell("D3").as_deref(), Some("=D2"));
     }
 }

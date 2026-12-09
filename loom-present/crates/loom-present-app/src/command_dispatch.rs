@@ -18,6 +18,7 @@ pub(crate) const PRIMARY_MOD: &str = if cfg!(target_os = "macos") {
 pub(crate) fn shortcut_for_id(id: &str) -> &'static str {
     if PRIMARY_MOD == "Cmd" {
         match id {
+            "app.quit" | "loom present.quit" => "Cmd+Q",
             "app.palette" => "Cmd+K",
             "help.welcome_guide" => "Cmd+Shift+/",
             "file.start_hub" => "Cmd+Shift+O",
@@ -56,6 +57,7 @@ pub(crate) fn shortcut_for_id(id: &str) -> &'static str {
         }
     } else {
         match id {
+            "app.quit" | "loom present.quit" => "Ctrl+Q",
             "app.palette" => "Ctrl+K",
             "help.welcome_guide" => "Ctrl+Shift+/",
             "file.start_hub" => "Ctrl+Shift+O",
@@ -101,6 +103,11 @@ pub(crate) fn dispatch_command(app: &PresentApp, id: &str) -> bool {
         return is_present_menu_command(id);
     }
     match id {
+        // Quit routes through the window close request, so the unsaved-work
+        // guard (Save / Discard / Cancel) decides, exactly like closing the window.
+        "app.quit" | "loom present.quit" => app
+            .window()
+            .dispatch_event(slint::platform::WindowEvent::CloseRequested),
         "file.new" => app.invoke_new_deck(),
         "file.new_sample" => app.invoke_new_sample_deck(),
         "file.start_hub" => start_hub::open(app),
@@ -231,6 +238,7 @@ pub(crate) fn dispatch_shortcut(
 
     let lower = key.to_ascii_lowercase();
     match lower.as_str() {
+        "q" if !shift => dispatch_command(app, "app.quit"),
         "k" => dispatch_command(app, "app.palette"),
         "p" if shift => dispatch_command(app, "app.palette"),
         "p" => dispatch_command(app, "file.print_preview"),
@@ -284,7 +292,9 @@ pub(crate) fn is_present_menu_command(id: &str) -> bool {
         || loom_desktop::Appearance::from_command_id(id).is_some()
         || matches!(
             id,
-            "file.new"
+            "app.quit"
+                | "loom present.quit"
+                | "file.new"
                 | "file.new_sample"
                 | "file.start_hub"
                 | "file.templates"

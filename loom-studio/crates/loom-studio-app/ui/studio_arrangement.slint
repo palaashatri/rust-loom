@@ -1,6 +1,7 @@
 import { ToolbarButton } from "toolkit.slint";
 import { Icon } from "icons.slint";
 import { Theme } from "theme.slint";
+import { RegionCaption, RegionPeaks } from "region_peaks.slint";
 
 /// Arrangement data is carried as one model row so repeater children retain
 /// their identity while a gesture updates timing.  The id is the only
@@ -13,6 +14,7 @@ export struct ArrangementRegion {
     start-seconds: float,
     duration-seconds: float,
     selected: bool,
+    peaks: [float],
 }
 
 /// A single timeline row.  The header has bounded intrinsic sizing; the
@@ -190,24 +192,13 @@ export component StudioTrackRow inherits Rectangle {
                 accessible-action-default => {
                     root.select-region(region.id);
                 }
-                HorizontalLayout {
-                    spacing: Theme.tokens.space.sm;
-                    padding-left: Theme.tokens.space.sm;
-                    padding-right: Theme.tokens.space.sm;
-                    cross-axis-alignment: center;
-                    Icon {
-                        icon: root.track-kind == "MIDI" ? "keyboard" : "waveform";
-                        size: 18px;
-                        tint: Theme.palette().paper;
-                    }
-                    Text {
-                        text: region.name;
-                        horizontal-stretch: 1;
-                        color: Theme.palette().paper;
-                        font-size: Theme.tokens.typography.micro;
-                        font-weight: 650;
-                        overflow: elide;
-                    }
+                RegionCaption { name: region.name; is-midi: root.track-kind == "MIDI"; }
+                if region.peaks.length > 0 : RegionPeaks {
+                    peaks: region.peaks;
+                    x: 6px;
+                    y: parent.height - 15px;
+                    width: parent.width - 12px;
+                    height: 11px;
                 }
                 region-touch := TouchArea {
                     width: 100%;

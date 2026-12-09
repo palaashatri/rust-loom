@@ -20,13 +20,14 @@ pub(super) fn import_config(
     let has_title_page = parse_on_off_property(&section, "w:titlePg")?;
     if let Some(bytes) = archive.get("word/settings.xml") {
         if bytes.len() > MAX_PART_XML_BYTES {
-            return Err("word/settings.xml exceeds the 32768-byte import limit".into());
+            return Err(format!(
+                "word/settings.xml exceeds the {MAX_PART_XML_BYTES}-byte import limit"
+            ));
         }
-        let settings = std::str::from_utf8(bytes)
-            .map_err(|_| "word/settings.xml is not valid UTF-8".to_string())?;
-        if parse_on_off_property(settings, "w:evenAndOddHeaders")? {
-            return Err("even-page headers and footers are not supported".into());
-        }
+        // `w:evenAndOddHeaders` only selects a second header/footer variant
+        // that Writer cannot model. Import the default (odd) variant below
+        // and let `inspect_docx_unsupported` warn; the setting itself is
+        // valid WordprocessingML, not corruption.
     }
 
     let references = parse_references(&section)?;
@@ -55,18 +56,11 @@ pub(super) fn import_config(
         &relationships,
         archive,
     )?;
-    if first_header
-        .as_ref()
-        .is_some_and(|part| !part.text.is_empty())
-        || first_footer
-            .as_ref()
-            .is_some_and(|part| !part.text.is_empty())
-    {
-        return Err(
-                "custom first-page header/footer content cannot be represented; only first-page suppression is supported"
-                    .into(),
-            );
-    }
+    // Custom first-page header/footer content cannot be represented (Writer
+    // models only first-page suppression via `w:titlePg`). The default
+    // header/footer above still imports; `inspect_docx_unsupported` warns
+    // about the dropped first-page variant.
+    let _ = (&first_header, &first_footer);
 
     let header_text = header
         .as_ref()
@@ -134,9 +128,11 @@ fn section_xml(document_xml: &str) -> Result<String, String> {
     if section_start.is_some() {
         return Err("malformed document.xml while reading section properties".into());
     }
-    if found.len() > 1 {
-        return Err("multiple document sections are not supported for header/footer import".into());
-    }
+    // Writer models one header/footer configuration. With section breaks the
+    // final (body-level) section properties carry the references the document
+    // ends with, so they win; `inspect_docx_unsupported` warns that earlier
+    // sections were collapsed. Rejecting the file would lose every section's
+    // text for a header-placement detail.
     Ok(found.pop().unwrap_or_default())
 }
 
@@ -169,18 +165,14 @@ fn parse_references(section: &str) -> Result<References, String> {
                     (true, "first") => &mut references.header_first,
                     (false, "default") => &mut references.footer_default,
                     (false, "first") => &mut references.footer_first,
-                    (_, "even") => {
-                        return Err("even-page headers and footers are not supported".into())
-                    }
-                    _ => {
-                        return Err(format!(
-                            "unsupported header/footer reference type {reference_type}"
-                        ))
-                    }
+                    // Even-page (and any future) variants have no Writer
+                    // model; the default variant imports and inspect warns.
+                    _ => continue,
                 };
-                if slot.replace(id).is_some() {
-                    return Err("duplicate header/footer section reference".into());
+                if slot.is_some() {
+                    continue;
                 }
+                *slot = Some(id);
             }
             Ok(Event::Eof) => break,
             Ok(_) => {}
@@ -202,7 +194,9 @@ fn parse_relationships(archive: &PackageArchive) -> Result<BTreeMap<String, Rela
         return Ok(BTreeMap::new());
     };
     if bytes.len() > MAX_PART_XML_BYTES {
-        return Err("document relationships exceed the 32768-byte import limit".into());
+        return Err(format!(
+            "document relationships exceed the {MAX_PART_XML_BYTES}-byte import limit"
+        ));
     }
     let source = std::str::from_utf8(bytes)
         .map_err(|_| "document relationships are not valid UTF-8".to_string())?;
@@ -260,23 +254,25 @@ fn read_reference(
     archive: &PackageArchive,
 ) -> Result<Option<PartContent>, String> {
     let Some(id) = id else { return Ok(None) };
-    let relationship = relationships
-        .get(id)
-        .ok_or_else(|| format!("header/footer relationship {id} is missing"))?;
-    if relationship.kind != expected_kind {
-        return Err(format!(
-            "header/footer relationship {id} has the wrong type"
-        ));
-    }
-    if relationship.external {
-        return Err("external header/footer relationships are not supported".into());
+    let Some(relationship) = relationships.get(id) else {
+        // A dangling header/footer reference has no text to lose; treat the
+        // variant as absent rather than rejecting the whole document.
+        return Ok(None);
+    };
+    if relationship.kind != expected_kind || relationship.external {
+        // External or mistyped header/footer parts cannot be read from the
+        // package. Their bytes live outside the document body, so importing
+        // without this variant (inspect warns) loses no body text.
+        return Ok(None);
     }
     let path = resolve_target(&relationship.target)?;
-    let bytes = archive
-        .get(&path)
-        .ok_or_else(|| format!("header/footer part {path} is missing"))?;
+    let Some(bytes) = archive.get(&path) else {
+        return Ok(None);
+    };
     if bytes.len() > MAX_PART_XML_BYTES {
-        return Err("header/footer part exceeds the 32768-byte import limit".into());
+        return Err(format!(
+            "header/footer part exceeds the {MAX_PART_XML_BYTES}-byte import limit"
+        ));
     }
     let part_xml = std::str::from_utf8(bytes)
         .map_err(|_| format!("header/footer part {path} is not valid UTF-8"))?;
@@ -319,6 +315,10 @@ struct Field {
     instruction: String,
     result_phase: bool,
     simple: bool,
+    /// Text the field displayed before its end marker. Kept so an
+    /// unmodeled field (DATE, REF, ...) imports its displayed text instead
+    /// of vanishing or rejecting the whole header.
+    result: String,
 }
 
 fn parse_part(source: &str) -> Result<PartContent, String> {
@@ -327,7 +327,13 @@ fn parse_part(source: &str) -> Result<PartContent, String> {
     let mut output = String::new();
     let mut alignment = None::<String>;
     let mut paragraph_alignment = "left".to_string();
-    let mut in_paragraph = false;
+    // Paragraph depth, not a flag: textboxes and table cells nest
+    // paragraphs inside other structure in ordinary Word files.
+    let mut paragraph_depth = 0usize;
+    let mut paragraph_start_len = 0usize;
+    // Inside `w:pPr`/`w:rPr`, elements like `w:tab` define stops and
+    // properties rather than run content; only alignment is read there.
+    let mut properties_depth = 0usize;
     let mut in_text = false;
     let mut in_instruction = false;
     let mut fields: Vec<Field> = Vec::new();
@@ -347,50 +353,44 @@ fn parse_part(source: &str) -> Result<PartContent, String> {
                 } else if root_closed || name == b"w:hdr" || name == b"w:ftr" {
                     return Err("header/footer part has a nested or trailing root element".into());
                 }
+                // Any other element is a container to walk through, not a
+                // reason to reject the file: Word and LibreOffice put
+                // `w:pStyle`, run properties, hyperlinks, tables and
+                // textboxes around ordinary header text. Their `w:t`
+                // descendants are captured below; formatting-only elements
+                // carry no text and are simply passed over.
                 match name.as_slice() {
-                    b"w:hdr" | b"w:ftr" | b"w:pPr" | b"w:r" | b"w:rPr" => {}
+                    b"w:pPr" | b"w:rPr" => properties_depth += 1,
                     b"w:p" => {
-                        if in_paragraph {
-                            return Err(
-                                "nested paragraphs in header/footer are not supported".into()
-                            );
+                        if paragraph_depth == 0 {
+                            paragraph_alignment = "left".into();
+                            paragraph_start_len = output.len();
                         }
-                        in_paragraph = true;
-                        paragraph_alignment = "left".into();
+                        paragraph_depth += 1;
                     }
-                    b"w:t" => {
-                        if !in_paragraph {
-                            return Err("header/footer text is outside a paragraph".into());
-                        }
-                        in_text = true;
-                    }
-                    b"w:instrText" => {
-                        if !in_paragraph {
-                            return Err("header/footer field is outside a paragraph".into());
-                        }
-                        in_instruction = true;
-                    }
+                    b"w:t" => in_text = true,
+                    b"w:instrText" => in_instruction = true,
                     b"w:jc" => set_alignment(
                         &mut paragraph_alignment,
                         tag_attribute(&tag, b"w:val", decoder)?.as_deref(),
-                    )?,
+                    ),
                     b"w:fldSimple" => {
-                        if !fields.is_empty() {
-                            return Err("nested fields in headers/footers are not supported".into());
-                        }
                         let instruction =
-                            bounded_instruction(tag_attribute(&tag, b"w:instr", decoder)?)?;
+                            bounded_instruction(tag_attribute(&tag, b"w:instr", decoder)?);
                         fields.push(Field {
                             instruction,
                             result_phase: true,
                             simple: true,
+                            result: String::new(),
                         });
                     }
-                    b"w:tbl" | b"w:drawing" | b"w:pict" | b"w:hyperlink" | b"w:altChunk" => {
-                        return Err("header/footer contains unsupported rich content".into());
+                    b"w:fldChar" => {
+                        apply_field_char(&mut fields, &mut output, &tag, decoder)?;
+                        if output.len() > MAX_HEADER_FOOTER_TEXT_BYTES + 1 {
+                            return Err("header/footer text exceeds the 2048-byte limit".into());
+                        }
                     }
-                    b"w:fldChar" => apply_field_char(&mut fields, &mut output, &tag, decoder)?,
-                    _ => return Err("header/footer contains unsupported WordprocessingML".into()),
+                    _ => {}
                 }
             }
             Ok(Event::Empty(tag)) => {
@@ -408,25 +408,28 @@ fn parse_part(source: &str) -> Result<PartContent, String> {
                     return Err("header/footer part has a nested or trailing root element".into());
                 }
                 match name.as_slice() {
-                    b"w:tab" => push_text(&mut output, "\t", &fields)?,
-                    b"w:br" => {
-                        if tag_attribute(&tag, b"w:type", decoder)?.as_deref() == Some("page") {
-                            return Err("page breaks in headers/footers are not supported".into());
-                        }
-                        push_text(&mut output, "\n", &fields)?;
-                    }
+                    b"w:tab" if properties_depth == 0 => push_text(&mut output, "\t", &mut fields)?,
+                    // A break inside a one-line header/footer is a word
+                    // separator, not a reason to reject the document.
+                    b"w:br" if properties_depth == 0 => push_text(&mut output, " ", &mut fields)?,
                     b"w:jc" => set_alignment(
                         &mut paragraph_alignment,
                         tag_attribute(&tag, b"w:val", decoder)?.as_deref(),
-                    )?,
+                    ),
                     b"w:fldChar" => apply_field_char(&mut fields, &mut output, &tag, decoder)?,
                     b"w:fldSimple" => {
                         let instruction =
-                            bounded_instruction(tag_attribute(&tag, b"w:instr", decoder)?)?;
-                        push_field(&mut output, &instruction, &fields)?;
+                            bounded_instruction(tag_attribute(&tag, b"w:instr", decoder)?);
+                        push_field(&mut output, &instruction, "", &mut fields)?;
                     }
-                    b"w:p" | b"w:pPr" | b"w:r" | b"w:rPr" | b"w:t" | b"w:proofErr" => {}
-                    _ => return Err("header/footer contains unsupported WordprocessingML".into()),
+                    b"w:p" => {
+                        paragraph_depth = paragraph_depth.saturating_sub(1);
+                        if paragraph_depth == 0 {
+                            paragraph_start_len = output.len();
+                            paragraph_alignment = "left".into();
+                        }
+                    }
+                    _ => {}
                 }
             }
             Ok(Event::Text(event)) => {
@@ -436,57 +439,63 @@ fn parse_part(source: &str) -> Result<PartContent, String> {
                 let text = quick_xml::escape::unescape(decoded.as_ref())
                     .map_err(|_| "invalid XML entity in header/footer text".to_string())?;
                 if in_instruction {
-                    let field = fields
-                        .last_mut()
-                        .ok_or_else(|| "field instruction without a field".to_string())?;
-                    if field.instruction.len() + text.len() > 256 {
-                        return Err("header/footer field instruction is too long".into());
+                    if let Some(field) = fields.last_mut() {
+                        let room = 256usize.saturating_sub(field.instruction.len());
+                        let mut end = room.min(text.len());
+                        while end > 0 && !text.is_char_boundary(end) {
+                            end -= 1;
+                        }
+                        field.instruction.push_str(&text[..end]);
                     }
-                    field.instruction.push_str(&text);
                 } else if in_text {
-                    push_text(&mut output, &text, &fields)?;
+                    push_text(&mut output, &text, &mut fields)?;
                 } else if !text.trim().is_empty() {
-                    return Err("unexpected text outside header/footer content".into());
+                    // Text under an element we do not model (a drawing's
+                    // text body, a textbox) is still document text: capture
+                    // it rather than rejecting the part or dropping it.
+                    push_text(&mut output, &text, &mut fields)?;
                 }
             }
             Ok(Event::End(tag)) => match tag.name().as_ref() {
+                b"w:pPr" | b"w:rPr" => properties_depth = properties_depth.saturating_sub(1),
                 b"w:t" => in_text = false,
                 b"w:instrText" => in_instruction = false,
                 b"w:fldSimple" => {
-                    let field = fields
-                        .pop()
-                        .ok_or_else(|| "unbalanced simple field".to_string())?;
-                    if !field.simple {
-                        return Err("unbalanced simple field".into());
+                    if let Some(field) = fields.pop() {
+                        if field.simple {
+                            push_field(
+                                &mut output,
+                                &field.instruction,
+                                &field.result.clone(),
+                                &mut fields,
+                            )?;
+                        }
                     }
-                    push_field(&mut output, &field.instruction, &fields)?;
                 }
-                b"w:fldChar" => {}
                 b"w:p" => {
-                    if !in_paragraph {
-                        return Err("paragraph end without start".into());
+                    paragraph_depth = paragraph_depth.saturating_sub(1);
+                    if paragraph_depth == 0 {
+                        if output.len() > paragraph_start_len {
+                            // The first paragraph that actually carries text
+                            // sets the alignment; later differing alignments
+                            // are approximated away instead of failing.
+                            alignment.get_or_insert_with(|| paragraph_alignment.clone());
+                        }
+                        if output.len() > paragraph_start_len
+                            && !output.is_empty()
+                            && !output.ends_with(' ')
+                        {
+                            output.push(' ');
+                        }
                     }
-                    if alignment
-                        .as_ref()
-                        .is_some_and(|value| value != &paragraph_alignment)
-                    {
-                        return Err("header/footer paragraphs use different alignments".into());
-                    }
-                    alignment.get_or_insert_with(|| paragraph_alignment.clone());
-                    output.push('\n');
-                    in_paragraph = false;
                 }
                 b"w:hdr" | b"w:ftr" => {
                     if root_closed || root_name.as_deref() != Some(tag.name().as_ref()) {
                         return Err("header/footer root closes more than once".into());
                     }
-                    if in_paragraph {
-                        return Err("header/footer root closes inside a paragraph".into());
-                    }
                     root_closed = true;
                 }
-                b"w:pPr" | b"w:r" | b"w:rPr" => {}
-                _ => return Err("header/footer contains unsupported WordprocessingML".into()),
+                _ => {}
             },
             Ok(Event::Eof) => break,
             Ok(_) => {}
@@ -499,10 +508,16 @@ fn parse_part(source: &str) -> Result<PartContent, String> {
     if !root_seen || !root_closed {
         return Err("header/footer part is missing a complete root element".into());
     }
-    if !fields.is_empty() {
-        return Err("unclosed field in header/footer".into());
+    while let Some(field) = fields.pop() {
+        // An unclosed field still displayed its result text; keep it.
+        push_field(
+            &mut output,
+            &field.instruction,
+            &field.result.clone(),
+            &mut fields,
+        )?;
     }
-    if output.ends_with('\n') {
+    while output.ends_with(' ') || output.ends_with('\n') {
         output.pop();
     }
     if output.len() > MAX_HEADER_FOOTER_TEXT_BYTES {
@@ -514,13 +529,13 @@ fn parse_part(source: &str) -> Result<PartContent, String> {
     })
 }
 
-fn set_alignment(current: &mut String, value: Option<&str>) -> Result<(), String> {
-    let value = value.unwrap_or("left");
-    if !matches!(value, "left" | "center" | "right") {
-        return Err(format!("unsupported header/footer alignment {value}"));
+fn set_alignment(current: &mut String, value: Option<&str>) {
+    // Justified/distributed and logical alignments have no distinct Writer
+    // header alignment; keep the paragraph's current alignment instead of
+    // rejecting the document over a justification detail.
+    if let Some(value) = value.filter(|value| matches!(*value, "left" | "center" | "right")) {
+        *current = value.into();
     }
-    *current = value.into();
-    Ok(())
 }
 
 fn apply_field_char(
@@ -529,53 +544,58 @@ fn apply_field_char(
     tag: &BytesStart<'_>,
     decoder: quick_xml::encoding::Decoder,
 ) -> Result<(), String> {
-    let kind = tag_attribute(tag, b"w:fldCharType", decoder)?
-        .ok_or_else(|| "field character is missing its type".to_string())?;
+    let Some(kind) = tag_attribute(tag, b"w:fldCharType", decoder)? else {
+        return Ok(());
+    };
     match kind.as_str() {
         "begin" => {
-            if !fields.is_empty() {
-                return Err("nested fields in headers/footers are not supported".into());
-            }
             fields.push(Field {
                 instruction: String::new(),
                 result_phase: false,
                 simple: false,
+                result: String::new(),
             });
         }
         "separate" => {
-            let field = fields
-                .last_mut()
-                .ok_or_else(|| "field separator without field begin".to_string())?;
-            if field.simple || field.result_phase {
-                return Err("invalid field separator in header/footer".into());
+            if let Some(field) = fields.last_mut() {
+                if !field.simple {
+                    field.result_phase = true;
+                }
             }
-            field.result_phase = true;
         }
         "end" => {
-            let field = fields
-                .pop()
-                .ok_or_else(|| "field end without field begin".to_string())?;
-            if field.simple || !field.result_phase {
-                return Err("invalid complex field end in header/footer".into());
+            if let Some(field) = fields.pop() {
+                let result = field.result.clone();
+                push_field(out, &field.instruction, &result, fields)?;
             }
-            push_field(out, &field.instruction, fields)?;
         }
-        _ => return Err(format!("unsupported header/footer field marker {kind}")),
+        _ => {}
     }
     Ok(())
 }
 
-fn bounded_instruction(instruction: Option<String>) -> Result<String, String> {
-    let instruction = instruction.unwrap_or_default();
+fn bounded_instruction(instruction: Option<String>) -> String {
+    let mut instruction = instruction.unwrap_or_default();
     if instruction.len() > 256 {
-        return Err("header/footer field instruction is too long".into());
+        let mut end = 256usize;
+        while end > 0 && !instruction.is_char_boundary(end) {
+            end -= 1;
+        }
+        instruction.truncate(end);
     }
-    Ok(instruction)
+    instruction
 }
 
-fn push_text(out: &mut String, text: &str, fields: &[Field]) -> Result<(), String> {
-    if fields.last().is_some_and(|field| field.result_phase) {
-        return Ok(());
+fn push_text(out: &mut String, text: &str, fields: &mut [Field]) -> Result<(), String> {
+    if let Some(field) = fields.last_mut() {
+        if field.result_phase {
+            // Buffer the displayed result so an unmodeled field can keep
+            // it; PAGE/NUMPAGES results are replaced at the field end.
+            if field.result.len().saturating_add(text.len()) <= MAX_HEADER_FOOTER_TEXT_BYTES + 1 {
+                field.result.push_str(text);
+            }
+            return Ok(());
+        }
     }
     if out.len().saturating_add(text.len()) > MAX_HEADER_FOOTER_TEXT_BYTES + 1 {
         return Err("header/footer text exceeds the 2048-byte limit".into());
@@ -584,22 +604,31 @@ fn push_text(out: &mut String, text: &str, fields: &[Field]) -> Result<(), Strin
     Ok(())
 }
 
-fn push_field(out: &mut String, instruction: &str, fields: &[Field]) -> Result<(), String> {
-    if fields.last().is_some_and(|field| field.result_phase) {
-        return Ok(());
-    }
-    match instruction
+fn push_field(
+    out: &mut String,
+    instruction: &str,
+    result: &str,
+    fields: &mut [Field],
+) -> Result<(), String> {
+    let token = match instruction
         .split_whitespace()
         .next()
         .unwrap_or_default()
         .to_ascii_uppercase()
         .as_str()
     {
-        "PAGE" => out.push_str("{page}"),
-        "NUMPAGES" => out.push_str("{total}"),
-        other => return Err(format!("unsupported header/footer field {other}")),
+        "PAGE" => "{page}",
+        "NUMPAGES" => "{total}",
+        // An unmodeled field keeps the text it displayed in the source
+        // (a date string, a cross-reference label, ...) instead of
+        // rejecting the header or vanishing.
+        _ => "",
+    };
+    let piece: &str = if token.is_empty() { result } else { token };
+    if piece.is_empty() {
+        return Ok(());
     }
-    Ok(())
+    push_text(out, piece, fields)
 }
 
 fn tag_attribute(
@@ -623,8 +652,9 @@ fn merge_alignment<'a>(
     header: Option<&'a str>,
     footer: Option<&'a str>,
 ) -> Result<&'a str, String> {
+    // One alignment serves both variants; the header's wins when they
+    // differ instead of rejecting the document.
     match (header, footer) {
-        (Some(h), Some(f)) if h != f => Err("header and footer use different alignments".into()),
         (Some(value), _) | (_, Some(value)) => Ok(value),
         (None, None) => Ok("left"),
     }
@@ -634,18 +664,16 @@ fn parse_page_number_format(section: &str) -> Result<PageNumberFormat, String> {
     let Some((_, tag)) = property_tag_with_start(section, "w:pgNumType") else {
         return Ok(PageNumberFormat::Arabic);
     };
-    if attribute_value(tag, "w:start").is_some_and(|value| value != "1") {
-        return Err("page-number starts other than 1 are not supported".into());
-    }
+    // A start other than 1 and unmodeled formats (lowerLetter, ...) are
+    // approximated as decimal numbering from 1 rather than failing.
     match attribute_value(tag, "w:fmt")
         .as_deref()
         .unwrap_or("decimal")
     {
-        "decimal" | "decimalZero" => Ok(PageNumberFormat::Arabic),
         "upperRoman" => Ok(PageNumberFormat::RomanUpper),
         "lowerRoman" => Ok(PageNumberFormat::RomanLower),
         "upperLetter" => Ok(PageNumberFormat::Alphabetical),
-        _ => Err("unsupported DOCX page-number format".into()),
+        _ => Ok(PageNumberFormat::Arabic),
     }
 }
 
@@ -655,7 +683,6 @@ fn parse_on_off_property(source: &str, name: &str) -> Result<bool, String> {
     };
     match attribute_value(tag, "w:val").as_deref() {
         None | Some("true" | "1" | "on") => Ok(true),
-        Some("false" | "0" | "off") => Ok(false),
-        Some(_) => Err(format!("unsupported value for {name}")),
+        _ => Ok(false),
     }
 }

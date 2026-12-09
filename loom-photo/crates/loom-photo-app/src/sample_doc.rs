@@ -166,11 +166,21 @@ pub(crate) fn load_project(path: &Path) -> Result<PhotoCanvas, String> {
 pub(crate) fn load_raster_canvas(path: &Path) -> Result<PhotoCanvas, String> {
     let bytes = std::fs::read(path)
         .map_err(|error| format!("failed to read image '{}': {error}", path.display()))?;
-    let image = decode_raster(&bytes)?;
     let name = path
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or("Imported Image");
+    let extension = path.extension().and_then(|ext| ext.to_str());
+    // PSD imports as a multi-layer canvas; DNG and the ordinary raster
+    // formats flatten to one layer through the sniffing decoder (which
+    // also rejects proprietary CR2/CR3/NEF/ARW with DNG guidance).
+    let is_psd =
+        bytes.starts_with(b"8BPS") || extension.is_some_and(|ext| ext.eq_ignore_ascii_case("psd"));
+    if is_psd {
+        let import = loom_photo_core::psd::import_psd_named(&bytes, Some(name))?;
+        return Ok(import.canvas);
+    }
+    let image = loom_photo_core::dng::decode_raster_any(&bytes, extension)?;
     let digest = image.pixel_digest();
     let layer_id = format!("layer-imported-{digest:016x}");
     let mut document = PhotoDocument::new("imported-photo", name, image.width, image.height);
@@ -184,7 +194,17 @@ pub(crate) fn load_raster_canvas(path: &Path) -> Result<PhotoCanvas, String> {
 
 pub(crate) fn initial_canvas(args: &Args) -> Result<PhotoCanvas, String> {
     match args.open.as_deref() {
-        Some(path) => load_project(Path::new(path)),
+        Some(path) => {
+            let path = Path::new(path);
+            if super::is_native_project(path) {
+                load_project(path)
+            } else {
+                // A raster handed over at launch (file manager "Open With",
+                // dock drop, `--open photo.png`) goes through the same image
+                // import path as the Start Hub's Import Image action.
+                load_raster_canvas(path)
+            }
+        }
         None => sample_canvas(),
     }
 }

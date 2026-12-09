@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::{evaluate, Cell, CellRef, Sheet, Value};
+use crate::{evaluate, CellRef, Sheet, Value};
 
 /// Export a sheet to CSV.
 pub fn to_csv(sheet: &Sheet) -> String {
@@ -203,7 +203,7 @@ pub fn from_csv(name: &str, csv: &str) -> Sheet {
                 row: row as u32,
                 col: col as u32,
             };
-            sheet.cells.insert(cr, Cell::new(f.clone()));
+            sheet.set_user_input(cr, f);
         }
     }
     sheet
@@ -280,12 +280,12 @@ pub fn from_csv_with_dialect(name: &str, csv: &str, delimiter: char) -> Sheet {
         .enumerate()
     {
         for (col, raw) in fields.iter().enumerate() {
-            sheet.cells.insert(
+            sheet.set_user_input(
                 CellRef {
                     row: row as u32,
                     col: col as u32,
                 },
-                Cell::new((*raw).clone()),
+                raw,
             );
         }
     }

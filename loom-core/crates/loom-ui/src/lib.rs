@@ -22,6 +22,11 @@ mod foundation_gallery {
     include!(concat!(env!("OUT_DIR"), "/gallery.rs"));
 }
 
+#[cfg(test)]
+mod welcome_guide_probe_window {
+    include!(concat!(env!("OUT_DIR"), "/welcome_guide_probe.rs"));
+}
+
 /// Icon names available on the shared [`Icon`] component, kept sorted so
 /// tooling and command metadata can validate icon references deterministically.
 pub const ICON_NAMES: &[&str] = &[
@@ -774,5 +779,54 @@ mod visual_tests {
             leaked_pixels, 0,
             "long command rows must be clipped inside the palette surface"
         );
+    }
+
+    #[test]
+    fn welcome_guide_shell_drives_steps_dots_try_and_close() {
+        use super::welcome_guide_probe_window::WelcomeGuideProbeWindow;
+        use i_slint_backend_testing::ElementHandle;
+
+        loom_test_support::capture::set_platform();
+        let window = WelcomeGuideProbeWindow::new().expect("create welcome guide probe");
+        window.set_guide_open(true);
+        window.set_guide_step(0);
+
+        let first = loom_test_support::capture::snapshot_component(&window, 1280.0, 800.0, 1.0)
+            .expect("capture welcome guide step 1");
+        assert!(
+            non_canvas_pixels(&first) > 5_000,
+            "welcome guide step 1 looks blank"
+        );
+
+        let button = |label: &str| {
+            ElementHandle::find_by_accessible_label(&window, label)
+                .find(|element| element.accessible_role() == Some(AccessibleRole::Button))
+                .unwrap_or_else(|| panic!("welcome guide button {label:?}"))
+        };
+
+        // Next advances the shared step; the rendered step changes.
+        button("Next Welcome Step").invoke_accessible_default_action();
+        assert_eq!(window.get_guide_step(), 1);
+        let second = loom_test_support::capture::snapshot_component(&window, 1280.0, 800.0, 1.0)
+            .expect("capture welcome guide step 2");
+        assert!(
+            diff_ratio(&first, &second) > 0.001,
+            "advancing a welcome guide step must repaint the step content"
+        );
+
+        // Dots jump straight to their step.
+        button("Welcome Guide Step 3").invoke_accessible_default_action();
+        assert_eq!(window.get_guide_step(), 2);
+
+        // The try action reports the current step's id.
+        button("Try: Gamma").invoke_accessible_default_action();
+        assert_eq!(window.get_guide_step(), 2);
+        assert_eq!(window.get_last_try_id(), "gamma");
+
+        // Previous and the close button round out the contract.
+        button("Previous Welcome Step").invoke_accessible_default_action();
+        assert_eq!(window.get_guide_step(), 1);
+        button("Close Welcome Guide").invoke_accessible_default_action();
+        assert_eq!(window.get_close_count(), 1);
     }
 }

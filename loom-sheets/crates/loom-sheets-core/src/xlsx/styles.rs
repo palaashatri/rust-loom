@@ -258,6 +258,7 @@ pub(super) fn number_format_code(style: &CellStyle) -> String {
         crate::NumberFormat::Number => format!("#,##0{fraction}"),
         crate::NumberFormat::Scientific => format!("0{fraction}E+00"),
         crate::NumberFormat::DateIso => "yyyy-mm-dd".to_string(),
+        crate::NumberFormat::Time => "hh:mm".to_string(),
         crate::NumberFormat::PlainText => "@".to_string(),
     }
 }

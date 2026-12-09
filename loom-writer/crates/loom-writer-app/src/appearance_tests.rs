@@ -180,6 +180,9 @@ fn a_fresh_install_follows_the_system_and_falls_back_to_light() {
 #[test]
 fn choosing_an_appearance_changes_the_chrome_pixels_but_not_the_document() {
     let h = launched("pixels", Some("light"));
+    // Freeze the caret blink phase so paired shots differ only by theme
+    // (see the_window_does_not_depend_on_the_native_widget_palette).
+    h.app.set_caret_blink_enabled(false);
     let light = Shot::take(&h.app);
     appearance::choose(&h.app, Appearance::Dark);
     assert_eq!(theme_name(&h.app), "dark");
@@ -456,6 +459,11 @@ type Enter = Box<dyn Fn(&WriterApp)>;
 fn the_window_does_not_depend_on_the_native_widget_palette() {
     use slint::private_unstable_api::re_exports::ColorScheme;
     let h = launched("palette-independence", Some("light"));
+    // Freeze the caret blink phase: the 530 ms timer otherwise toggles the
+    // 15 px caret between paired shots on slow renderers, failing the pixel
+    // comparison on blink phase rather than palette dependence (the caret's
+    // colour itself comes from Theme, never the widget palette).
+    h.app.set_caret_blink_enabled(false);
     let states: [(&str, Enter); 6] = [
         ("document", Box::new(|_| {})),
         ("palette", Box::new(|app| app.set_palette_open(true))),

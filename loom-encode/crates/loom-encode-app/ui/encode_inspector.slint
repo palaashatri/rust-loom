@@ -50,7 +50,9 @@ export component EncodeInspector inherits InspectorSurface {
         // Seven inspector contexts do not fit in the 300px content column as
         // one horizontal strip. Keep every context visible and keyboard/
         // accessibility reachable instead of letting the last tabs paint
-        // outside the inspector bounds.
+        // outside the inspector bounds. Rows are balanced by label width so
+        // the longest tabs (Subtitles, Metadata, Destination) never share a
+        // row at the inspector's minimum width.
         VerticalLayout {
             spacing: Theme.tokens.space.xs;
             HorizontalLayout {
@@ -63,12 +65,11 @@ export component EncodeInspector inherits InspectorSurface {
                 spacing: Theme.tokens.space.xs;
                 ToolbarButton { text: "Subtitles"; checked: root.inspector-tab == 3; horizontal-stretch: 1; clicked => { root.inspector-tab = 3; } }
                 ToolbarButton { text: "Metadata"; checked: root.inspector-tab == 4; horizontal-stretch: 1; clicked => { root.inspector-tab = 4; } }
-                ToolbarButton { text: "Destination"; checked: root.inspector-tab == 5; horizontal-stretch: 1; clicked => { root.inspector-tab = 5; } }
             }
             HorizontalLayout {
                 spacing: Theme.tokens.space.xs;
+                ToolbarButton { text: "Destination"; checked: root.inspector-tab == 5; horizontal-stretch: 1; clicked => { root.inspector-tab = 5; } }
                 ToolbarButton { text: "Activity"; checked: root.inspector-tab == 6; horizontal-stretch: 1; clicked => { root.inspector-tab = 6; } }
-                Rectangle { horizontal-stretch: 2; }
             }
         }
         Rectangle { height: 1px; background: Theme.palette().border; }
@@ -85,7 +86,6 @@ export component EncodeInspector inherits InspectorSurface {
                     font-weight: 700;
                     color: Theme.palette().ink-secondary;
                 }
-                Text { text: "Input path"; font-size: Theme.tokens.typography.caption; color: Theme.palette().ink-secondary; }
                 Field {
                     label: "Input path";
                     placeholder: "Choose a source file…";

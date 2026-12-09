@@ -70,6 +70,7 @@ export component WriterPageCanvas inherits Rectangle {
     in property <[WriterCommentRect]> comment-rects: [];
     in property <[WriterTableCellRect]> table-cell-rects: [];
     in property <string> document-accessible-label: "Document body";
+    in property <bool> caret-blink-enabled: true;
     in-out property <int> selection-anchor: 0;
     in-out property <int> selection-focus: 0;
     in-out property <float> page-zoom: 1.0;
@@ -218,6 +219,7 @@ export component WriterPageCanvas inherits Rectangle {
                     selection-focus <=> root.selection-focus;
                     page-zoom: root.page-zoom;
                     page-appearance: root.page-appearance;
+                    caret-blink-enabled: root.caret-blink-enabled;
                     font-size: 11px * root.page-zoom;
                     edited(value, anchor, focus) => { root.document-edited(value, anchor, focus); }
                     selection-changed(anchor, focus) => { root.selection-changed(anchor, focus); }

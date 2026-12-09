@@ -315,3 +315,74 @@ fn typed_cell_styles_survive_the_public_docx_export_import_round_trip() {
         .iter()
         .any(|run| run.text == "sub" && run.subscript && !run.superscript));
 }
+
+#[test]
+fn merged_table_cells_import_grid_span_and_v_merge() {
+    // Issue #104: export writes `w:gridSpan`/`w:vMerge`; import must read
+    // them back instead of splitting every merged cell into empty slots.
+    let xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+        <w:document xmlns:w="{W}"><w:body><w:tbl>
+          <w:tr>
+            <w:tc><w:tcPr><w:gridSpan w:val="2"/></w:tcPr><w:p><w:r><w:t>merged</w:t></w:r></w:p></w:tc>
+            <w:tc><w:p><w:r><w:t>c</w:t></w:r></w:p></w:tc>
+          </w:tr>
+          <w:tr>
+            <w:tc><w:tcPr><w:vMerge w:val="restart"/></w:tcPr><w:p><w:r><w:t>vmerge</w:t></w:r></w:p></w:tc>
+            <w:tc><w:p><w:r><w:t>b</w:t></w:r></w:p></w:tc>
+            <w:tc><w:p><w:r><w:t>c2</w:t></w:r></w:p></w:tc>
+          </w:tr>
+          <w:tr>
+            <w:tc><w:tcPr><w:vMerge/></w:tcPr><w:p/></w:tc>
+            <w:tc><w:p><w:r><w:t>b2</w:t></w:r></w:p></w:tc>
+            <w:tc><w:p><w:r><w:t>c3</w:t></w:r></w:p></w:tc>
+          </w:tr>
+        </w:tbl></w:body></w:document>"#
+    );
+    let imported = import_document_xml(&xml);
+    let table = imported.loom_table_from_block(1).expect("merged table");
+    assert_eq!((table.row_count(), table.col_count()), (3, 3));
+
+    let horizontal = table.cell(0, 0).expect("horizontal origin");
+    assert_eq!(horizontal.col_span, 2);
+    assert_eq!(horizontal.content.text(), "merged");
+    assert!(table.is_covered(0, 1), "gridSpan partner is covered");
+    assert_eq!(table.cell(0, 2).expect("third column").content.text(), "c");
+
+    let vertical = table.cell(1, 0).expect("vertical origin");
+    assert_eq!(vertical.row_span, 2);
+    assert_eq!(vertical.content.text(), "vmerge");
+    assert!(table.is_covered(2, 0), "vMerge continuation is covered");
+    assert_eq!(
+        table.cell(2, 1).expect("below-right cell").content.text(),
+        "b2"
+    );
+    assert_eq!(table.cell(2, 2).expect("last cell").content.text(), "c3");
+}
+
+#[test]
+fn merged_table_cells_survive_the_docx_export_import_round_trip() {
+    let mut table = Table::new(3, 3);
+    table.header_row = false;
+    table.merge_cells(0, 0, 1, 2).expect("merge horizontally");
+    table.merge_cells(1, 0, 2, 1).expect("merge vertically");
+    table.set_cell_text(0, 0, "merged");
+    table.set_cell_text(0, 2, "c");
+    table.set_cell_text(1, 0, "vmerge");
+    table.set_cell_text(1, 1, "b");
+    table.set_cell_text(2, 2, "c3");
+    let mut source = WriterDocument::new("merged-roundtrip", "Merged round trip");
+    source.blocks.push(RichBlock::table_block(1, table));
+
+    let export = export_docx(&source).expect("export merged table");
+    let imported = import_docx(&export.bytes).expect("import merged table");
+    let table = imported.loom_table_from_block(1).expect("typed table");
+    assert_eq!((table.row_count(), table.col_count()), (3, 3));
+    assert_eq!(table.cell(0, 0).expect("origin").col_span, 2);
+    assert_eq!(table.cell(0, 0).expect("origin").content.text(), "merged");
+    assert!(table.is_covered(0, 1));
+    assert_eq!(table.cell(1, 0).expect("origin").row_span, 2);
+    assert_eq!(table.cell(1, 0).expect("origin").content.text(), "vmerge");
+    assert!(table.is_covered(2, 0));
+    assert_eq!(table.cell(2, 2).expect("last").content.text(), "c3");
+}

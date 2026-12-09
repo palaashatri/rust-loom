@@ -22,6 +22,8 @@ pub mod cell_controls;
 pub mod conditional_format;
 pub mod data_tools;
 pub mod dates;
+mod eval;
+pub(crate) mod eval_context;
 pub mod format_custom;
 mod formula;
 pub mod functions;
@@ -35,6 +37,7 @@ pub(crate) mod functions_math;
 pub(crate) mod functions_stats;
 pub(crate) mod functions_text;
 pub(crate) mod functions_util;
+pub mod input_parse;
 pub mod interop;
 mod number_text;
 pub mod objects;
@@ -60,6 +63,8 @@ pub use conditional_format::{
     ConditionalOperator, ConditionalVisual, ConditionalVisualContext, DataBarRule,
 };
 pub use data_tools::{AutoFilterState, FindMatch, FindOptions, SheetValidation};
+pub(crate) use eval::{collect_dep_targets, eval_expr};
+pub use eval::{evaluate, CalculationCache, EvaluatedCell};
 pub use formula::{parse_formula, Formula};
 pub(crate) use formula::{BinOp, Expr};
 pub use interop::{
@@ -410,6 +415,37 @@ impl CalcError {
     }
 }
 
+/// Cached value stored alongside an imported formula so formulas Loom cannot
+/// yet evaluate still display their last calculated result instead of `#PARSE!`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum CachedFormulaValue {
+    NumberBits(u64),
+    Text(String),
+    Bool(bool),
+    Error(String),
+}
+
+impl CachedFormulaValue {
+    pub fn to_value(&self) -> Value {
+        match self {
+            Self::NumberBits(bits) => Value::Number(f64::from_bits(*bits)),
+            Self::Text(s) => Value::Text(s.clone()),
+            Self::Bool(b) => Value::Bool(*b),
+            Self::Error(code) => match code.as_str() {
+                "#DIV/0!" => Value::Error(CalcError::DivZero),
+                "#N/A" => Value::Error(CalcError::NA),
+                "#VALUE!" => Value::Error(CalcError::Value),
+                "#NAME?" => Value::Error(CalcError::Name),
+                "#REF!" => Value::Error(CalcError::Ref),
+                "#NUM!" => Value::Error(CalcError::Num),
+                "#SPILL!" => Value::Error(CalcError::Spill),
+                "#CALC!" => Value::Error(CalcError::Calc),
+                _ => Value::Text(code.clone()),
+            },
+        }
+    }
+}
+
 /// A cell in the workbook.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Cell {
@@ -422,6 +458,8 @@ pub struct Cell {
     /// again, so the cell records that its contents are text and must never
     /// be parsed as a formula.
     pub text: bool,
+    /// Optional cached value from an imported XLSX formula cell.
+    pub cached_value: Option<CachedFormulaValue>,
 }
 
 impl Cell {
@@ -431,6 +469,7 @@ impl Cell {
         Self {
             raw: raw.into(),
             text: false,
+            cached_value: None,
         }
     }
 
@@ -440,6 +479,16 @@ impl Cell {
         Self {
             raw: raw.into(),
             text: true,
+            cached_value: None,
+        }
+    }
+
+    /// Creates a formula cell with an imported cached fallback value.
+    pub fn with_cached_value(raw: impl Into<String>, cached: CachedFormulaValue) -> Self {
+        Self {
+            raw: raw.into(),
+            text: false,
+            cached_value: Some(cached),
         }
     }
 
@@ -1042,7 +1091,7 @@ impl DataValidationRule {
                 }
             }
             ValidationCriteria::DecimalBetween(min, max) => {
-                if let Ok(n) = trimmed.parse::<f64>() {
+                if let Some(n) = crate::number_text::parse_finite_number(trimmed) {
                     if n >= *min && n <= *max {
                         Ok(())
                     } else {
@@ -1514,6 +1563,27 @@ impl Sheet {
         self.cells.insert(r, Cell::new(raw));
     }
 
+    /// Set a cell's contents from typed user input, recognizing percentages,
+    /// currency, dates, times, fractions, and leading-apostrophe literals.
+    pub fn set_user_input(&mut self, r: CellRef, input: &str) {
+        let parsed = input_parse::parse_user_input(input);
+        if parsed.text {
+            self.set_literal(r, parsed.raw);
+        } else {
+            self.set_raw(r, parsed.raw);
+        }
+        if let Some(fmt) = parsed.number_format {
+            let mut st = self.cell_style(r);
+            if st.number_format == NumberFormat::General {
+                st.number_format = fmt;
+                if let Some(dec) = parsed.decimal_places {
+                    st.decimal_places = Some(dec);
+                }
+                self.set_cell_style(r, st);
+            }
+        }
+    }
+
     /// Set a cell's contents as literal text, even when it starts with `=`.
     ///
     /// This is the Values Only write path: the string is displayed and
@@ -1711,454 +1781,12 @@ impl Workbook {
     }
 }
 
-/// Collect all cell references touched by an expression (for the dependency graph).
-pub(crate) fn collect_refs(e: &Expr, out: &mut HashSet<CellRef>) {
-    match e {
-        Expr::Cell(r) => {
-            out.insert(*r);
-        }
-        Expr::Range { start, end } => {
-            for row in start.row.min(end.row)..=start.row.max(end.row) {
-                for col in start.col.min(end.col)..=start.col.max(end.col) {
-                    out.insert(CellRef { row, col });
-                }
-            }
-        }
-        Expr::Unary(x) => collect_refs(x, out),
-        Expr::Binary { lhs, rhs, .. } => {
-            collect_refs(lhs, out);
-            collect_refs(rhs, out);
-        }
-        Expr::Func { args, .. } => {
-            for a in args {
-                collect_refs(a, out);
-            }
-        }
-        _ => {}
-    }
-}
-
-/// Evaluate an expression against a resolved-cell lookup.
-pub(crate) fn eval_expr(e: &Expr, lookup: &dyn Fn(CellRef) -> Value) -> Value {
-    match e {
-        Expr::Number(n) => Value::Number(*n),
-        Expr::Text(s) => Value::Text(s.clone()),
-        Expr::Bool(b) => Value::Bool(*b),
-        Expr::Error(error) => Value::Error(*error),
-        Expr::Cell(r) => lookup(*r),
-        // Cross-sheet nodes need workbook context (see `workbook::evaluate_workbook`).
-        // In a single-sheet context they are unresolvable references.
-        Expr::SheetCell { .. } | Expr::SheetRange { .. } => Value::Error(CalcError::Ref),
-        Expr::Range { start, end: _ } => {
-            // Range used directly where a scalar is expected -> take top-left.
-            lookup(*start)
-        }
-        Expr::Unary(x) => match operand_value(x, lookup) {
-            Value::Array(items, rows, cols) => {
-                let negated = items.into_iter().map(negate).collect();
-                collapse_array(negated, rows, cols)
-            }
-            scalar => negate(scalar),
-        },
-        Expr::Binary { lhs, op, rhs } => {
-            let l = operand_value(lhs, lookup);
-            let r = operand_value(rhs, lookup);
-            if matches!(l, Value::Array(..)) || matches!(r, Value::Array(..)) {
-                broadcast(&l, *op, &r)
-            } else {
-                eval_binary(&l, *op, &r)
-            }
-        }
-        Expr::Func { name, args } => eval_function(name, args, lookup),
-        Expr::Name(_) => Value::Error(CalcError::Name),
-        Expr::Constant(value) => value.clone(),
-    }
-}
-
-/// An operand of an operator: a range becomes an array so operators apply
-/// to every cell (`A1:A3*2`); anything else evaluates normally.
-fn operand_value(expr: &Expr, lookup: &dyn Fn(CellRef) -> Value) -> Value {
-    match expr {
-        Expr::Range { start, end } => {
-            let (top, bottom) = (start.row.min(end.row), start.row.max(end.row));
-            let (left, right) = (start.col.min(end.col), start.col.max(end.col));
-            let mut items = Vec::new();
-            for row in top..=bottom {
-                for col in left..=right {
-                    items.push(lookup(CellRef { row, col }));
-                }
-            }
-            Value::Array(
-                items,
-                (bottom - top + 1) as usize,
-                (right - left + 1) as usize,
-            )
-        }
-        other => eval_expr(other, lookup),
-    }
-}
-
-fn negate(value: Value) -> Value {
-    match functions_util::to_number(value) {
-        Ok(n) => Value::Number(0.0 - n),
-        Err(error) => Value::Error(error),
-    }
-}
-
-/// A one-cell array is just its value.
-fn collapse_array(mut items: Vec<Value>, rows: usize, cols: usize) -> Value {
-    if items.len() == 1 {
-        items.remove(0)
-    } else {
-        Value::Array(items, rows, cols)
-    }
-}
-
-/// Apply an operator element by element. A one-row or one-column operand
-/// repeats along the other's size; cells past a shorter operand are `#N/A`.
-fn broadcast(left: &Value, op: BinOp, right: &Value) -> Value {
-    fn shape(v: &Value) -> (&[Value], usize, usize) {
-        match v {
-            Value::Array(items, rows, cols) => (items.as_slice(), *rows, *cols),
-            scalar => (std::slice::from_ref(scalar), 1, 1),
-        }
-    }
-    let (litems, lrows, lcols) = shape(left);
-    let (ritems, rrows, rcols) = shape(right);
-    let extent = |a: usize, b: usize| {
-        if a == b || b == 1 {
-            a
-        } else if a == 1 {
-            b
-        } else {
-            a.max(b)
-        }
-    };
-    let (rows, cols) = (extent(lrows, rrows), extent(lcols, rcols));
-    let pick = |items: &[Value], r: usize, c: usize, nrows: usize, ncols: usize| {
-        let (r, c) = (
-            if nrows == 1 { 0 } else { r },
-            if ncols == 1 { 0 } else { c },
-        );
-        if r < nrows && c < ncols {
-            items[r * ncols + c].clone()
-        } else {
-            Value::Error(CalcError::NA)
-        }
-    };
-    let mut out = Vec::with_capacity(rows * cols);
-    for r in 0..rows {
-        for c in 0..cols {
-            let l = pick(litems, r, c, lrows, lcols);
-            let rt = pick(ritems, r, c, rrows, rcols);
-            out.push(eval_binary(&l, op, &rt));
-        }
-    }
-    collapse_array(out, rows, cols)
-}
-
-/// Numeric reading of a value in arithmetic: blanks are 0, `TRUE`/`FALSE` are
-/// 1/0, numeric text converts; other text is `#VALUE!`.
-fn num(v: &Value) -> Result<f64, CalcError> {
-    functions_util::to_number(v.clone())
-}
-
-/// Text form of a value for `&`: Excel General number format (15 significant
-/// digits), `TRUE`/`FALSE`, empty as "".
-fn concat_text(v: &Value) -> Option<String> {
-    match v {
-        Value::Text(s) => Some(s.clone()),
-        Value::Number(n) => {
-            let rounded: f64 = format!("{:.14e}", n).parse().unwrap_or(*n);
-            Some(Value::Number(rounded).display())
-        }
-        Value::Bool(b) => Some(if *b { "TRUE" } else { "FALSE" }.to_string()),
-        Value::Empty | Value::Sparkline(_, _) => Some(String::new()),
-        _ => None,
-    }
-}
-
-/// Excel's ordering of two scalars: numbers < text < booleans, text without
-/// regard to case, and a blank takes the type of the other side (0, "" or FALSE).
-fn compare_scalars(l: &Value, r: &Value) -> Option<std::cmp::Ordering> {
-    use std::cmp::Ordering;
-    fn rank(v: &Value) -> u8 {
-        match v {
-            Value::Text(_) => 1,
-            Value::Bool(_) => 2,
-            Value::Sparkline(..) => 3,
-            _ => 0,
-        }
-    }
-    match (l, r) {
-        (Value::Array(..), _) | (_, Value::Array(..)) => None,
-        // Excel compares numbers at 15 significant digits: 0.1+0.2 = 0.3.
-        (Value::Number(a), Value::Number(b)) => {
-            functions_util::clean(*a).partial_cmp(&functions_util::clean(*b))
-        }
-        (Value::Text(a), Value::Text(b)) => Some(a.to_lowercase().cmp(&b.to_lowercase())),
-        (Value::Bool(a), Value::Bool(b)) => Some(a.cmp(b)),
-        (Value::Sparkline(k1, v1), Value::Sparkline(k2, v2)) => {
-            Some(k1.as_str().cmp(k2.as_str()).then_with(|| {
-                v1.iter()
-                    .zip(v2.iter())
-                    .find_map(|(a, b)| {
-                        let ord = a.total_cmp(b);
-                        (ord != Ordering::Equal).then_some(ord)
-                    })
-                    .unwrap_or_else(|| v1.len().cmp(&v2.len()))
-            }))
-        }
-        (Value::Empty, Value::Empty) => Some(Ordering::Equal),
-        (Value::Empty, other) => compare_scalars(&blank_like(other), other),
-        (other, Value::Empty) => compare_scalars(other, &blank_like(other)),
-        _ => Some(rank(l).cmp(&rank(r))),
-    }
-}
-
-/// The blank cell as the type it is compared with.
-fn blank_like(other: &Value) -> Value {
-    match other {
-        Value::Text(_) => Value::Text(String::new()),
-        Value::Bool(_) => Value::Bool(false),
-        _ => Value::Number(0.0),
-    }
-}
-
-fn eval_binary(l: &Value, op: BinOp, r: &Value) -> Value {
-    // Errors propagate unchanged so `#DIV/0!`, `#N/A`, and `#REF!` survive
-    // through arithmetic instead of collapsing to a generic `#VALUE!`.
-    if let Value::Error(_) = l {
-        return l.clone();
-    }
-    if let Value::Error(_) = r {
-        return r.clone();
-    }
-    if op == BinOp::Concat {
-        return match (concat_text(l), concat_text(r)) {
-            (Some(a), Some(b)) => Value::Text(a + &b),
-            _ => Value::Error(CalcError::Value),
-        };
-    }
-    // Comparison with text/bool/error semantics.
-    if matches!(
-        op,
-        BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Gt | BinOp::Le | BinOp::Ge
-    ) {
-        let Some(order) = compare_scalars(l, r) else {
-            return Value::Error(CalcError::Value);
-        };
-        return Value::Bool(match op {
-            BinOp::Eq => order == std::cmp::Ordering::Equal,
-            BinOp::Ne => order != std::cmp::Ordering::Equal,
-            BinOp::Lt => order == std::cmp::Ordering::Less,
-            BinOp::Gt => order == std::cmp::Ordering::Greater,
-            BinOp::Le => order != std::cmp::Ordering::Greater,
-            _ => order != std::cmp::Ordering::Less,
-        });
-    }
-    let ln = match num(l) {
-        Ok(n) => n,
-        Err(_) => return Value::Error(CalcError::Value),
-    };
-    let rn = match num(r) {
-        Ok(n) => n,
-        Err(_) => return Value::Error(CalcError::Value),
-    };
-    match op {
-        BinOp::Add => finite(ln + rn),
-        BinOp::Sub => finite(ln - rn),
-        BinOp::Mul => finite(ln * rn),
-        BinOp::Div => {
-            if rn == 0.0 {
-                Value::Error(CalcError::DivZero)
-            } else {
-                finite(ln / rn)
-            }
-        }
-        BinOp::Pow => match functions_util::excel_pow(ln, rn) {
-            Ok(n) => Value::Number(n),
-            Err(error) => Value::Error(error),
-        },
-        _ => Value::Error(CalcError::Value),
-    }
-}
-
-/// A number result; overflow to infinity is `#NUM!` as in Excel.
-fn finite(n: f64) -> Value {
-    if n.is_finite() {
-        Value::Number(n)
-    } else {
-        Value::Error(CalcError::Num)
-    }
-}
-
-/// Push a value onto flattened function arguments, recursing into array
-/// results so scalar aggregations compose over spills.
-fn push_flattened(value: Value, out: &mut Vec<Value>) {
-    match value {
-        Value::Array(items, _, _) => {
-            for item in items {
-                push_flattened(item, out);
-            }
-        }
-        scalar => out.push(scalar),
-    }
-}
-
-fn eval_function(name: &str, args: &[Expr], lookup: &dyn Fn(CellRef) -> Value) -> Value {
-    if let Some(res) = functions::eval_extended_function(name, args, lookup) {
-        return res;
-    }
-    // Flatten each argument: ranges expand to individual cell lookups, and
-    // array results flatten to their elements so aggregations compose.
-    let mut values: Vec<Value> = Vec::new();
-    for a in args {
-        match a {
-            Expr::Range { start, end } => {
-                for row in start.row.min(end.row)..=start.row.max(end.row) {
-                    for col in start.col.min(end.col)..=start.col.max(end.col) {
-                        values.push(lookup(CellRef { row, col }));
-                    }
-                }
-            }
-            _ => push_flattened(eval_expr(a, lookup), &mut values),
-        }
-    }
-    match name {
-        "ABS" => {
-            if values.len() != 1 {
-                return Value::Error(CalcError::Value);
-            }
-            match num(&values[0]) {
-                Ok(n) => Value::Number(n.abs()),
-                Err(error) => Value::Error(error),
-            }
-        }
-        "CONCAT" | "CONCATENATE" => {
-            let mut s = String::new();
-            for v in &values {
-                match v {
-                    Value::Text(t) => s.push_str(t),
-                    Value::Number(n) => s.push_str(&Value::Number(*n).display()),
-                    Value::Bool(_) => s.push_str(&v.display()),
-                    Value::Empty | Value::Sparkline(_, _) => {}
-                    // Arguments flatten above, so arrays never arrive here.
-                    Value::Array(_, _, _) => return Value::Error(CalcError::Value),
-                    Value::Error(_) => return v.clone(),
-                }
-            }
-            Value::Text(s)
-        }
-        "COUNTA" => {
-            let mut count = 0.0;
-            for v in &values {
-                if *v != Value::Empty {
-                    count += 1.0;
-                }
-            }
-            Value::Number(count)
-        }
-        "SQRT" => {
-            if values.len() != 1 {
-                return Value::Error(CalcError::Value);
-            }
-            match num(&values[0]) {
-                Ok(n) => {
-                    if n < 0.0 {
-                        Value::Error(CalcError::Num)
-                    } else {
-                        Value::Number(n.sqrt())
-                    }
-                }
-                Err(error) => Value::Error(error),
-            }
-        }
-        "POWER" => {
-            if values.len() != 2 {
-                return Value::Error(CalcError::Value);
-            }
-            match (num(&values[0]), num(&values[1])) {
-                (Ok(base), Ok(exp)) => match functions_util::excel_pow(base, exp) {
-                    Ok(n) => Value::Number(n),
-                    Err(error) => Value::Error(error),
-                },
-                _ => Value::Error(CalcError::Value),
-            }
-        }
-        "MOD" => {
-            if values.len() != 2 {
-                return Value::Error(CalcError::Value);
-            }
-            match (num(&values[0]), num(&values[1])) {
-                (Ok(n), Ok(d)) => {
-                    if d == 0.0 {
-                        Value::Error(CalcError::DivZero)
-                    } else {
-                        // Excel's result takes the sign of the divisor.
-                        let r = n % d;
-                        Value::Number(if r != 0.0 && (r < 0.0) != (d < 0.0) {
-                            r + d
-                        } else {
-                            r
-                        })
-                    }
-                }
-                _ => Value::Error(CalcError::Value),
-            }
-        }
-        "FLOOR" | "CEILING" => {
-            // Excel requires the significance argument.
-            if values.len() != 2 {
-                return Value::Error(CalcError::Value);
-            }
-            let (x, sig) = match (num(&values[0]), num(&values[1])) {
-                (Ok(x), Ok(sig)) => (x, sig),
-                _ => return Value::Error(CalcError::Value),
-            };
-            let floor = name == "FLOOR";
-            if sig == 0.0 {
-                return if floor {
-                    Value::Error(CalcError::DivZero)
-                } else {
-                    Value::Number(0.0)
-                };
-            }
-            if x > 0.0 && sig < 0.0 {
-                return Value::Error(CalcError::Num);
-            }
-            // Clean binary noise first so FLOOR(0.3,0.1) is 0.3, not 0.2.
-            let q = functions_util::clean(x / sig);
-            Value::Number(if floor { q.floor() } else { q.ceil() } * sig)
-        }
-        _ => Value::Error(CalcError::Name),
-    }
-}
-
-/// A resolved cell value plus its formula dependencies (for auditing).
-#[derive(Debug, Clone)]
-pub struct EvaluatedCell {
-    /// Final value.
-    pub value: Value,
-}
-
-/// Evaluate a sheet, returning a map of raw -> resolved value for every cell.
-///
-/// Shares the workbook evaluator (single-sheet workbook): identical ordering,
-/// cycle, and error semantics; unqualified formulas behave exactly as before.
-pub fn evaluate(sheet: &Sheet) -> HashMap<CellRef, Value> {
-    workbook::evaluate_workbook(std::slice::from_ref(sheet))
-        .into_iter()
-        .next()
-        .unwrap_or_default()
-}
-
 /// Parse a literal cell value (numbers, bools, text, empty).
 pub fn parse_literal(s: &str) -> Value {
     let s = s.trim();
     if s.is_empty() {
         Value::Empty
-    } else if let Ok(n) = s.parse::<f64>() {
+    } else if let Some(n) = crate::number_text::parse_finite_number(s) {
         Value::Number(n)
     } else if s.eq_ignore_ascii_case("true") {
         Value::Bool(true)
@@ -2347,6 +1975,22 @@ impl RangeEdit {
             before,
             after: after_map,
         }
+    }
+
+    /// Builds an edit from typed user input (the GUI commit path): formulas
+    /// stay formulas, a leading apostrophe forces literal text, and typed
+    /// percentages/currency/dates/times/fractions become numeric cells (the
+    /// matching number format is applied by the caller via
+    /// [`Sheet::set_user_input`]-equivalent style handling — see
+    /// `input_parse::parse_user_input`).
+    pub fn replace_user_input(sheet: &Sheet, cell: CellRef, draft: &str) -> Self {
+        let parsed = input_parse::parse_user_input(draft);
+        let after = if parsed.text {
+            Cell::literal(parsed.raw)
+        } else {
+            Cell::new(parsed.raw)
+        };
+        Self::replace_cell(sheet, cell, Some(after))
     }
 
     /// Builds an edit from a Values Only paste.
@@ -2854,170 +2498,6 @@ fn compare_values(left: &Value, right: &Value) -> std::cmp::Ordering {
             .to_lowercase()
             .cmp(&right.display().to_lowercase()),
     }
-}
-
-/// Cached dependency graph and values for incremental recalculation.
-#[derive(Debug, Clone, Default)]
-pub struct CalculationCache {
-    /// Last resolved values.
-    pub values: HashMap<CellRef, Value>,
-    dependencies: HashMap<CellRef, HashSet<CellRef>>,
-    dependents: HashMap<CellRef, HashSet<CellRef>>,
-}
-
-impl CalculationCache {
-    /// Performs a full calculation and dependency-graph rebuild.
-    pub fn rebuild(&mut self, sheet: &Sheet) {
-        self.values = evaluate(sheet);
-        let (dependencies, dependents) = dependency_graph(sheet);
-        self.dependencies = dependencies;
-        self.dependents = dependents;
-    }
-
-    /// Recalculates changed cells and their transitive dependents.
-    ///
-    /// Formula parsing for the graph is linear in the sheet's formula count,
-    /// while evaluation is restricted to the affected subgraph.
-    pub fn recalculate(&mut self, sheet: &Sheet, changed: &[CellRef]) -> HashSet<CellRef> {
-        let (dependencies, dependents) = dependency_graph(sheet);
-        self.dependencies = dependencies;
-        self.dependents = dependents;
-        let mut affected: HashSet<CellRef> = changed.iter().copied().collect();
-        let mut queue: Vec<CellRef> = changed.to_vec();
-        while let Some(cell) = queue.pop() {
-            if let Some(next) = self.dependents.get(&cell) {
-                for dependent in next {
-                    if affected.insert(*dependent) {
-                        queue.push(*dependent);
-                    }
-                }
-            }
-        }
-        for cell in &affected {
-            self.values.remove(cell);
-        }
-        let mut remaining = affected.clone();
-        let mut progress = true;
-        while progress && !remaining.is_empty() {
-            progress = false;
-            let ready: Vec<CellRef> = remaining
-                .iter()
-                .copied()
-                .filter(|cell| {
-                    self.dependencies
-                        .get(cell)
-                        .map(|deps| deps.iter().all(|dep| !remaining.contains(dep)))
-                        .unwrap_or(true)
-                })
-                .collect();
-            for cell in ready {
-                let value = match sheet.cells.get(&cell) {
-                    None => Value::Empty,
-                    Some(raw) if raw.text => Value::Text(raw.raw.clone()),
-                    Some(raw) if !raw.is_formula() => parse_literal(&raw.raw),
-                    Some(raw) => match parse_formula(raw.raw[1..].trim()) {
-                        Ok(formula) => {
-                            let lookup = |reference: CellRef| {
-                                self.values.get(&reference).cloned().unwrap_or(Value::Empty)
-                            };
-                            workbook::formula_result(eval_expr(&formula.root, &lookup))
-                        }
-                        Err(error) => Value::Error(error),
-                    },
-                };
-                self.values.insert(cell, value);
-                remaining.remove(&cell);
-                progress = true;
-            }
-        }
-        // Kahn evaluation leaves only cyclic nodes and their dependents. Walk
-        // that remainder in stable order so only a real DFS back-edge is
-        // marked circular; evaluate every other formula on unwind so functions
-        // such as IFERROR can handle errors from the cycle.
-        enum Frame {
-            Expand(CellRef),
-            Evaluate(CellRef),
-        }
-        let mut roots: Vec<CellRef> = remaining.iter().copied().collect();
-        roots.sort();
-        let mut stack: Vec<Frame> = roots.into_iter().rev().map(Frame::Expand).collect();
-        let mut visiting = HashSet::new();
-        let mut evaluated = HashSet::new();
-        while let Some(frame) = stack.pop() {
-            match frame {
-                Frame::Expand(cell) => {
-                    if evaluated.contains(&cell) {
-                        continue;
-                    }
-                    if !visiting.insert(cell) {
-                        self.values.insert(cell, Value::Error(CalcError::Circular));
-                        evaluated.insert(cell);
-                        continue;
-                    }
-                    stack.push(Frame::Evaluate(cell));
-                    if let Some(dependencies) = self.dependencies.get(&cell) {
-                        let mut ordered: Vec<CellRef> = dependencies
-                            .iter()
-                            .copied()
-                            .filter(|dependency| remaining.contains(dependency))
-                            .collect();
-                        ordered.sort();
-                        for dependency in ordered.into_iter().rev() {
-                            stack.push(Frame::Expand(dependency));
-                        }
-                    }
-                }
-                Frame::Evaluate(cell) => {
-                    visiting.remove(&cell);
-                    if evaluated.contains(&cell) {
-                        continue;
-                    }
-                    evaluated.insert(cell);
-                    let value = match sheet.cells.get(&cell) {
-                        None => Value::Empty,
-                        Some(raw) if raw.text => Value::Text(raw.raw.clone()),
-                        Some(raw) if !raw.is_formula() => parse_literal(&raw.raw),
-                        Some(raw) => match parse_formula(raw.raw[1..].trim()) {
-                            Ok(formula) => {
-                                let lookup = |reference: CellRef| {
-                                    self.values.get(&reference).cloned().unwrap_or(Value::Empty)
-                                };
-                                workbook::formula_result(eval_expr(&formula.root, &lookup))
-                            }
-                            Err(error) => Value::Error(error),
-                        },
-                    };
-                    self.values.insert(cell, value);
-                }
-            }
-        }
-        affected
-    }
-}
-
-fn dependency_graph(
-    sheet: &Sheet,
-) -> (
-    HashMap<CellRef, HashSet<CellRef>>,
-    HashMap<CellRef, HashSet<CellRef>>,
-) {
-    let mut dependencies = HashMap::new();
-    let mut dependents: HashMap<CellRef, HashSet<CellRef>> = HashMap::new();
-    for (cell_ref, cell) in &sheet.cells {
-        if !cell.is_formula() {
-            dependencies.insert(*cell_ref, HashSet::new());
-            continue;
-        }
-        let mut refs = HashSet::new();
-        if let Ok(formula) = parse_formula(cell.raw[1..].trim()) {
-            collect_refs(&formula.root, &mut refs);
-        }
-        for dependency in &refs {
-            dependents.entry(*dependency).or_default().insert(*cell_ref);
-        }
-        dependencies.insert(*cell_ref, refs);
-    }
-    (dependencies, dependents)
 }
 
 /// Solves f(x) = target for x within [lo, hi] using bisection. `f` must be continuous and

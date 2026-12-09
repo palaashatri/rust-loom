@@ -126,7 +126,14 @@ export global Theme {
     // depend on which fonts a machine has installed.
     out property <string> document-font-family: "Inter";
     // Width of one in-window menu label; grows with text so labels never touch.
-    out property <length> menu-label-width: 64px + 40px * (max(1.0, root.text-scale) - 1.0);
+    // 76px at scale 1: the longest menu word in use ("Organize") measured
+    // nearly as wide as the old 64px slot, so it nearly touched its
+    // neighbour while short words had a wide gap (#111). The slope is
+    // deliberately shallow: at double text scale the slot is 104px, the
+    // width the menu row was laid out for, so nine menus still fit a
+    // 1024px window and the row mirrors exactly in RTL instead of
+    // anchoring to its overflowing content width (48px slope overflowed).
+    out property <length> menu-label-width: 76px + 28px * (max(1.0, root.text-scale) - 1.0);
     // Standard control height grown by the extra line height scaled body text needs.
     out property <length> scaled-control-height: tokens.metrics.control-height + (type.body - tokens.typography.body) * 1.0;
     in-out property <TypeScale> type: {

@@ -89,7 +89,17 @@ export component EncodeProgress inherits Rectangle {
             }
         }
 
-        Rectangle { vertical-stretch: 1; background: transparent; }
+        VerticalLayout {
+            vertical-stretch: 1;
+            alignment: center;
+            if root.active-job-progress <= 0 : Text {
+                text: "Configure the selected job in the inspector, then press Start Queue to encode.";
+                horizontal-alignment: center;
+                wrap: word-wrap;
+                color: Theme.palette().ink-disabled;
+                font-size: Theme.tokens.typography.caption;
+            }
+        }
         Rectangle {
             min-height: 74px;
             preferred-height: 86px;

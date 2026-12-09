@@ -363,14 +363,17 @@ fn element_text(document: &PresentationDocument, element: &SlideElement) -> Stri
 }
 
 /// "Edited" while there are changes since the last save, "Saved" once the deck
-/// has been written or opened from a file and nothing changed since.
+/// has been written as a Loom deck and nothing changed since. A deck imported
+/// from PowerPoint still has its `.pptx` as its source path, but no `.loomdeck`
+/// has ever been written, so it reads "Imported, not saved" until Save As.
 fn deck_status_text(state: &GuiState) -> &'static str {
     if deck_is_dirty(state) {
-        "Edited"
-    } else if state.save_path.borrow().is_some() {
-        "Saved"
-    } else {
-        ""
+        return "Edited";
+    }
+    match state.save_path.borrow().as_deref() {
+        Some(path) if is_loom_deck_path(path) => "Saved",
+        Some(path) if crate::pptx_import::is_pptx_path(path) => "Imported, not saved",
+        _ => "",
     }
 }
 
@@ -1093,12 +1096,16 @@ fn run_gui_with_dialogs(args: &Args, dialogs: Rc<dyn FileDialogService>) -> Resu
     wire_responsive_layout_with_state(&app, state.clone());
     wire_close_guard(&app, &state);
 
+    // First launch only: present the Welcome Guide (consuming the shared
+    // first-run flag before it shows, #88). Later launches go straight to
+    // the Start Hub like Sheets, instead of a blank deck (#89). Explicit
+    // surfaces (a file argument, --palette, --theme-chooser) win over both.
     if !args.palette
         && !args.theme_chooser
         && args.open.is_none()
-        && welcome_guide::should_show_on_first_run()
+        && !welcome_guide::show_on_first_run(&app)
     {
-        welcome_guide::open(&app);
+        start_hub::open(&app);
     }
 
     let menu_bar = local_menu::build_present_menu_bar();

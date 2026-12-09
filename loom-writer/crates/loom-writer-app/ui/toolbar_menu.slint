@@ -87,7 +87,10 @@ export component WriterToolbarMenu inherits Rectangle {
             { id: "insert.header_footer", label: "Headers & Footers\u{2026}", shortcut: root.primary-mod + "+" + root.alt-mod + "+H", checked: false, checkable: false, enabled: true },
             { id: "writer.footnotes", label: "Footnotes\u{2026}", shortcut: root.primary-mod + "+" + root.alt-mod + "+F", checked: false, checkable: false, enabled: true },
         ]
-        : root.kind == 4 ? (WriterFormatState.justify-available ? [
+        // Justify is always listed (the Format menu must not change shape
+        // with the selection, #111); it is disabled when the selection
+        // cannot be justified, mirroring the command registry.
+        : root.kind == 4 ? [
             { id: "format.bold", label: "Bold", shortcut: root.primary-mod + "+B", checked: root.is-bold, checkable: true, enabled: true },
             { id: "format.italic", label: "Italic", shortcut: root.primary-mod + "+I", checked: root.is-italic, checkable: true, enabled: true },
             { id: "format.underline", label: "Underline", shortcut: root.primary-mod + "+U", checked: root.is-underline, checkable: true, enabled: true },
@@ -98,19 +101,8 @@ export component WriterToolbarMenu inherits Rectangle {
             { id: "format.align_left", label: "Align Left", shortcut: root.primary-mod + "+Shift+L", checked: root.text-alignment == 0, checkable: true, enabled: true },
             { id: "format.align_center", label: "Align Center", shortcut: root.primary-mod + "+Shift+E", checked: root.text-alignment == 1, checkable: true, enabled: true },
             { id: "format.align_right", label: "Align Right", shortcut: root.primary-mod + "+Shift+R", checked: root.text-alignment == 2, checkable: true, enabled: true },
-            { id: "format.align_justify", label: "Justify", shortcut: root.primary-mod + "+Shift+J", checked: root.text-alignment == 3, checkable: true, enabled: true },
-        ] : [
-            { id: "format.bold", label: "Bold", shortcut: root.primary-mod + "+B", checked: root.is-bold, checkable: true, enabled: true },
-            { id: "format.italic", label: "Italic", shortcut: root.primary-mod + "+I", checked: root.is-italic, checkable: true, enabled: true },
-            { id: "format.underline", label: "Underline", shortcut: root.primary-mod + "+U", checked: root.is-underline, checkable: true, enabled: true },
-            { id: "format.strikethrough", label: "Strikethrough", shortcut: root.primary-mod + "+Shift+X", checked: root.is-strikethrough, checkable: true, enabled: true },
-            { id: "writer.style.color", label: "Text Color", shortcut: "", checked: WriterFormatState.foreground-color != "" && !WriterFormatState.foreground-color-mixed, checkable: true, enabled: WriterFormatState.color-formatting-available },
-            { id: "writer.style.superscript", label: "Superscript", shortcut: root.primary-mod + "+Shift+.", checked: WriterFormatState.superscript-selected, checkable: true, enabled: WriterFormatState.inline-formatting-available },
-            { id: "writer.style.subscript", label: "Subscript", shortcut: root.primary-mod + "+Shift+,", checked: WriterFormatState.subscript-selected, checkable: true, enabled: WriterFormatState.inline-formatting-available },
-            { id: "format.align_left", label: "Align Left", shortcut: root.primary-mod + "+Shift+L", checked: root.text-alignment == 0, checkable: true, enabled: true },
-            { id: "format.align_center", label: "Align Center", shortcut: root.primary-mod + "+Shift+E", checked: root.text-alignment == 1, checkable: true, enabled: true },
-            { id: "format.align_right", label: "Align Right", shortcut: root.primary-mod + "+Shift+R", checked: root.text-alignment == 2, checkable: true, enabled: true },
-        ])
+            { id: "format.align_justify", label: "Justify", shortcut: root.primary-mod + "+Shift+J", checked: root.text-alignment == 3, checkable: true, enabled: WriterFormatState.justify-available },
+        ]
         : root.kind == 5 ? [
             { id: "paragraph.body", label: "Body", shortcut: root.primary-mod + "+" + root.alt-mod + "+0", checked: root.heading-level == 0, checkable: true, enabled: true },
             { id: "paragraph.h1", label: "Heading 1", shortcut: root.primary-mod + "+" + root.alt-mod + "+1", checked: root.heading-level == 1, checkable: true, enabled: true },

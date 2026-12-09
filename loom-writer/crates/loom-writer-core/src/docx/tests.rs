@@ -611,37 +611,43 @@ fn docx_list_marker_indents_do_not_become_user_paragraph_indents() {
 }
 
 #[test]
-fn malformed_or_unrepresented_docx_paragraph_layout_is_rejected() {
+fn unrepresented_docx_paragraph_layout_degrades_instead_of_rejecting() {
+    // Invalid twips, exact line rules, firstLine+hanging, and table-cell
+    // spacing (every LibreOffice-saved table) are presentation details:
+    // the text imports and the unmodeled attribute drops (issue #103).
     let cases = [
-        (
-            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:pPr><w:spacing w:before="invalid"/></w:pPr><w:r><w:t>text</w:t></w:r></w:p></w:body></w:document>"#,
-            "integer number of twips",
-        ),
-        (
-            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:pPr><w:spacing w:line="360" w:lineRule="exact"/></w:pPr><w:r><w:t>text</w:t></w:r></w:p></w:body></w:document>"#,
-            "exact or minimum line spacing",
-        ),
-        (
-            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:pPr><w:ind w:firstLine="180" w:hanging="120"/></w:pPr><w:r><w:t>text</w:t></w:r></w:p></w:body></w:document>"#,
-            "both firstLine and hanging",
-        ),
-        (
-            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:tbl><w:tr><w:tc><w:p><w:pPr><w:spacing w:before="20"/></w:pPr><w:r><w:t>cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>"#,
-            "spacing and indents in DOCX table cells",
-        ),
+        r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:pPr><w:spacing w:before="invalid"/></w:pPr><w:r><w:t>text</w:t></w:r></w:p></w:body></w:document>"#,
+        r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:pPr><w:spacing w:line="360" w:lineRule="exact"/></w:pPr><w:r><w:t>text</w:t></w:r></w:p></w:body></w:document>"#,
+        r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:pPr><w:ind w:firstLine="180" w:hanging="120"/></w:pPr><w:r><w:t>text</w:t></w:r></w:p></w:body></w:document>"#,
+        r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:tbl><w:tr><w:tc><w:p><w:pPr><w:spacing w:before="20" w:after="0" w:line="240" w:lineRule="auto"/><w:ind w:left="120" w:right="60"/></w:pPr><w:r><w:t>cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>"#,
     ];
-    for (xml, expected_error) in cases {
+    for xml in cases {
         let mut archive = PackageArchive::new();
         archive
             .add("word/document.xml", xml.as_bytes().to_vec())
             .unwrap();
-        let error = super::import_docx(&archive.to_bytes().unwrap())
-            .expect_err("unrepresentable paragraph layout must fail");
+        let imported = super::import_docx(&archive.to_bytes().unwrap())
+            .expect("unmodeled paragraph layout must not reject the document");
+        let all_text: String = imported
+            .blocks
+            .iter()
+            .map(|block| block.text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
         assert!(
-            error.contains(expected_error),
-            "expected {expected_error:?} in error {error:?}"
+            all_text.contains("text") || all_text.contains("cell"),
+            "paragraph text survives degraded layout: {all_text:?}"
         );
     }
+
+    // firstLine and hanging together resolve to the net first-line indent.
+    let hanging_xml = cases[2];
+    let mut archive = PackageArchive::new();
+    archive
+        .add("word/document.xml", hanging_xml.as_bytes().to_vec())
+        .unwrap();
+    let imported = super::import_docx(&archive.to_bytes().unwrap()).expect("import hanging");
+    assert_eq!(imported.blocks[0].style.first_line_indent, 3.0);
 }
 
 #[test]
@@ -915,7 +921,7 @@ fn custom_page_geometry_round_trips_through_docx_import() {
 }
 
 #[test]
-fn docx_import_rejects_malformed_or_section_specific_page_geometry() {
+fn docx_import_rejects_malformed_geometry_and_collapses_sections() {
     let mut document = rich_document();
     document
         .page
@@ -937,8 +943,23 @@ fn docx_import_rejects_malformed_or_section_specific_page_geometry() {
             1,
         )
     });
-    let error = super::import_docx(&multiple_sections).unwrap_err();
-    assert!(error.contains("different page geometry"), "{error}");
+    // Differing section geometry collapses to the last section (the
+    // exported custom geometry) instead of rejecting the document; the
+    // inserted section's text survives as a normal paragraph.
+    let imported = super::import_docx(&multiple_sections).expect("sections collapse");
+    assert_eq!(imported.page, document.page);
+    assert!(
+        imported
+            .blocks
+            .iter()
+            .any(|block| block.text.as_str() == "Second section"),
+        "section-break paragraph text imports: {:?}",
+        imported
+            .blocks
+            .iter()
+            .map(|block| block.text.as_str())
+            .collect::<Vec<_>>()
+    );
 }
 
 #[test]

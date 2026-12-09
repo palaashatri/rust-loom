@@ -1,0 +1,674 @@
+//! Formula expression evaluation and incremental dependency-graph cache.
+
+use std::collections::{HashMap, HashSet};
+
+use crate::{
+    eval_context, functions, functions_util, parse_formula, parse_literal, workbook, BinOp,
+    CalcError, CellRange, CellRef, Expr, Sheet, Value,
+};
+
+/// Collect cell and range dependencies touched by an expression without
+/// materializing every coordinate inside a range.
+pub(crate) fn collect_dep_targets(
+    e: &Expr,
+    cells: &mut HashSet<CellRef>,
+    ranges: &mut Vec<CellRange>,
+) {
+    match e {
+        Expr::Cell(r) => {
+            cells.insert(*r);
+        }
+        Expr::Range { start, end } => {
+            ranges.push(CellRange::new(*start, *end));
+        }
+        Expr::Unary(x) => collect_dep_targets(x, cells, ranges),
+        Expr::Binary { lhs, rhs, .. } => {
+            collect_dep_targets(lhs, cells, ranges);
+            collect_dep_targets(rhs, cells, ranges);
+        }
+        Expr::Func { args, .. } => {
+            for a in args {
+                collect_dep_targets(a, cells, ranges);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Evaluate an expression against a resolved-cell lookup.
+pub(crate) fn eval_expr(e: &Expr, lookup: &dyn Fn(CellRef) -> Value) -> Value {
+    match e {
+        Expr::Number(n) => Value::Number(*n),
+        Expr::Text(s) => Value::Text(s.clone()),
+        Expr::Bool(b) => Value::Bool(*b),
+        Expr::Error(error) => Value::Error(*error),
+        Expr::Cell(r) => lookup(*r),
+        Expr::SheetCell { .. } | Expr::SheetRange { .. } => Value::Error(CalcError::Ref),
+        Expr::Range { start, end: _ } => lookup(*start),
+        Expr::Unary(x) => match operand_value(x, lookup) {
+            Value::Array(items, rows, cols) => {
+                let negated = items.into_iter().map(negate).collect();
+                collapse_array(negated, rows, cols)
+            }
+            scalar => negate(scalar),
+        },
+        Expr::Binary { lhs, op, rhs } => {
+            let l = operand_value(lhs, lookup);
+            let r = operand_value(rhs, lookup);
+            if matches!(l, Value::Array(..)) || matches!(r, Value::Array(..)) {
+                broadcast(&l, *op, &r)
+            } else {
+                eval_binary(&l, *op, &r)
+            }
+        }
+        Expr::Func { name, args } => eval_function(name, args, lookup),
+        Expr::Name(_) => Value::Error(CalcError::Name),
+        Expr::Constant(value) => value.clone(),
+        Expr::ArrayConst { rows } => {
+            let nrows = rows.len();
+            let ncols = rows.first().map_or(0, Vec::len);
+            let mut flat = Vec::with_capacity(nrows * ncols);
+            for row in rows {
+                for expr in row {
+                    flat.push(eval_expr(expr, lookup));
+                }
+            }
+            if nrows == 1 && ncols == 1 {
+                flat.into_iter().next().unwrap_or(Value::Empty)
+            } else {
+                Value::Array(flat, nrows, ncols)
+            }
+        }
+        Expr::Missing => Value::Empty,
+    }
+}
+
+fn operand_value(expr: &Expr, lookup: &dyn Fn(CellRef) -> Value) -> Value {
+    match expr {
+        Expr::Range { start, end } => {
+            let area = eval_context::range_area(*start, *end);
+            if area > eval_context::MAX_DENSE_RANGE_CELLS
+                || eval_context::consume_ops(area).is_err()
+            {
+                return Value::Error(CalcError::Num);
+            }
+            let (top, bottom) = (start.row.min(end.row), start.row.max(end.row));
+            let (left, right) = (start.col.min(end.col), start.col.max(end.col));
+            let mut items = Vec::with_capacity(area);
+            for row in top..=bottom {
+                for col in left..=right {
+                    items.push(lookup(CellRef { row, col }));
+                }
+            }
+            Value::Array(
+                items,
+                (bottom - top + 1) as usize,
+                (right - left + 1) as usize,
+            )
+        }
+        other => eval_expr(other, lookup),
+    }
+}
+
+fn negate(value: Value) -> Value {
+    match functions_util::to_number(value) {
+        Ok(n) => Value::Number(0.0 - n),
+        Err(error) => Value::Error(error),
+    }
+}
+
+fn collapse_array(mut items: Vec<Value>, rows: usize, cols: usize) -> Value {
+    if items.len() == 1 {
+        items.remove(0)
+    } else {
+        Value::Array(items, rows, cols)
+    }
+}
+
+fn broadcast(left: &Value, op: BinOp, right: &Value) -> Value {
+    fn shape(v: &Value) -> (&[Value], usize, usize) {
+        match v {
+            Value::Array(items, rows, cols) => (items.as_slice(), *rows, *cols),
+            scalar => (std::slice::from_ref(scalar), 1, 1),
+        }
+    }
+    let (litems, lrows, lcols) = shape(left);
+    let (ritems, rrows, rcols) = shape(right);
+    let extent = |a: usize, b: usize| {
+        if a == b || b == 1 {
+            a
+        } else if a == 1 {
+            b
+        } else {
+            a.max(b)
+        }
+    };
+    let (rows, cols) = (extent(lrows, rrows), extent(lcols, rcols));
+    let pick = |items: &[Value], r: usize, c: usize, nrows: usize, ncols: usize| {
+        let (r, c) = (
+            if nrows == 1 { 0 } else { r },
+            if ncols == 1 { 0 } else { c },
+        );
+        if r < nrows && c < ncols {
+            items[r * ncols + c].clone()
+        } else {
+            Value::Error(CalcError::NA)
+        }
+    };
+    let mut out = Vec::with_capacity(rows * cols);
+    for r in 0..rows {
+        for c in 0..cols {
+            let l = pick(litems, r, c, lrows, lcols);
+            let rt = pick(ritems, r, c, rrows, rcols);
+            out.push(eval_binary(&l, op, &rt));
+        }
+    }
+    collapse_array(out, rows, cols)
+}
+
+fn num(v: &Value) -> Result<f64, CalcError> {
+    functions_util::to_number(v.clone())
+}
+
+fn concat_text(v: &Value) -> Option<String> {
+    match v {
+        Value::Text(s) => Some(s.clone()),
+        Value::Number(n) => {
+            let rounded: f64 = format!("{:.14e}", n).parse().unwrap_or(*n);
+            Some(Value::Number(rounded).display())
+        }
+        Value::Bool(b) => Some(if *b { "TRUE" } else { "FALSE" }.to_string()),
+        Value::Empty | Value::Sparkline(_, _) => Some(String::new()),
+        _ => None,
+    }
+}
+
+fn compare_scalars(l: &Value, r: &Value) -> Option<std::cmp::Ordering> {
+    use std::cmp::Ordering;
+    fn rank(v: &Value) -> u8 {
+        match v {
+            Value::Text(_) => 1,
+            Value::Bool(_) => 2,
+            Value::Sparkline(..) => 3,
+            _ => 0,
+        }
+    }
+    match (l, r) {
+        (Value::Array(..), _) | (_, Value::Array(..)) => None,
+        (Value::Number(a), Value::Number(b)) => {
+            functions_util::clean(*a).partial_cmp(&functions_util::clean(*b))
+        }
+        (Value::Text(a), Value::Text(b)) => Some(a.to_lowercase().cmp(&b.to_lowercase())),
+        (Value::Bool(a), Value::Bool(b)) => Some(a.cmp(b)),
+        (Value::Sparkline(k1, v1), Value::Sparkline(k2, v2)) => {
+            Some(k1.as_str().cmp(k2.as_str()).then_with(|| {
+                v1.iter()
+                    .zip(v2.iter())
+                    .find_map(|(a, b)| {
+                        let ord = a.total_cmp(b);
+                        (ord != Ordering::Equal).then_some(ord)
+                    })
+                    .unwrap_or_else(|| v1.len().cmp(&v2.len()))
+            }))
+        }
+        (Value::Empty, Value::Empty) => Some(Ordering::Equal),
+        (Value::Empty, other) => compare_scalars(&blank_like(other), other),
+        (other, Value::Empty) => compare_scalars(other, &blank_like(other)),
+        _ => Some(rank(l).cmp(&rank(r))),
+    }
+}
+
+fn blank_like(other: &Value) -> Value {
+    match other {
+        Value::Text(_) => Value::Text(String::new()),
+        Value::Bool(_) => Value::Bool(false),
+        _ => Value::Number(0.0),
+    }
+}
+
+fn eval_binary(l: &Value, op: BinOp, r: &Value) -> Value {
+    if let Value::Error(_) = l {
+        return l.clone();
+    }
+    if let Value::Error(_) = r {
+        return r.clone();
+    }
+    if op == BinOp::Concat {
+        return match (concat_text(l), concat_text(r)) {
+            (Some(a), Some(b)) => Value::Text(a + &b),
+            _ => Value::Error(CalcError::Value),
+        };
+    }
+    if matches!(
+        op,
+        BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Gt | BinOp::Le | BinOp::Ge
+    ) {
+        let Some(order) = compare_scalars(l, r) else {
+            return Value::Error(CalcError::Value);
+        };
+        return Value::Bool(match op {
+            BinOp::Eq => order == std::cmp::Ordering::Equal,
+            BinOp::Ne => order != std::cmp::Ordering::Equal,
+            BinOp::Lt => order == std::cmp::Ordering::Less,
+            BinOp::Gt => order == std::cmp::Ordering::Greater,
+            BinOp::Le => order != std::cmp::Ordering::Greater,
+            _ => order != std::cmp::Ordering::Less,
+        });
+    }
+    let ln = match num(l) {
+        Ok(n) => n,
+        Err(_) => return Value::Error(CalcError::Value),
+    };
+    let rn = match num(r) {
+        Ok(n) => n,
+        Err(_) => return Value::Error(CalcError::Value),
+    };
+    match op {
+        BinOp::Add => finite(ln + rn),
+        BinOp::Sub => finite(ln - rn),
+        BinOp::Mul => finite(ln * rn),
+        BinOp::Div => {
+            if rn == 0.0 {
+                Value::Error(CalcError::DivZero)
+            } else {
+                finite(ln / rn)
+            }
+        }
+        BinOp::Pow => match functions_util::excel_pow(ln, rn) {
+            Ok(n) => Value::Number(n),
+            Err(error) => Value::Error(error),
+        },
+        _ => Value::Error(CalcError::Value),
+    }
+}
+
+fn finite(n: f64) -> Value {
+    if n.is_finite() {
+        Value::Number(n)
+    } else {
+        Value::Error(CalcError::Num)
+    }
+}
+
+fn push_flattened(value: Value, out: &mut Vec<Value>) {
+    match value {
+        Value::Array(items, _, _) => {
+            for item in items {
+                push_flattened(item, out);
+            }
+        }
+        scalar => out.push(scalar),
+    }
+}
+
+fn eval_function(name: &str, args: &[Expr], lookup: &dyn Fn(CellRef) -> Value) -> Value {
+    if let Some(res) = functions::eval_extended_function(name, args, lookup) {
+        return res;
+    }
+    let mut values: Vec<Value> = Vec::new();
+    for a in args {
+        match a {
+            Expr::Range { start, end } => {
+                if let Some(occupied) = eval_context::occupied_in_range(*start, *end) {
+                    if eval_context::consume_ops(occupied.len()).is_err() {
+                        return Value::Error(CalcError::Num);
+                    }
+                    for cell in occupied {
+                        values.push(lookup(cell));
+                    }
+                } else {
+                    let area = eval_context::range_area(*start, *end);
+                    if area > eval_context::MAX_DENSE_RANGE_CELLS {
+                        return Value::Error(CalcError::Num);
+                    }
+                    for row in start.row.min(end.row)..=start.row.max(end.row) {
+                        for col in start.col.min(end.col)..=start.col.max(end.col) {
+                            values.push(lookup(CellRef { row, col }));
+                        }
+                    }
+                }
+            }
+            Expr::Func { .. } if functions_util::is_indirect(a) => {
+                // Aggregations over INDIRECT("A:A") sparse-iterate the target
+                // range instead of taking its top-left cell.
+                match functions_util::indirect_target(a, lookup) {
+                    Some(Ok(functions_util::IndirectTarget::Cell(r))) => values.push(lookup(r)),
+                    Some(Ok(functions_util::IndirectTarget::Range(start, end))) => {
+                        if let Some(occupied) = eval_context::occupied_in_range(start, end) {
+                            if eval_context::consume_ops(occupied.len()).is_err() {
+                                return Value::Error(CalcError::Num);
+                            }
+                            for cell in occupied {
+                                values.push(lookup(cell));
+                            }
+                        } else {
+                            let area = eval_context::range_area(start, end);
+                            if area > eval_context::MAX_DENSE_RANGE_CELLS {
+                                return Value::Error(CalcError::Num);
+                            }
+                            for row in start.row.min(end.row)..=start.row.max(end.row) {
+                                for col in start.col.min(end.col)..=start.col.max(end.col) {
+                                    values.push(lookup(CellRef { row, col }));
+                                }
+                            }
+                        }
+                    }
+                    Some(Err(e)) => return Value::Error(e),
+                    None => unreachable!("is_indirect checked above"),
+                }
+            }
+            _ => push_flattened(eval_expr(a, lookup), &mut values),
+        }
+    }
+    match name {
+        "ABS" => {
+            if values.len() != 1 {
+                return Value::Error(CalcError::Value);
+            }
+            match num(&values[0]) {
+                Ok(n) => Value::Number(n.abs()),
+                Err(error) => Value::Error(error),
+            }
+        }
+        "CONCAT" | "CONCATENATE" => {
+            let mut s = String::new();
+            for v in &values {
+                match v {
+                    Value::Text(t) => s.push_str(t),
+                    Value::Number(n) => s.push_str(&Value::Number(*n).display()),
+                    Value::Bool(_) => s.push_str(&v.display()),
+                    Value::Empty | Value::Sparkline(_, _) => {}
+                    Value::Array(_, _, _) => return Value::Error(CalcError::Value),
+                    Value::Error(_) => return v.clone(),
+                }
+            }
+            Value::Text(s)
+        }
+        "COUNTA" => {
+            let mut count = 0.0;
+            for v in &values {
+                if *v != Value::Empty {
+                    count += 1.0;
+                }
+            }
+            Value::Number(count)
+        }
+        "SQRT" => {
+            if values.len() != 1 {
+                return Value::Error(CalcError::Value);
+            }
+            match num(&values[0]) {
+                Ok(n) => {
+                    if n < 0.0 {
+                        Value::Error(CalcError::Num)
+                    } else {
+                        Value::Number(n.sqrt())
+                    }
+                }
+                Err(error) => Value::Error(error),
+            }
+        }
+        "POWER" => {
+            if values.len() != 2 {
+                return Value::Error(CalcError::Value);
+            }
+            match (num(&values[0]), num(&values[1])) {
+                (Ok(base), Ok(exp)) => match functions_util::excel_pow(base, exp) {
+                    Ok(n) => Value::Number(n),
+                    Err(error) => Value::Error(error),
+                },
+                _ => Value::Error(CalcError::Value),
+            }
+        }
+        "MOD" => {
+            if values.len() != 2 {
+                return Value::Error(CalcError::Value);
+            }
+            match (num(&values[0]), num(&values[1])) {
+                (Ok(n), Ok(d)) => {
+                    if d == 0.0 {
+                        Value::Error(CalcError::DivZero)
+                    } else {
+                        let r = n % d;
+                        Value::Number(if r != 0.0 && (r < 0.0) != (d < 0.0) {
+                            r + d
+                        } else {
+                            r
+                        })
+                    }
+                }
+                _ => Value::Error(CalcError::Value),
+            }
+        }
+        "FLOOR" | "CEILING" => {
+            if values.len() != 2 {
+                return Value::Error(CalcError::Value);
+            }
+            let (x, sig) = match (num(&values[0]), num(&values[1])) {
+                (Ok(x), Ok(sig)) => (x, sig),
+                _ => return Value::Error(CalcError::Value),
+            };
+            let floor = name == "FLOOR";
+            if sig == 0.0 {
+                return if floor {
+                    Value::Error(CalcError::DivZero)
+                } else {
+                    Value::Number(0.0)
+                };
+            }
+            if x > 0.0 && sig < 0.0 {
+                return Value::Error(CalcError::Num);
+            }
+            let q = functions_util::clean(x / sig);
+            Value::Number(if floor { q.floor() } else { q.ceil() } * sig)
+        }
+        _ => Value::Error(CalcError::Name),
+    }
+}
+
+/// A resolved cell value plus its formula dependencies (for auditing).
+#[derive(Debug, Clone)]
+pub struct EvaluatedCell {
+    /// Final value.
+    pub value: Value,
+}
+
+/// Evaluate a sheet, returning a map of raw -> resolved value for every cell.
+pub fn evaluate(sheet: &Sheet) -> HashMap<CellRef, Value> {
+    workbook::evaluate_workbook(std::slice::from_ref(sheet))
+        .into_iter()
+        .next()
+        .unwrap_or_default()
+}
+
+/// Cached dependency graph and values for incremental recalculation.
+#[derive(Debug, Clone, Default)]
+pub struct CalculationCache {
+    /// Last resolved values.
+    pub values: HashMap<CellRef, Value>,
+    dependencies: HashMap<CellRef, HashSet<CellRef>>,
+    dependents: HashMap<CellRef, HashSet<CellRef>>,
+    range_dependents: Vec<(CellRange, CellRef)>,
+}
+
+impl CalculationCache {
+    /// Performs a full calculation and dependency-graph rebuild.
+    pub fn rebuild(&mut self, sheet: &Sheet) {
+        self.values = evaluate(sheet);
+        let (dependencies, dependents, range_dependents) = dependency_graph(sheet);
+        self.dependencies = dependencies;
+        self.dependents = dependents;
+        self.range_dependents = range_dependents;
+    }
+
+    /// Recalculates changed cells and their transitive dependents.
+    pub fn recalculate(&mut self, sheet: &Sheet, changed: &[CellRef]) -> HashSet<CellRef> {
+        let _guard = eval_context::enter_session(std::slice::from_ref(sheet), 0);
+        let (dependencies, dependents, range_dependents) = dependency_graph(sheet);
+        self.dependencies = dependencies;
+        self.dependents = dependents;
+        self.range_dependents = range_dependents;
+        let mut affected: HashSet<CellRef> = changed.iter().copied().collect();
+        let mut queue: Vec<CellRef> = changed.to_vec();
+        while let Some(cell) = queue.pop() {
+            if let Some(next) = self.dependents.get(&cell) {
+                for dependent in next {
+                    if affected.insert(*dependent) {
+                        queue.push(*dependent);
+                    }
+                }
+            }
+            for (range, dependent) in &self.range_dependents {
+                if range.contains(cell) && affected.insert(*dependent) {
+                    queue.push(*dependent);
+                }
+            }
+        }
+        for cell in &affected {
+            self.values.remove(cell);
+        }
+        let mut remaining = affected.clone();
+        let mut progress = true;
+        while progress && !remaining.is_empty() {
+            progress = false;
+            let mut ready: Vec<CellRef> = remaining
+                .iter()
+                .copied()
+                .filter(|cell| {
+                    self.dependencies
+                        .get(cell)
+                        .map(|deps| deps.iter().all(|dep| !remaining.contains(dep)))
+                        .unwrap_or(true)
+                })
+                .collect();
+            ready.sort();
+            for cell in ready {
+                let lookup = |reference: CellRef| {
+                    self.values.get(&reference).cloned().unwrap_or(Value::Empty)
+                };
+                let value = recalc_cell_value(sheet, cell, &lookup);
+                self.values.insert(cell, value);
+                remaining.remove(&cell);
+                progress = true;
+            }
+        }
+        enum Frame {
+            Expand(CellRef),
+            Evaluate(CellRef),
+        }
+        let mut roots: Vec<CellRef> = remaining.iter().copied().collect();
+        roots.sort();
+        let mut stack: Vec<Frame> = roots.into_iter().rev().map(Frame::Expand).collect();
+        let mut visiting = HashSet::new();
+        let mut evaluated = HashSet::new();
+        while let Some(frame) = stack.pop() {
+            match frame {
+                Frame::Expand(cell) => {
+                    if evaluated.contains(&cell) {
+                        continue;
+                    }
+                    if !visiting.insert(cell) {
+                        self.values.insert(cell, Value::Error(CalcError::Circular));
+                        evaluated.insert(cell);
+                        continue;
+                    }
+                    stack.push(Frame::Evaluate(cell));
+                    if let Some(dependencies) = self.dependencies.get(&cell) {
+                        let mut ordered: Vec<CellRef> = dependencies
+                            .iter()
+                            .copied()
+                            .filter(|dependency| remaining.contains(dependency))
+                            .collect();
+                        ordered.sort();
+                        for dependency in ordered.into_iter().rev() {
+                            stack.push(Frame::Expand(dependency));
+                        }
+                    }
+                }
+                Frame::Evaluate(cell) => {
+                    visiting.remove(&cell);
+                    if evaluated.contains(&cell) {
+                        continue;
+                    }
+                    evaluated.insert(cell);
+                    let lookup = |reference: CellRef| {
+                        self.values.get(&reference).cloned().unwrap_or(Value::Empty)
+                    };
+                    let value = recalc_cell_value(sheet, cell, &lookup);
+                    self.values.insert(cell, value);
+                }
+            }
+        }
+        affected
+    }
+}
+
+/// Evaluate one cell for the incremental cache, falling back to the imported
+/// cached value when the formula cannot be parsed or named (mirrors
+/// `workbook::evaluate_workbook`).
+fn recalc_cell_value(sheet: &Sheet, cell: CellRef, lookup: &dyn Fn(CellRef) -> Value) -> Value {
+    match sheet.cells.get(&cell) {
+        None => Value::Empty,
+        Some(raw) if raw.text => Value::Text(raw.raw.clone()),
+        Some(raw) if !raw.is_formula() => parse_literal(&raw.raw),
+        Some(raw) => {
+            let cached = raw
+                .cached_value
+                .as_ref()
+                .map(crate::CachedFormulaValue::to_value);
+            match parse_formula(raw.raw[1..].trim()) {
+                Ok(formula) => {
+                    eval_context::set_active_cell(0, Some(cell));
+                    let value = workbook::formula_result(eval_expr(&formula.root, lookup));
+                    match value {
+                        Value::Error(CalcError::Parse | CalcError::Name) => cached.unwrap_or(value),
+                        other => other,
+                    }
+                }
+                Err(error @ (CalcError::Parse | CalcError::Name)) => {
+                    cached.unwrap_or(Value::Error(error))
+                }
+                Err(error) => Value::Error(error),
+            }
+        }
+    }
+}
+
+type DepGraph = (
+    HashMap<CellRef, HashSet<CellRef>>,
+    HashMap<CellRef, HashSet<CellRef>>,
+    Vec<(CellRange, CellRef)>,
+);
+
+fn dependency_graph(sheet: &Sheet) -> DepGraph {
+    let mut dependencies = HashMap::new();
+    let mut dependents: HashMap<CellRef, HashSet<CellRef>> = HashMap::new();
+    let mut range_dependents: Vec<(CellRange, CellRef)> = Vec::new();
+    for (cell_ref, cell) in &sheet.cells {
+        if !cell.is_formula() {
+            dependencies.insert(*cell_ref, HashSet::new());
+            continue;
+        }
+        let mut refs = HashSet::new();
+        let mut ranges = Vec::new();
+        if let Ok(formula) = parse_formula(cell.raw[1..].trim()) {
+            collect_dep_targets(&formula.root, &mut refs, &mut ranges);
+        }
+        for dependency in &refs {
+            dependents.entry(*dependency).or_default().insert(*cell_ref);
+        }
+        for range in ranges {
+            range_dependents.push((range, *cell_ref));
+            // Every occupied precedent in the range (literal or formula) is a
+            // real dependency for ordering: cost is proportional to stored
+            // cells in the range, never to its area. Omitting literal
+            // precedents let a dependent evaluate in the same ready batch as
+            // (and before) the changed literal it reads.
+            for (dep, _) in sheet.cells.iter_range(range.start, range.end) {
+                refs.insert(*dep);
+            }
+        }
+        dependencies.insert(*cell_ref, refs);
+    }
+    (dependencies, dependents, range_dependents)
+}

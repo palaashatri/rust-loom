@@ -77,7 +77,7 @@ fn query_live_palette(app: &WriterApp, state: &Rc<GuiState>, query: &str) -> Vec
         .collect()
 }
 
-fn assert_justify_not_offered(app: &WriterApp, state: &Rc<GuiState>, context: &str) {
+fn assert_justify_unavailable_but_present(app: &WriterApp, state: &Rc<GuiState>, context: &str) {
     {
         let registry = state.registry.lock().expect("command registry");
         for command in ["writer.align.justify", "writer.align.justify-all"] {
@@ -106,10 +106,12 @@ fn assert_justify_not_offered(app: &WriterApp, state: &Rc<GuiState>, context: &s
     app.set_show_inspector(true);
     app.set_toolbar_menu(4);
     let _ = snapshot_component(app, 1280.0, 800.0, 1.0).expect("render alignment surfaces");
-    assert_eq!(
-        ElementHandle::find_by_accessible_label(app, "Justify").count(),
-        0,
-        "{context}: neither inspector nor Text menu should expose Justify"
+    // #111: the alignment control and Format menu keep a stable shape —
+    // Justify is always listed, disabled (registry + menu item) when the
+    // selection cannot be justified, instead of appearing/disappearing.
+    assert!(
+        ElementHandle::find_by_accessible_label(app, "Justify").count() >= 1,
+        "{context}: Justify stays listed in inspector and Text menu, disabled"
     );
 }
 
@@ -118,7 +120,7 @@ fn object_only_selection_does_not_offer_or_apply_justify() {
     for kind in ["table", "image", "chart"] {
         let document = object_only_document(kind);
         let (app, state) = app_with_document(document);
-        assert_justify_not_offered(&app, &state, kind);
+        assert_justify_unavailable_but_present(&app, &state, kind);
 
         let before = state.current.borrow().clone();
         app.invoke_select_alignment(3);

@@ -12,5 +12,6 @@ loom-color.workspace = true
 loom-fonts.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+loom-vision-core.workspace = true
 
 image.workspace = true

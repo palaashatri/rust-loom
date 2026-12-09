@@ -56,6 +56,7 @@ pub(super) fn run_journey(args: &Args, out_dir: &str) -> Result<(), String> {
     }
     let initial_clock = clock_for_document(&document);
     let state = GuiState {
+        saved: RefCell::new(document.clone()),
         current: RefCell::new(document),
         clock: RefCell::new(initial_clock),
         history: RefCell::new(MotionHistory::default()),
@@ -67,6 +68,7 @@ pub(super) fn run_journey(args: &Args, out_dir: &str) -> Result<(), String> {
         composition_filter: FileFilter::new("Loom Motion composition", ["loommotion"])
             .map_err(|error| error.to_string())?,
         svg_filter: FileFilter::new("SVG image", ["svg"]).map_err(|error| error.to_string())?,
+        png_filter: FileFilter::new("PNG image", ["png"]).map_err(|error| error.to_string())?,
     };
     // Keep transport and sampled state aligned with the edited document.
     *state.clock.borrow_mut() = clock_for_document(&state.current.borrow());

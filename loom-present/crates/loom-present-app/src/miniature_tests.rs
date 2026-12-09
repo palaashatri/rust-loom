@@ -182,8 +182,10 @@ const LONG_BODY: &str = "Revenue grew in every region this quarter, and the new 
     support and sales teams are on track to meet the plan for the next two years. The next \
     review covers pricing, the partner programme, and the budget for the hiring that remains.";
 
+/// #111: a thumbnail body draws its real text lines instead of grey bars,
+/// so slides stay tellable apart in the navigator.
 #[test]
-fn a_thumbnail_body_draws_one_bar_per_line_its_text_would_take() {
+fn a_thumbnail_body_draws_its_real_text_lines() {
     let s = launched();
     // The Content layout gives the first slide its body placeholder.
     s.app.invoke_apply_template(1);
@@ -222,7 +224,7 @@ fn a_thumbnail_body_draws_one_bar_per_line_its_text_would_take() {
     assert!(short >= 1, "a short body is still drawn");
     assert!(
         long >= short + 2,
-        "a body that takes several lines draws several bars: {short} for one line, {long} for the long text"
+        "a body that takes several lines draws several text lines: {short} for one line, {long} for the long text"
     );
 }
 
@@ -276,12 +278,15 @@ fn the_slide_number_grows_with_text_scale() {
         Theme::get(&s.app).set_text_scale(scale);
         let image = snapshot_component(&s.app, 1280.0, 800.0, SCALE).expect("render");
         let row = thumbnail(&s.app, 1, 3);
-        // Inside the row's border, over the number column at its reading start.
+        // Inside the row's border, over the number badge at its reading start
+        // only: the badge is 24px wide at this text scale, and stopping at
+        // its edge keeps the miniature's own text out of the measurement.
         let (p, size) = (row.absolute_position(), row.size());
+        let badge_right = p.x + 4.0 + 24.0 * scale.max(1.0) + 2.0;
         let number = (
             ((p.x + 4.0) * SCALE) as u32,
             ((p.y + 4.0) * SCALE) as u32,
-            ((p.x + 56.0) * SCALE) as u32,
+            (badge_right * SCALE) as u32,
             ((p.y + size.height - 4.0) * SCALE) as u32,
         );
         heights.push(ink_height(&image, number));

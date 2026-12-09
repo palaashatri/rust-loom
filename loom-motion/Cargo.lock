@@ -3062,6 +3062,7 @@ dependencies = [
 name = "loom-motion-app"
 version = "0.1.0"
 dependencies = [
+ "image",
  "loom-desktop",
  "loom-motion-core",
  "loom-production",

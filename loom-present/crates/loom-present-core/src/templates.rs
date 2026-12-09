@@ -470,17 +470,51 @@ pub fn document_from_template(template_id: &str, title: &str) -> PresentationDoc
                 ..Default::default()
             },
         ));
-        slide2.elements.push(make_elem(
-            "body-2",
-            ElementType::BodyText,
-            "Summarize key metrics, milestones, and takeaways.",
-            (350.0, 140.0, 590.0, 320.0),
-            ElementStyle {
-                color: Some(desc.theme.ink.clone()),
-                font_family: Some(desc.theme.body_font.clone()),
-                ..Default::default()
-            },
-        ));
+        // The Quarterly Review and Data Report previews draw a four-bar
+        // chart; the created deck must contain that chart, not only prose
+        // (#92: previews must not promise content the document lacks).
+        if matches!(desc.id, "quarterly-review" | "data-report") {
+            let (series_name, title) = if desc.id == "quarterly-review" {
+                ("Quarterly progress", "Quarterly Progress")
+            } else {
+                ("Measured values", "Measured Values")
+            };
+            slide2.elements.push(SlideElement::new_chart(
+                "chart-2",
+                350.0,
+                140.0,
+                590.0,
+                320.0,
+                loom_objects::chart::Chart::from_data(
+                    "chart-2",
+                    Some(title.to_string()),
+                    loom_objects::chart::ChartType::Bar,
+                    vec![
+                        "Q1".to_string(),
+                        "Q2".to_string(),
+                        "Q3".to_string(),
+                        "Q4".to_string(),
+                    ],
+                    vec![loom_objects::chart::ChartSeries {
+                        name: series_name.to_string(),
+                        values: vec![55.0, 80.0, 65.0, 100.0],
+                        color: None,
+                    }],
+                ),
+            ));
+        } else {
+            slide2.elements.push(make_elem(
+                "body-2",
+                ElementType::BodyText,
+                "Summarize key metrics, milestones, and takeaways.",
+                (350.0, 140.0, 590.0, 320.0),
+                ElementStyle {
+                    color: Some(desc.theme.ink.clone()),
+                    font_family: Some(desc.theme.body_font.clone()),
+                    ..Default::default()
+                },
+            ));
+        }
         doc.slides = vec![slide1, slide2];
     } else if desc.id == "two-columns" {
         slide1.elements.clear();
@@ -634,6 +668,68 @@ mod tests {
         let run = &session.document.slides[0].elements[1].runs[0];
         assert_eq!(run.color.as_deref(), Some("#F8FAFC"));
         assert_eq!(run.font_family.as_deref(), Some("Inter"));
+    }
+
+    /// #92: the Quarterly Review / Data Report previews draw a four-bar
+    /// chart, so the created decks must contain that chart element.
+    #[test]
+    fn chart_preview_templates_create_the_chart_the_preview_shows() {
+        for id in ["quarterly-review", "data-report"] {
+            let doc = document_from_template(id, "T");
+            let chart_element = doc.slides[1]
+                .elements
+                .iter()
+                .find(|element| element.element_type == ElementType::Chart)
+                .unwrap_or_else(|| panic!("{id} slide 2 must contain its previewed chart"));
+            let chart = chart_element.chart().expect("chart element parses");
+            assert_eq!(
+                chart.chart_type,
+                loom_objects::chart::ChartType::Bar,
+                "{id}"
+            );
+            assert_eq!(chart.categories.len(), 4, "{id} preview shows four bars");
+            assert_eq!(chart.series.len(), 1, "{id}");
+            assert_eq!(chart.series[0].values.len(), 4, "{id}");
+        }
+
+        // Templates whose previews show no chart must not gain one silently.
+        for id in ["executive-pitch", "product-launch", "title-content"] {
+            let doc = document_from_template(id, "T");
+            assert!(
+                doc.slides
+                    .iter()
+                    .flat_map(|slide| &slide.elements)
+                    .all(|element| element.element_type != ElementType::Chart),
+                "{id} preview shows no chart, so the created deck must not either"
+            );
+        }
+    }
+
+    /// #92: every rich template's preview draws the top accent bar, so the
+    /// created first slide carries it in the theme accent color.
+    #[test]
+    fn rich_templates_create_the_accent_bar_the_preview_shows() {
+        let catalog = template_catalog();
+        for desc in &catalog {
+            if matches!(
+                desc.id,
+                "blank" | "title-content" | "two-columns" | "image-text"
+            ) {
+                continue;
+            }
+            let doc = document_from_template(desc.id, "T");
+            let bar = doc.slides[0]
+                .elements
+                .iter()
+                .find(|element| element.id == "accent-bar-1")
+                .unwrap_or_else(|| panic!("{} preview bar must exist in created deck", desc.id));
+            assert_eq!(
+                bar.style.fill.as_deref(),
+                Some(desc.theme.accent.as_str()),
+                "{}",
+                desc.id
+            );
+        }
     }
 
     #[test]

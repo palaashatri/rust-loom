@@ -395,3 +395,34 @@ fn complex_script_scanner_ignores_matching_axes_and_handles_invalid_or_oversized
         "matching CS axes or skipped invalid/oversized parts must not crash or warn falsely: {warnings:?}"
     );
 }
+
+#[test]
+fn libreoffice_cs_properties_on_latin_runs_do_not_warn_but_arabic_runs_do() {
+    // Issue #105: LibreOffice writes `w:cs` fonts (and the other *Cs axes)
+    // on ordinary Latin runs. The warning must fire only when the run
+    // actually carries complex-script text.
+    let properties = "<w:rPr><w:rFonts w:ascii=\"Calibri\" w:hAnsi=\"Calibri\" \
+         w:cs=\"Traditional Arabic\"/><w:bCs/><w:szCs w:val=\"44\"/><w:rtl/></w:rPr>";
+
+    let latin = build_archive_with_parts(
+        &[],
+        &format!("<w:p><w:r>{properties}<w:t>English only</w:t></w:r></w:p>"),
+    );
+    let warnings = inspect_docx_unsupported(&latin).expect("inspect Latin fixture");
+    assert!(
+        !warnings.iter().any(|w| w.contains("Complex-script")),
+        "a w:cs font on Latin text is not a loss: {warnings:?}"
+    );
+
+    let arabic = build_archive_with_parts(
+        &[],
+        &format!(
+            "<w:p><w:r>{properties}<w:t>\u{627}\u{644}\u{639}\u{631}\u{628}\u{64a}\u{629}</w:t></w:r></w:p>"
+        ),
+    );
+    let warnings = inspect_docx_unsupported(&arabic).expect("inspect Arabic fixture");
+    let joined = warnings.join(" | ").to_lowercase();
+    assert!(joined.contains("complex-script"), "{warnings:?}");
+    assert!(joined.contains("w:cs"), "{warnings:?}");
+    assert!(joined.contains("w:bcs"), "{warnings:?}");
+}

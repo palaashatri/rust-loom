@@ -432,10 +432,12 @@ mod tests {
         let out = dir.join("out.loomdoc");
 
         let mut archive = loom_package::zip::PackageArchive::new();
+        // Arabic runs for the genuine complex-script warning (issue #105):
+        // a Latin run with `w:bCs` alone no longer warns.
         let doc_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
   <w:body>
-    <w:p><w:r><w:rPr><w:bCs/></w:rPr><w:t>Hello</w:t></w:r></w:p>
+    <w:p><w:r><w:rPr><w:bCs/></w:rPr><w:t>مرحبا</w:t></w:r></w:p>
   </w:body>
 </w:document>"#;
         archive
@@ -461,6 +463,88 @@ mod tests {
         );
         assert!(warning_text.contains("w:bCs"), "{warning_text}");
         assert!(out.exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn merged_table_cells_survive_import_docx_and_export_md_round_trip() {
+        // Issue #104 end to end through the CLI: a DOCX with gridSpan and
+        // vMerge cells imports with its merges intact, and the Markdown
+        // export shows the merged text once instead of split cells.
+        let dir = temp_dir("merged");
+        let docx = dir.join("merged.docx");
+        let loomdoc = dir.join("merged.loomdoc");
+        let md = dir.join("merged.md");
+
+        let doc_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:tbl>
+      <w:tr>
+        <w:tc><w:tcPr><w:gridSpan w:val="2"/></w:tcPr><w:p><w:r><w:t>merged</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>c</w:t></w:r></w:p></w:tc>
+      </w:tr>
+      <w:tr>
+        <w:tc><w:tcPr><w:vMerge w:val="restart"/></w:tcPr><w:p><w:r><w:t>vmerge</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>b</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>c2</w:t></w:r></w:p></w:tc>
+      </w:tr>
+      <w:tr>
+        <w:tc><w:tcPr><w:vMerge/></w:tcPr><w:p/></w:tc>
+        <w:tc><w:p><w:r><w:t>b2</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>c3</w:t></w:r></w:p></w:tc>
+      </w:tr>
+    </w:tbl>
+  </w:body>
+</w:document>"#;
+        let mut archive = loom_package::zip::PackageArchive::new();
+        archive
+            .add("word/document.xml", doc_xml.as_bytes().to_vec())
+            .unwrap();
+        std::fs::write(&docx, archive.to_bytes().unwrap()).unwrap();
+
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        assert_eq!(
+            run_with(
+                &cli_args(&[
+                    "import-docx",
+                    docx.to_str().unwrap(),
+                    loomdoc.to_str().unwrap(),
+                ]),
+                &mut stdout,
+                &mut stderr,
+            )
+            .unwrap(),
+            0
+        );
+
+        let reloaded = load_document(&std::fs::read(&loomdoc).unwrap()).expect("load imported");
+        let table = reloaded
+            .blocks
+            .iter()
+            .find_map(|block| block.typed_table())
+            .expect("merged table block");
+        assert_eq!(table.cell(0, 0).expect("origin").col_span, 2);
+        assert!(table.is_covered(0, 1));
+        assert_eq!(table.cell(1, 0).expect("origin").row_span, 2);
+        assert!(table.is_covered(2, 0));
+
+        stdout.clear();
+        assert_eq!(
+            run_with(
+                &cli_args(&["export-md", loomdoc.to_str().unwrap(), md.to_str().unwrap(),]),
+                &mut stdout,
+                &mut stderr,
+            )
+            .unwrap(),
+            0
+        );
+        let markdown = std::fs::read_to_string(&md).expect("read exported markdown");
+        assert_eq!(markdown.matches("merged").count(), 1, "{markdown}");
+        assert_eq!(markdown.matches("vmerge").count(), 1, "{markdown}");
+        assert!(markdown.contains("c3"), "{markdown}");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

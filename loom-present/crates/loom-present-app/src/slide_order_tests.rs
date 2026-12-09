@@ -107,11 +107,13 @@ fn ctrl_alt(app: &PresentApp, key: Key) {
 fn move_commands_are_enabled_only_where_the_slide_can_move() {
     let s = launched();
     let app = &s.app;
-    // The Slide menu lists both, with their shortcuts.
+    // The Slide menu lists both, with their shortcuts. macOS leads with the
+    // application menu, shifting the Slide menu to index 5 there.
+    let slide_menu_index = if cfg!(target_os = "macos") { 5 } else { 4 };
     let slide_menu: Vec<(String, String)> = app
         .get_local_menu_items()
         .iter()
-        .filter(|item| item.menu_index == 4 && !item.separator)
+        .filter(|item| item.menu_index == slide_menu_index && !item.separator)
         .map(|item| (item.label.to_string(), item.shortcut.to_string()))
         .collect();
     let (up, down) = if cfg!(target_os = "macos") {

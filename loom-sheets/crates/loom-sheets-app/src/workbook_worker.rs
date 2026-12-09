@@ -856,12 +856,28 @@ fn run_worker(
                 }
 
                 sync_recovery_pause(&shared, recovery, &startup_error);
+                let quarantined = recovery
+                    .as_ref()
+                    .is_some_and(CellEditRecovery::is_crash_loop_quarantined);
+                if quarantined {
+                    recovery_error = Some(
+                        "Previous session crashed while calculating restored changes — auto-calculation paused. Edit or remove the formula to resume.".into(),
+                    );
+                }
                 #[cfg(test)]
                 let evaluation_started = Instant::now();
-                let values = evaluate_workbook(&sheets)
-                    .into_iter()
-                    .nth(active_sheet)
-                    .unwrap_or_default();
+                let values = if quarantined {
+                    HashMap::new()
+                } else {
+                    let v = evaluate_workbook(&sheets)
+                        .into_iter()
+                        .nth(active_sheet)
+                        .unwrap_or_default();
+                    if let Some(rec) = recovery.as_mut() {
+                        rec.mark_recovery_eval_succeeded();
+                    }
+                    v
+                };
                 #[cfg(test)]
                 let evaluation_duration = evaluation_started.elapsed();
 
@@ -917,8 +933,22 @@ fn run_worker(
                     match sheets.get_mut(sheet_index) {
                         Some(sheet) => match raw {
                             Some(raw) => {
-                                sheet.set_raw(cell, raw.clone());
-                                accepted_cell_edits.push((sheet_index, cell, Some(raw)));
+                                // Typed literals get value recognition
+                                // (percent/currency/date/time/fraction,
+                                // leading-apostrophe text); formulas and
+                                // programmatic raws starting with '=' are
+                                // stored verbatim. The journal records the
+                                // stored form so recovery replays identically.
+                                if raw.starts_with('=') {
+                                    sheet.set_raw(cell, raw.clone());
+                                } else {
+                                    sheet.set_user_input(cell, &raw);
+                                }
+                                let stored = sheet
+                                    .raw(cell)
+                                    .map(|s| s.to_string())
+                                    .unwrap_or_else(|| raw.clone());
+                                accepted_cell_edits.push((sheet_index, cell, Some(stored)));
                             }
                             None => {
                                 sheet.clear_cell(cell);
@@ -955,6 +985,7 @@ fn run_worker(
                 let mut recovery_package_duration = Duration::ZERO;
                 #[cfg(test)]
                 let mut recovery_journal_duration = Duration::ZERO;
+                let user_edited = is_replacement || !accepted_cell_edits.is_empty();
                 if let Some(recovery) = recovery.as_mut() {
                     if is_replacement {
                         #[cfg(test)]
@@ -1001,12 +1032,43 @@ fn run_worker(
                     }
                 }
                 sync_recovery_pause(&shared, recovery, &startup_error);
+                // A user edit after a crash-loop quarantine is the escape hatch
+                // the status message promises: clear the in-memory quarantine
+                // and evaluate the *edited* workbook — but re-arm the on-disk
+                // guard for the edited payload first, so if it still crashes,
+                // the next launch re-quarantines under the new fingerprint
+                // instead of alternating crash/clean launches. Successful
+                // evaluation below clears the guard again.
+                if user_edited {
+                    if let Some(rec) = recovery.as_mut() {
+                        match workbook_package_bytes(&sheets, active_sheet) {
+                            Ok(payload) => rec.rearm_recovery_eval(&payload),
+                            Err(_) => rec.mark_recovery_eval_succeeded(),
+                        }
+                    }
+                }
+                let quarantined = recovery
+                    .as_ref()
+                    .is_some_and(CellEditRecovery::is_crash_loop_quarantined);
+                if quarantined {
+                    recovery_error = Some(
+                        "Previous session crashed while calculating restored changes — auto-calculation paused. Edit or remove the formula to resume.".into(),
+                    );
+                }
                 #[cfg(test)]
                 let evaluation_started = Instant::now();
-                let values = evaluate_workbook(&sheets)
-                    .into_iter()
-                    .nth(active_sheet)
-                    .unwrap_or_default();
+                let values = if quarantined {
+                    HashMap::new()
+                } else {
+                    let v = evaluate_workbook(&sheets)
+                        .into_iter()
+                        .nth(active_sheet)
+                        .unwrap_or_default();
+                    if let Some(rec) = recovery.as_mut() {
+                        rec.mark_recovery_eval_succeeded();
+                    }
+                    v
+                };
                 #[cfg(test)]
                 let evaluation_duration = evaluation_started.elapsed();
                 let dirty = workbook_differs_from_baseline(&baseline, &sheets, active_sheet);

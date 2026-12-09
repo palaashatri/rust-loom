@@ -50,7 +50,7 @@ pub(crate) fn run(app: &WriterApp, state: &GuiState) {
     let allowed = state
         .registry
         .lock()
-        .unwrap()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
         .invoke(&CommandInvocation::new(
             COMMAND_ID,
             InvocationSource::Toolbar,

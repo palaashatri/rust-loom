@@ -30,6 +30,10 @@ struct PersistedCell {
     /// files written before this flag existed still load.
     #[serde(default, skip_serializing_if = "is_false")]
     text: bool,
+    /// Imported cached value for a formula Loom cannot evaluate. Optional
+    /// (absent in older files); preserved so the fallback survives Save-As.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cached: Option<crate::CachedFormulaValue>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -314,6 +318,7 @@ fn number_format_as_str(format: NumberFormat) -> &'static str {
         NumberFormat::Number => "number",
         NumberFormat::Scientific => "scientific",
         NumberFormat::DateIso => "date-iso",
+        NumberFormat::Time => "time",
         NumberFormat::PlainText => "plain-text",
     }
 }
@@ -329,6 +334,7 @@ impl From<&Sheet> for PersistedSheet {
                     reference: reference.to_a1(),
                     raw: cell.raw.clone(),
                     text: cell.text,
+                    cached: cell.cached_value.clone(),
                 })
                 .collect(),
             alignments: sheet
@@ -583,6 +589,7 @@ fn parse_number_format(raw: Option<&str>) -> Result<NumberFormat, String> {
         "number" => Ok(NumberFormat::Number),
         "scientific" => Ok(NumberFormat::Scientific),
         "date-iso" => Ok(NumberFormat::DateIso),
+        "time" => Ok(NumberFormat::Time),
         "plain-text" => Ok(NumberFormat::PlainText),
         other => Err(format!("unknown number format {other:?}")),
     }
@@ -658,6 +665,7 @@ fn decode_sheet(raw: PersistedSheet) -> Result<Sheet, String> {
                 crate::Cell {
                     raw: cell.raw,
                     text: cell.text,
+                    cached_value: cell.cached,
                 },
             )
             .is_some()
@@ -1031,6 +1039,42 @@ mod tests {
         let json = r##"{"name":"s","cells":[],"styles":[{"ref":"A1","color":"#12"}]}"##;
         let error = sheet_from_json(json).unwrap_err();
         assert!(error.contains("text color"), "{error}");
+    }
+
+    #[test]
+    fn json_roundtrip_preserves_cached_formula_values() {
+        let mut sheet = Sheet::new("cached");
+        let a1 = CellRef::parse("A1").unwrap();
+        let b1 = CellRef::parse("B1").unwrap();
+        sheet.cells.insert(
+            a1,
+            crate::Cell::with_cached_value(
+                "=WEBSERVICE(\"https://example.com\")",
+                crate::CachedFormulaValue::Text("cached-ok".into()),
+            ),
+        );
+        sheet.cells.insert(
+            b1,
+            crate::Cell::with_cached_value(
+                "=IMPORTDATA(\"x\")",
+                crate::CachedFormulaValue::NumberBits(42.5f64.to_bits()),
+            ),
+        );
+        let json = sheet_to_json(&sheet);
+        assert!(json.contains("cached"), "cached values serialized: {json}");
+        let back = sheet_from_json(&json).unwrap();
+        assert_eq!(
+            back.cells.get(&a1).and_then(|c| c.cached_value.as_ref()),
+            Some(&crate::CachedFormulaValue::Text("cached-ok".into()))
+        );
+        assert_eq!(
+            back.cells.get(&b1).and_then(|c| c.cached_value.as_ref()),
+            Some(&crate::CachedFormulaValue::NumberBits(42.5f64.to_bits()))
+        );
+        // And the restored fallback still evaluates (full-workbook path).
+        let vals = crate::evaluate(&back);
+        assert_eq!(vals.get(&a1), Some(&crate::Value::Text("cached-ok".into())));
+        assert_eq!(vals.get(&b1), Some(&crate::Value::Number(42.5)));
     }
 
     #[test]

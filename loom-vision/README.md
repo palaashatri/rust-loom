@@ -9,11 +9,34 @@ no telemetry, no remote inference, no mandatory model downloads.
 
 ## Status
 
-`FUNCTIONAL_WITH_LIMITATIONS` (0.1.0). Two deterministic CPU reference
-providers ship today: QR decoding (`rqrr`) and image statistics. Model-pack
-handling (manifest parsing, checksum/path/size validation, safe install) is
-complete. ONNX/Candle/GPU backends are `NOT_STARTED` (see
+`FUNCTIONAL_WITH_LIMITATIONS` (0.1.0). Deterministic CPU reference providers
+ship today: QR decoding (`rqrr`), image statistics, Otsu segmentation,
+connected-component document layout, an 8x8 luminance embedding, audio
+analysis, and classical image-to-image operations (bilateral denoising,
+debanding, Reinhard color matching, percentile auto-enhance, and Lanczos-3
+upscaling). Model-pack handling (manifest parsing, checksum/path/size
+validation, safe install) is complete. ONNX/Candle/GPU backends are
+`NOT_STARTED` (see
 [ROADMAP.md](../AGENTS.md#source-loom-vision-roadmap-md) and [TASKS.md](../AGENTS.md#source-loom-vision-tasks-md)).
+
+### Capability status (issue #75)
+
+Implemented as honest **classical CPU reference** providers (no model files,
+no neural inference; image results are returned as
+`ProviderOutput::TransformedImage`):
+
+| Capability | Provider | Notes |
+|---|---|---|
+| `Denoising` | `DenoisingProvider` | Bilateral filter; edge-preserving, alpha preserved |
+| `Debanding` | `DebandingProvider` | Local-average smoothing of shallow-gradient bands; sharp edges preserved |
+| `ColorMatching` | `ColorMatchingProvider` | Reinhard per-channel mean/std transfer from a constructor-supplied reference image/statistics |
+| `AutoEnhance` | `AutoEnhanceProvider` | Percentile black/white stretch + mild contrast/saturation; not semantic enhancement, straightening, or auto-crop |
+| `SuperResolution` | `ClassicalUpscaleProvider` | Lanczos-3 resampling fallback only — **not** learned super-resolution (no Real-ESRGAN/CoreML/ONNX) |
+
+`NOT_STARTED` (model-required; no provider registered — classical filters
+are not passed off under these names): `Matting`, `Inpainting`,
+`ObjectDetection`, `Pose`, `Ocr`, `Tracking`, `OpticalFlow`,
+`ImageGeneration` (plus the pre-existing `SpeechRecognition`/`Barcode`).
 
 ## Repository layout
 

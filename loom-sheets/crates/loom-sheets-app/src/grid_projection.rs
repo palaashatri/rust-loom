@@ -46,11 +46,22 @@ pub(crate) struct ProjectedSheetGrid {
 
 /// What a screen reader announces for a worksheet cell: its address, then its
 /// value and, for a formula, the formula. An empty cell is announced as empty.
-pub(crate) fn accessible_cell_label(cell: CellRef, raw: Option<&str>, value: &str) -> String {
+pub(crate) fn accessible_cell_label(
+    cell: CellRef,
+    raw: Option<&str>,
+    value: &str,
+    cached_fallback: bool,
+) -> String {
     let address = cell.to_a1();
     match raw.filter(|raw| !raw.is_empty()) {
         None => format!("{address}, empty"),
-        Some(raw) if raw.starts_with('=') => format!("{address}, value {value}, formula {raw}"),
+        Some(raw) if raw.starts_with('=') => {
+            if cached_fallback {
+                format!("{address}, value {value}, formula {raw}, cached value, not recalculated")
+            } else {
+                format!("{address}, value {value}, formula {raw}")
+            }
+        }
         Some(_) => format!("{address}, value {value}"),
     }
 }
@@ -184,14 +195,33 @@ pub(crate) fn project_sheet_grid_with_visuals(
             };
             let is_sparkline = !show_formulas && displayed_sparkline(values.get(&cell)).is_some();
             let effective = sheet.effective_style(cell, &formatted_val);
+            // Imported formula Loom cannot evaluate: the displayed value is
+            // the XLSX cached result. Heuristic: a cached value exists and
+            // the evaluated value equals it (the fallback path in core
+            // evaluation is the only producer of that equality for
+            // unsupported formulas).
+            let cached_fallback = sheet
+                .cells
+                .get(&cell)
+                .and_then(|c| c.cached_value.as_ref())
+                .is_some_and(|cached| values.get(&cell) == Some(&cached.to_value()));
             if is_sparkline {
                 cell_labels.push(format!("{}, sparkline", cell.to_a1()));
                 cells.push(String::new());
                 cell_occupied.push(true);
             } else {
-                cell_labels.push(accessible_cell_label(cell, sheet.raw(cell), &raw_val));
+                cell_labels.push(accessible_cell_label(
+                    cell,
+                    sheet.raw(cell),
+                    &raw_val,
+                    cached_fallback,
+                ));
                 cell_occupied.push(!display_val.is_empty());
-                cells.push(display_val);
+                if cached_fallback && !show_formulas {
+                    cells.push(format!("{display_val} (cached)"));
+                } else {
+                    cells.push(display_val);
+                }
             }
             cell_alignments.push(align_code);
             cell_bolds.push(effective.bold);

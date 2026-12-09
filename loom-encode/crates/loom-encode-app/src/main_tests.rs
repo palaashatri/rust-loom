@@ -10,6 +10,7 @@ mod tests {
         let app = EncodeApp::new().expect("create EncodeApp");
         let queue = sample_queue();
         let state = Arc::new(AppState {
+            saved_queue: Mutex::new(queue.clone()),
             queue: Mutex::new(queue.clone()),
             history: Mutex::new(QueueHistory::default()),
             save_path: Mutex::new(None),
@@ -285,6 +286,26 @@ mod tests {
         ));
         assert!(inspector.contains(
             "accessible-action-default => { if (!root.running) { root.choose-output(); } }"
+        ));
+    }
+
+    #[test]
+    fn dirty_state_tracks_queue_edits_until_saved() {
+        let (_app, state) = test_app_and_state(ScriptedFileDialogs::default());
+        assert!(!state.is_dirty(), "sample queue starts clean");
+        {
+            let mut queue = state
+                .queue
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            queue.name = "Edited Queue".into();
+        }
+        assert!(state.is_dirty(), "renaming the queue is an unsaved edit");
+        state.mark_saved();
+        assert!(!state.is_dirty());
+        assert!(!crate::menus::dispatch_encode_command(
+            &_app,
+            "view.inspector"
         ));
     }
 
