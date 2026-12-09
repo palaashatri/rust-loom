@@ -13,6 +13,76 @@ const PAGE_FIT_GUTTER: f32 = 48.0;
 
 /// One zoom step, as a fraction of actual size.
 const ZOOM_STEP: f32 = 0.25;
+
+// The label derivations below mirror the Slint bindings in `toolbar.slint`
+// and `toolbar_menu.slint`; production labels are computed in Slint, and the
+// Rust copies exist so tests can pin the two derivations together. They are
+// therefore unused in the non-test build.
+#[allow(dead_code)]
+/// CSS reference pixels per inch: the density at which a rendered page can
+/// be compared with its physical size.
+pub(crate) const CSS_PX_PER_INCH: f32 = 96.0;
+#[allow(dead_code)]
+/// Points per inch.
+pub(crate) const PT_PER_INCH: f32 = 72.0;
+
+#[allow(dead_code)]
+/// The page scale as a percentage of physical size. Zoom 1.0 renders one
+/// point as one logical pixel, i.e. 72px for a physical inch instead of the
+/// 96 CSS px, so 100% zoom is 75% of actual size (#111).
+pub(crate) fn physical_zoom_percent(zoom: f32) -> f32 {
+    zoom * PT_PER_INCH / CSS_PX_PER_INCH * 100.0
+}
+
+#[allow(dead_code)]
+/// The page size as rendered at `zoom`, in inches at 96 CSS px/in.
+pub(crate) fn rendered_page_size_in(zoom: f32, width_pt: f32, height_pt: f32) -> (f32, f32) {
+    (
+        zoom * width_pt / CSS_PX_PER_INCH,
+        zoom * height_pt / CSS_PX_PER_INCH,
+    )
+}
+
+#[allow(dead_code)]
+fn tenths(value: f32) -> String {
+    let rounded = (value * 10.0).round() as i32;
+    format!("{}.{}", rounded / 10, rounded.rem_euclid(10))
+}
+
+#[allow(dead_code)]
+/// The toolbar zoom label: the page scale, qualified with the physical one
+/// so "100%" never reads as actual size. Mirrors the Slint binding in
+/// `toolbar.slint`; tests pin the two derivations together.
+pub(crate) fn zoom_toolbar_label(zoom: f32) -> String {
+    format!(
+        "{}% ({}% actual)",
+        (zoom * 100.0).round() as i32,
+        physical_zoom_percent(zoom).round() as i32
+    )
+}
+
+#[allow(dead_code)]
+/// The spoken name of the toolbar zoom button. Mirrors `toolbar.slint`.
+pub(crate) fn zoom_accessible_name(zoom: f32) -> String {
+    format!(
+        "Zoom {}% ({}% of actual size)",
+        (zoom * 100.0).round() as i32,
+        physical_zoom_percent(zoom).round() as i32
+    )
+}
+
+#[allow(dead_code)]
+/// The informational row at the foot of the Zoom menu: how large the page
+/// is actually shown. Mirrors the Slint derivation in `toolbar_menu.slint`.
+pub(crate) fn zoom_info_label(zoom: f32, width_pt: f32, height_pt: f32) -> String {
+    let (width_in, height_in) = rendered_page_size_in(zoom, width_pt, height_pt);
+    format!(
+        "{}% of actual size · {} × {} in",
+        physical_zoom_percent(zoom).round() as i32,
+        tenths(width_in),
+        tenths(height_in)
+    )
+}
 /// Narrower than this (after text scaling) the inspector is a drawer over the
 /// page, so a fresh window starts with it closed.
 pub(crate) const DOCKED_INSPECTOR_MIN_WIDTH: f32 = 1180.0;
@@ -27,7 +97,8 @@ pub(crate) fn zoom_out(app: &WriterApp) {
     app.invoke_page_zoom_changed(app.get_page_zoom() - ZOOM_STEP);
 }
 
-/// Reset zoom to 100%.
+/// Reset zoom to the 100% page scale (75% of actual size; see
+/// [`physical_zoom_percent`]). The command id keeps its historical name.
 pub(crate) fn zoom_actual(app: &WriterApp) {
     app.invoke_page_zoom_changed(1.0);
 }

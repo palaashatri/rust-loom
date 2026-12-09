@@ -82,8 +82,10 @@ export component WriterActionToolbar inherits LoomLabeledToolbar {
         }
         LoomToolbarItem {
             icon: "zoom-fit";
-            label: root.icon-only-toolbar ? "" : "\{Math.round(root.page-zoom * 100)}%";
-            accessible-name: "Zoom \{Math.round(root.page-zoom * 100)}%";
+            // 100% is the 1pt-per-px page scale; * 75 (72pt/in over 96px/in)
+            // is the same zoom as a percentage of actual size (#111).
+            label: root.icon-only-toolbar ? "" : "\{Math.round(root.page-zoom * 100)}% (\{Math.round(root.page-zoom * 75)}% actual)";
+            accessible-name: "Zoom \{Math.round(root.page-zoom * 100)}% (\{Math.round(root.page-zoom * 75)}% of actual size)";
             checked: root.menu-kind == 2; focus-request: root.request(2);
             arrow(delta) => { root.step-focus(2, delta); }
             clicked => { root.toggle-menu(2, self.absolute-position.x); }
@@ -222,8 +224,10 @@ export component WriterActionToolbar inherits LoomLabeledToolbar {
 
         LoomToolbarItem {
             icon: "zoom-fit";
-            label: root.icon-only-toolbar ? "" : "\{Math.round(root.page-zoom * 100)}%";
-            accessible-name: "Zoom \{Math.round(root.page-zoom * 100)}%";
+            // 100% is the 1pt-per-px page scale; * 75 (72pt/in over 96px/in)
+            // is the same zoom as a percentage of actual size (#111).
+            label: root.icon-only-toolbar ? "" : "\{Math.round(root.page-zoom * 100)}% (\{Math.round(root.page-zoom * 75)}% actual)";
+            accessible-name: "Zoom \{Math.round(root.page-zoom * 100)}% (\{Math.round(root.page-zoom * 75)}% of actual size)";
             checked: root.menu-kind == 2; focus-request: root.request(2);
             arrow(delta) => { root.step-focus(2, delta); }
             clicked => { root.toggle-menu(2, self.absolute-position.x + self.width); }

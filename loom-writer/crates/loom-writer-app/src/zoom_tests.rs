@@ -60,8 +60,21 @@ fn row(app: &WriterApp, label: &str, size: ViewportSize) {
 }
 
 fn zoom_button(app: &WriterApp, size: ViewportSize) {
-    let label = format!("Zoom {}%", (app.get_page_zoom() * 100.0).round() as i32);
+    let label = toolbar_commands::zoom_accessible_name(app.get_page_zoom());
     button(app, &label, size);
+}
+
+fn menu_row_labels(app: &WriterApp) -> Vec<String> {
+    ["Window", "Rectangle"]
+        .iter()
+        .flat_map(|name| ElementHandle::find_by_element_type_name(app, name).collect::<Vec<_>>())
+        .flat_map(|root| {
+            root.query_descendants()
+                .match_accessible_role(AccessibleRole::ListItem)
+                .find_all()
+        })
+        .filter_map(|e| e.accessible_label().map(|s| s.to_string()))
+        .collect()
 }
 
 fn expected_fit_zoom(app: &WriterApp, include_height: bool) -> f32 {
@@ -130,7 +143,11 @@ fn assert_caret_hit_and_selection_alignment(state: &GuiState) {
 #[test]
 fn fit_actions_track_inspector_and_resize_geometry_without_breaking_text_alignment() {
     let (app, state) = launched("Hello world");
-    assert!(ElementHandle::find_by_accessible_label(&app, "Zoom 100%").count() > 0);
+    assert!(
+        ElementHandle::find_by_accessible_label(&app, &toolbar_commands::zoom_accessible_name(1.0))
+            .count()
+            > 0
+    );
 
     let inspector_width = app.get_view_width();
     zoom_button(&app, WIDE);
@@ -181,7 +198,48 @@ fn fit_actions_track_inspector_and_resize_geometry_without_breaking_text_alignme
     row(&app, "Zoom Out", COMPACT);
     assert!((state.viewport.borrow().zoom - fit_page).abs() < 1e-3);
     zoom_button(&app, COMPACT);
-    row(&app, "Actual Size", COMPACT);
+    row(&app, "100% Zoom", COMPACT);
     assert!((state.viewport.borrow().zoom - 1.0).abs() < 1e-3);
-    assert!(ElementHandle::find_by_accessible_label(&app, "Zoom 100%").count() > 0);
+    assert!(
+        ElementHandle::find_by_accessible_label(&app, &toolbar_commands::zoom_accessible_name(1.0))
+            .count()
+            > 0
+    );
+
+    // The Zoom menu qualifies its percentages with the physical size: at
+    // 100% the page renders at 75% of actual size, sized in inches at
+    // 96 CSS px/in, and the row itself runs no command.
+    zoom_button(&app, COMPACT);
+    render(&app, COMPACT);
+    let expected =
+        toolbar_commands::zoom_info_label(1.0, app.get_page_width_pt(), app.get_page_height_pt());
+    let labels = menu_row_labels(&app);
+    assert!(
+        labels.contains(&expected),
+        "zoom menu should show {expected:?}; rows are {labels:?}"
+    );
+}
+
+/// The label derivations behind the toolbar and the Zoom menu (#111): zoom
+/// 1.0 is the 1pt-per-px page scale, which is 75% of actual size, so a
+/// Letter page renders 6.4 x 8.3 inches instead of 8.5 x 11.
+#[test]
+fn zoom_labels_report_physical_size_honestly() {
+    assert_eq!(toolbar_commands::physical_zoom_percent(1.0), 75.0);
+    assert_eq!(
+        toolbar_commands::zoom_accessible_name(1.0),
+        "Zoom 100% (75% of actual size)"
+    );
+    assert_eq!(
+        toolbar_commands::zoom_toolbar_label(1.0),
+        "100% (75% actual)"
+    );
+    assert_eq!(
+        toolbar_commands::zoom_toolbar_label(4.0),
+        "400% (300% actual)"
+    );
+    assert_eq!(
+        toolbar_commands::zoom_info_label(1.0, 612.0, 792.0),
+        "75% of actual size · 6.4 × 8.3 in"
+    );
 }

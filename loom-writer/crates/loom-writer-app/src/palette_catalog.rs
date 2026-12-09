@@ -237,7 +237,7 @@ pub(crate) fn master_palette(app: &WriterApp) -> Vec<PaletteCommand> {
         cmd_entry("view.ruler", "Toggle Horizontal Ruler"),
         cmd_entry("view.zoom_in", "Zoom In"),
         cmd_entry("view.zoom_out", "Zoom Out"),
-        cmd_entry("view.zoom_actual", "Actual Size (100%)"),
+        cmd_entry("view.zoom_actual", "100% Zoom"),
         cmd_entry("view.zoom_fit_width", "Fit Page Width"),
         cmd_entry("view.zoom_fit_page", "Fit Whole Page"),
         cmd_entry("review.word_count", "Word Count & Statistics…"),

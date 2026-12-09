@@ -617,13 +617,17 @@ fn arrow_keys_move_between_toolbar_items_in_reading_order() {
     press(&s.app, Key::RightArrow);
     assert_eq!(
         focus_name(&s.app),
-        "Zoom 100%",
+        "Zoom 100% (75% of actual size)",
         "Right moves to the next item"
     );
     press(&s.app, Key::RightArrow);
     assert_eq!(focus_name(&s.app), "Insert");
     press(&s.app, Key::LeftArrow);
-    assert_eq!(focus_name(&s.app), "Zoom 100%", "Left moves back");
+    assert_eq!(
+        focus_name(&s.app),
+        "Zoom 100% (75% of actual size)",
+        "Left moves back"
+    );
     press(&s.app, Key::LeftArrow);
     press(&s.app, Key::LeftArrow);
     assert_eq!(
@@ -665,7 +669,7 @@ fn arrow_keys_follow_the_visual_direction_in_right_to_left_text() {
     press(&s.app, Key::LeftArrow);
     assert_eq!(
         focus_name(&s.app),
-        "Zoom 100%",
+        "Zoom 100% (75% of actual size)",
         "Left moves forward in reading order in right-to-left text"
     );
     press(&s.app, Key::RightArrow);
@@ -687,7 +691,7 @@ fn toolbar_is_reachable_in_order_and_every_menu_works_from_the_keyboard() {
         seen,
         [
             "View options",
-            "Zoom 100%",
+            "Zoom 100% (75% of actual size)",
             "Insert",
             "Text",
             "Style",
@@ -705,7 +709,7 @@ fn toolbar_is_reachable_in_order_and_every_menu_works_from_the_keyboard() {
     // Zoom: Enter opens, Down + Enter runs "Zoom In", focus returns to the page.
     let t = launched("Hello");
     let page = focus_weak(&t.app);
-    open_toolbar_menu(&t, "Zoom 100%");
+    open_toolbar_menu(&t, "Zoom 100% (75% of actual size)");
     assert_eq!(t.app.get_toolbar_menu(), 2, "Enter opened the Zoom menu");
     press(&t.app, Key::Return);
     assert_eq!(t.app.get_toolbar_menu(), 0, "Enter ran a row and closed it");
@@ -1014,7 +1018,7 @@ fn tab_order_is_logical_named_visible_and_free_of_traps() {
             names(toolbar),
             [
                 "View options",
-                "Zoom 100%",
+                "Zoom 100% (75% of actual size)",
                 "Insert",
                 "Text",
                 "Style",
