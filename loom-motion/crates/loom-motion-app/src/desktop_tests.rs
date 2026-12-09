@@ -20,6 +20,7 @@ fn test_state_with_dialogs(
         composition_filter: FileFilter::new("Loom Motion composition", ["loommotion"])
             .expect("filter"),
         svg_filter: FileFilter::new("SVG image", ["svg"]).expect("filter"),
+        png_filter: FileFilter::new("PNG image", ["png"]).expect("filter"),
     }
 }
 

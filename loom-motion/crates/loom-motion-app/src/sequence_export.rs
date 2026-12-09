@@ -1,0 +1,207 @@
+//! PNG image-sequence export.
+//!
+//! The stage preview and the single-frame SVG export are both produced from
+//! one SVG string per frame (`export_svg_frame`). This module rasterizes that
+//! same string with resvg/tiny-skia at the composition size and encodes PNGs,
+//! so preview, SVG export, and PNG sequence cannot drift apart. Layer
+//! sampling stays in `loom-motion-core` (`CompositionDocument::frame_at`);
+//! the projection and SVG emission stay in the app root.
+
+use std::path::{Path, PathBuf};
+
+use loom_motion_core::CompositionDocument;
+
+use crate::export_svg_frame;
+
+/// Outcome of a completed PNG sequence export.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PngSequenceReport {
+    pub directory: PathBuf,
+    pub frames_written: usize,
+    pub total_frames: usize,
+}
+
+/// File name for a one-based frame number: `frame_0001.png`, `frame_0002.png`.
+pub fn sequence_frame_filename(frame_number: u64) -> String {
+    format!("frame_{frame_number:04}.png")
+}
+
+/// Rasterizes one frame at `time_secs` to RGBA pixels at composition size.
+///
+/// The exported SVG paints an opaque full-frame background rect, so every
+/// output pixel is opaque and tiny-skia's premultiplied buffer is already
+/// straight RGBA.
+pub fn render_frame_rgba(
+    doc: &CompositionDocument,
+    time_secs: f32,
+) -> Result<image::RgbaImage, String> {
+    let width = doc.width.max(1);
+    let height = doc.height.max(1);
+    let svg = export_svg_frame(doc, time_secs);
+    let tree = resvg::usvg::Tree::from_data(svg.as_bytes(), &resvg::usvg::Options::default())
+        .map_err(|error| format!("exported SVG frame is not renderable: {error}"))?;
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(width, height)
+        .ok_or_else(|| format!("composition size {width}x{height} is not renderable"))?;
+    resvg::render(
+        &tree,
+        resvg::tiny_skia::Transform::default(),
+        &mut pixmap.as_mut(),
+    );
+    image::RgbaImage::from_raw(width, height, pixmap.take())
+        .ok_or_else(|| format!("rasterized frame has unexpected size {width}x{height}"))
+}
+
+/// Writes every composition frame (frame rate and duration taken from the
+/// document) as `frame_0001.png`, `frame_0002.png`, ... into `directory`,
+/// creating the directory when needed. `progress` is called with
+/// `(frames_written, total_frames)` after each frame. A failure at any point
+/// returns an error naming the frame reached; no partial run is reported as
+/// success.
+pub fn write_png_sequence(
+    doc: &CompositionDocument,
+    directory: &Path,
+    progress: &mut dyn FnMut(usize, usize),
+) -> Result<PngSequenceReport, String> {
+    let total_frames = usize::try_from(doc.duration_frames())
+        .map_err(|_| "composition frame count does not fit in memory".to_string())?;
+    if total_frames == 0 {
+        return Err(
+            "composition has no frames to export (zero duration or frame rate)".to_string(),
+        );
+    }
+    std::fs::create_dir_all(directory).map_err(|error| {
+        format!(
+            "could not create PNG sequence directory '{}': {error}",
+            directory.display()
+        )
+    })?;
+    for index in 0..total_frames {
+        let frame = render_frame_rgba(doc, doc.frame_time(index as u64))?;
+        let path = directory.join(sequence_frame_filename(index as u64 + 1));
+        loom_test_support::png::save_png(&path, &frame).map_err(|error| {
+            format!(
+                "PNG sequence export failed at frame {} of {} ('{}'): {error}",
+                index + 1,
+                total_frames,
+                path.display()
+            )
+        })?;
+        progress(index + 1, total_frames);
+    }
+    Ok(PngSequenceReport {
+        directory: directory.to_path_buf(),
+        frames_written: total_frames,
+        total_frames,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use loom_motion_core::MotionLayer;
+
+    const BACKGROUND: [u8; 4] = [16, 18, 23, 255];
+    const ACCENT: [u8; 4] = [184, 111, 75, 255];
+
+    fn moving_shape_document(frame_rate: f32, duration_secs: f32) -> CompositionDocument {
+        let mut doc = CompositionDocument::new("png-seq", "PNG Sequence Test");
+        doc.width = 64;
+        doc.height = 48;
+        doc.frame_rate = frame_rate;
+        doc.duration_secs = duration_secs;
+        let mut shape = MotionLayer::new("shape", "Badge", "VectorShape");
+        shape.add_keyframe("x", 0.0, 16.0);
+        shape.add_keyframe("x", duration_secs, 48.0);
+        shape.add_keyframe("y", 0.0, 24.0);
+        shape.add_keyframe("scale", 0.0, 0.1);
+        doc.add_layer(shape);
+        doc
+    }
+
+    fn pixel(img: &image::RgbaImage, x: u32, y: u32) -> [u8; 4] {
+        img.get_pixel(x, y).0
+    }
+
+    fn temp_dir(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("loom-motion-png-seq-{}-{name}", std::process::id()))
+    }
+
+    #[test]
+    fn render_frame_rgba_tracks_keyframed_position_with_solid_colors() {
+        let doc = moving_shape_document(10.0, 1.0);
+
+        let first = render_frame_rgba(&doc, 0.0).expect("render first frame");
+        assert_eq!(first.dimensions(), (64, 48));
+        assert_eq!(pixel(&first, 16, 24), ACCENT);
+        assert_eq!(pixel(&first, 48, 24), BACKGROUND);
+
+        let last = render_frame_rgba(&doc, 1.0).expect("render last frame");
+        assert_eq!(pixel(&last, 48, 24), ACCENT);
+        assert_eq!(pixel(&last, 16, 24), BACKGROUND);
+        assert_ne!(first.as_raw(), last.as_raw());
+    }
+
+    #[test]
+    fn write_png_sequence_writes_numbered_frames_and_reports_progress() {
+        let dir = temp_dir("frames");
+        let _ = std::fs::remove_dir_all(&dir);
+        let doc = moving_shape_document(4.0, 0.75);
+
+        let mut progress = Vec::new();
+        let report = write_png_sequence(&doc, &dir, &mut |written, total| {
+            progress.push((written, total));
+        })
+        .expect("export PNG sequence");
+
+        assert_eq!(report.directory, dir);
+        assert_eq!(report.frames_written, 3);
+        assert_eq!(report.total_frames, 3);
+        assert_eq!(progress, [(1, 3), (2, 3), (3, 3)]);
+        for name in ["frame_0001.png", "frame_0002.png", "frame_0003.png"] {
+            assert!(dir.join(name).is_file(), "missing {name}");
+        }
+        assert!(!dir.join("frame_0004.png").exists());
+
+        let first = loom_test_support::png::load_png(&dir.join("frame_0001.png"))
+            .expect("decode first frame");
+        assert_eq!(first.dimensions(), (64, 48));
+        assert_eq!(pixel(&first, 16, 24), ACCENT);
+        assert_eq!(pixel(&first, 48, 24), BACKGROUND);
+
+        let last = loom_test_support::png::load_png(&dir.join("frame_0003.png"))
+            .expect("decode last frame");
+        assert_eq!(last.dimensions(), (64, 48));
+        assert_eq!(pixel(&last, 48, 24), ACCENT);
+        assert_eq!(pixel(&last, 16, 24), BACKGROUND);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn write_png_sequence_rejects_unwritable_directory() {
+        let blocker = temp_dir("blocker");
+        let _ = std::fs::remove_file(&blocker);
+        std::fs::write(&blocker, b"not a directory").expect("create blocker file");
+        let dir = blocker.join("frames");
+        let doc = moving_shape_document(4.0, 0.75);
+
+        let error = write_png_sequence(&doc, &dir, &mut |_, _| {})
+            .expect_err("sequence into a path under a file must fail");
+        assert!(
+            error.contains("could not create PNG sequence directory"),
+            "unexpected error: {error}"
+        );
+
+        let _ = std::fs::remove_file(&blocker);
+    }
+
+    #[test]
+    fn write_png_sequence_rejects_zero_frame_composition() {
+        let mut doc = moving_shape_document(4.0, 0.75);
+        doc.duration_secs = 0.0;
+
+        let error = write_png_sequence(&doc, &temp_dir("empty"), &mut |_, _| {})
+            .expect_err("zero-duration composition must fail");
+        assert!(error.contains("no frames"), "unexpected error: {error}");
+    }
+}

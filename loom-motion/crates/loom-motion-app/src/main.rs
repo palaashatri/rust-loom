@@ -24,6 +24,7 @@ slint::include_modules!();
 
 mod journey;
 mod menus;
+mod sequence_export;
 use journey::run_journey;
 
 const DEFAULT_SIZE: (u32, u32) = (1280, 800);
@@ -569,6 +570,7 @@ enum PaletteAction {
     Undo,
     Redo,
     ExportFrame,
+    ExportPngSequence,
     AddLayer,
     PlayPause,
     StepBack,
@@ -627,6 +629,12 @@ fn master_palette(app: &MotionApp) -> Vec<PaletteCommand> {
             id: "motion.export-frame",
             label: "Export SVG Frame",
             shortcut: "Ctrl+E",
+        },
+        PaletteCommand {
+            action: PaletteAction::ExportPngSequence,
+            id: "motion.export-png-sequence",
+            label: "Export PNG Sequence",
+            shortcut: "",
         },
         PaletteCommand {
             action: PaletteAction::AddLayer,
@@ -824,6 +832,7 @@ struct GuiState {
     dialogs: Rc<dyn FileDialogService>,
     composition_filter: FileFilter,
     svg_filter: FileFilter,
+    png_filter: FileFilter,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1028,6 +1037,17 @@ fn export_request(state: &GuiState) -> SaveFileRequest {
     }
 }
 
+/// The sequence dialog picks the first frame's path; its parent directory is
+/// the sequence output directory (`frame_0001.png`, `frame_0002.png`, ...).
+fn png_sequence_request(state: &GuiState) -> SaveFileRequest {
+    SaveFileRequest {
+        title: "Export Loom Motion PNG Sequence".into(),
+        initial_directory: initial_directory(state.save_path.borrow().as_deref()),
+        suggested_name: Some(sequence_export::sequence_frame_filename(1)),
+        filters: vec![state.png_filter.clone()],
+    }
+}
+
 fn selected_motion_to_open(
     state: &GuiState,
 ) -> Result<Option<(PathBuf, CompositionDocument)>, String> {
@@ -1136,6 +1156,7 @@ fn main() -> Result<(), String> {
         composition_filter: FileFilter::new("Loom Motion composition", ["loommotion"])
             .map_err(|error| error.to_string())?,
         svg_filter: FileFilter::new("SVG image", ["svg"]).map_err(|error| error.to_string())?,
+        png_filter: FileFilter::new("PNG image", ["png"]).map_err(|error| error.to_string())?,
     });
 
     let startup_recovery_error = state.record_recovery().err();
@@ -1474,6 +1495,49 @@ fn main() -> Result<(), String> {
     {
         let state = state.clone();
         let app_ref = app.as_weak();
+        app.on_export_png_sequence(move || {
+            if let Some(app) = app_ref.upgrade() {
+                match state.dialogs.save_file(&png_sequence_request(&state)) {
+                    Ok(Some(path)) => {
+                        let directory = path
+                            .parent()
+                            .filter(|parent| !parent.as_os_str().is_empty())
+                            .map(Path::to_path_buf)
+                            .unwrap_or_else(|| PathBuf::from("."));
+                        let doc = state.current.borrow().clone();
+                        let weak = app.as_weak();
+                        let mut progress = |written: usize, total: usize| {
+                            if let Some(app) = weak.upgrade() {
+                                set_status(
+                                    &app,
+                                    format!("Exporting PNG sequence: {written}/{total} frames"),
+                                );
+                            }
+                        };
+                        match sequence_export::write_png_sequence(&doc, &directory, &mut progress) {
+                            Ok(report) => set_status(
+                                &app,
+                                format!(
+                                    "Exported {} PNG frames to {}",
+                                    report.frames_written,
+                                    report.directory.display()
+                                ),
+                            ),
+                            Err(error) => {
+                                set_status(&app, format!("PNG sequence export failed: {error}"))
+                            }
+                        }
+                    }
+                    Ok(None) => set_status(&app, "PNG sequence export cancelled"),
+                    Err(error) => set_status(&app, format!("Export dialog failed: {error}")),
+                }
+            }
+        });
+    }
+
+    {
+        let state = state.clone();
+        let app_ref = app.as_weak();
         app.on_save_comp(move || {
             if let Some(app) = app_ref.upgrade() {
                 if let Err(error) = save_current_motion(&app, &state, false) {
@@ -1497,11 +1561,14 @@ fn main() -> Result<(), String> {
 
     let mut menu_bar = build_standard_menu_bar(
         "Loom Motion",
-        vec![MenuItem::action_with_shortcut(
-            "file.export_frame",
-            "Export Frame as SVG...",
-            MenuShortcut::primary("E"),
-        )],
+        vec![
+            MenuItem::action_with_shortcut(
+                "file.export_frame",
+                "Export Frame as SVG...",
+                MenuShortcut::primary("E"),
+            ),
+            MenuItem::action("file.export_png_sequence", "Export PNG Sequence..."),
+        ],
         vec![],
         vec![MenuItem::check("view.inspector", "Inspector", true)],
         vec![Menu::new(
@@ -1679,6 +1746,7 @@ fn wire_palette(app: &MotionApp) {
                         PaletteAction::Undo => app.invoke_undo(),
                         PaletteAction::Redo => app.invoke_redo(),
                         PaletteAction::ExportFrame => app.invoke_export_frame(),
+                        PaletteAction::ExportPngSequence => app.invoke_export_png_sequence(),
                         PaletteAction::AddLayer => app.invoke_add_layer(),
                         PaletteAction::PlayPause => app.invoke_play_pause(),
                         PaletteAction::StepBack => app.invoke_step_back(),
