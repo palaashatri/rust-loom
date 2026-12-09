@@ -18,8 +18,36 @@ pub enum TextAlign {
     Right,
 }
 
+/// Where an element's text block sits inside its box vertically: the
+/// DrawingML `anchor` of `<a:bodyPr>`. `Middle` is the default every element
+/// has always drawn with, so a deck from before this field loads and renders
+/// exactly as it did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum VerticalAnchor {
+    Top,
+    #[default]
+    Middle,
+    Bottom,
+}
+
+impl VerticalAnchor {
+    /// The `anchor` attribute value PowerPoint writes for this anchor.
+    pub fn pptx_value(self) -> &'static str {
+        match self {
+            Self::Top => "t",
+            Self::Middle => "ctr",
+            Self::Bottom => "b",
+        }
+    }
+}
+
 fn is_false(value: &bool) -> bool {
     !*value
+}
+
+fn is_middle(value: &VerticalAnchor) -> bool {
+    *value == VerticalAnchor::Middle
 }
 
 /// How an element's text and background are drawn, beyond what its type implies.
@@ -46,6 +74,10 @@ pub struct ElementStyle {
     /// `None` follows the element type (titles are centred).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub align: Option<TextAlign>,
+    /// Where the text block sits in the box; `Middle` (the default, written
+    /// nowhere) keeps the centred look existing decks were authored with.
+    #[serde(default, skip_serializing_if = "is_middle")]
+    pub vertical_anchor: VerticalAnchor,
     /// A typeface name such as `Aptos`; `None` follows the slide theme's face.
     /// The name is trimmed and validated when loaded (see
     /// [`normalize_font_family`]); a stored value that is not a usable family
@@ -289,6 +321,39 @@ mod tests {
     }
 
     #[test]
+    fn a_vertical_anchor_defaults_to_centred_and_non_default_ones_round_trip() {
+        let older: ElementStyle = serde_json::from_str("{}").unwrap();
+        assert_eq!(
+            older.vertical_anchor,
+            VerticalAnchor::Middle,
+            "a deck from before this field keeps its centred text"
+        );
+        assert_eq!(
+            serde_json::to_string(&older).unwrap(),
+            "{}",
+            "existing documents keep their bytes"
+        );
+        for (anchor, json) in [
+            (VerticalAnchor::Top, "top"),
+            (VerticalAnchor::Bottom, "bottom"),
+        ] {
+            let style = ElementStyle {
+                vertical_anchor: anchor,
+                ..Default::default()
+            };
+            let text = serde_json::to_string(&style).unwrap();
+            assert!(
+                text.contains(&format!("\"vertical_anchor\":\"{json}\"")),
+                "{text}"
+            );
+            assert_eq!(serde_json::from_str::<ElementStyle>(&text).unwrap(), style);
+        }
+        let middle =
+            serde_json::from_str::<ElementStyle>(r#"{"vertical_anchor":"middle"}"#).unwrap();
+        assert_eq!(middle.vertical_anchor, VerticalAnchor::Middle);
+    }
+
+    #[test]
     fn a_loaded_family_that_is_not_usable_falls_back_to_the_theme() {
         let theme = serde_json::from_str::<ElementStyle>(r#"{"font_family":"+mj-lt"}"#).unwrap();
         assert_eq!(theme.font_family, None, "a theme token is not a family");
@@ -358,6 +423,7 @@ mod tests {
             color: Some("#1565C0".into()),
             fill: Some("#E65100".into()),
             align: Some(TextAlign::Right),
+            vertical_anchor: VerticalAnchor::Bottom,
             font_family: Some("Aptos".into()),
         };
         let session = deck_with(vec![
@@ -385,6 +451,10 @@ mod tests {
         );
         assert!(xml.contains(" i=\"1\""), "italic is written");
         assert!(xml.contains("algn=\"r\""), "alignment is written");
+        assert!(
+            xml.contains("anchor=\"b\""),
+            "the bottom anchor is written instead of centred: {xml}"
+        );
         assert!(
             xml.contains("<a:latin typeface=\"Aptos\"/>")
                 && xml.contains("<a:ea typeface=\"Aptos\"/>")
@@ -476,6 +546,113 @@ mod tests {
             Some("Georgia"),
             "the first explicit family is used"
         );
+    }
+
+    #[test]
+    fn a_body_anchor_imports_as_top_centred_or_bottom() {
+        let sp = |body_pr: &str| {
+            format!(
+                "<p:sp><p:txBody><a:bodyPr{body_pr}><a:noAutofit/></a:bodyPr><a:p><a:r><a:t>Words</a:t></a:r></a:p></p:txBody></p:sp>"
+            )
+        };
+        let anchor_of = |body_pr: &str| {
+            crate::pptx_import::parse_shape_style_for_tests(&sp(body_pr), &ElementType::BodyText)
+                .vertical_anchor
+        };
+        assert_eq!(anchor_of(" anchor=\"t\""), VerticalAnchor::Top);
+        assert_eq!(anchor_of(" anchor=\"ctr\""), VerticalAnchor::Middle);
+        assert_eq!(anchor_of(" anchor=\"b\""), VerticalAnchor::Bottom);
+        assert_eq!(
+            anchor_of(""),
+            VerticalAnchor::Middle,
+            "no anchor keeps the centred default"
+        );
+        assert_eq!(
+            anchor_of(" anchor=\"just\""),
+            VerticalAnchor::Middle,
+            "an anchor this model does not have falls back to centred"
+        );
+    }
+
+    #[test]
+    fn every_vertical_anchor_survives_a_pptx_round_trip() {
+        let anchored = |anchor: VerticalAnchor| ElementStyle {
+            vertical_anchor: anchor,
+            ..Default::default()
+        };
+        let mut runs_top = element(
+            "runs-top",
+            ElementType::BodyText,
+            "Run words",
+            anchored(VerticalAnchor::Top),
+        );
+        runs_top.runs = vec![crate::StyledTextRun::plain("Run words")];
+        let session = deck_with(vec![
+            element(
+                "top",
+                ElementType::BodyText,
+                "Top words",
+                anchored(VerticalAnchor::Top),
+            ),
+            element(
+                "mid",
+                ElementType::BodyText,
+                "Centred words",
+                anchored(VerticalAnchor::Middle),
+            ),
+            element(
+                "bot",
+                ElementType::BodyText,
+                "Bottom words",
+                anchored(VerticalAnchor::Bottom),
+            ),
+            runs_top,
+        ]);
+        let bytes = export_pptx(&session).expect("export");
+        let archive = loom_package::zip::PackageArchive::from_bytes(&bytes).unwrap();
+        let xml =
+            String::from_utf8(archive.get("ppt/slides/slide1.xml").unwrap().to_vec()).unwrap();
+        for attr in ["anchor=\"t\"", "anchor=\"ctr\"", "anchor=\"b\""] {
+            assert!(xml.contains(attr), "{attr} is written: {xml}");
+        }
+        let back = import_pptx(&bytes).expect("import");
+        let anchor_of = |id: &str| {
+            back.slides[0]
+                .elements
+                .iter()
+                .find(|element| element.id == id)
+                .unwrap_or_else(|| panic!("{id} missing"))
+                .style
+                .vertical_anchor
+        };
+        assert_eq!(anchor_of("top"), VerticalAnchor::Top);
+        assert_eq!(anchor_of("mid"), VerticalAnchor::Middle);
+        assert_eq!(anchor_of("bot"), VerticalAnchor::Bottom);
+        assert_eq!(
+            anchor_of("runs-top"),
+            VerticalAnchor::Top,
+            "rich-run text carries its anchor too"
+        );
+
+        let pdf_top = export_pdf(
+            &deck_with(vec![element(
+                "a",
+                ElementType::BodyText,
+                "Anchored words",
+                anchored(VerticalAnchor::Top),
+            )])
+            .document,
+        );
+        let pdf_bottom = export_pdf(
+            &deck_with(vec![element(
+                "a",
+                ElementType::BodyText,
+                "Anchored words",
+                anchored(VerticalAnchor::Bottom),
+            )])
+            .document,
+        );
+        assert_ne!(pdf_top, pdf_bottom, "the PDF draws the anchor");
     }
 
     #[test]

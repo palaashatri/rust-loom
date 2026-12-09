@@ -67,7 +67,8 @@ use session_history::Snapshot;
 pub mod charts;
 pub use charts::*;
 pub use element_style::{
-    normalize_font_family, ElementStyle, TextAlign, FONT_FAMILY_MAX_CHARS, FONT_SIZE_RANGE, PALETTE,
+    normalize_font_family, ElementStyle, TextAlign, VerticalAnchor, FONT_FAMILY_MAX_CHARS,
+    FONT_SIZE_RANGE, PALETTE,
 };
 pub use tables::*;
 

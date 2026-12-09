@@ -13,7 +13,9 @@ use crate::pptx_layout::{
     layout_box_for, layout_placeholder_geometry, placeholder_box, placeholder_key,
     LayoutGeometryCache, PlaceholderBox, PlaceholderKey,
 };
-use crate::{ElementStyle, ElementType, PresentationDocument, Slide, SlideElement, TextAlign};
+use crate::{
+    ElementStyle, ElementType, PresentationDocument, Slide, SlideElement, TextAlign, VerticalAnchor,
+};
 
 const EMU_PER_UNIT: f32 = 12_192.0;
 const PPTX_SLIDE_PART_PREFIX: &str = "ppt/slides/slide";
@@ -764,6 +766,16 @@ fn parse_shape_style(sp_xml: &str, kind: &ElementType) -> ElementStyle {
     // references (+mj-lt, +mn-lt, ...) describe the deck's theme instead, so an
     // element that never set a family stays unset.
     style.font_family = first_run_family(sp_xml);
+    // The text body's vertical anchor; absent, `ctr` or an anchor this model
+    // does not have (`just`, `dist`) keeps the centred default.
+    if let Some(pos) = find_tag_start(sp_xml, "a:bodyPr") {
+        let tag_end = sp_xml[pos..].find('>').map_or(sp_xml.len(), |e| pos + e);
+        match extract_attr(&sp_xml[pos..tag_end], "anchor").as_deref() {
+            Some("t") => style.vertical_anchor = VerticalAnchor::Top,
+            Some("b") => style.vertical_anchor = VerticalAnchor::Bottom,
+            _ => {}
+        }
+    }
     if let Some(pos) = find_tag_start(sp_xml, "a:pPr") {
         let tag_end = sp_xml[pos..].find('>').map_or(sp_xml.len(), |e| pos + e);
         let align = match extract_attr(&sp_xml[pos..tag_end], "algn").as_deref() {
