@@ -457,7 +457,12 @@ fn the_window_does_not_depend_on_the_native_widget_palette() {
     use slint::private_unstable_api::re_exports::ColorScheme;
     let h = launched("palette-independence", Some("light"));
     let states: [(&str, Enter); 6] = [
-        ("document", Box::new(|_| {})),
+        // Tab moves focus out of the editor so the 530 ms caret-blink timer
+        // stops (`running: editor.has-focus`); otherwise the caret (15 px)
+        // toggles between the two shots on slow renderers and the pixel
+        // comparison fails on blink phase, not palette dependence. The
+        // caret's colour itself comes from Theme, never the widget palette.
+        ("document", Box::new(|app| key(app, "\t"))),
         ("palette", Box::new(|app| app.set_palette_open(true))),
         (
             "template chooser",
