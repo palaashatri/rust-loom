@@ -295,6 +295,39 @@ pub(super) const PRESS_RELEASE: TemplateDescriptor = TemplateDescriptor {
 /// Enrich business templates with tables and headers/footers after base blocks.
 pub(super) fn enrich(template: TemplateId, document: &mut WriterDocument) {
     match template {
+        TemplateId::Report => {
+            // The Executive Report card preview draws a five-bar chart
+            // (#92); the created document carries the same chart instead
+            // of promising bars it never delivers.
+            let chart = loom_objects::chart::Chart::from_data(
+                "report-overview",
+                Some("Quarterly Overview".to_string()),
+                loom_objects::chart::ChartType::Column,
+                vec![
+                    "Q1".to_string(),
+                    "Q2".to_string(),
+                    "Q3".to_string(),
+                    "Q4".to_string(),
+                    "FY".to_string(),
+                ],
+                vec![loom_objects::chart::ChartSeries {
+                    name: "Revenue".to_string(),
+                    values: vec![35.0, 55.0, 72.0, 48.0, 78.0],
+                    color: None,
+                }],
+            );
+            let offset = document.editor_text().len();
+            document.insert_chart_block(offset, chart);
+            // insert_chart_block leaves a trailing empty paragraph to type
+            // in; a fresh template document ends at the chart instead.
+            if document
+                .blocks
+                .last()
+                .is_some_and(|block| block.kind == "paragraph" && block.text.is_empty())
+            {
+                document.blocks.pop();
+            }
+        }
         TemplateId::ProjectProposal => {
             document.header_footer.footer_text = "Project Proposal • Page {page} of {total}".into();
             push_table_block(

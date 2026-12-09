@@ -1607,7 +1607,10 @@ fn reveal_caret(app: &WriterApp, state: &GuiState) {
 fn refresh_writer_registry(app: &WriterApp, state: &GuiState) {
     let doc = state.current.borrow();
     let history = state.history.borrow();
-    let mut registry = state.registry.lock().unwrap();
+    let mut registry = state
+        .registry
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     sync_writer_registry_enablement(&mut registry, &doc, &history);
     // Keep Slint's can_undo/redo in sync with the same source-of-truth.
     app.set_can_undo(history.can_undo());
@@ -1699,7 +1702,10 @@ fn sync_menu_state_result(
     // invoke guards and menu projection all observe one enabled value.
     refresh_writer_registry(app, state);
     {
-        let registry = state.registry.lock().unwrap();
+        let registry = state
+            .registry
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         rebuild_palette_with_registry(app, &registry, app.get_palette_query().as_str());
     }
     let projection = local_menu::menu_projection(menu_service, app)?;
@@ -2456,7 +2462,7 @@ fn wire_writer_shared_callbacks(
                 let guard = state
                     .registry
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .invoke(&CommandInvocation::new(
                         "file.open",
                         InvocationSource::Toolbar,
@@ -2483,7 +2489,7 @@ fn wire_writer_shared_callbacks(
                 let guard = state
                     .registry
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .invoke(&CommandInvocation::new(
                         "edit.undo",
                         InvocationSource::Toolbar,
@@ -2510,7 +2516,7 @@ fn wire_writer_shared_callbacks(
                 let guard = state
                     .registry
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .invoke(&CommandInvocation::new(
                         "edit.redo",
                         InvocationSource::Toolbar,
@@ -2732,7 +2738,7 @@ fn wire_writer_shared_callbacks(
                 let guard = state
                     .registry
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .invoke(&CommandInvocation::new(
                         "writer.style.bold",
                         InvocationSource::Toolbar,
@@ -2796,7 +2802,7 @@ fn wire_writer_shared_callbacks(
                 let guard = state
                     .registry
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .invoke(&CommandInvocation::new(
                         "writer.style.underline",
                         InvocationSource::Toolbar,
@@ -2854,7 +2860,7 @@ fn wire_writer_shared_callbacks(
                 let guard = state
                     .registry
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .invoke(&CommandInvocation::new(
                         "writer.style.italic",
                         InvocationSource::Toolbar,
@@ -2903,7 +2909,7 @@ fn wire_writer_shared_callbacks(
                 let guard = state
                     .registry
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .invoke(&CommandInvocation::new(
                         heading_id,
                         InvocationSource::Toolbar,
@@ -2955,9 +2961,13 @@ fn wire_writer_shared_callbacks(
                 let guard = state
                     .registry
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .invoke(&CommandInvocation::new(align_id, InvocationSource::Toolbar));
                 if guard.is_err() {
+                    // The segmented control already highlighted the refused
+                    // segment (Justify on a selection that cannot be
+                    // justified); re-sync controls so it snaps back (#111).
+                    formatting_actions::project_document_controls(&app, &state.current.borrow());
                     return;
                 }
                 let selection = selection_from_app(&app);
@@ -3057,7 +3067,7 @@ fn wire_writer_shared_callbacks(
                 let guard = state
                     .registry
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .invoke(&CommandInvocation::new(
                         "file.save",
                         InvocationSource::Toolbar,
@@ -3085,7 +3095,7 @@ fn wire_writer_shared_callbacks(
                 let guard = state
                     .registry
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .invoke(&CommandInvocation::new(
                         "file.save_as",
                         InvocationSource::Toolbar,
@@ -3148,7 +3158,10 @@ fn wire_writer_shared_callbacks(
                         sync_writer_menu_if_present(&menu_service, &app, &state);
                     } else {
                         refresh_writer_registry(&app, &state);
-                        let registry = state.registry.lock().unwrap();
+                        let registry = state
+                            .registry
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
                         rebuild_palette_with_registry(
                             &app,
                             &registry,
@@ -3372,7 +3385,10 @@ fn wire_writer_shared_callbacks(
             app.set_scroll_y(viewport.scroll_y);
             apply_document_with_viewport(&app, &current_snapshot, viewport);
             refresh_writer_registry(&app, &state);
-            let registry = state.registry.lock().unwrap();
+            let registry = state
+                .registry
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             rebuild_palette_with_registry(&app, &registry, app.get_palette_query().as_str());
             drop(registry);
             sync_writer_menu_if_present(&menu_service, &app, &state);
@@ -3521,7 +3537,7 @@ fn wire_writer_inspector_toggle(
             let guard = state
                 .registry
                 .lock()
-                .unwrap()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .invoke(&CommandInvocation::new(
                     "view.inspector",
                     InvocationSource::Toolbar,
@@ -3601,13 +3617,29 @@ fn run_gui_with_dialogs(args: &Args, dialogs: Rc<dyn FileDialogService>) -> Resu
         FileFilter::new("Loom Writer document", ["loomdoc"]).map_err(|error| error.to_string())?;
     let pdf_filter = FileFilter::new("PDF document", ["pdf"]).map_err(|error| error.to_string())?;
     // Build the document once; both the GUI state and the initial registry
-    // enablement are derived from this single loaded instance.
-    let (initial_document, initial_saved_document, prepared_docx) =
-        docx_actions::startup_documents_with_prepared_docx(
+    // enablement are derived from this single loaded instance. A file that
+    // cannot be opened at launch (a rejected DOCX, a corrupt package, a
+    // vanished path) must not exit before a window ever shows (issue
+    // #106): fall back to the recovered draft or a blank/template document
+    // and report the failure in the status line once the window is up,
+    // mirroring Sheets. The blank fallback carries no save path to the
+    // unreadable file, so Save can never overwrite it in place.
+    let (initial_document, initial_saved_document, prepared_docx, startup_open_error) =
+        match docx_actions::startup_documents_with_prepared_docx(
             recovered.clone(),
             args.open.as_deref(),
             args.template,
-        )?;
+        ) {
+            Ok((document, saved, prepared)) => (document, saved, prepared, None),
+            Err(error) => {
+                eprintln!("loom-writer: {error}");
+                let (document, saved) =
+                    docx_actions::fallback_startup_documents(recovered.clone(), args.template);
+                let message =
+                    docx_actions::startup_open_error_message(args.open.as_deref(), &error);
+                (document, saved, None, Some(message))
+            }
+        };
     let mut initial_registry = build_writer_registry();
     {
         let provisional_history = EditorHistory::new();
@@ -3622,6 +3654,9 @@ fn run_gui_with_dialogs(args: &Args, dialogs: Rc<dyn FileDialogService>) -> Resu
     // compatibility Save As choice before ordinary Save can overwrite it.
     let save_path = match &recovered {
         Some(draft) => draft.source.clone(),
+        // The launch file failed to open: never offer it as the Save target
+        // for the blank fallback document.
+        None if startup_open_error.is_some() => None,
         None => match args.open.as_ref() {
             Some(open_str) => {
                 let path = PathBuf::from(open_str);
@@ -3708,7 +3743,7 @@ fn run_gui_with_dialogs(args: &Args, dialogs: Rc<dyn FileDialogService>) -> Resu
                     start_hub::record_recent_document(p);
                 }
             }
-        } else if p.is_file() {
+        } else if p.is_file() && startup_open_error.is_none() {
             start_hub::record_recent_document(p);
         }
     }
@@ -3728,7 +3763,7 @@ fn run_gui_with_dialogs(args: &Args, dialogs: Rc<dyn FileDialogService>) -> Resu
             let id = action.id.clone();
             let enabled = registry_for_menu
                 .lock()
-                .unwrap()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .get(&CommandId::new(&id))
                 .map(|spec| spec.enabled)
                 .unwrap_or(false);
@@ -3741,7 +3776,7 @@ fn run_gui_with_dialogs(args: &Args, dialogs: Rc<dyn FileDialogService>) -> Resu
             // through the registry with a Menu source before scheduling.
             let _ = registry_for_menu
                 .lock()
-                .unwrap()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .invoke(&CommandInvocation::new(id.clone(), InvocationSource::Menu));
             schedule_menu_action(&app_ref, action)
         }))
@@ -3772,7 +3807,7 @@ fn run_gui_with_dialogs(args: &Args, dialogs: Rc<dyn FileDialogService>) -> Resu
                 let _ = state
                     .registry
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .invoke(&CommandInvocation::new(
                         "file.new",
                         InvocationSource::Toolbar,
@@ -3846,6 +3881,9 @@ fn run_gui_with_dialogs(args: &Args, dialogs: Rc<dyn FileDialogService>) -> Resu
         &state.current.borrow(),
         recovered.is_some() || args.open.is_some() || args.template.is_some(),
     );
+    if let Some(message) = &startup_open_error {
+        app.set_status_left(SharedString::from(message.as_str()));
+    }
     if args.template_chooser {
         app.set_template_chooser_open(true);
     }
@@ -3859,7 +3897,10 @@ fn run_gui_with_dialogs(args: &Args, dialogs: Rc<dyn FileDialogService>) -> Resu
     }
     if args.palette {
         app.set_palette_query(SharedString::from("ex"));
-        let registry = state.registry.lock().unwrap();
+        let registry = state
+            .registry
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         rebuild_palette_with_registry(&app, &registry, "ex");
         app.set_palette_selected(1);
         app.set_palette_open(true);
@@ -3876,6 +3917,11 @@ fn run_gui_with_dialogs(args: &Args, dialogs: Rc<dyn FileDialogService>) -> Resu
     if args.word_count {
         word_count_dialog::open(&app, &state);
     }
+    // First launch only: present the Welcome Guide (consuming the shared
+    // first-run flag before it shows, #88). Later launches go straight to
+    // the Start Hub like Sheets, instead of a blank document (#89).
+    // Explicit surfaces (a file argument, --start-hub, --welcome-guide,
+    // --template, a recovered draft) win over both.
     if !args.template_chooser
         && !args.palette
         && !args.welcome_guide
@@ -3885,9 +3931,9 @@ fn run_gui_with_dialogs(args: &Args, dialogs: Rc<dyn FileDialogService>) -> Resu
         && args.open.is_none()
         && args.template.is_none()
         && recovered.is_none()
-        && welcome_guide::should_show_on_first_run()
+        && !welcome_guide::show_on_first_run(&app)
     {
-        welcome_guide::open(&app);
+        start_hub::open_hub(&app);
     }
     sync_menu_state_result(&menu_service, &app, &state).map_err(|error| error.to_string())?;
     if let Some((x, y)) = args.position {

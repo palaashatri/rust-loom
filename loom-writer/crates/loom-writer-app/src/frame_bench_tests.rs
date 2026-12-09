@@ -524,6 +524,125 @@ fn writer_keystroke_stage_profile() {
     }
 }
 
+/// Issue #95 profile: Meeting Minutes template vs blank vs template
+/// without its table, through the real keystroke callback. The shaped
+/// tile cache in `render_text` keeps unchanged lines off the rasterizer;
+/// this profile is where a regression shows up first.
+#[test]
+fn writer_meeting_template_profile() {
+    if std::env::var("LOOM_FRAME_BENCH").is_err() {
+        return;
+    }
+    let mut meeting_no_table = template_document(TemplateId::MeetingNotes);
+    meeting_no_table
+        .blocks
+        .retain(|block| block.kind != loom_writer_core::TABLE_BLOCK_KIND);
+    let variants: Vec<(&str, WriterDocument)> = vec![
+        ("blank", text_document("Hello world")),
+        ("meeting", template_document(TemplateId::MeetingNotes)),
+        ("meeting-no-table", meeting_no_table),
+        ("proposal", template_document(TemplateId::ProjectProposal)),
+    ];
+    for (name, doc) in variants {
+        let (app, state) = setup(doc);
+        let base = state.current.borrow().clone();
+        eprintln!(
+            "TPL {name}: blocks={} editor_len={}",
+            base.blocks.len(),
+            base.editor_text().len()
+        );
+        let stage = |label: &str, f: &mut dyn FnMut()| {
+            let t = Instant::now();
+            for _ in 0..20 {
+                f();
+            }
+            eprintln!("TPL {name} {label}: {:.2} ms", ms(t) / 20.0);
+        };
+        stage("apply_document_with_viewport", &mut || {
+            apply_document_with_viewport(&app, &base, *state.viewport.borrow());
+        });
+        stage("  project_document_controls", &mut || {
+            formatting_actions::project_document_controls(&app, &base);
+        });
+        stage("  typography sync", &mut || {
+            typography_actions::sync_from_document(&app, &base);
+        });
+        stage("  refresh_render_projection", &mut || {
+            refresh_writer_render_projection(&app, &base, *state.viewport.borrow());
+        });
+        stage("  compute_render_projection", &mut || {
+            let _ = compute_render_projection(&app, &base, *state.viewport.borrow());
+        });
+        stage("  project_scale_theme(app)", &mut || {
+            let _ = projection::project_with_viewport_scale_and_theme(
+                &base,
+                *state.viewport.borrow(),
+                app.get_view_width(),
+                Some(app.get_page_view_height()),
+                app.window().scale_factor(),
+                Theme::get(&app).get_is_high_contrast(),
+            );
+        });
+        stage("  two_up adjust (incl project)", &mut || {
+            let mut p = projection::project_with_viewport_scale_and_theme(
+                &base,
+                *state.viewport.borrow(),
+                app.get_view_width(),
+                Some(app.get_page_view_height()),
+                app.window().scale_factor(),
+                false,
+            );
+            two_up::adjust_projection(&app, &base, &mut p);
+        });
+        stage("  find match_rects", &mut || {
+            let _ = find_bar::match_rects(&app, &base);
+        });
+        stage("  picture_key", &mut || {
+            let _ = picture_actions::picture_key(&base);
+        });
+        stage("  outline publish", &mut || {
+            outline::publish(&app, &base);
+        });
+        stage("  page_setup project", &mut || {
+            page_setup_actions::project(&app, &base);
+        });
+        stage("  revision sync_state", &mut || {
+            revision_actions::sync_state(&app, &base, *state.viewport.borrow());
+        });
+        stage("  editor_text+counts", &mut || {
+            let _ = base.editor_text();
+            let _ = base.text_counts();
+        });
+        stage("projection::project", &mut || {
+            let _ = projection::project(&base, *state.viewport.borrow(), Some(800.0));
+        });
+        stage("layout(full)", &mut || {
+            let style = base.page.page_style();
+            let _ = base.layout(
+                &style,
+                PageViewport {
+                    width: style.width_pt,
+                    height: style.height_pt,
+                    zoom: 1.0,
+                    scroll_x: 0.0,
+                    scroll_y: 0.0,
+                },
+            );
+        });
+        // Real keystrokes through the document-edited callback.
+        let mut text = base.editor_text();
+        let mut keys = Vec::new();
+        for _ in 0..50 {
+            text.insert(0, 'x');
+            let t = Instant::now();
+            app.invoke_document_edited(text.as_str().into(), 1, 1);
+            keys.push(ms(t));
+        }
+        let (k50, k95, _) = stats(keys);
+        eprintln!("TPL {name} keystroke: p50={k50:.2} p95={k95:.2} ms");
+    }
+}
+
 #[test]
 fn writer_table_stage_profile() {
     if std::env::var("LOOM_FRAME_BENCH").is_err() {

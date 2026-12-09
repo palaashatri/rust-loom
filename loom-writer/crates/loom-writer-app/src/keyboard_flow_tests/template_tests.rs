@@ -236,7 +236,10 @@ fn template_catalog_drives_accessible_cards_preview_blocks_and_document_flow() {
         let non_table_blocks: Vec<_> = generated
             .blocks
             .iter()
-            .filter(|block| block.kind != loom_writer_core::TABLE_BLOCK_KIND)
+            .filter(|block| {
+                block.kind != loom_writer_core::TABLE_BLOCK_KIND
+                    && block.kind != loom_writer_core::CHART_BLOCK_KIND
+            })
             .map(|block| (block.kind.as_str(), block.text.as_str()))
             .collect();
         assert_eq!(
@@ -254,6 +257,13 @@ fn template_catalog_drives_accessible_cards_preview_blocks_and_document_flow() {
                 .iter()
                 .any(|block| block.kind == loom_writer_core::TABLE_BLOCK_KIND),
             descriptor.has_table
+        );
+        // The Report card draws a bar chart; only its generated document
+        // carries a chart block (#92).
+        assert_eq!(
+            generated.blocks.iter().any(|block| block.is_chart()),
+            descriptor.preview_kind == "report",
+            "chart blocks match the chart drawn by the preview backdrop"
         );
 
         let page_style = generated.page.page_style();
@@ -437,12 +447,27 @@ fn template_catalog_drives_accessible_cards_preview_blocks_and_document_flow() {
                 std::fs::read(&docx_paths[template_index]).expect("Word export was written");
             let docx_blocks = loom_writer_core::extract_docx_blocks(&docx_bytes)
                 .expect("independent DOCX importer reads exported content");
-            assert_eq!(
-                docx_blocks
+            // Chart object text encodes the block id in a private-use
+            // marker that DOCX reimport renumbers, so compare chart
+            // blocks by kind alone (#92 Report chart).
+            let normalize = |blocks: &[loom_writer_core::RichBlock]| {
+                blocks
                     .iter()
-                    .map(|block| (block.kind.as_str(), block.text.as_str()))
-                    .collect::<Vec<_>>(),
-                expected_blocks,
+                    .map(|block| {
+                        (
+                            block.kind.to_string(),
+                            if block.kind == loom_writer_core::CHART_BLOCK_KIND {
+                                "<chart>".to_string()
+                            } else {
+                                block.text.as_str().to_string()
+                            },
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(
+                normalize(&docx_blocks),
+                normalize(&generated.blocks),
                 "{} DOCX preserves ordered text, tables, and paragraph heading styles",
                 descriptor.stable_id
             );

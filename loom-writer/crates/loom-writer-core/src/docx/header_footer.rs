@@ -14,7 +14,11 @@ const HEADER_CONTENT_TYPE: &str =
     "application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml";
 const FOOTER_CONTENT_TYPE: &str =
     "application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml";
-pub(super) const MAX_PART_XML_BYTES: usize = 32 * 1_024;
+/// Upper bound for settings, relationships, and header/footer parts on
+/// import. Ordinary Word files routinely exceed 32 KiB here (rsid lists in
+/// `settings.xml`, hundreds of hyperlink relationships); the cap only guards
+/// against absurd parts exhausting memory.
+pub(super) const MAX_PART_XML_BYTES: usize = 8 * 1_024 * 1_024;
 
 #[derive(Debug, Clone)]
 pub(super) struct DocxPart {

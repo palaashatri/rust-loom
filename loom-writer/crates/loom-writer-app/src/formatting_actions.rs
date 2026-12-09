@@ -890,7 +890,7 @@ fn command_allowed(app: &WriterApp, state: &GuiState, id: &str) -> bool {
     let result = state
         .registry
         .lock()
-        .unwrap()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
         .invoke(&CommandInvocation::new(id, InvocationSource::Toolbar));
     if result.is_err() {
         app.set_status_right(SharedString::from(format!(

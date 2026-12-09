@@ -16,7 +16,10 @@ pub(super) fn wire(app: &WriterApp, state: &Rc<GuiState>) {
         let app_ref = app.as_weak();
         app.on_palette_query_changed(move |query| {
             if let Some(app) = app_ref.upgrade() {
-                let registry = state_for_palette.registry.lock().unwrap();
+                let registry = state_for_palette
+                    .registry
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
                 rebuild_palette_with_registry(&app, &registry, query.as_str());
                 app.set_palette_selected(0);
             }
@@ -39,7 +42,10 @@ pub(super) fn wire(app: &WriterApp, state: &Rc<GuiState>) {
                 app.set_palette_query_selected(false);
                 let query = format!("{base}{text}");
                 app.set_palette_query(query.as_str().into());
-                let registry = state_for_palette.registry.lock().unwrap();
+                let registry = state_for_palette
+                    .registry
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
                 rebuild_palette_with_registry(&app, &registry, &query);
                 app.set_palette_selected(0);
             }
@@ -59,7 +65,10 @@ pub(super) fn wire(app: &WriterApp, state: &Rc<GuiState>) {
                 }
                 app.set_palette_query_selected(false);
                 app.set_palette_query(query.as_str().into());
-                let registry = state_for_palette.registry.lock().unwrap();
+                let registry = state_for_palette
+                    .registry
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
                 rebuild_palette_with_registry(&app, &registry, &query);
                 app.set_palette_selected(0);
             }
@@ -76,7 +85,10 @@ pub(super) fn wire(app: &WriterApp, state: &Rc<GuiState>) {
                 // `std::sync::Mutex` is not re-entrant.
                 let q = app.get_palette_query().trim().to_string();
                 let command = {
-                    let registry = state_for_palette.registry.lock().unwrap();
+                    let registry = state_for_palette
+                        .registry
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
                     let command = if q.is_empty() {
                         let mut specs: Vec<&CommandSpec> =
                             registry.commands().filter(|s| s.enabled).collect();
@@ -123,7 +135,10 @@ pub(super) fn wire(app: &WriterApp, state: &Rc<GuiState>) {
                         return;
                     }
                     let _ = dispatch_palette_action(&app, command.action);
-                    let registry = state_for_palette.registry.lock().unwrap();
+                    let registry = state_for_palette
+                        .registry
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
                     let _ = registry.invoke(&CommandInvocation::new(
                         command.id,
                         InvocationSource::Accessibility,
@@ -148,7 +163,7 @@ pub(super) fn wire_new_document(app: &WriterApp, state: &Rc<GuiState>) {
                 let guard = state
                     .registry
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .invoke(&CommandInvocation::new(
                         "file.new",
                         InvocationSource::Toolbar,

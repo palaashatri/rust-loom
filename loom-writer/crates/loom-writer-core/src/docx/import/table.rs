@@ -23,6 +23,9 @@ pub(super) fn parse_table(
     let mut rows: Vec<Vec<Vec<TextRun>>> = Vec::new();
     let mut row_references: Vec<Vec<Vec<LocalFootnoteReference>>> = Vec::new();
     let mut row_revisions: Vec<Vec<Vec<RevisionRecord>>> = Vec::new();
+    // Merged-cell origins as `(row, column, row_span, column_span)`, the
+    // same shape export writes back out as `w:gridSpan`/`w:vMerge`.
+    let mut merges: Vec<(usize, usize, usize, usize)> = Vec::new();
     let mut header_row = false;
     let mut tr_cursor = 0usize;
 
@@ -39,6 +42,8 @@ pub(super) fn parse_table(
             header_row = true;
         }
 
+        let row_index = rows.len();
+        let mut grid_col = 0usize;
         let mut row_cells: Vec<Vec<TextRun>> = Vec::new();
         let mut row_cell_references: Vec<Vec<LocalFootnoteReference>> = Vec::new();
         let mut row_cell_revisions: Vec<Vec<RevisionRecord>> = Vec::new();
@@ -94,11 +99,12 @@ pub(super) fn parse_table(
                         );
                     }
                     if let Some(block) = block_opt {
-                        if super::super::paragraph_style_import::has_unsupported_table_layout(
-                            &block.style,
-                        ) {
-                            return Err("paragraph spacing and indents in DOCX table cells are not supported".into());
-                        }
+                        // Cell paragraph spacing/indents (LibreOffice and
+                        // Word write them on nearly every table paragraph)
+                        // have no per-cell model: the cell's text and run
+                        // styles import, the spacing is dropped, and
+                        // `inspect_docx_unsupported` warns. Rejecting the
+                        // document here lost every table in the file.
                         let mut offset: usize =
                             cell_runs.iter().map(|run: &TextRun| run.text.len()).sum();
                         if !cell_runs.is_empty() {
@@ -124,13 +130,77 @@ pub(super) fn parse_table(
                 }
             }
 
-            if cell_references.is_empty() {
-                row_cells.push(trim_text_runs(cell_runs));
-            } else {
-                row_cells.push(cell_runs);
+            // Placement on the table grid: `w:gridSpan` advances more than
+            // one column, a `w:vMerge` continuation belongs to the origin
+            // above it, and a producer that omits a continuation cell
+            // entirely (some do) leaves its column to be skipped.
+            #[derive(Clone, Copy, PartialEq, Eq)]
+            enum VMerge {
+                None,
+                Restart,
+                Continue,
             }
-            row_cell_references.push(cell_references);
-            row_cell_revisions.push(cell_revisions);
+            let grid_span = tc_xml
+                .find("<w:gridSpan")
+                .and_then(|at| super::extract_attribute_value(&tc_xml[at..], "w:val"))
+                .and_then(|value| value.parse::<usize>().ok())
+                .filter(|span| *span > 0)
+                .unwrap_or(1);
+            let v_merge = match tc_xml.find("<w:vMerge") {
+                None => VMerge::None,
+                Some(at) => {
+                    let snippet = &tc_xml[at..];
+                    let tag_end = snippet.find('>').map_or(snippet.len(), |end| end + 1);
+                    match super::extract_attribute_value(&snippet[..tag_end], "w:val").as_deref() {
+                        Some(value) if value.eq_ignore_ascii_case("restart") => VMerge::Restart,
+                        _ => VMerge::Continue,
+                    }
+                }
+            };
+            if v_merge != VMerge::Continue {
+                while merges
+                    .iter()
+                    .any(|&(origin_row, origin_col, row_span, col_span)| {
+                        row_index > origin_row
+                            && row_index < origin_row + row_span
+                            && grid_col >= origin_col
+                            && grid_col < origin_col + col_span
+                    })
+                {
+                    grid_col += 1;
+                }
+            }
+            let column = grid_col;
+            while row_cells.len() < column + grid_span {
+                row_cells.push(Vec::new());
+                row_cell_references.push(Vec::new());
+                row_cell_revisions.push(Vec::new());
+            }
+            row_cells[column] = if cell_references.is_empty() {
+                trim_text_runs(cell_runs)
+            } else {
+                cell_runs
+            };
+            row_cell_references[column] = cell_references;
+            row_cell_revisions[column] = cell_revisions;
+            match v_merge {
+                VMerge::Continue => {
+                    if let Some(origin) = merges.iter_mut().rev().find(|origin| {
+                        origin.0 < row_index
+                            && column >= origin.1
+                            && column < origin.1 + origin.3
+                            && origin.0 + origin.2 >= row_index.saturating_sub(1)
+                    }) {
+                        origin.2 = origin.2.max(row_index - origin.0 + 1);
+                    } else if grid_span > 1 {
+                        merges.push((row_index, column, 1, grid_span));
+                    }
+                }
+                VMerge::Restart => merges.push((row_index, column, 1, grid_span)),
+                VMerge::None if grid_span > 1 => merges.push((row_index, column, 1, grid_span)),
+                VMerge::None => {}
+            }
+            grid_col = column + grid_span;
         }
 
         if !row_cells.is_empty() {
@@ -144,7 +214,30 @@ pub(super) fn parse_table(
         return Ok(None);
     }
 
-    let columns = rows.iter().map(Vec::len).max().unwrap_or(0).max(1);
+    let grid_columns = tbl_xml.matches("<w:gridCol").count();
+    let columns = rows
+        .iter()
+        .map(Vec::len)
+        .max()
+        .unwrap_or(0)
+        .max(grid_columns)
+        .max(
+            merges
+                .iter()
+                .map(|&(_, column, _, col_span)| column + col_span)
+                .max()
+                .unwrap_or(0),
+        )
+        .max(1);
+    for row in rows.iter_mut() {
+        row.resize_with(columns, Vec::new);
+    }
+    for row in row_references.iter_mut() {
+        row.resize_with(columns, Vec::new);
+    }
+    for row in row_revisions.iter_mut() {
+        row.resize_with(columns, Vec::new);
+    }
     let mut table = loom_objects::Table::new(rows.len(), columns);
     table.id = format!("tbl-{id}");
     table.header_row = header_row;
@@ -155,6 +248,19 @@ pub(super) fn parse_table(
             } else {
                 table.set_cell_rich_text(row, column, runs.clone());
             }
+        }
+    }
+    // Rebuild the merges export writes: covered slots stay in the grid as
+    // empty cells. `merge_cells` folds any text a producer left in a
+    // covered cell into the origin, so no cell text is lost.
+    for &(row, column, row_span, col_span) in &merges {
+        if (row_span <= 1 && col_span <= 1) || table.is_covered(row, column) {
+            continue;
+        }
+        let row_span = row_span.min(table.row_count().saturating_sub(row));
+        let col_span = col_span.min(table.col_count().saturating_sub(column));
+        if row_span > 0 && col_span > 0 && (row_span > 1 || col_span > 1) {
+            let _ = table.merge_cells(row, column, row_span, col_span);
         }
     }
 

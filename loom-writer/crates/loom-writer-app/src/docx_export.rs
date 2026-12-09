@@ -132,7 +132,7 @@ pub(crate) fn run(app: &WriterApp, state: &GuiState) {
     let allowed = state
         .registry
         .lock()
-        .unwrap()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
         .invoke(&CommandInvocation::new(COMMAND_ID, InvocationSource::Menu));
     if allowed.is_err() {
         app.set_status_right("Add content before exporting a Word document".into());

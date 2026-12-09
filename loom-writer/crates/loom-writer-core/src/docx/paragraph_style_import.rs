@@ -34,56 +34,49 @@ pub(super) fn paragraph_style_from_docx(p_xml: &str) -> Result<ParagraphStyle, S
     }
 
     if let Some(tag) = property_tag(p_xml, "w:spacing") {
+        // Line-based and automatic spacing (Word/LibreOffice write these on
+        // ordinary paragraphs) approximate onto the point spacing Writer
+        // models; unparseable values drop the attribute, never the text.
         for name in ["beforeLines", "afterLines"] {
-            if attribute_value(tag, &format!("w:{name}")).is_some() {
-                return Err(format!("DOCX paragraph spacing w:{name} is not supported"));
-            }
-        }
-        for name in ["beforeAutospacing", "afterAutospacing"] {
-            if let Some(value) = attribute_value(tag, &format!("w:{name}")) {
-                match value.to_ascii_lowercase().as_str() {
-                    "0" | "false" | "off" => {}
-                    "1" | "true" | "on" => {
-                        return Err(format!(
-                            "automatic DOCX paragraph spacing w:{name} is not supported"
-                        ));
-                    }
-                    _ => return Err(format!("DOCX paragraph w:{name} must be a boolean")),
+            if let Some(value) = attribute_value(tag, &format!("w:{name}"))
+                .and_then(|value| value.parse::<f32>().ok())
+            {
+                let points = value / 100.0 * 12.0;
+                if name == "beforeLines" && points > 0.0 {
+                    style.space_before = points;
+                } else if points > 0.0 {
+                    style.space_after = points;
                 }
             }
         }
-        style.space_before = twips_points(tag, "before")?.unwrap_or(style.space_before);
-        style.space_after = twips_points(tag, "after")?.unwrap_or(style.space_after);
+        style.space_before = twips_points(tag, "before").unwrap_or(style.space_before);
+        style.space_after = twips_points(tag, "after").unwrap_or(style.space_after);
         let line_rule = attribute_value(tag, "w:lineRule");
-        if line_rule
+        let auto_rule = line_rule
             .as_deref()
-            .is_some_and(|rule| !rule.eq_ignore_ascii_case("auto"))
-        {
-            return Err("DOCX exact or minimum line spacing is not supported".into());
-        }
-        if let Some(line) = twips_value(tag, "line")? {
-            if line == 0 {
-                return Err("DOCX line spacing must be positive".into());
+            .is_none_or(|rule| rule.eq_ignore_ascii_case("auto"));
+        if auto_rule {
+            if let Some(line) = twips_value(tag, "line") {
+                if line > 0 {
+                    style.line_spacing = line as f32 / 240.0;
+                }
             }
-            style.line_spacing = line as f32 / 240.0;
         }
+        // Exact/minimum line rules keep their `w:line` as a height in
+        // twips, not a 240ths multiplier; applying the auto formula would
+        // invent a wrong ratio, so the default line spacing stands.
     }
 
     if let Some(tag) = property_tag(p_xml, "w:ind") {
-        for name in ["start", "end"] {
-            if attribute_value(tag, &format!("w:{name}")).is_some() {
-                return Err(format!(
-                    "logical DOCX paragraph indent w:{name} is not supported"
-                ));
-            }
-        }
-        let left = twips_value(tag, "left")?;
-        let right = twips_points(tag, "right")?;
-        let first_line = twips_points(tag, "firstLine")?;
-        let hanging = twips_points(tag, "hanging")?;
-        if first_line.is_some() && hanging.is_some() {
-            return Err("DOCX paragraph indent cannot set both firstLine and hanging".into());
-        }
+        // Logical start/end indents read as left/right (the dominant case
+        // is left-to-right text); physical attributes below win when both
+        // spellings are present.
+        let logical_left = twips_value(tag, "start");
+        let logical_right = twips_points(tag, "end");
+        let left = twips_value(tag, "left").or(logical_left);
+        let right = twips_points(tag, "right").or(logical_right);
+        let first_line = twips_points(tag, "firstLine");
+        let hanging = twips_points(tag, "hanging");
         let list_style = property_tag(p_xml, "w:pStyle")
             .and_then(|tag| attribute_value(tag, "w:val"))
             .map(|value| value.to_ascii_lowercase())
@@ -112,33 +105,17 @@ pub(super) fn paragraph_style_from_docx(p_xml: &str) -> Result<ParagraphStyle, S
     Ok(style)
 }
 
-pub(super) fn has_unsupported_table_layout(style: &ParagraphStyle) -> bool {
-    let defaults = ParagraphStyle::default();
-    style.space_before != defaults.space_before
-        || style.space_after != defaults.space_after
-        || style.line_spacing != defaults.line_spacing
-        || style.left_indent != defaults.left_indent
-        || style.right_indent != defaults.right_indent
-        || style.first_line_indent != defaults.first_line_indent
+/// A twips attribute as an integer, clamped to the supported range.
+/// Unparseable values are dropped (`None`) rather than rejecting the
+/// document: spacing is presentation, and the paragraph text imports.
+fn twips_value(tag: &str, name: &str) -> Option<i32> {
+    let raw = attribute_value(tag, &format!("w:{name}"))?;
+    let value: i32 = raw.parse().ok()?;
+    Some(value.clamp(0, 31_680))
 }
 
-fn twips_value(tag: &str, name: &str) -> Result<Option<i32>, String> {
-    let Some(raw) = attribute_value(tag, &format!("w:{name}")) else {
-        return Ok(None);
-    };
-    let value = raw
-        .parse::<i32>()
-        .map_err(|_| format!("DOCX paragraph {name} must be an integer number of twips"))?;
-    if !(0..=31_680).contains(&value) {
-        return Err(format!(
-            "DOCX paragraph {name} is outside the supported twip range"
-        ));
-    }
-    Ok(Some(value))
-}
-
-fn twips_points(tag: &str, name: &str) -> Result<Option<f32>, String> {
-    twips_value(tag, name).map(|value| value.map(|twips| twips as f32 / 20.0))
+fn twips_points(tag: &str, name: &str) -> Option<f32> {
+    twips_value(tag, name).map(|twips| twips as f32 / 20.0)
 }
 
 pub(super) struct ParagraphProperties {

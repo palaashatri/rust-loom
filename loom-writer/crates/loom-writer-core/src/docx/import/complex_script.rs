@@ -3,14 +3,19 @@
 //! Import still reads the Latin axes (`w:b`, `w:i`, `w:sz`, `w:rFonts
 //! w:ascii`). A script-specific property that disagrees with them is
 //! unrepresentable, so the importer reports the exact dropped axes instead of
-//! applying them to Latin text or discarding them silently.
+//! applying them to Latin text or discarding them silently — but only for
+//! runs that actually carry complex-script text. Producers stamp `w:cs`
+//! fonts on plain Latin runs; warning there trained users to ignore the
+//! warning that matters.
 
 use loom_package::zip::PackageArchive;
 
 use super::{xml_property_is_enabled, W_NS};
 
 /// Maximum XML size per DOCX part inspected for complex-script formatting.
-const MAX_PART_XML_BYTES: usize = 2 * 1024 * 1024;
+/// Parts beyond this are skipped for warning purposes only; their text
+/// still imports.
+const MAX_PART_XML_BYTES: usize = 8 * 1_024 * 1_024;
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct ArchiveLosses {
@@ -122,6 +127,19 @@ fn collect_losses(document: &roxmltree::Document<'_>, axes: &mut Vec<&'static st
         let Some(properties) = run.children().find(|node| node.has_tag_name((W_NS, "rPr"))) else {
             continue;
         };
+        // LibreOffice (and Word) stamp complex-script properties on
+        // ordinary Latin runs — `w:cs` fonts above all. A dropped axis
+        // only matters when the run's own glyphs are complex-script (or
+        // the run is marked RTL *and* carries such glyphs); Latin text is
+        // rendered from the Latin axes that import already reads.
+        let run_text: String = run
+            .descendants()
+            .filter(|node| node.has_tag_name((W_NS, "t")) || node.has_tag_name((W_NS, "delText")))
+            .filter_map(|node| node.text())
+            .collect();
+        if !run_text.chars().any(is_complex_script_char) {
+            continue;
+        }
         let toggled = |name: &str| {
             properties
                 .children()
@@ -155,4 +173,27 @@ fn collect_losses(document: &roxmltree::Document<'_>, axes: &mut Vec<&'static st
         }
     }
     found
+}
+
+/// Whether `c` belongs to a script Word styles through the complex-script
+/// (`w:*Cs`, `w:cs`) axes: Arabic, Hebrew, and the other RTL and Indic /
+/// Southeast-Asian scripts. Latin, Greek, Cyrillic, and CJK text never
+/// qualifies, so a stray `w:cs` font on an English run stays silent.
+fn is_complex_script_char(c: char) -> bool {
+    matches!(c,
+        // Hebrew and its presentation forms.
+        '\u{0590}'..='\u{05FF}' | '\u{FB1D}'..='\u{FB4F}'
+        // Arabic blocks and presentation forms.
+        | '\u{0600}'..='\u{06FF}' | '\u{0750}'..='\u{077F}'
+        | '\u{08A0}'..='\u{08FF}' | '\u{0870}'..='\u{089F}'
+        | '\u{FB50}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFF}'
+        // Syriac, Thaana, Nko, Samaritan, Mandaic.
+        | '\u{0700}'..='\u{074F}' | '\u{0780}'..='\u{07BF}'
+        | '\u{07C0}'..='\u{07FF}' | '\u{0800}'..='\u{085F}'
+        // Indic and Southeast-Asian complex scripts (Devanagari through
+        // Myanmar in the 0900–0FFF range).
+        | '\u{0900}'..='\u{0FFF}'
+        // Adlam (1E900 block start) and Hanifi Rohingya.
+        | '\u{1E900}'..='\u{1E95F}' | '\u{10D00}'..='\u{10D8F}'
+    )
 }

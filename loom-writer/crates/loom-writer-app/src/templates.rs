@@ -41,7 +41,7 @@ pub(crate) fn wire_create_template_callback(
         let guard = state
             .registry
             .lock()
-            .unwrap()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
             .invoke(&super::CommandInvocation::new(
                 "file.new",
                 super::InvocationSource::Toolbar,
@@ -158,7 +158,10 @@ mod tests {
             let non_table_blocks: Vec<_> = document
                 .blocks
                 .iter()
-                .filter(|block| block.kind != TABLE_BLOCK_KIND)
+                .filter(|block| {
+                    block.kind != TABLE_BLOCK_KIND
+                        && block.kind != loom_writer_core::CHART_BLOCK_KIND
+                })
                 .map(|b| (b.kind.as_str(), b.text.as_str()))
                 .collect();
             assert_eq!(
@@ -175,6 +178,27 @@ mod tests {
                 .iter()
                 .any(|block| block.kind == TABLE_BLOCK_KIND && block.typed_table().is_some());
             assert_eq!(has_typed_table, descriptor.has_table);
+            // The Executive Report card draws a bar chart, so the created
+            // document must carry one (#92); no other preview promises a
+            // chart block.
+            let has_chart = document.blocks.iter().any(|block| block.is_chart());
+            assert_eq!(
+                has_chart,
+                descriptor.preview_kind == "report",
+                "chart blocks match the chart drawn by the preview backdrop"
+            );
+            if descriptor.preview_kind == "report" {
+                let chart_block = document
+                    .blocks
+                    .iter()
+                    .find(|block| block.is_chart())
+                    .expect("report chart block");
+                let chart = document
+                    .chart_from_block(chart_block.id)
+                    .expect("report chart parses");
+                assert_eq!(chart.chart_type, loom_objects::chart::ChartType::Column);
+                assert_eq!(chart.categories.len(), 5);
+            }
         }
         assert_eq!(parse_template_id("memo"), None);
     }

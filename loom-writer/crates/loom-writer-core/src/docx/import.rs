@@ -15,11 +15,13 @@ use super::paragraph_style_import::LocalParagraphFormatChange;
 use super::xml::W_NS;
 use crate::revisions::RevisionBlockFormatChange;
 use crate::{
-    PageAppearance, PageOrientation, PageSetup, RevisionAnchor, RevisionBoundaryKind, RevisionKind,
-    RevisionPayload, RevisionRecord, RichBlock, TrackedChanges, WriterDocument,
+    RevisionAnchor, RevisionBoundaryKind, RevisionKind, RevisionPayload, RevisionRecord, RichBlock,
+    TrackedChanges, WriterDocument,
 };
 
 mod complex_script;
+mod inspect_warnings;
+mod page_setup;
 mod run_style;
 mod table;
 use table::parse_table;
@@ -160,7 +162,9 @@ pub fn inspect_docx_unsupported(docx_bytes: &[u8]) -> Result<Vec<String>, String
                 .root_element()
                 .children()
                 .find(|node| node.has_tag_name((W_NS, "background")))
-                .is_some_and(|background| supported_background_appearance(background).is_none())
+                .is_some_and(|background| {
+                    page_setup::supported_background_appearance(background).is_none()
+                })
         });
         if unsupported_background
             && !warnings
@@ -205,6 +209,8 @@ pub fn inspect_docx_unsupported(docx_bytes: &[u8]) -> Result<Vec<String>, String
         }
     }
 
+    inspect_warnings::degradation_warnings(&archive, document.as_ref(), &mut warnings);
+
     Ok(warnings)
 }
 
@@ -243,130 +249,49 @@ pub fn import_docx(docx_bytes: &[u8]) -> Result<WriterDocument, String> {
     let tracked_changes_author = super::package::import_tracked_changes_author(&archive)?;
 
     let mut doc = WriterDocument::new("imported-doc", title);
-    doc.page = import_page_setup(xml)?;
+    doc.page = page_setup::import_page_setup(xml)?;
     doc.header_footer = header_footer::import_config(xml, &archive)?;
     doc.blocks = blocks;
     doc.footnotes = footnotes;
     doc.comments = comments;
+    // A header/footer needs room from the page edge. Word and LibreOffice
+    // happily author smaller margins; widening the margin to the model
+    // minimum preserves the header text (and every body block) instead of
+    // rejecting the document over a margin detail.
+    {
+        let mut page_style = doc.page.page_style();
+        let mut adjusted = false;
+        if !doc.header_footer.header_text.is_empty()
+            && page_style.margin_top_pt < crate::header_footer::MIN_HEADER_FOOTER_MARGIN_PT
+        {
+            page_style.margin_top_pt = crate::header_footer::MIN_HEADER_FOOTER_MARGIN_PT;
+            adjusted = true;
+        }
+        if !doc.header_footer.footer_text.is_empty()
+            && page_style.margin_bottom_pt < crate::header_footer::MIN_HEADER_FOOTER_MARGIN_PT
+        {
+            page_style.margin_bottom_pt = crate::header_footer::MIN_HEADER_FOOTER_MARGIN_PT;
+            adjusted = true;
+        }
+        if adjusted {
+            let _ = doc.page.set_custom_geometry_points(
+                page_style.width_pt,
+                page_style.height_pt,
+                page_style.margin_top_pt,
+                page_style.margin_bottom_pt,
+                page_style.margin_left_pt,
+                page_style.margin_right_pt,
+            );
+            // Orientation is geometry-derived; reapplying it is a no-op for
+            // the clamped margins but keeps custom geometry consistent.
+        }
+    }
     doc.header_footer
         .validate_for_page_style(&doc.page.page_style())
         .map_err(str::to_owned)?;
     doc.import_docx_revisions(revisions, block_formats, recording, tracked_changes_author)?;
 
     Ok(doc)
-}
-
-fn supported_background_appearance(background: roxmltree::Node<'_, '_>) -> Option<PageAppearance> {
-    if background.children().any(|child| child.is_element())
-        || background
-            .attributes()
-            .any(|attribute| attribute.name() != "color" || attribute.namespace() != Some(W_NS))
-    {
-        return None;
-    }
-    match background.attribute((W_NS, "color"))? {
-        color if color.eq_ignore_ascii_case("000000") => Some(PageAppearance::Black),
-        color if color.eq_ignore_ascii_case("FFFFFF") => Some(PageAppearance::White),
-        _ => None,
-    }
-}
-
-fn import_page_setup(xml: &str) -> Result<PageSetup, String> {
-    let document = roxmltree::Document::parse(xml)
-        .map_err(|error| format!("invalid DOCX document.xml: {error}"))?;
-    let appearance = document
-        .root_element()
-        .children()
-        .find(|node| node.has_tag_name((W_NS, "background")))
-        .and_then(supported_background_appearance)
-        .unwrap_or_default();
-    let mut style = PageSetup::default().page_style();
-    let mut orientation = PageOrientation::Portrait;
-    let mut imported = None;
-
-    for section in document
-        .descendants()
-        .filter(|node| node.has_tag_name((W_NS, "sectPr")))
-    {
-        let size = section
-            .children()
-            .find(|node| node.has_tag_name((W_NS, "pgSz")));
-        let margins = section
-            .children()
-            .find(|node| node.has_tag_name((W_NS, "pgMar")));
-        if let Some(size) = size {
-            style.width_pt = twips(size, "w")?;
-            style.height_pt = twips(size, "h")?;
-            orientation = match size.attribute((W_NS, "orient")) {
-                Some("landscape") if style.width_pt >= style.height_pt => {
-                    PageOrientation::Landscape
-                }
-                Some("portrait") if style.width_pt <= style.height_pt => PageOrientation::Portrait,
-                Some("landscape" | "portrait") => {
-                    return Err("DOCX page orientation does not match its dimensions".into());
-                }
-                Some(_) => return Err("DOCX page orientation is invalid".into()),
-                None if style.width_pt > style.height_pt => PageOrientation::Landscape,
-                None if style.width_pt < style.height_pt => PageOrientation::Portrait,
-                None => orientation,
-            };
-        }
-        if let Some(margins) = margins {
-            if let Some(value) = optional_twips(margins, "top")? {
-                style.margin_top_pt = value;
-            }
-            if let Some(value) = optional_twips(margins, "bottom")? {
-                style.margin_bottom_pt = value;
-            }
-            if let Some(value) = optional_twips(margins, "left")? {
-                style.margin_left_pt = value;
-            }
-            if let Some(value) = optional_twips(margins, "right")? {
-                style.margin_right_pt = value;
-            }
-        }
-        if size.is_some() || margins.is_some() {
-            let mut setup = PageSetup::default();
-            setup
-                .set_custom_geometry_points(
-                    style.width_pt,
-                    style.height_pt,
-                    style.margin_top_pt,
-                    style.margin_bottom_pt,
-                    style.margin_left_pt,
-                    style.margin_right_pt,
-                )
-                .map_err(|error| format!("invalid DOCX page geometry: {error}"))?;
-            setup.select_orientation(orientation);
-            if imported.is_some_and(|previous| previous != setup) {
-                return Err("DOCX sections with different page geometry are not supported".into());
-            }
-            imported = Some(setup);
-        }
-    }
-
-    let mut imported = imported.unwrap_or_default();
-    imported.appearance = appearance;
-    Ok(imported)
-}
-
-fn twips(node: roxmltree::Node<'_, '_>, name: &str) -> Result<f32, String> {
-    node.attribute((W_NS, name))
-        .ok_or_else(|| format!("DOCX page geometry is missing {name}"))?
-        .parse::<u32>()
-        .map(|value| value as f32 / 20.0)
-        .map_err(|_| format!("DOCX page geometry has invalid {name}"))
-}
-
-fn optional_twips(node: roxmltree::Node<'_, '_>, name: &str) -> Result<Option<f32>, String> {
-    node.attribute((W_NS, name))
-        .map(|value| {
-            value
-                .parse::<u32>()
-                .map(|value| value as f32 / 20.0)
-                .map_err(|_| format!("DOCX page geometry has invalid {name}"))
-        })
-        .transpose()
 }
 
 /// Parses the contents of `<w:body>` into a list of [`RichBlock`]s.

@@ -378,11 +378,12 @@ export component WriterFormatTab inherits VerticalLayout {
             HorizontalLayout {
                 spacing: Theme.tokens.space.sm;
                 height: Theme.scaled-control-height;
+                // Always four segments (#111): Justify stays visible when
+                // the selection cannot be justified, and the Rust guard
+                // refuses the change and re-syncs the highlighted segment.
                 if !Theme.rtl : LoomSegmentedControl {
                     horizontal-stretch: 1;
-                    items: WriterFormatState.justify-available
-                        ? ["Left", "Center", "Right", "Justify"]
-                        : ["Left", "Center", "Right"];
+                    items: ["Left", "Center", "Right", "Justify"];
                     current <=> root.text-alignment;
                     label: "Text Alignment";
                     selected(idx) => { root.select-alignment(idx); }
@@ -420,9 +421,7 @@ export component WriterFormatTab inherits VerticalLayout {
                 }
                 if Theme.rtl : LoomSegmentedControl {
                     horizontal-stretch: 1;
-                    items: WriterFormatState.justify-available
-                        ? ["Left", "Center", "Right", "Justify"]
-                        : ["Left", "Center", "Right"];
+                    items: ["Left", "Center", "Right", "Justify"];
                     current <=> root.text-alignment;
                     label: "Text Alignment";
                     selected(idx) => { root.select-alignment(idx); }

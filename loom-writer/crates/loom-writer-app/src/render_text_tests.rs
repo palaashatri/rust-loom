@@ -27,6 +27,61 @@ fn drawn_text(rows: &[WriterRenderBlock]) -> String {
     rows.iter().flat_map(texts).collect()
 }
 
+fn tile_pixels(rows: &[WriterRenderBlock]) -> Vec<(u32, u32, u32, u32, Vec<u8>)> {
+    rows.iter()
+        .flat_map(|row| row.glyph_tiles.iter())
+        .map(|tile| {
+            (
+                tile.x.to_bits(),
+                tile.y.to_bits(),
+                tile.width.to_bits(),
+                tile.height.to_bits(),
+                tile.source
+                    .to_rgba8()
+                    .map_or_else(Vec::new, |pixels| pixels.as_bytes().to_vec()),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn shaped_tile_cache_returns_identical_tiles_and_never_stale_ones() {
+    let _serial = loom_writer_core::test_fonts::serial();
+    let mut document = text_document("Cached glyph line");
+    let view_height = Some(document.page.page_style().height_pt);
+    let project = |document: &WriterDocument| {
+        projection::project_with_viewport_scale(
+            document,
+            PageViewport::default(),
+            400.0,
+            view_height,
+            1.0,
+        )
+        .rows
+    };
+
+    let first = project(&document);
+    let first_tiles = tile_pixels(&first);
+    assert!(!first_tiles.is_empty(), "the line paints glyph tiles");
+
+    // A second projection of the unchanged document (the per-keystroke
+    // path) serves the same pixels from the shaped-tile cache.
+    let second = project(&document);
+    assert_eq!(
+        tile_pixels(&second),
+        first_tiles,
+        "cached tiles are byte-identical to a fresh rasterization"
+    );
+
+    // Edited text must never receive the stale cached image.
+    document.replace_paragraphs("Cached glyph line!");
+    let edited_tiles = tile_pixels(&project(&document));
+    assert_ne!(
+        edited_tiles, first_tiles,
+        "edited text re-rasterizes instead of hitting the cache"
+    );
+}
+
 struct ResetScriptCatalog;
 
 impl Drop for ResetScriptCatalog {

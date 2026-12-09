@@ -48,7 +48,12 @@ impl EvidenceWriter {
     }
 
     fn append(&self, line: &str) {
-        if let Err(error) = writeln!(self.0.lock().unwrap(), "{line}") {
+        if let Err(error) = writeln!(
+            self.0
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+            "{line}"
+        ) {
             eprintln!("loom-writer macOS window evidence write failed: {error}");
         }
     }

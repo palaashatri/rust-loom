@@ -2,7 +2,7 @@ use loom_package::zip::PackageArchive;
 use roxmltree::Document;
 
 use super::super::tests::rich_document;
-use super::super::{export_docx, import_docx};
+use super::super::{export_docx, import_docx, inspect_docx_unsupported};
 use crate::{HeaderFooterConfig, PageNumberFormat};
 
 fn parts(bytes: &[u8]) -> PackageArchive {
@@ -120,7 +120,7 @@ fn absent_header_footer_parts_import_as_defaults() {
 }
 
 #[test]
-fn importing_header_footer_below_minimum_margin_is_rejected() {
+fn importing_header_footer_below_minimum_margin_widens_the_margin() {
     let mut document = rich_document();
     document.header_footer.header_text = "Page {page}".into();
     let exported = export_docx(&document).expect("export valid header");
@@ -134,8 +134,15 @@ fn importing_header_footer_below_minimum_margin_is_rejected() {
     );
     let bytes = replace_part(&exported.bytes, "word/document.xml", &low_margin);
 
-    let error = import_docx(&bytes).expect_err("reject header that overlaps the body");
-    assert!(error.contains("top margin"), "{error}");
+    // The header text imports; the top margin widens to the model minimum
+    // instead of rejecting the whole document.
+    let imported = import_docx(&bytes).expect("import header with a widened margin");
+    assert_eq!(imported.header_footer.header_text, "Page {page}");
+    assert!(
+        imported.page.page_style().margin_top_pt >= 24.0,
+        "top margin widened to fit the header: {}",
+        imported.page.page_style().margin_top_pt
+    );
 }
 
 #[test]
@@ -167,7 +174,7 @@ fn page_and_total_page_fields_use_each_supported_docx_format() {
 }
 
 #[test]
-fn unsupported_first_page_content_and_external_relationships_are_rejected() {
+fn first_page_content_and_external_relationships_degrade_instead_of_rejecting() {
     let mut document = rich_document();
     document.header_footer = HeaderFooterConfig {
         header_text: "Header".into(),
@@ -178,9 +185,17 @@ fn unsupported_first_page_content_and_external_relationships_are_rejected() {
     let original = part_text(&exported.bytes, "word/header2.xml");
     let visible_first_page = original.replace("<w:p/>", "<w:p><w:r><w:t>Special</w:t></w:r></w:p>");
     let fixture = replace_part(&exported.bytes, "word/header2.xml", &visible_first_page);
-    assert!(import_docx(&fixture)
-        .unwrap_err()
-        .contains("custom first-page header/footer content"));
+    // The unmodeled first-page variant drops; the default header imports.
+    let imported = import_docx(&fixture).expect("first-page variant degrades");
+    assert_eq!(imported.header_footer.header_text, "Header");
+    assert!(imported.header_footer.different_first_page);
+    let warnings = inspect_docx_unsupported(&fixture).expect("inspect first-page fixture");
+    assert!(
+        warnings
+            .iter()
+            .any(|warning| warning.contains("first page")),
+        "the dropped first-page variant is disclosed: {warnings:?}"
+    );
 
     let rels = part_text(&exported.bytes, "word/_rels/document.xml.rels");
     let external = rels.replace(
@@ -188,9 +203,10 @@ fn unsupported_first_page_content_and_external_relationships_are_rejected() {
         "Target=\"https://example.invalid/header.xml\" TargetMode=\"External\"",
     );
     let fixture = replace_part(&exported.bytes, "word/_rels/document.xml.rels", &external);
-    assert!(import_docx(&fixture)
-        .unwrap_err()
-        .contains("external header/footer relationships"));
+    // An external header part cannot be read from the package; the variant
+    // imports as absent instead of rejecting the document.
+    let imported = import_docx(&fixture).expect("external header degrades to absent");
+    assert_eq!(imported.header_footer.header_text, "");
 }
 
 #[test]
@@ -211,11 +227,14 @@ fn malformed_or_oversized_header_footer_parts_are_refused() {
         "unexpected malformed-part error: {malformed_error}"
     );
 
-    let oversized = format!("<w:ftr>{}</w:ftr>", " ".repeat(32 * 1_024));
+    // Parts beyond the multi-megabyte import cap still refuse; ordinary
+    // parts over the old 32 KiB cap (rsid lists, long relationship parts)
+    // import — see `large_settings_and_relationships_parts_import`.
+    let oversized = format!("<w:ftr>{}</w:ftr>", " ".repeat(8 * 1_024 * 1_024 + 1));
     let oversized = replace_part(&exported.bytes, "word/footer1.xml", &oversized);
     assert!(import_docx(&oversized)
         .unwrap_err()
-        .contains("header/footer part exceeds the 32768-byte import limit"));
+        .contains("header/footer part exceeds the 8388608-byte import limit"));
 }
 
 #[test]
@@ -241,7 +260,7 @@ fn false_on_off_properties_do_not_enable_first_or_even_pages() {
 }
 
 #[test]
-fn unsupported_header_footer_fields_are_refused_instead_of_flattened() {
+fn unsupported_header_footer_fields_keep_their_displayed_text() {
     let mut document = rich_document();
     document.header_footer.header_text = "Header".into();
     let exported = export_docx(&document).expect("export header");
@@ -251,9 +270,8 @@ fn unsupported_header_footer_fields_are_refused_instead_of_flattened() {
         "<w:fldSimple w:instr=\"DATE\"><w:r><w:t>2026</w:t></w:r></w:fldSimple>",
     );
     let fixture = replace_part(&exported.bytes, "word/header1.xml", &unsupported_field);
-    assert!(import_docx(&fixture)
-        .unwrap_err()
-        .contains("unsupported header/footer field DATE"));
+    let imported = import_docx(&fixture).expect("unmodeled field keeps its result text");
+    assert_eq!(imported.header_footer.header_text, "2026");
 }
 
 #[test]
@@ -279,7 +297,7 @@ fn wrong_root_and_package_escaping_relationships_are_refused() {
 }
 
 #[test]
-fn multiple_docx_sections_are_refused_when_the_model_has_one_header_footer_config() {
+fn multiple_docx_sections_collapse_to_the_last_when_the_model_has_one_header_footer_config() {
     let document = rich_document();
     let exported = export_docx(&document).expect("export document");
     let document_xml = part_text(&exported.bytes, "word/document.xml");
@@ -294,9 +312,99 @@ fn multiple_docx_sections_are_refused_when_the_model_has_one_header_footer_confi
     );
     let fixture = replace_part(&exported.bytes, "word/document.xml", &multiple_sections);
 
-    assert!(import_docx(&fixture)
-        .unwrap_err()
-        .contains("multiple document sections are not supported"));
+    // Every block imports; the final section's properties carry the single
+    // header/footer configuration and page setup.
+    let imported = import_docx(&fixture).expect("multiple sections collapse");
+    assert_eq!(imported.blocks.len(), document.blocks.len());
+    let warnings = inspect_docx_unsupported(&fixture).expect("inspect sections fixture");
+    assert!(
+        warnings
+            .iter()
+            .any(|warning| warning.contains("multiple sections")),
+        "collapsed sections are disclosed: {warnings:?}"
+    );
+}
+
+#[test]
+fn word_header_paragraph_style_and_run_properties_import_their_text() {
+    // Word stamps every header paragraph with `w:pStyle` and carries run
+    // formatting in `w:rPr`; LibreOffice adds tabs/spacing. None of that
+    // may reject the document (issue #103) — the text imports, centered.
+    let mut document = rich_document();
+    document.header_footer.header_text = "Quarterly".into();
+    let exported = export_docx(&document).expect("export header");
+    let header = concat!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>",
+        "<w:hdr xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">",
+        "<w:p><w:pPr><w:pStyle w:val=\"Header\"/>",
+        "<w:tabs><w:tab w:val=\"right\" w:pos=\"9360\"/></w:tabs>",
+        "<w:spacing w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/>",
+        "<w:jc w:val=\"center\"/></w:pPr>",
+        "<w:r><w:rPr><w:rFonts w:ascii=\"Calibri\" w:hAnsi=\"Calibri\" w:cs=\"Calibri\"/>",
+        "<w:b/><w:sz w:val=\"20\"/></w:rPr><w:t>Quarterly</w:t></w:r>",
+        "<w:proofErr w:type=\"spellStart\"/>",
+        "</w:p></w:hdr>",
+    );
+    let fixture = replace_part(&exported.bytes, "word/header1.xml", header);
+    let imported = import_docx(&fixture).expect("Word-style header imports");
+    assert_eq!(imported.header_footer.header_text, "Quarterly");
+    assert_eq!(imported.header_footer.alignment, "center");
+}
+
+#[test]
+fn even_and_odd_headers_import_the_default_variant_with_a_warning() {
+    let mut document = rich_document();
+    document.header_footer.header_text = "Odd header".into();
+    let exported = export_docx(&document).expect("export header");
+    let settings = part_text(&exported.bytes, "word/settings.xml");
+    let settings = settings.replace(
+        "<w:zoom w:percent=\"100\"/>",
+        "<w:evenAndOddHeaders/><w:zoom w:percent=\"100\"/>",
+    );
+    let fixture = replace_part(&exported.bytes, "word/settings.xml", &settings);
+    let document_xml = part_text(&fixture, "word/document.xml");
+    let with_even = document_xml.replace(
+        "<w:headerReference w:type=\"default\" r:id=\"rIdHeaderDefault\"/>",
+        "<w:headerReference w:type=\"default\" r:id=\"rIdHeaderDefault\"/><w:headerReference w:type=\"even\" r:id=\"rIdHeaderDefault\"/>",
+    );
+    assert_ne!(document_xml, with_even, "fixture adds an even reference");
+    let fixture = replace_part(&fixture, "word/document.xml", &with_even);
+
+    let imported = import_docx(&fixture).expect("even/odd headers import the default");
+    assert_eq!(imported.header_footer.header_text, "Odd header");
+    let warnings = inspect_docx_unsupported(&fixture).expect("inspect even/odd fixture");
+    assert!(
+        warnings
+            .iter()
+            .any(|warning| warning.contains("odd and even")),
+        "the dropped even variant is disclosed: {warnings:?}"
+    );
+}
+
+#[test]
+fn large_settings_and_relationships_parts_import() {
+    // Word's rsid list grows `settings.xml` and hundreds of hyperlinks
+    // grow `document.xml.rels` far past the old 32 KiB cap (issue #103).
+    let mut document = rich_document();
+    document.header_footer.header_text = "Header".into();
+    let exported = export_docx(&document).expect("export header");
+    let padding = "x".repeat(48 * 1_024);
+    let settings = part_text(&exported.bytes, "word/settings.xml");
+    let settings = settings.replace("</w:settings>", &format!("<!--{padding}--></w:settings>"));
+    let fixture = replace_part(&exported.bytes, "word/settings.xml", &settings);
+    let rels = part_text(&fixture, "word/_rels/document.xml.rels");
+    let rels = rels.replace(
+        "</Relationships>",
+        &format!("<!--{padding}--></Relationships>"),
+    );
+    let fixture = replace_part(&fixture, "word/_rels/document.xml.rels", &rels);
+
+    assert!(
+        part_text(&fixture, "word/settings.xml").len() > 32 * 1_024,
+        "fixture settings exceed the old cap"
+    );
+    let imported = import_docx(&fixture).expect("large parts import");
+    assert_eq!(imported.header_footer.header_text, "Header");
 }
 
 #[test]

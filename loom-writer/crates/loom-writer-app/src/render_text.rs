@@ -21,7 +21,7 @@ use loom_fonts::raster::{
     HARD_MAX_TILE_DIMENSION,
 };
 use loom_text::{Alignment, CharacterStyle, FontWeight};
-use loom_writer_core::{PageStyle, RichBlock, WriterShapedVisualLine};
+use loom_writer_core::{PageStyle, RichBlock, WriterPaintedRun, WriterShapedVisualLine};
 use slint::{ModelRc, SharedString, VecModel};
 
 use crate::{
@@ -52,6 +52,124 @@ const GLYPH_TILE_EDGE: u32 = 1024;
 const MAX_GLYPH_TILE_REGIONS_PER_LINE: usize = 64;
 const MAX_GLYPH_TILE_IMAGES_PER_LINE: usize = MAX_GLYPH_TILE_REGIONS_PER_LINE * 2;
 const MAX_GLYPH_RUNS_PER_LINE: usize = 4096;
+
+/// Bounded cross-projection cache for rasterized shaped lines. Every
+/// keystroke reprojects the page, and reshaping is cheap beside painting
+/// glyph outlines again: the Meeting Minutes template (a handful of
+/// lines) measured ~16 ms per keystroke in a debug profile, almost all of
+/// it re-rasterizing unchanged lines. Entries are verified by exact
+/// painted-run equality plus every scalar that affects the pixels, so a
+/// hit is byte-identical to a fresh rasterization.
+const MAX_SHAPED_TILE_CACHE_ENTRIES: usize = 128;
+const MAX_SHAPED_TILE_CACHE_PIXELS: u64 = 262_144;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct ShapedTileCacheScalars {
+    font_epoch: u64,
+    pixels_per_point_bits: u32,
+    width_px: u32,
+    height_px: u32,
+    left_fraction_bits: u64,
+    top_fraction_bits: u64,
+    frame_width_bits: u32,
+    frame_height_bits: u32,
+    clip_left_rel_bits: u32,
+    clip_top_rel_bits: u32,
+    clip_right_rel_bits: u32,
+    clip_bottom_rel_bits: u32,
+    origin_dx_bits: u32,
+    origin_dy_bits: u32,
+    ascent_bits: u32,
+    ink: [u8; 4],
+}
+
+struct ShapedTileCacheEntry {
+    scalars: ShapedTileCacheScalars,
+    runs: Vec<WriterPaintedRun>,
+    tiles: Vec<WriterGlyphTile>,
+}
+
+thread_local! {
+    static SHAPED_TILE_CACHE: std::cell::RefCell<
+        std::collections::HashMap<u64, Vec<ShapedTileCacheEntry>>,
+    > = std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+fn shaped_tile_cache_hash(scalars: &ShapedTileCacheScalars, runs: &[WriterPaintedRun]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    scalars.hash(&mut hasher);
+    for run in runs {
+        (std::sync::Arc::as_ptr(&run.face) as usize).hash(&mut hasher);
+        run.shaped.rtl.hash(&mut hasher);
+        run.shaped.width.to_bits().hash(&mut hasher);
+        for glyph in &run.shaped.glyphs {
+            glyph.glyph_id.hash(&mut hasher);
+            glyph.cluster.hash(&mut hasher);
+            glyph.advance.to_bits().hash(&mut hasher);
+            glyph.x_offset.to_bits().hash(&mut hasher);
+            glyph.y_offset.to_bits().hash(&mut hasher);
+        }
+        run.x_pt.to_bits().hash(&mut hasher);
+        run.size_pt.to_bits().hash(&mut hasher);
+        run.baseline_shift_pt.to_bits().hash(&mut hasher);
+        run.synthetic_bold.hash(&mut hasher);
+        run.synthetic_italic.hash(&mut hasher);
+        run.rgba.hash(&mut hasher);
+        run.foreground_color_explicit.hash(&mut hasher);
+        run.background_rgba.hash(&mut hasher);
+        run.underline.hash(&mut hasher);
+        run.strikethrough.hash(&mut hasher);
+        if let Some(metric) = run.underline_metric {
+            metric.offset.to_bits().hash(&mut hasher);
+            metric.thickness.to_bits().hash(&mut hasher);
+        }
+        if let Some(metric) = run.strikeout_metric {
+            metric.offset.to_bits().hash(&mut hasher);
+            metric.thickness.to_bits().hash(&mut hasher);
+        }
+        for variation in &run.variations {
+            variation.tag.hash(&mut hasher);
+            variation.value.to_bits().hash(&mut hasher);
+        }
+    }
+    hasher.finish()
+}
+
+fn shaped_tile_cache_get(
+    hash: u64,
+    scalars: &ShapedTileCacheScalars,
+    runs: &[WriterPaintedRun],
+) -> Option<Vec<WriterGlyphTile>> {
+    SHAPED_TILE_CACHE.with(|cache| {
+        cache.borrow().get(&hash).and_then(|entries| {
+            entries
+                .iter()
+                .find(|entry| entry.scalars == *scalars && entry.runs.as_slice() == runs)
+                .map(|entry| entry.tiles.clone())
+        })
+    })
+}
+
+fn shaped_tile_cache_put(
+    hash: u64,
+    scalars: ShapedTileCacheScalars,
+    runs: Vec<WriterPaintedRun>,
+    tiles: Vec<WriterGlyphTile>,
+) {
+    SHAPED_TILE_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        let total: usize = cache.values().map(Vec::len).sum();
+        if total >= MAX_SHAPED_TILE_CACHE_ENTRIES {
+            cache.clear();
+        }
+        cache.entry(hash).or_default().push(ShapedTileCacheEntry {
+            scalars,
+            runs,
+            tiles,
+        });
+    });
+}
 
 /// How the text of a row sits across the row.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -403,6 +521,33 @@ fn rasterize_shaped_tiles(
             limit: MAX_GLYPH_RUNS_PER_LINE,
         });
     }
+    let cache_scalars = ShapedTileCacheScalars {
+        font_epoch: loom_writer_core::fonts::font_epoch(),
+        pixels_per_point_bits: pixels_per_point.to_bits(),
+        width_px: pixel_bounds.width_px,
+        height_px: pixel_bounds.height_px,
+        left_fraction_bits: (f64::from(left) * scale).fract().to_bits(),
+        top_fraction_bits: (f64::from(top) * scale).fract().to_bits(),
+        frame_width_bits: frame.width.to_bits(),
+        frame_height_bits: frame.height.to_bits(),
+        clip_left_rel_bits: (clip.left - frame.x).to_bits(),
+        clip_top_rel_bits: (clip.top - frame.y).to_bits(),
+        clip_right_rel_bits: (clip.right - frame.x).to_bits(),
+        clip_bottom_rel_bits: (clip.bottom - frame.y).to_bits(),
+        origin_dx_bits: (origin.x - frame.x).to_bits(),
+        origin_dy_bits: (origin.y - frame.y).to_bits(),
+        ascent_bits: shaped.ascent_pt().to_bits(),
+        ink: default_ink_rgba,
+    };
+    let cacheable = !painted_runs.is_empty()
+        && u64::from(pixel_bounds.width_px) * u64::from(pixel_bounds.height_px)
+            <= MAX_SHAPED_TILE_CACHE_PIXELS;
+    let cache_hash = cacheable.then(|| shaped_tile_cache_hash(&cache_scalars, painted_runs));
+    if let Some(hash) = cache_hash {
+        if let Some(tiles) = shaped_tile_cache_get(hash, &cache_scalars, painted_runs) {
+            return Ok(tiles);
+        }
+    }
     let mut raster_runs = Vec::new();
     raster_runs
         .try_reserve_exact(painted_runs.len())
@@ -461,6 +606,9 @@ fn rasterize_shaped_tiles(
             );
             push_glyph_tile(&mut tiles, bounds, origin, scale, pixels_per_point, pixels);
         }
+    }
+    if let Some(hash) = cache_hash {
+        shaped_tile_cache_put(hash, cache_scalars, painted_runs.to_vec(), tiles.clone());
     }
     Ok(tiles)
 }

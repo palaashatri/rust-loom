@@ -57,26 +57,6 @@ component MiniTableGrid inherits Rectangle {
     }
 }
 
-component MiniLandscapeArt inherits Rectangle {
-    in property <color> sky-color: #e0f2fe;
-    in property <color> sun-color: #f59e0b;
-    in property <color> back-peak: #38bdf8;
-    in property <color> front-peak: #0284c7;
-
-    border-radius: 3px; background: root.sky-color; clip: true;
-    Rectangle { x: parent.width - 22px; y: 6px; width: 9px; height: 9px; border-radius: 4.5px; background: root.sun-color; }
-    Path {
-        x: 0px; y: 0px; width: parent.width; height: parent.height;
-        viewbox-x: 0; viewbox-y: 0; viewbox-width: 118; viewbox-height: 42;
-        fill: root.back-peak; commands: "M0 32 L28 14 L56 28 L86 11 L118 30 L118 42 L0 42 Z";
-    }
-    Path {
-        x: 0px; y: 0px; width: parent.width; height: parent.height;
-        viewbox-x: 0; viewbox-y: 0; viewbox-width: 118; viewbox-height: 42;
-        fill: root.front-peak; commands: "M0 36 L42 18 L78 35 L102 22 L118 34 L118 42 L0 42 Z";
-    }
-}
-
 /// Pure decorative editorial page artwork keyed on `preview-kind`.
 /// Shared by both `WriterTemplatePreview` and Start Hub Quick Start cards.
 export component WriterTemplateBackdrop inherits Rectangle {
@@ -245,13 +225,11 @@ export component WriterTemplateBackdrop inherits Rectangle {
         }
     }
 
+    // No landscape picture: the created Travel Journal is text-only, so
+    // the card must not promise a picture block it never delivers (#92).
     if root.preview-kind == "travel-journal" : Rectangle {
         Rectangle { x: 0px; y: 0px; width: parent.width; height: 4px; background: #d97706; }
         Rectangle { x: 0px; y: 4px; width: parent.width; height: 26px; background: #fef3c7; }
-        MiniLandscapeArt {
-            x: 8px; y: parent.height - 48px; width: parent.width - 16px; height: 40px;
-            sky-color: #fef3c7; sun-color: #f59e0b; back-peak: #0d9488; front-peak: #0f766e;
-        }
     }
 }
 
