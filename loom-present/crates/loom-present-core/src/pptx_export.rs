@@ -11,6 +11,9 @@
 //!   `Title` elements, `Subtitle` and `BodyText` become text boxes;
 //! * `ShapeRectangle`, `ShapeCircle` (ellipse) and `StatCard` become real `p:sp` shapes
 //!   carrying their text;
+//! * list paragraphs (the structured `paragraphs` model, or literal `• `/`N. `
+//!   text lines) become semantic `<a:pPr lvl>` bullets (`buChar` / `buAutoNum` /
+//!   `buNone` for an explicit model `None`), never literal run text;
 //! * speaker notes become notes slides, transitions map to PowerPoint transitions
 //!   (`Dissolve` -> fade, `Push` -> push; `Morph` has no equivalent and plays as a
 //!   dissolve in Loom, so it is written as fade).
@@ -18,6 +21,7 @@
 //! Element click actions and per-element styling that the model does not have are not
 //! written.
 
+use crate::list_text::{format_list_paragraphs, paragraph_prefixes, ListParagraph, ListStyle};
 use crate::{
     normalize_angle_degrees, ElementType, PresentationDocument, PresentationSession, Slide,
     SlideElement, TransitionKind, SLIDE_HEIGHT, SLIDE_WIDTH,
@@ -116,7 +120,123 @@ struct TextSpec {
     font_family: Option<String>,
 }
 
-fn text_body(content: &str, spec: &TextSpec, underline: bool, strikethrough: bool) -> String {
+/// One paragraph's resolved list formatting for export.
+struct ParaList {
+    lvl: u8,
+    /// Inner `<a:pPr>` bullet element; empty inherits the layout list style.
+    bullet: String,
+    /// Literal list prefix (`• `, `N. `, indent) stripped from the run text.
+    prefix: String,
+}
+
+fn ppr_xml(algn: &str, para: &ParaList) -> String {
+    if para.bullet.is_empty() {
+        format!("<a:pPr algn=\"{algn}\" lvl=\"{}\"/>", para.lvl)
+    } else {
+        format!(
+            "<a:pPr algn=\"{algn}\" lvl=\"{}\">{}</a:pPr>",
+            para.lvl, para.bullet
+        )
+    }
+}
+
+/// Resolved list formatting from the structured paragraph model, when it is
+/// in sync with the element's text. Model paragraphs are explicit, so a
+/// `None` paragraph writes `<a:buNone/>` instead of inheriting a layout
+/// bullet; without a model, plain lines keep inheriting (see
+/// [`text_para_list`]), matching the importer's inference rules.
+fn model_para_lists(paragraphs: &[ListParagraph], text: &str) -> Option<Vec<ParaList>> {
+    if paragraphs.is_empty() || format_list_paragraphs(paragraphs) != text {
+        return None;
+    }
+    let prefixes = paragraph_prefixes(paragraphs);
+    Some(
+        paragraphs
+            .iter()
+            .zip(&prefixes)
+            .map(|(paragraph, prefix)| {
+                let bullet = match paragraph.style {
+                    ListStyle::Bullet => "<a:buChar char=\"•\"/>".to_string(),
+                    ListStyle::None => "<a:buNone/>".to_string(),
+                    ListStyle::Numbered => {
+                        let start_at = prefix
+                            .trim_end_matches(". ")
+                            .trim_start()
+                            .parse::<u16>()
+                            .unwrap_or(1);
+                        format!("<a:buAutoNum type=\"arabicPeriod\" startAt=\"{start_at}\"/>")
+                    }
+                };
+                ParaList {
+                    lvl: paragraph.indent_level.min(4),
+                    bullet,
+                    prefix: prefix.clone(),
+                }
+            })
+            .collect(),
+    )
+}
+
+/// Resolved list formatting from one literal text line, as plain-text lists
+/// have always exported: a `• `/`- ` prefix or an `N. ` number becomes a
+/// semantic bullet, leading two-space pairs become the level, and anything
+/// else inherits with its indent kept in the text.
+fn text_para_list(line: &str) -> ParaList {
+    let trimmed = line.trim_start_matches("  ");
+    let lvl = ((line.len() - trimmed.len()) / 2).min(4) as u8;
+    let indent = &line[..line.len() - trimmed.len()];
+    let (bullet, prefix) = if trimmed.starts_with("• ") {
+        ("<a:buChar char=\"•\"/>".to_string(), format!("{indent}• "))
+    } else if trimmed.starts_with("- ") {
+        ("<a:buChar char=\"•\"/>".to_string(), format!("{indent}- "))
+    } else if let Some((num, _)) = trimmed.split_once(". ") {
+        match num
+            .parse::<u16>()
+            .ok()
+            .filter(|&n| (1..=32767).contains(&n))
+        {
+            Some(n) => (
+                format!("<a:buAutoNum type=\"arabicPeriod\" startAt=\"{n}\"/>"),
+                format!("{indent}{num}. "),
+            ),
+            None => (String::new(), String::new()),
+        }
+    } else {
+        (String::new(), String::new())
+    };
+    ParaList {
+        lvl,
+        bullet,
+        prefix,
+    }
+}
+
+/// Drops `prefix` from the front of the paragraph's run segments, consuming
+/// whole characters so a prefix split across runs is still stripped cleanly.
+fn strip_prefix_from_segments(segments: &mut [(String, &crate::StyledTextRun)], prefix: &str) {
+    let mut remaining = prefix.len();
+    for (text, _) in segments.iter_mut() {
+        while remaining > 0 && !text.is_empty() {
+            let ch_len = text.chars().next().expect("non-empty").len_utf8();
+            if ch_len > remaining {
+                break;
+            }
+            text.drain(..ch_len);
+            remaining -= ch_len;
+        }
+        if remaining == 0 {
+            break;
+        }
+    }
+}
+
+fn text_body(
+    content: &str,
+    spec: &TextSpec,
+    underline: bool,
+    strikethrough: bool,
+    paragraphs: &[ListParagraph],
+) -> String {
     let algn = spec.algn;
     let font = match &spec.font_family {
         Some(family) => {
@@ -148,37 +268,16 @@ fn text_body(content: &str, spec: &TextSpec, underline: bool, strikethrough: boo
     } else {
         content.lines().collect()
     };
-    for line in &lines {
-        let trimmed = line.trim_start_matches("  ");
-        let lvl = ((line.len() - trimmed.len()) / 2).min(4);
-        let (ppr_inner, body_text): (String, &str) = if let Some(rest) = trimmed.strip_prefix("• ")
-        {
-            ("<a:buChar char=\"•\"/>".to_string(), rest)
-        } else if let Some(rest) = trimmed.strip_prefix("- ") {
-            ("<a:buChar char=\"•\"/>".to_string(), rest)
-        } else if let Some((num, rest)) = trimmed.split_once(". ") {
-            if let Some(n) = num
-                .parse::<u16>()
-                .ok()
-                .filter(|&n| (1..=32767).contains(&n))
-            {
-                (
-                    format!("<a:buAutoNum type=\"arabicPeriod\" startAt=\"{n}\"/>"),
-                    rest,
-                )
-            } else {
-                (String::new(), *line)
-            }
-        } else {
-            (String::new(), *line)
+    let resolved: Vec<ParaList> = match model_para_lists(paragraphs, content) {
+        Some(model) => model,
+        None => lines.iter().map(|line| text_para_list(line)).collect(),
+    };
+    for (line, para) in lines.iter().zip(&resolved) {
+        let body_text: &str = match line.strip_prefix(para.prefix.as_str()) {
+            Some(rest) => rest,
+            None => line,
         };
-        if ppr_inner.is_empty() {
-            xml.push_str(&format!("<a:p><a:pPr algn=\"{algn}\" lvl=\"{lvl}\"/>"));
-        } else {
-            xml.push_str(&format!(
-                "<a:p><a:pPr algn=\"{algn}\" lvl=\"{lvl}\">{ppr_inner}</a:pPr>"
-            ));
-        }
+        xml.push_str(&format!("<a:p>{}", ppr_xml(algn, para)));
         if body_text.is_empty() {
             // An empty text object still records its family on the paragraph's
             // end properties, so a save/reopen in PowerPoint keeps the face.
@@ -209,6 +308,7 @@ fn text_body_runs(
     base: &TextSpec,
     base_underline: bool,
     base_strikethrough: bool,
+    paragraphs_model: &[ListParagraph],
 ) -> String {
     let algn = base.algn;
     let mut xml = String::from(
@@ -230,8 +330,23 @@ fn text_body_runs(
             }
         }
     }
-    for para in paragraphs {
-        xml.push_str(&format!("<a:p><a:pPr algn=\"{algn}\"/>"));
+    let para_texts: Vec<String> = paragraphs
+        .iter()
+        .map(|para| {
+            para.iter()
+                .map(|(text, _)| text.as_str())
+                .collect::<String>()
+        })
+        .collect();
+    let effective = para_texts.join("\n");
+    let resolved: Vec<ParaList> = match model_para_lists(paragraphs_model, &effective) {
+        Some(model) => model,
+        None => para_texts.iter().map(|text| text_para_list(text)).collect(),
+    };
+    for (mut para, list) in paragraphs.into_iter().zip(&resolved) {
+        strip_prefix_from_segments(&mut para, &list.prefix);
+        para.retain(|(text, _)| !text.is_empty());
+        xml.push_str(&format!("<a:p>{}", ppr_xml(algn, list)));
         if para.is_empty() {
             let font = run_font_xml(base.font_family.as_deref(), base.heading_font);
             xml.push_str(&format!(
@@ -507,9 +622,21 @@ fn element_shape(id: u32, element: &SlideElement, background: &str, title_ph: bo
     format!(
         "<p:sp><p:nvSpPr><p:cNvPr id=\"{id}\" name=\"{name}\"/>{c_nv_sp_pr}{nv_pr}</p:nvSpPr><p:spPr>{xf}<a:prstGeom prst=\"{geometry}\"><a:avLst/></a:prstGeom>{fill_xml}{ln_xml}</p:spPr>{}</p:sp>",
         if element.runs.is_empty() {
-            text_body(&element.content, &text, style.underline, style.strikethrough)
+            text_body(
+                &element.content,
+                &text,
+                style.underline,
+                style.strikethrough,
+                &element.paragraphs,
+            )
         } else {
-            text_body_runs(&element.runs, &text, style.underline, style.strikethrough)
+            text_body_runs(
+                &element.runs,
+                &text,
+                style.underline,
+                style.strikethrough,
+                &element.paragraphs,
+            )
         }
     )
 }
@@ -545,7 +672,7 @@ fn fallback_title_shape(id: u32, slide: &Slide, background: &str, sx: f32, sy: f
     format!(
         "<p:sp><p:nvSpPr><p:cNvPr id=\"{id}\" name=\"Slide title\"/><p:cNvSpPr><a:spLocks noGrp=\"1\"/></p:cNvSpPr><p:nvPr><p:ph type=\"title\"/></p:nvPr></p:nvSpPr><p:spPr>{}<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr>{}</p:sp>",
         xfrm(40.0 * sx, 20.0 * sy, 920.0 * sx, 60.0 * sy, 0.0),
-        text_body(&slide.title, &spec, false, false)
+        text_body(&slide.title, &spec, false, false, &[])
     )
 }
 
@@ -661,7 +788,7 @@ fn notes_slide_xml(notes: &str) -> String {
         heading_font: false,
         font_family: None,
     };
-    let body = text_body(notes, &spec, false, false).replace(
+    let body = text_body(notes, &spec, false, false, &[]).replace(
         "<a:bodyPr wrap=\"square\" rtlCol=\"0\" anchor=\"ctr\"><a:noAutofit/></a:bodyPr>",
         "<a:bodyPr/>",
     );

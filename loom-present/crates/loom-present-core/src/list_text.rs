@@ -66,20 +66,96 @@ pub fn render_list_prefix(style: ListStyle, index_in_run: usize, indent_level: u
     }
 }
 
+/// The rendered prefix of every paragraph, in order. Numbered runs restart
+/// after any non-numbered paragraph, exactly as in
+/// [`format_list_paragraphs`].
+pub fn paragraph_prefixes(paragraphs: &[ListParagraph]) -> Vec<String> {
+    let mut num_counter = 0usize;
+    paragraphs
+        .iter()
+        .map(|p| {
+            if p.style == ListStyle::Numbered {
+                num_counter += 1;
+            } else {
+                num_counter = 0;
+            }
+            render_list_prefix(p.style, num_counter, p.indent_level)
+        })
+        .collect()
+}
+
 /// Formats `ListParagraph`s back into display text with bullets/numbers and indentation.
 pub fn format_list_paragraphs(paragraphs: &[ListParagraph]) -> String {
-    let mut num_counter = 0usize;
-    let mut out = Vec::with_capacity(paragraphs.len());
-    for p in paragraphs {
-        if p.style == ListStyle::Numbered {
-            num_counter += 1;
-        } else {
-            num_counter = 0;
+    paragraph_prefixes(paragraphs)
+        .iter()
+        .zip(paragraphs)
+        .map(|(prefix, p)| format!("{prefix}{}", p.text))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Re-attaches the rendered list prefixes (`• `, indent, `N. `) to the first
+/// run of each paragraph so per-run styling survives a bulleted import.
+///
+/// `ListParagraph` has no fields for run styling, so preservation lives in
+/// `SlideElement::runs`. Editor and PDF rendering draw `runs` instead of
+/// `content` when runs are present (and suppress the content text), so the
+/// invariant this keeps — runs joined equal `content` with prefixes — means
+/// bullets draw exactly once, as literal prefix text on the Loom side and as
+/// semantic paragraph properties on export. Returns `None` when the runs do
+/// not exactly carry the paragraphs' raw texts; the caller then drops them,
+/// as before, rather than risk a runs/content mismatch.
+pub fn prefix_runs_for_paragraphs(
+    runs: &[crate::StyledTextRun],
+    paragraphs: &[ListParagraph],
+) -> Option<Vec<crate::StyledTextRun>> {
+    let mut paras: Vec<Vec<crate::StyledTextRun>> = vec![Vec::new()];
+    for run in runs {
+        for (idx, part) in run.text.split('\n').enumerate() {
+            if idx > 0 {
+                paras.push(Vec::new());
+            }
+            if !part.is_empty() {
+                let mut piece = run.clone();
+                piece.text = part.to_string();
+                paras.last_mut().expect("non-empty paragraphs").push(piece);
+            }
         }
-        let prefix = render_list_prefix(p.style, num_counter, p.indent_level);
-        out.push(format!("{prefix}{}", p.text));
     }
-    out.join("\n")
+    if paras.len() != paragraphs.len()
+        || paras.iter().zip(paragraphs).any(|(pieces, paragraph)| {
+            pieces
+                .iter()
+                .map(|piece| piece.text.as_str())
+                .collect::<String>()
+                != paragraph.text
+        })
+    {
+        return None;
+    }
+    let prefixes = paragraph_prefixes(paragraphs);
+    let mut out = Vec::new();
+    for (index, pieces) in paras.into_iter().enumerate() {
+        if index > 0 {
+            out.push(crate::StyledTextRun::plain("\n"));
+        }
+        let prefix = &prefixes[index];
+        if pieces.is_empty() {
+            if !prefix.is_empty() {
+                out.push(crate::StyledTextRun::plain(prefix.clone()));
+            }
+            continue;
+        }
+        for (piece_index, mut piece) in pieces.into_iter().enumerate() {
+            if piece_index == 0 && !prefix.is_empty() {
+                piece.text = format!("{prefix}{}", piece.text);
+            }
+            out.push(piece);
+        }
+    }
+    let normalized = crate::rich_text::normalize_runs(out);
+    let joined: String = normalized.iter().map(|r| r.text.as_str()).collect();
+    (joined == format_list_paragraphs(paragraphs)).then_some(normalized)
 }
 
 #[cfg(test)]
