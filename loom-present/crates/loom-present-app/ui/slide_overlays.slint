@@ -157,6 +157,31 @@ export component SlideFooterOverlay inherits HorizontalLayout {
     }
 }
 
+/// The slide footer strip, positioned at the slide's bottom edge and
+/// inset by the slide margin on both sides. Moved from slide_canvas.slint
+/// (structure audit) with its positioning math unchanged.
+export component SlideFooterBar inherits Rectangle {
+    in property <string> footer-text: "";
+    in property <bool> show-slide-number: false;
+    in property <int> slide-number: 1;
+    in property <length> slide-width;
+    in property <length> slide-height;
+
+    x: 24 * root.slide-width / 1000;
+    y: root.slide-height - 26 * root.slide-height / 562.5;
+    width: max(1px, root.slide-width - 48 * root.slide-width / 1000);
+    height: 20 * root.slide-height / 562.5;
+
+    SlideFooterOverlay {
+        width: 100%;
+        height: 100%;
+        footer-text: root.footer-text;
+        show-slide-number: root.show-slide-number;
+        slide-number: root.slide-number;
+        slide-height: root.slide-height;
+    }
+}
+
 export component SlideCursorHud inherits Rectangle {
     in property <float> hud-x: 0;
     in property <float> hud-y: 0;

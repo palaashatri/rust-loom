@@ -127,11 +127,15 @@ export component PptxImportWarningDialog inherits Rectangle {
                     }
                 }
 
+                // Hierarchy mirrors Sheets' import-loss dialog: accepting the
+                // lossy import is the consequential choice, so it uses the
+                // danger variant; Cancel stays the focused safe default
+                // instead of two competing emphases (filled primary vs ring).
                 action-row := Rectangle {
                     height: Theme.tokens.metrics.control-height;
                     continue-button := LoomButton {
                         label: "Continue Import";
-                        variant: "primary";
+                        variant: "danger";
                         width: self.preferred-width;
                         height: Theme.tokens.metrics.control-height;
                         x: Theme.rtl ? 0px : parent.width - self.width;

@@ -411,10 +411,27 @@ fn alt_letters_open_every_menu_and_arrows_walk_them() {
     let s = launched();
     let page = focus_weak(&s.app);
     let menus = labels(&s.app);
-    assert_eq!(
-        menus,
-        ["File", "Edit", "View", "Insert", "Slide", "Format", "Arrange", "Help"]
-    );
+    // On macOS the standard bar leads with the application menu (its Quit
+    // command is supported now), shifting every document menu by one.
+    let offset: i32 = if cfg!(target_os = "macos") { 1 } else { 0 };
+    let expected_menus: Vec<&str> = if cfg!(target_os = "macos") {
+        vec![
+            "Loom Present",
+            "File",
+            "Edit",
+            "View",
+            "Insert",
+            "Slide",
+            "Format",
+            "Arrange",
+            "Help",
+        ]
+    } else {
+        vec![
+            "File", "Edit", "View", "Insert", "Slide", "Format", "Arrange", "Help",
+        ]
+    };
+    assert_eq!(menus, expected_menus);
 
     for (index, letter) in [
         (0, "f"),
@@ -428,13 +445,13 @@ fn alt_letters_open_every_menu_and_arrows_walk_them() {
         alt(&s.app, letter);
         assert_eq!(
             s.app.get_local_menu_open_index(),
-            index as i32,
+            index as i32 + offset,
             "Alt+{letter}"
         );
         assert!(
             !popup_labels(&s.app).is_empty(),
             "{} has rows",
-            menus[index]
+            menus[index + offset as usize]
         );
         press(&s.app, Key::Escape);
         assert_eq!(s.app.get_local_menu_open_index(), -1);
@@ -452,12 +469,14 @@ fn alt_letters_open_every_menu_and_arrows_walk_them() {
     press(&s.app, Key::UpArrow);
     assert_eq!(selected_row(&s.app), first);
     press(&s.app, Key::RightArrow);
-    assert_eq!(s.app.get_local_menu_open_index(), 1);
-    press(&s.app, Key::LeftArrow);
-    press(&s.app, Key::LeftArrow);
+    assert_eq!(s.app.get_local_menu_open_index(), 1 + offset);
+    // Walk left past the first menu (the application menu on macOS) to wrap.
+    for _ in 0..(2 + offset) {
+        press(&s.app, Key::LeftArrow);
+    }
     assert_eq!(
         s.app.get_local_menu_open_index(),
-        7,
+        7 + offset,
         "Left wraps to the last menu"
     );
     press(&s.app, Key::Escape);
@@ -667,7 +686,8 @@ fn a_typed_letter_closes_an_open_menu_instead_of_going_into_it() {
     alt(&s.app, "s");
     assert_eq!(
         s.app.get_local_menu_open_index(),
-        4,
+        // macOS leads with the application menu.
+        if cfg!(target_os = "macos") { 5 } else { 4 },
         "the Slide menu is open"
     );
     tap(&s.app, "x");
@@ -1619,7 +1639,23 @@ fn tab_order_is_logical_named_visible_and_free_of_traps() {
         };
         assert_eq!(
             names(Part::Menu),
-            ["File", "Edit", "View", "Insert", "Slide", "Format", "Arrange", "Help"]
+            if cfg!(target_os = "macos") {
+                vec![
+                    "Loom Present",
+                    "File",
+                    "Edit",
+                    "View",
+                    "Insert",
+                    "Slide",
+                    "Format",
+                    "Arrange",
+                    "Help",
+                ]
+            } else {
+                vec![
+                    "File", "Edit", "View", "Insert", "Slide", "Format", "Arrange", "Help",
+                ]
+            }
         );
         assert_eq!(
             names(Part::Toolbar),
@@ -1703,7 +1739,8 @@ fn alt_letters_open_menus_while_editing_slide_text_without_typing_into_it() {
     alt(&s.app, "v");
     assert_eq!(
         s.app.get_local_menu_open_index(),
-        2,
+        // macOS leads with the application menu.
+        if cfg!(target_os = "macos") { 3 } else { 2 },
         "Alt+V opens View while editing text"
     );
     press(&s.app, Key::Escape);

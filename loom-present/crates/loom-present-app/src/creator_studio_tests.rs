@@ -111,6 +111,105 @@ fn eight_handle_edge_resizing_clamps_minimum_size_and_undoes_cleanly() {
 }
 
 #[test]
+fn selection_handles_hug_the_rotated_bounds_with_a_visible_rotate_knob() {
+    // A wide text box rotated 30 degrees (the reported "HELLO" deck shape):
+    // its outline cuts diagonally across the slide, so the handles must hug
+    // the rotated bounding box, not the unrotated box at the slide edges.
+    let mut doc = PresentationDocument::new("probe", "Probe");
+    let mut el = text_element(
+        "box-1",
+        ElementType::BodyText,
+        "HELLO",
+        90.0,
+        150.0,
+        820.0,
+        110.0,
+    );
+    el.rotation_deg = 30.0;
+    doc.slides[0].elements = vec![el];
+    let mut session = PresentationSession::new(doc);
+    session.selected_elements = vec!["box-1".to_string()];
+    let (app, _state) = launched(session);
+    let _ = snapshot_component(&app, 1280.0, 800.0, 1.0).expect("render");
+
+    let centers: Vec<(f32, f32)> = ElementHandle::find_by_element_type_name(&app, "ResizeHandle")
+        .map(|h| {
+            let p = h.absolute_position();
+            let s = h.size();
+            (p.x + s.width / 2.0, p.y + s.height / 2.0)
+        })
+        .collect();
+    assert_eq!(centers.len(), 9, "8 resize handles + 1 rotate knob");
+    let min_x = centers.iter().map(|c| c.0).fold(f32::INFINITY, f32::min);
+    let max_x = centers
+        .iter()
+        .map(|c| c.0)
+        .fold(f32::NEG_INFINITY, f32::max);
+    let max_y = centers
+        .iter()
+        .map(|c| c.1)
+        .fold(f32::NEG_INFINITY, f32::max);
+    // The rotate knob is the topmost handle, stem-connected above the top edge.
+    let rotate = centers
+        .iter()
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .expect("rotate knob");
+    let top_edge_y = centers
+        .iter()
+        .filter(|c| c.1 > rotate.1 + 1.0)
+        .map(|c| c.1)
+        .fold(f32::INFINITY, f32::min);
+    assert!(
+        rotate.1 < top_edge_y - 10.0,
+        "rotate knob must sit above the top handles: knob y={} top={}",
+        rotate.1,
+        top_edge_y
+    );
+    assert!(
+        (rotate.0 - (min_x + max_x) / 2.0).abs() < 3.0,
+        "rotate knob must be centered over the frame: knob x={} mid={}",
+        rotate.0,
+        (min_x + max_x) / 2.0
+    );
+    // Rotated AABB: much taller than the 110-unit box, narrower than its
+    // 820-unit width. The unrotated projection fails both bounds.
+    let bbox_h = max_y - top_edge_y;
+    let bbox_w = max_x - min_x;
+    assert!(
+        bbox_h > 300.0,
+        "handles must span the rotated extent vertically, span={bbox_h}"
+    );
+    assert!(
+        bbox_w < 810.0,
+        "handles must not sit on the unrotated box corners at the slide edges, span={bbox_w}"
+    );
+
+    // Unrotated elements keep the exact box projection.
+    let mut doc = PresentationDocument::new("plain", "Plain");
+    doc.slides[0].elements = vec![text_element(
+        "box-1",
+        ElementType::BodyText,
+        "HELLO",
+        200.0,
+        150.0,
+        240.0,
+        120.0,
+    )];
+    let mut session = PresentationSession::new(doc);
+    session.selected_elements = vec!["box-1".to_string()];
+    let (app, _state) = launched(session);
+    let _ = snapshot_component(&app, 1280.0, 800.0, 1.0).expect("render plain");
+    let container = ElementHandle::find_by_element_type_name(&app, "SlideSelectionHandles")
+        .next()
+        .expect("selection handles");
+    let size = container.size();
+    assert!(
+        size.width < 300.0 && (size.height - 121.0).abs() < 6.0,
+        "unrotated handles must hug the 240x120 box, got {size:?}"
+    );
+}
+
+#[test]
 fn format_inspector_style_text_arrange_sub_tabs_switch_cleanly_and_keep_mutations_working() {
     let (app, state) = launched(sample_session());
     app.invoke_add_text();

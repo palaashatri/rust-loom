@@ -7,7 +7,11 @@
 use loom_package::zip::PackageArchive;
 use std::collections::BTreeMap;
 
+use crate::list_text::{format_list_paragraphs, ListParagraph, ListStyle};
 use crate::pictures::ImageAsset;
+use crate::pptx_layout::{
+    layout_box_for, layout_placeholder_geometry, placeholder_box, placeholder_key, PlaceholderKey,
+};
 use crate::{ElementStyle, ElementType, PresentationDocument, Slide, SlideElement, TextAlign};
 
 const EMU_PER_UNIT: f32 = 12_192.0;
@@ -98,6 +102,16 @@ pub fn import_pptx(pptx_bytes: &[u8]) -> Result<PresentationDocument, String> {
     }
     doc.slides.clear();
 
+    // Placeholder boxes that are already in Loom units (the fallback for a
+    // placeholder no layout or master describes). The 4:3 rescale below is
+    // EMU→Loom conversion and must not be applied to them a second time.
+    let mut fallback_boxes: std::collections::BTreeSet<(usize, String)> =
+        std::collections::BTreeSet::new();
+    let mut layout_geometry_cache: BTreeMap<
+        String,
+        BTreeMap<PlaceholderKey, (f32, f32, f32, f32)>,
+    > = BTreeMap::new();
+
     for (index, (slide_num, path)) in slide_parts.iter().enumerate() {
         let data = archive
             .get(path)
@@ -108,16 +122,32 @@ pub fn import_pptx(pptx_bytes: &[u8]) -> Result<PresentationDocument, String> {
         let title = crate::pptx_titles::pptx_slide_title(&slide_xml);
         let mut slide = Slide::new(format!("slide-{}", index + 1), title, "imported-pptx");
 
-        // Parse slide relationship part for images
+        // Parse slide relationship part for images, layout and notes.
         let rels_path = format!("ppt/slides/_rels/slide{slide_num}.xml.rels");
-        let rids = if let Some(rels_data) = archive.get(&rels_path) {
-            parse_rels(&String::from_utf8_lossy(rels_data))
+        let typed_rels = if let Some(rels_data) = archive.get(&rels_path) {
+            parse_rels_typed(&String::from_utf8_lossy(rels_data))
         } else {
             BTreeMap::new()
         };
+        let rids: BTreeMap<String, String> = typed_rels
+            .iter()
+            .map(|(id, (target, _))| (id.clone(), target.clone()))
+            .collect();
+
+        // Speaker notes live in the linked notes slide, not in the slide part.
+        slide.speaker_notes = slide_notes_text(&archive, &typed_rels, *slide_num);
+
+        // Placeholder geometry comes from the slide layout, then the master.
+        let layout_geometry =
+            layout_placeholder_geometry(&archive, &typed_rels, &mut layout_geometry_cache);
 
         // Extract shapes (title, subtitle, body text, rect, circle, stat card)
-        let shapes = parse_slide_shapes(&slide_xml);
+        let (shapes, emu_derived) = parse_slide_shapes(&slide_xml, &layout_geometry);
+        for (element, derived) in shapes.iter().zip(&emu_derived) {
+            if !derived {
+                fallback_boxes.insert((index, element.id.clone()));
+            }
+        }
         slide.elements.extend(shapes);
 
         // Extract tables (<p:graphicFrame> enclosing <a:tbl>)
@@ -137,8 +167,14 @@ pub fn import_pptx(pptx_bytes: &[u8]) -> Result<PresentationDocument, String> {
     }
 
     if !doc.aspect_ratio_wide {
-        for slide in &mut doc.slides {
+        for (slide_index, slide) in doc.slides.iter_mut().enumerate() {
             for elem in &mut slide.elements {
+                // Fallback placeholder boxes are already in Loom units; only
+                // EMU-derived geometry (the shape's own, or its layout's or
+                // master's) takes the deck-size scale.
+                if fallback_boxes.contains(&(slide_index, elem.id.clone())) {
+                    continue;
+                }
                 elem.x *= inv_sx;
                 elem.y *= inv_sy;
                 elem.width *= inv_sx;
@@ -155,6 +191,23 @@ pub fn inspect_pptx_unsupported(pptx_bytes: &[u8]) -> Result<Vec<String>, String
         .map_err(|err| format!("unreadable pptx archive: {err}"))?;
     let mut warnings = Vec::new();
 
+    // A native chart's data workbook sits under ppt/embeddings/ and is
+    // referenced from the chart part's relationships. That is chart data,
+    // not an OLE object, so it never earns the OLE warning. A real OLE
+    // object shows up as an <p:oleObj> in a slide and/or an oleObject part.
+    let chart_embeddings = chart_embedding_paths(&archive);
+    let has_ole_object = archive.paths().iter().any(|path| {
+        path.starts_with(PPTX_SLIDE_PART_PREFIX)
+            && path.ends_with(".xml")
+            && archive
+                .get(path)
+                .is_some_and(|bytes| String::from_utf8_lossy(bytes).contains("oleObj"))
+    }) || archive.paths().iter().any(|path| {
+        path.starts_with("ppt/embeddings/")
+            && path.ends_with(".bin")
+            && !chart_embeddings.contains(*path)
+    });
+
     for path in archive.paths() {
         if (path.starts_with("ppt/diagrams/") || path.contains("diagram"))
             && !warnings.iter().any(|w: &String| w.contains("SmartArt"))
@@ -170,8 +223,9 @@ pub fn inspect_pptx_unsupported(pptx_bytes: &[u8]) -> Result<Vec<String>, String
                     .push("Embedded audio and video media clips are not supported.".to_string());
             }
         }
-        if path.starts_with("ppt/embeddings/")
+        if has_ole_object
             && !warnings.iter().any(|w: &String| w.contains("OLE"))
+            && (path.starts_with("ppt/embeddings/") || path.starts_with(PPTX_SLIDE_PART_PREFIX))
         {
             warnings.push("Embedded OLE objects are not supported.".to_string());
         }
@@ -245,7 +299,7 @@ fn xml_unescape(value: &str) -> String {
     out
 }
 
-fn extract_attr(tag_snippet: &str, attr_name: &str) -> Option<String> {
+pub(crate) fn extract_attr(tag_snippet: &str, attr_name: &str) -> Option<String> {
     let needle = format!("{attr_name}=\"");
     let pos = tag_snippet.find(&needle)?;
     let start = pos + needle.len();
@@ -257,13 +311,123 @@ fn emu_to_units(emu: i64) -> f32 {
     emu as f32 / EMU_PER_UNIT
 }
 
-/// Where a placeholder with no geometry of its own goes, in slide units.
-fn placeholder_box(kind: &ElementType) -> (f32, f32, f32, f32) {
-    match kind {
-        ElementType::Title => (60.0, 40.0, 880.0, 110.0),
-        ElementType::Subtitle => (60.0, 170.0, 880.0, 80.0),
-        _ => (60.0, 170.0, 880.0, 330.0),
+/// The speaker-notes text linked from a slide, from its notes slide part.
+fn slide_notes_text(
+    archive: &PackageArchive,
+    slide_rels: &BTreeMap<String, (String, String)>,
+    slide_num: u64,
+) -> String {
+    let linked = slide_rels
+        .values()
+        .find(|(_, kind)| kind.ends_with("/notesSlide"))
+        .map(|(target, _)| target.clone());
+    let conventional = format!("ppt/notesSlides/notesSlide{slide_num}.xml");
+    let path = linked
+        .filter(|target| archive.get(target).is_some())
+        .unwrap_or(conventional);
+    let Some(xml) = archive.get(&path) else {
+        return String::new();
+    };
+    let xml = String::from_utf8_lossy(xml);
+    // The notes placeholder is the body placeholder; the slide-image
+    // placeholder beside it carries no notes text.
+    let mut fallback = String::new();
+    let mut cursor = 0usize;
+    while let Some(rel) = find_tag_start(&xml[cursor..], "p:sp") {
+        let start = cursor + rel;
+        let Some(close) = xml[start..].find("</p:sp>") else {
+            break;
+        };
+        let sp_xml = &xml[start..start + close + "</p:sp>".len()];
+        cursor = start + close + "</p:sp>".len();
+        let text = parse_txbody_text(sp_xml);
+        if text.trim().is_empty() {
+            continue;
+        }
+        let is_body = placeholder_key(sp_xml).is_some_and(|(kind, _)| kind == "body");
+        let is_slide_image = placeholder_key(sp_xml).is_some_and(|(kind, _)| kind == "sldImg");
+        if is_body {
+            return text.trim_end().to_string();
+        }
+        if !is_slide_image && fallback.is_empty() {
+            fallback = text;
+        }
     }
+    fallback.trim_end().to_string()
+}
+
+/// Embedding parts referenced as native-chart data (`c:externalData` workbooks).
+fn chart_embedding_paths(archive: &PackageArchive) -> std::collections::BTreeSet<String> {
+    let mut paths = std::collections::BTreeSet::new();
+    for path in archive.paths() {
+        if path.starts_with("ppt/charts/") && path.ends_with(".rels") {
+            if let Some(bytes) = archive.get(path) {
+                for (target, _) in parse_rels_typed(&String::from_utf8_lossy(bytes)).into_values() {
+                    if target.starts_with("ppt/embeddings/") {
+                        paths.insert(target);
+                    }
+                }
+            }
+        }
+    }
+    paths
+}
+
+/// Paragraphs of a shape with their list level/style, from `<a:pPr lvl>` and
+/// the bullet elements (`buChar` / `buAutoNum` / `buNone`). A body placeholder
+/// with no explicit bullet element inherits bullets from the layout list
+/// style, as PowerPoint renders it; a plain text box does not.
+fn parse_shape_paragraphs(sp_xml: &str, kind: &ElementType) -> Vec<ListParagraph> {
+    let is_body_placeholder = placeholder_key(sp_xml).is_some_and(|(key, _)| key == "body");
+    let mut paragraphs = Vec::new();
+    let mut p_cursor = 0usize;
+    while let Some(p_rel) = sp_xml[p_cursor..].find("<a:p>") {
+        let p_start = p_cursor + p_rel;
+        let Some(p_close) = sp_xml[p_start..].find("</a:p>") else {
+            break;
+        };
+        let p_xml = &sp_xml[p_start..p_start + p_close + "</a:p>".len()];
+        p_cursor = p_start + p_close + "</a:p>".len();
+
+        let mut text = String::new();
+        let mut t_cursor = 0usize;
+        while let Some(t_rel) = p_xml[t_cursor..].find("<a:t>") {
+            let t_start = t_cursor + t_rel + "<a:t>".len();
+            let Some(close_rel) = p_xml[t_start..].find("</a:t>") else {
+                break;
+            };
+            text.push_str(&xml_unescape(&p_xml[t_start..t_start + close_rel]));
+            t_cursor = t_start + close_rel + "</a:t>".len();
+        }
+
+        let ppr = find_tag_start(p_xml, "a:pPr")
+            .map(|pos| {
+                let end = p_xml[pos..].find('>').map_or(p_xml.len(), |e| pos + e);
+                &p_xml[pos..end]
+            })
+            .unwrap_or("");
+        let indent_level = extract_attr(ppr, "lvl")
+            .and_then(|value| value.parse::<u8>().ok())
+            .unwrap_or(0)
+            .min(4);
+        let style = if p_xml.contains("<a:buChar") {
+            ListStyle::Bullet
+        } else if p_xml.contains("<a:buAutoNum") {
+            ListStyle::Numbered
+        } else if p_xml.contains("<a:buNone") {
+            ListStyle::None
+        } else if is_body_placeholder && *kind == ElementType::BodyText {
+            ListStyle::Bullet
+        } else {
+            ListStyle::None
+        };
+        paragraphs.push(ListParagraph {
+            text,
+            style,
+            indent_level,
+        });
+    }
+    paragraphs
 }
 
 fn parse_xfrm(xml: &str) -> (f32, f32, f32, f32, f32) {
@@ -324,6 +488,11 @@ fn parse_xfrm(xml: &str) -> (f32, f32, f32, f32, f32) {
     (x, y, width, height, rot)
 }
 
+/// The shape's own EMU geometry, when it carries any (`<a:off>` present).
+pub(crate) fn parse_xfrm_if_present(xml: &str) -> Option<(f32, f32, f32, f32, f32)> {
+    xml.contains("<a:off").then(|| parse_xfrm(xml))
+}
+
 fn parse_txbody_text(xml: &str) -> String {
     let mut lines = Vec::new();
     let mut p_cursor = 0usize;
@@ -351,7 +520,7 @@ fn parse_txbody_text(xml: &str) -> String {
     lines.join("\n")
 }
 
-fn find_tag_start(xml: &str, tag_name: &str) -> Option<usize> {
+pub(crate) fn find_tag_start(xml: &str, tag_name: &str) -> Option<usize> {
     let mut offset = 0;
     let needle = format!("<{tag_name}");
     while let Some(pos) = xml[offset..].find(&needle) {
@@ -374,9 +543,15 @@ fn find_tag_start(xml: &str, tag_name: &str) -> Option<usize> {
     None
 }
 
-/// Parses `<p:sp>` shapes from slide XML into [`SlideElement`]s.
-fn parse_slide_shapes(slide_xml: &str) -> Vec<SlideElement> {
+/// Parses `<p:sp>` shapes from slide XML into [`SlideElement`]s. The second
+/// return value flags, per element, whether its box came from EMU geometry
+/// (its own, or its layout's/master's) rather than the Loom-unit fallback.
+fn parse_slide_shapes(
+    slide_xml: &str,
+    layout_geometry: &BTreeMap<PlaceholderKey, (f32, f32, f32, f32)>,
+) -> (Vec<SlideElement>, Vec<bool>) {
     let mut elements = Vec::new();
+    let mut emu_derived = Vec::new();
     let mut sp_cursor = 0usize;
     let mut elem_counter = 1u32;
 
@@ -419,18 +594,24 @@ fn parse_slide_shapes(slide_xml: &str) -> Vec<SlideElement> {
             };
 
         // A placeholder that takes its position from the slide layout carries
-        // no geometry of its own. The layout is not read, so it gets the place
-        // the same kind of object has on a new Loom slide instead of the
-        // collapsed default box.
-        let (x, y, width, height) = if sp_xml.contains("<a:off") {
-            (x, y, width, height)
+        // no geometry of its own: resolve it through the layout, then the
+        // master, as PowerPoint does. Only a placeholder neither describes
+        // falls back to the Loom-unit box, which must not take the deck-size
+        // EMU scale a second time.
+        let layout_box =
+            placeholder_key(&sp_xml).and_then(|key| layout_box_for(layout_geometry, &key));
+        let (x, y, width, height, derived) = if sp_xml.contains("<a:off") {
+            (x, y, width, height, true)
+        } else if let Some((lx, ly, lw, lh)) = layout_box {
+            (lx, ly, lw, lh, true)
         } else {
-            placeholder_box(&element_type)
+            let (bx, by, bw, bh) = placeholder_box(&element_type);
+            (bx, by, bw, bh, false)
         };
         let id = extract_attr(sp_xml, "name").unwrap_or_else(|| format!("shape-{elem_counter}"));
         elem_counter += 1;
         let mut style = parse_shape_style(sp_xml, &element_type);
-        let runs = parse_shape_runs(sp_xml);
+        let mut runs = parse_shape_runs(sp_xml);
         if runs.len() > 1 {
             style.font_size_pt = None;
             style.bold = None;
@@ -441,10 +622,33 @@ fn parse_slide_shapes(slide_xml: &str) -> Vec<SlideElement> {
             style.font_family = None;
         }
 
+        // Bullet levels and glyphs: keep them in the structured paragraph
+        // model, and render them through the editor's list text (`• ` with
+        // two-space indents) so they survive instead of flattening silently.
+        // Runs carry the raw text, so a bulleted body keeps its bullets in
+        // `content` and drops the runs that would draw them twice.
+        let parsed_paragraphs = parse_shape_paragraphs(&sp_xml, &element_type);
+        let has_list = text.trim().is_empty()
+            || parsed_paragraphs
+                .iter()
+                .any(|paragraph| paragraph.style != ListStyle::None || paragraph.indent_level > 0);
+        let (content, paragraphs) = if has_list && !text.trim().is_empty() {
+            let formatted = format_list_paragraphs(&parsed_paragraphs);
+            if formatted != text {
+                runs.clear();
+                (formatted, parsed_paragraphs)
+            } else {
+                (text, parsed_paragraphs)
+            }
+        } else {
+            (text, Vec::new())
+        };
+
+        emu_derived.push(derived);
         elements.push(SlideElement {
             id,
             element_type,
-            content: text,
+            content,
             x,
             y,
             width,
@@ -458,10 +662,10 @@ fn parse_slide_shapes(slide_xml: &str) -> Vec<SlideElement> {
             locked: false,
             flip_h: false,
             flip_v: false,
-            paragraphs: Vec::new(),
+            paragraphs,
         });
     }
-    elements
+    (elements, emu_derived)
 }
 
 /// What the exporter draws for each element type when nothing overrides it:
@@ -725,7 +929,16 @@ pub(crate) fn parse_shape_style_for_tests(sp_xml: &str, kind: &ElementType) -> E
 }
 
 /// Parses `.rels` XML mapping Relationship ID (`rId...`) to target archive path.
+#[allow(dead_code)]
 fn parse_rels(rels_xml: &str) -> BTreeMap<String, String> {
+    parse_rels_typed(rels_xml)
+        .into_iter()
+        .map(|(id, (target, _))| (id, target))
+        .collect()
+}
+
+/// Parses `.rels` XML mapping Relationship ID to (target archive path, type).
+pub(crate) fn parse_rels_typed(rels_xml: &str) -> BTreeMap<String, (String, String)> {
     let mut map = BTreeMap::new();
     let mut cursor = 0usize;
     while let Some(rel_pos) = rels_xml[cursor..].find("<Relationship") {
@@ -745,7 +958,8 @@ fn parse_rels(rels_xml: &str) -> BTreeMap<String, String> {
             } else {
                 format!("ppt/slides/{target}")
             };
-            map.insert(id, normalized);
+            let kind = extract_attr(tag, "Type").unwrap_or_default();
+            map.insert(id, (normalized, kind));
         }
     }
     map
@@ -1074,7 +1288,8 @@ mod tests {
             "<p:spPr/><p:txBody><a:p><a:r><a:t>Prepared by the team</a:t></a:r></a:p></p:txBody></p:sp>",
             "</p:spTree></p:cSld></p:sld>"
         );
-        let elements = parse_slide_shapes(slide);
+        let (elements, emu_derived) = parse_slide_shapes(slide, &BTreeMap::new());
+        assert_eq!(emu_derived, vec![false, false]);
         assert_eq!(elements.len(), 2);
         let (title, subtitle) = (&elements[0], &elements[1]);
         assert!(title.width > 600.0 && title.height > 60.0, "{title:?}");
@@ -1189,5 +1404,211 @@ mod tests {
             .find(|e| e.element_type == ElementType::ShapeLine)
             .expect("line");
         assert_eq!(line.style.fill.as_deref(), Some("#FF0000"));
+    }
+
+    fn pptx_archive(parts: &[(&str, &str)]) -> Vec<u8> {
+        let mut archive = PackageArchive::new();
+        for (path, xml) in parts {
+            archive.add(path, xml.as_bytes().to_vec()).expect("part");
+        }
+        archive.to_bytes().expect("archive bytes")
+    }
+
+    const PRESENTATION_4X3: &str =
+        "<p:presentation><p:sldSz cx=\"9144000\" cy=\"6858000\"/></p:presentation>";
+    const PRESENTATION_16X9: &str =
+        "<p:presentation><p:sldSz cx=\"12192000\" cy=\"6858000\"/></p:presentation>";
+
+    /// A title+body slide whose placeholders carry no geometry of their own.
+    const PLACEHOLDER_SLIDE: &str = concat!(
+        "<p:sld><p:cSld><p:spTree>",
+        "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Title 1\"/><p:nvPr><p:ph type=\"ctrTitle\"/></p:nvPr></p:nvSpPr>",
+        "<p:spPr/><p:txBody><a:p><a:r><a:t>Hello</a:t></a:r></a:p></p:txBody></p:sp>",
+        "<p:sp><p:nvSpPr><p:cNvPr id=\"3\" name=\"Body 2\"/><p:nvPr><p:ph type=\"body\" idx=\"1\"/></p:nvPr></p:nvSpPr>",
+        "<p:spPr/><p:txBody>",
+        "<a:p><a:pPr lvl=\"0\"><a:buChar char=\"\\u{2022}\"/></a:pPr><a:r><a:t>one</a:t></a:r></a:p>",
+        "<a:p><a:pPr lvl=\"1\"><a:buChar char=\"\\u{2022}\"/></a:pPr><a:r><a:t>two</a:t></a:r></a:p>",
+        "<a:p><a:pPr lvl=\"0\"><a:buChar char=\"\\u{2022}\"/></a:pPr><a:r><a:t>three</a:t></a:r></a:p>",
+        "</p:txBody></p:sp>",
+        "</p:spTree></p:cSld></p:sld>"
+    );
+
+    const SLIDE_RELS: &str = "<Relationships>\
+        <Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout\" Target=\"../slideLayouts/slideLayout1.xml\"/>\
+        <Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide\" Target=\"../notesSlides/notesSlide1.xml\"/>\
+        </Relationships>";
+
+    /// Layout describes only the title; the master describes the body.
+    /// 4:3 title (457200 EMU = 37.5 units, scaled by 1000/750) lands at x=50,
+    /// w=900; the master body lands at x=75, w=850.
+    const LAYOUT_4X3: &str = concat!(
+        "<p:sldLayout><p:cSld><p:spTree>",
+        "<p:sp><p:nvSpPr><p:nvPr><p:ph type=\"ctrTitle\"/></p:nvPr></p:nvSpPr>",
+        "<p:spPr><a:xfrm><a:off x=\"457200\" y=\"274320\"/><a:ext cx=\"8229600\" cy=\"1143000\"/></a:xfrm></p:spPr></p:sp>",
+        "</p:spTree></p:cSld></p:sldLayout>"
+    );
+    const MASTER_4X3: &str = concat!(
+        "<p:sldMaster><p:cSld><p:spTree>",
+        "<p:sp><p:nvSpPr><p:nvPr><p:ph type=\"body\" idx=\"1\"/></p:nvPr></p:nvSpPr>",
+        "<p:spPr><a:xfrm><a:off x=\"685800\" y=\"1828800\"/><a:ext cx=\"7772400\" cy=\"3657600\"/></a:xfrm></p:spPr></p:sp>",
+        "</p:spTree></p:cSld></p:sldMaster>"
+    );
+    const LAYOUT_RELS: &str = "<Relationships><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster\" Target=\"../slideMasters/slideMaster1.xml\"/></Relationships>";
+
+    const NOTES_SLIDE: &str = concat!(
+        "<p:notes><p:cSld><p:spTree>",
+        "<p:sp><p:nvSpPr><p:nvPr><p:ph type=\"sldImg\"/></p:nvPr></p:nvSpPr><p:spPr/></p:sp>",
+        "<p:sp><p:nvSpPr><p:nvPr><p:ph type=\"body\" idx=\"1\"/></p:nvPr></p:nvSpPr>",
+        "<p:spPr/><p:txBody><a:p><a:r><a:t>Speaker notes here</a:t></a:r></a:p></p:txBody></p:sp>",
+        "</p:spTree></p:cSld></p:notes>"
+    );
+
+    fn approx(actual: f32, expected: f32) -> bool {
+        (actual - expected).abs() < 1.0
+    }
+
+    #[test]
+    fn four_by_three_placeholders_take_layout_and_master_geometry_once_scaled() {
+        let bytes = pptx_archive(&[
+            ("ppt/presentation.xml", PRESENTATION_4X3),
+            ("ppt/slides/slide1.xml", PLACEHOLDER_SLIDE),
+            ("ppt/slides/_rels/slide1.xml.rels", SLIDE_RELS),
+            ("ppt/slideLayouts/slideLayout1.xml", LAYOUT_4X3),
+            ("ppt/slideLayouts/_rels/slideLayout1.xml.rels", LAYOUT_RELS),
+            ("ppt/slideMasters/slideMaster1.xml", MASTER_4X3),
+            ("ppt/notesSlides/notesSlide1.xml", NOTES_SLIDE),
+        ]);
+        let doc = import_pptx(&bytes).expect("import 4:3 deck");
+        assert!(!doc.aspect_ratio_wide);
+        let slide = &doc.slides[0];
+        let title = slide
+            .elements
+            .iter()
+            .find(|element| element.element_type == ElementType::Title)
+            .expect("title element");
+        assert!(
+            approx(title.x, 50.0) && approx(title.width, 900.0),
+            "4:3 layout title must land near x=50 w=900, not the double-scaled fallback x=80 w=1173; got x={} w={}",
+            title.x,
+            title.width
+        );
+        let body = slide
+            .elements
+            .iter()
+            .find(|element| element.element_type == ElementType::BodyText)
+            .expect("body element");
+        assert!(
+            approx(body.x, 75.0) && approx(body.width, 850.0),
+            "body must take the master box scaled once (x=75 w=850); got x={} w={}",
+            body.x,
+            body.width
+        );
+        assert_eq!(slide.speaker_notes, "Speaker notes here");
+        let levels: Vec<(u8, ListStyle)> = body
+            .paragraphs
+            .iter()
+            .map(|paragraph| (paragraph.indent_level, paragraph.style))
+            .collect();
+        assert_eq!(
+            levels,
+            vec![
+                (0, ListStyle::Bullet),
+                (1, ListStyle::Bullet),
+                (0, ListStyle::Bullet)
+            ]
+        );
+        assert_eq!(body.content, "\u{2022} one\n  \u{2022} two\n\u{2022} three");
+    }
+
+    #[test]
+    fn sixteen_by_nine_title_takes_layout_geometry() {
+        // 16:9 layout title at 609600 EMU by 10972800 EMU is 50 by 900 units.
+        let layout = concat!(
+            "<p:sldLayout><p:cSld><p:spTree>",
+            "<p:sp><p:nvSpPr><p:nvPr><p:ph type=\"title\"/></p:nvPr></p:nvSpPr>",
+            "<p:spPr><a:xfrm><a:off x=\"609600\" y=\"274320\"/><a:ext cx=\"10972800\" cy=\"1143000\"/></a:xfrm></p:spPr></p:sp>",
+            "</p:spTree></p:cSld></p:sldLayout>"
+        );
+        let slide = concat!(
+            "<p:sld><p:cSld><p:spTree>",
+            "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Title 1\"/><p:nvPr><p:ph type=\"ctrTitle\"/></p:nvPr></p:nvSpPr>",
+            "<p:spPr/><p:txBody><a:p><a:r><a:t>Hello</a:t></a:r></a:p></p:txBody></p:sp>",
+            "</p:spTree></p:cSld></p:sld>"
+        );
+        let bytes = pptx_archive(&[
+            ("ppt/presentation.xml", PRESENTATION_16X9),
+            ("ppt/slides/slide1.xml", slide),
+            ("ppt/slides/_rels/slide1.xml.rels", SLIDE_RELS),
+            ("ppt/slideLayouts/slideLayout1.xml", layout),
+        ]);
+        let doc = import_pptx(&bytes).expect("import 16:9 deck");
+        assert!(doc.aspect_ratio_wide);
+        let title = doc.slides[0]
+            .elements
+            .iter()
+            .find(|element| element.element_type == ElementType::Title)
+            .expect("title element");
+        assert!(
+            approx(title.x, 50.0) && approx(title.width, 900.0),
+            "16:9 title must follow the layout (x=50 w=900), got x={} w={}",
+            title.x,
+            title.width
+        );
+    }
+
+    #[test]
+    fn four_by_three_fallback_placeholder_is_not_scaled_twice() {
+        let bytes = pptx_archive(&[
+            ("ppt/presentation.xml", PRESENTATION_4X3),
+            ("ppt/slides/slide1.xml", PLACEHOLDER_SLIDE),
+        ]);
+        let doc = import_pptx(&bytes).expect("import 4:3 fallback deck");
+        let title = doc.slides[0]
+            .elements
+            .iter()
+            .find(|element| element.element_type == ElementType::Title)
+            .expect("title element");
+        assert_eq!(
+            (title.x, title.y, title.width, title.height),
+            (60.0, 40.0, 880.0, 110.0),
+            "the Loom-unit fallback must stay exactly as placed, never x=80 w=1173"
+        );
+    }
+
+    #[test]
+    fn chart_workbook_embedding_is_not_an_ole_object_but_a_real_one_is() {
+        let chart_bytes = pptx_archive(&[
+            ("ppt/presentation.xml", PRESENTATION_16X9),
+            (
+                "ppt/charts/chart1.xml",
+                "<c:chart><c:externalData r:id=\"rId1\"/></c:chart>",
+            ),
+            (
+                "ppt/charts/_rels/chart1.xml.rels",
+                "<Relationships><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/package\" Target=\"../embeddings/Microsoft_Excel_Worksheet1.xlsx\"/></Relationships>",
+            ),
+            ("ppt/embeddings/Microsoft_Excel_Worksheet1.xlsx", "PK dummy"),
+        ]);
+        let warnings = inspect_pptx_unsupported(&chart_bytes).expect("inspect chart deck");
+        assert!(
+            !warnings.iter().any(|warning| warning.contains("OLE")),
+            "chart-data embeddings must not warn about OLE: {warnings:?}"
+        );
+
+        let ole_bytes = pptx_archive(&[
+            ("ppt/presentation.xml", PRESENTATION_16X9),
+            (
+                "ppt/slides/slide1.xml",
+                "<p:sld><p:cSld><p:spTree><p:oleObj name=\"Object 1\"/></p:spTree></p:cSld></p:sld>",
+            ),
+            ("ppt/embeddings/oleObject1.bin", "OLE2 dummy"),
+        ]);
+        let warnings = inspect_pptx_unsupported(&ole_bytes).expect("inspect OLE deck");
+        assert!(
+            warnings
+                .iter()
+                .any(|warning| warning.contains("Embedded OLE objects")),
+            "a real OLE object must still warn: {warnings:?}"
+        );
     }
 }

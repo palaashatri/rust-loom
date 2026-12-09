@@ -1558,3 +1558,47 @@ fn the_file_menu_keeps_new_from_sample_with_new_and_groups_the_exports_apart() {
     }
     assert_eq!(order, expected);
 }
+
+#[test]
+fn quit_is_enabled_in_the_menu_and_ctrl_q_routes_through_the_dirty_guard() {
+    let quit_id = if cfg!(target_os = "macos") {
+        "loom present.quit"
+    } else {
+        "app.quit"
+    };
+    let bar = build_present_menu_bar();
+    assert!(
+        matches!(
+            bar.find_item(quit_id),
+            Some(MenuItem::Action { enabled: true, .. })
+        ),
+        "the {quit_id} menu item must exist and be enabled, got {:?}",
+        bar.find_item(quit_id)
+    );
+    assert!(
+        crate::command_dispatch::shortcut_for_id(quit_id).ends_with("+Q"),
+        "Quit advertises the primary-modifier Q shortcut"
+    );
+    assert!(crate::local_menu::SUPPORTED_COMMANDS.contains(&quit_id));
+
+    // A dirty deck: Ctrl+Q must ask Save/Discard/Cancel, not close outright.
+    let s = super::keyboard_flow_tests::launched();
+    s.app.invoke_add_slide();
+    assert!(deck_is_dirty(&s.state));
+    assert!(crate::command_dispatch::dispatch_shortcut(
+        &s.app, "q", false, true, false
+    ));
+    assert!(
+        s.app.get_save_changes_open(),
+        "Ctrl+Q on a dirty deck opens the unsaved-changes guard"
+    );
+
+    // A clean deck: Quit dispatches the close request with no guard dialog.
+    let clean = super::keyboard_flow_tests::launched();
+    assert!(!clean.app.get_save_changes_open());
+    assert!(dispatch_command(&clean.app, quit_id));
+    assert!(
+        !clean.app.get_save_changes_open(),
+        "Quit on a clean deck closes without asking"
+    );
+}

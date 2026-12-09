@@ -1,10 +1,10 @@
 import { Theme } from "theme.slint";
 import { LoomToastStack, LoomToastItem, LoomToasts, LoomPerfHudState, LoomPanelLayout } from "foundation.slint";
 export { LoomToastItem, LoomToasts, LoomPerfHudState, LoomPanelLayout }
-import { SlideSelectionHandles } from "slide_handles.slint";
+import { RotatedSelectionOverlay } from "slide_handles.slint";
 
 import { ObjectPart, ElementVisualMeta, ObjectPartView, ElementInk, DocumentInk } from "object_part.slint";
-import { SpacingGuide, SlideGuideOverlays, SlidePathLayer, SlideFooterOverlay, SlideCursorHud, SlideLockedBadge, SlideTooSmallBars } from "slide_overlays.slint";
+import { SpacingGuide, SlideGuideOverlays, SlidePathLayer, SlideFooterBar, SlideCursorHud, SlideLockedBadge, SlideTooSmallBars } from "slide_overlays.slint";
 export { ObjectPart, ElementVisualMeta, ElementInk, SpacingGuide }
 
 /// The editor canvas's table and chart parts, one list per element.
@@ -266,10 +266,14 @@ export component PresentSlideCanvas inherits Rectangle {
                     accessible-action-default => { root.select-element(idx); root.element-pressed(idx, false); element-focus.focus(); }
                 }
 
-                // A miniature (fit-screen) line under 4 px cannot be read; it is drawn as a bar.
+                // A fit-screen line under 4 px cannot be read; it is drawn as a bar.
+                // Miniatures (slide thumbnails) are the exception: a thumbnail is
+                // the slide drawn small, so it draws the real text at the same
+                // proportional size instead of grey bars — that keeps slides
+                // tellable apart ("one" vs "two" vs "three") in the navigator (#111).
                 property <length> text-px: (root.element-types[idx] == 0 ? Theme.tokens.typography.display
                     : root.element-types[idx] == 5 ? Theme.tokens.typography.heading : Theme.tokens.typography.body-large) * slide.text-scale;
-                property <bool> too-small: root.fit-screen && text-px < 4px;
+                property <bool> too-small: root.fit-screen && !root.miniature && text-px < 4px;
 
                 if too-small && root.element-types[idx] != 6 : SlideTooSmallBars {
                     width: 100%;
@@ -460,29 +464,28 @@ export component PresentSlideCanvas inherits Rectangle {
                 }
             }
 
-            if ElementInk.slide-footer-text != "" || ElementInk.show-slide-number : SlideFooterOverlay {
-                x: 24 * parent.width / 1000;
-                y: parent.height - 26 * parent.height / 562.5;
-                width: max(1px, parent.width - 48 * parent.width / 1000);
-                height: 20 * parent.height / 562.5;
+            if ElementInk.slide-footer-text != "" || ElementInk.show-slide-number : SlideFooterBar {
                 footer-text: ElementInk.slide-footer-text;
                 show-slide-number: ElementInk.show-slide-number;
                 slide-number: root.slide-number;
-                slide-height: parent.height;
+                slide-width: slide.width;
+                slide-height: slide.height;
             }
             } // end slide-clip
 
             // Selection handles & live cursor HUD sit outside `slide-clip` so the -34px rotate stem is never clipped at slide edges.
-            if root.editing-enabled && root.selection-count == 1 && root.active-element-index >= 0 && root.active-element-index < root.element-xs.length && root.element-selected.length > root.active-element-index && root.element-selected[root.active-element-index] : SlideSelectionHandles {
-                property <float> anim-dx: ObjectParts.element-meta.length > root.active-element-index ? ObjectParts.element-meta[root.active-element-index].anim-dx : 0.0;
-                property <float> anim-dy: ObjectParts.element-meta.length > root.active-element-index ? ObjectParts.element-meta[root.active-element-index].anim-dy : 0.0;
-                x: clamp((root.element-xs[root.active-element-index] + self.anim-dx) * slide.width / 1000.0, 0px, max(0px, slide.width - 2px));
-                y: clamp((root.element-ys[root.active-element-index] + self.anim-dy) * slide.height / 562.5, 0px, max(0px, slide.height - 2px));
-                width: max(1px, min(root.element-widths[root.active-element-index] * slide.width / 1000.0, max(1px, slide.width - self.x - 2px)));
-                height: max(1px, min(root.element-heights[root.active-element-index] * slide.height / 562.5, max(1px, slide.height - self.y - 2px)));
+            if root.editing-enabled && root.selection-count == 1 && root.active-element-index >= 0 && root.active-element-index < root.element-xs.length && root.element-selected.length > root.active-element-index && root.element-selected[root.active-element-index] : RotatedSelectionOverlay {
+                active-index: root.active-element-index;
+                element-xs: root.element-xs;
+                element-ys: root.element-ys;
+                element-widths: root.element-widths;
+                element-heights: root.element-heights;
+                element-rotations: root.element-rotations;
+                anim-dx: ObjectParts.element-meta.length > root.active-element-index ? ObjectParts.element-meta[root.active-element-index].anim-dx : 0.0;
+                anim-dy: ObjectParts.element-meta.length > root.active-element-index ? ObjectParts.element-meta[root.active-element-index].anim-dy : 0.0;
+                is-rounded: root.element-types[root.active-element-index] == 4 || (ObjectParts.element-meta.length > root.active-element-index && ObjectParts.element-meta[root.active-element-index].corner-radius > 8.0);
                 slide-width: slide.width;
                 slide-height: slide.height;
-                is-rounded: root.element-types[root.active-element-index] == 4 || (ObjectParts.element-meta.length > root.active-element-index && ObjectParts.element-meta[root.active-element-index].corner-radius > 8.0);
                 focus-slide => { slide-focus.focus(); }
                 handle-pressed(h, s) => { root.handle-pressed(root.active-element-index, h, s); }
                 handle-moved(h, dx, dy) => { root.handle-moved(root.active-element-index, h, dx, dy); }
