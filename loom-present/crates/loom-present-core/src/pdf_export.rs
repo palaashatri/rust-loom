@@ -493,9 +493,20 @@ fn text_style(elem: &SlideElement) -> (TextStyle, u8) {
     (style, align)
 }
 
+/// Where a text block of `block` height starts in a box of `height` at `top`,
+/// for the element's vertical anchor.
+fn anchored_top(anchor: crate::VerticalAnchor, top: f32, height: f32, block: f32) -> f32 {
+    match anchor {
+        crate::VerticalAnchor::Top => top,
+        crate::VerticalAnchor::Middle => top + (height - block) / 2.0,
+        crate::VerticalAnchor::Bottom => top + height - block,
+    }
+}
+
 /// Draws an element's text inside the editor's text box: wrapped to its width,
-/// centred vertically, and centred across or set at the left as its type says. Text
-/// that does not fit its box ends in an ellipsis on its last visible line.
+/// placed by its vertical anchor, and centred across or set at the left as its
+/// type says. Text that does not fit its box ends in an ellipsis on its last
+/// visible line.
 fn draw_text_box(pdf: &mut PdfDocument, page: PageIndex, transform: [f32; 6], elem: &SlideElement) {
     if elem.content.trim().is_empty() {
         return;
@@ -534,7 +545,7 @@ fn draw_text_box(pdf: &mut PdfDocument, page: PageIndex, transform: [f32; 6], el
         }
     }
     let block = lines.len() as f32 * line_height;
-    let first_top = top + (height - block) / 2.0;
+    let first_top = anchored_top(elem.style.vertical_anchor, top, height, block);
     for (index, line) in lines.iter().enumerate() {
         if line.is_empty() {
             continue;
@@ -704,7 +715,7 @@ fn draw_rich_runs_box(
     let fit_count = fit_count.max(1).min(lines.len());
     lines.truncate(fit_count);
     let block: f32 = line_heights[..fit_count].iter().sum();
-    let mut y_top = top + (height - block) / 2.0;
+    let mut y_top = anchored_top(elem.style.vertical_anchor, top, height, block);
 
     for (idx, line) in lines.iter().enumerate() {
         let total_w: f32 = line.iter().map(|w| w.width_pt).sum();

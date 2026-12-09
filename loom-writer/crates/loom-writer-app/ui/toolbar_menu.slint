@@ -35,6 +35,12 @@ export component WriterToolbarMenu inherits Rectangle {
     public function focus-menu() { menu-focus.focus(); }
 
     property <int> selected: 0;
+    // Physical-size qualification of the zoom scale (#111): percent of actual
+    // size at 96 CSS px/in (the 75 factor is 72pt/in over 96px/in), and the
+    // rendered page size in inches to one decimal, by integer tenths.
+    property <float> physical-percent: Math.round(root.page-zoom * 75.0);
+    property <float> rendered-width-tenths: Math.round(root.page-zoom * root.page-width-pt / 96.0 * 10.0);
+    property <float> rendered-height-tenths: Math.round(root.page-zoom * root.page-height-pt / 96.0 * 10.0);
     /// Each row: the command id it runs, its label and shortcut, whether it shows
     /// a check mark, whether it is checkable, and whether it can run now.
     property <[{ id: string, label: string, shortcut: string, checked: bool, checkable: bool, enabled: bool }]> rows:
@@ -62,7 +68,7 @@ export component WriterToolbarMenu inherits Rectangle {
         : root.kind == 2 ? [
             { id: "view.zoom_in", label: "Zoom In", shortcut: root.primary-mod + "+=", checked: false, checkable: false, enabled: root.page-zoom < 3.99 },
             { id: "view.zoom_out", label: "Zoom Out", shortcut: root.primary-mod + "+-", checked: false, checkable: false, enabled: root.page-zoom > 0.51 },
-            { id: "view.zoom_actual", label: "Actual Size", shortcut: root.primary-mod + "+0", checked: Math.abs(root.page-zoom - 1.0) < 0.01, checkable: true, enabled: true },
+            { id: "view.zoom_actual", label: "100% Zoom", shortcut: root.primary-mod + "+0", checked: Math.abs(root.page-zoom - 1.0) < 0.01, checkable: true, enabled: true },
             { id: "view.zoom_preset:50", label: "50%", shortcut: "", checked: Math.abs(root.page-zoom - 0.50) < 0.01, checkable: true, enabled: true },
             { id: "view.zoom_preset:75", label: "75%", shortcut: "", checked: Math.abs(root.page-zoom - 0.75) < 0.01, checkable: true, enabled: true },
             { id: "view.zoom_preset:125", label: "125%", shortcut: "", checked: Math.abs(root.page-zoom - 1.25) < 0.01, checkable: true, enabled: true },
@@ -73,6 +79,10 @@ export component WriterToolbarMenu inherits Rectangle {
             { id: "view.zoom_fit_width", label: "Fit Width", shortcut: "", checked: false, checkable: false, enabled: root.view-width > 48px && root.page-width-pt > 0.0 },
             { id: "view.zoom_fit_page", label: "Fit Page", shortcut: "", checked: false, checkable: false, enabled: root.view-width > 48px && root.view-height > 48px && root.page-width-pt > 0.0 && root.page-height-pt > 0.0 },
             { id: "view.two_up", label: "Two-Up (Facing Pages)", shortcut: "", checked: WriterFormatState.two-up-pages, checkable: true, enabled: true },
+            // Informational only: how large the page is actually shown, so
+            // the percentages above are never read as actual size (#111).
+            // Kept last so Zoom In stays the first row for keyboard users.
+            { id: "view.zoom_info", label: "\{root.physical-percent}% of actual size · \{Math.floor(root.rendered-width-tenths / 10)}.\{Math.mod(root.rendered-width-tenths, 10)} × \{Math.floor(root.rendered-height-tenths / 10)}.\{Math.mod(root.rendered-height-tenths, 10)} in", shortcut: "", checked: false, checkable: false, enabled: false },
         ]
         : root.kind == 3 ? [
             { id: "insert.page_break", label: "Page Break", shortcut: root.primary-mod + "+Enter", checked: false, checkable: false, enabled: true },

@@ -147,8 +147,9 @@ pub(crate) fn is_row_hidden(row: u32) -> bool {
 }
 
 /// Whether `name` is the sheet currently being evaluated (for resolving
-/// same-sheet `INDIRECT("Sheet!A1")` references; cross-sheet dynamic
-/// references cannot be rewritten into the local lookup and stay `#REF!`).
+/// same-sheet `INDIRECT("Sheet!A1")` references through the local lookup;
+/// dynamic cross-sheet references are rewritten to static foreign nodes by
+/// workbook rewrite passes before the final evaluation).
 pub(crate) fn is_active_sheet(name: &str) -> bool {
     SESSION.with(|s| {
         s.borrow().as_ref().is_some_and(|sess| {
@@ -258,6 +259,30 @@ pub(crate) fn consume_ops(n: usize) -> Result<(), CalcError> {
         sess.ops_used.set(next);
         Ok(())
     })
+}
+
+/// Restart the per-evaluation operation budget. Workbook dynamic-`INDIRECT`
+/// rewrite passes each get the same budget a fresh evaluation would have.
+pub(crate) fn reset_ops() {
+    SESSION.with(|s| {
+        if let Some(sess) = s.borrow().as_ref() {
+            sess.ops_used.set(0);
+        }
+    });
+}
+
+/// Forget spill placements recorded in the session. Called when a workbook
+/// rewrite pass restarts evaluation from the literal snapshot, so stale
+/// spill coordinates from the previous pass cannot leak into range scans.
+pub(crate) fn clear_spilled_cells() {
+    SESSION.with(|s| {
+        if let Some(sess) = s.borrow_mut().as_mut() {
+            for set in &mut sess.extra_occupied {
+                set.clear();
+            }
+            sess.temp_overlay.clear();
+        }
+    });
 }
 
 pub(crate) fn range_area(start: CellRef, end: CellRef) -> usize {

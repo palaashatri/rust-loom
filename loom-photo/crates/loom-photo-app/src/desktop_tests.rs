@@ -427,6 +427,97 @@ fn photo_menu_uses_canonical_commands_and_disables_unhandled_items() {
 }
 
 #[test]
+fn photo_help_menu_is_enabled_and_projected_into_local_menu() {
+    set_platform();
+    let app = PhotoApp::new().expect("create PhotoApp");
+    let menu = build_photo_menu_bar(&app);
+
+    assert!(
+        menu.menus.iter().any(|m| m.title == "Help"),
+        "Photo menu bar must have a Help menu"
+    );
+    for id in ["help.welcome_guide", "help.shortcuts", "help.about"] {
+        let item = menu
+            .find_item(id)
+            .unwrap_or_else(|| panic!("missing Photo Help command {id}"));
+        assert!(
+            item.is_enabled(),
+            "handled Photo Help command {id} must be enabled"
+        );
+    }
+    for id in ["help.documentation", "help.feedback"] {
+        if let Some(item) = menu.find_item(id) {
+            assert!(
+                !item.is_enabled(),
+                "unwired Photo Help command {id} must stay disabled"
+            );
+        }
+    }
+
+    // The in-window (Linux/Windows) menu is projected from the same installed
+    // bar, so Help must appear there too with only the wired entries enabled.
+    let state = scripted_state();
+    let service = NativeMenuBar::new();
+    service.install_menu_bar(&menu).expect("install menu");
+    sync_menu_state(&service, &app, &state);
+
+    let labels: Vec<String> = (0..app.get_local_menu_labels().row_count())
+        .filter_map(|i| app.get_local_menu_labels().row_data(i))
+        .map(|label| label.to_string())
+        .collect();
+    let help_index = labels
+        .iter()
+        .position(|label| label == "Help")
+        .expect("local menu must expose Help");
+    let help_items: Vec<String> = (0..app.get_local_menu_items().row_count())
+        .filter_map(|i| app.get_local_menu_items().row_data(i))
+        .filter(|item| item.menu_index == help_index as i32 && !item.separator)
+        .map(|item| {
+            assert!(
+                item.enabled,
+                "local Help entry {} must be enabled",
+                item.command_id
+            );
+            item.command_id.to_string()
+        })
+        .collect();
+    assert_eq!(
+        help_items,
+        ["help.welcome_guide", "help.shortcuts", "help.about"],
+        "local Help menu must list exactly the wired entries"
+    );
+}
+
+#[test]
+fn photo_help_dispatch_opens_welcome_about_and_shortcuts_palette() {
+    set_platform();
+    let app = PhotoApp::new().expect("create PhotoApp");
+
+    assert!(!app.global::<PhotoWelcomeGuideState>().get_open());
+    assert!(dispatch_command(&app, "help.welcome_guide"));
+    assert!(
+        app.global::<PhotoWelcomeGuideState>().get_open(),
+        "help.welcome_guide must open the welcome guide"
+    );
+
+    assert!(!app.global::<PhotoAboutState>().get_open());
+    assert!(dispatch_command(&app, "help.about"));
+    let about = app.global::<PhotoAboutState>();
+    assert!(about.get_open(), "help.about must open the about dialog");
+    assert!(
+        !about.get_version().as_str().is_empty(),
+        "help.about must present the app version"
+    );
+
+    assert!(!app.get_palette_open());
+    assert!(dispatch_command(&app, "help.shortcuts"));
+    assert!(
+        app.get_palette_open(),
+        "help.shortcuts must open the command palette"
+    );
+}
+
+#[test]
 fn photo_menu_projection_tracks_history_layer_boundaries_and_inspector() {
     set_platform();
     let app = PhotoApp::new().expect("create PhotoApp");

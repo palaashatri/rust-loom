@@ -172,8 +172,8 @@ fn cross_sheet_literal_indirect_resolves_in_workbook() {
     );
     assert_eq!(
         get("B5"),
-        Some(Value::Error(CalcError::Ref)),
-        "dynamic cross-sheet INDIRECT stays #REF!"
+        Some(Value::Number(10.0)),
+        "dynamic cross-sheet INDIRECT resolves via workbook rewrite pass"
     );
     assert_eq!(get("B6"), Some(Value::Number(3.0)), "COUNTA whole-col");
     assert_eq!(
@@ -214,4 +214,175 @@ fn huge_cross_sheet_indirect_whole_column_stays_sparse() {
         vals[1].get(&CellRef::parse("A2").unwrap()),
         Some(&Value::Number(12.0))
     );
+}
+
+#[test]
+fn dynamic_cross_sheet_indirect_resolves_in_workbook() {
+    use loom_sheets_core::CalcError;
+
+    let mut data = Sheet::new("Sheet2");
+    data.set_str("A1", "10");
+    data.set_str("A2", "20");
+    data.set_str("A3", "5");
+    data.set_str("B2", "1");
+    data.set_str("B3", "2");
+    // Formula-cell target: after the rewrite pass the reader gains a real
+    // dependency edge, so this must read the evaluated 20, never a stale
+    // blank from the pass that discovered the target.
+    data.set_str("D2", "=A1*2");
+    data.set_str("F1", "Sheet2");
+
+    let mut spaced = Sheet::new("My Sheet");
+    spaced.set_str("A1", "100");
+
+    let mut main = Sheet::new("Main");
+    main.set_str("A1", "Sheet2");
+    main.set_str("S1", "2");
+    main.set_str("K1", "Sheet2!A1");
+    main.set_str("Q1", "'My Sheet'!A1");
+    main.set_str("B9", "Sheet2!D2");
+    main.set_str("M1", "Missing");
+    main.set_str("R1", "Sheet2!A1:B2:C3");
+    main.set_str("G1", "Sheet2!B2:B5");
+    main.set_str("A2", r#"=SUM(INDIRECT(A1&"!A:A"))"#);
+    main.set_str("A3", "=INDIRECT(K1)");
+    main.set_str("A4", r#"=INDIRECT("Sheet"&S1&"!A2")"#);
+    main.set_str("A5", "=INDIRECT(B9)+1");
+    main.set_str("A6", r#"=SUM(INDIRECT(M1&"!A:A"))"#);
+    main.set_str("A7", "=INDIRECT(R1)");
+    main.set_str("A8", "=INDIRECT(Q1)");
+    main.set_str("A9", "=INDIRECT(G1)");
+    main.set_str("A10", r#"=SUMPRODUCT(INDIRECT(A1&"!A1:A3"))"#);
+    main.set_str("A11", r#"=SUM(INDIRECT(K1&":A3"))"#);
+    main.set_str("A12", r#"=INDIRECT(A1&"!A1",FALSE)"#);
+    // Chained dynamic: C1's text comes from another dynamic INDIRECT, so
+    // A13 can only lock its target on a later pass (deferred, not frozen
+    // on the first pass's #REF! placeholder).
+    main.set_str("K4", "Sheet2!F1");
+    main.set_str("C1", "=INDIRECT(K4)");
+    main.set_str("A13", r#"=INDIRECT(C1&"!A1")"#);
+
+    let vals = evaluate_workbook(&[main, data, spaced]);
+    let get = |a1: &str| vals[0].get(&CellRef::parse(a1).unwrap()).cloned();
+
+    assert_eq!(
+        get("A2"),
+        Some(Value::Number(35.0)),
+        "dynamic whole-col SUM"
+    );
+    assert_eq!(get("A3"), Some(Value::Number(10.0)), "scalar via text cell");
+    assert_eq!(
+        get("A4"),
+        Some(Value::Number(20.0)),
+        "concat-built sheet name"
+    );
+    assert_eq!(
+        get("A5"),
+        Some(Value::Number(21.0)),
+        "formula-cell target reads evaluated value, not stale pass value"
+    );
+    assert_eq!(
+        get("A6"),
+        Some(Value::Error(CalcError::Ref)),
+        "dynamic unknown sheet in SUM"
+    );
+    assert_eq!(
+        get("A7"),
+        Some(Value::Error(CalcError::Ref)),
+        "dynamic malformed ref text"
+    );
+    assert_eq!(
+        get("A8"),
+        Some(Value::Number(100.0)),
+        "dynamic quoted sheet"
+    );
+    assert_eq!(
+        get("A9"),
+        Some(Value::Number(1.0)),
+        "scalar dynamic range top-left"
+    );
+    assert_eq!(
+        get("A10"),
+        Some(Value::Number(35.0)),
+        "dynamic SUMPRODUCT range"
+    );
+    assert_eq!(
+        get("A11"),
+        Some(Value::Number(35.0)),
+        "cell text plus range suffix"
+    );
+    assert_eq!(
+        get("A12"),
+        Some(Value::Error(CalcError::Ref)),
+        "dynamic R1C1-style FALSE stays #REF!"
+    );
+    assert_eq!(
+        get("A13"),
+        Some(Value::Number(10.0)),
+        "chained dynamic INDIRECT resolves on a later pass"
+    );
+}
+
+#[test]
+fn huge_dynamic_cross_sheet_indirect_whole_column_stays_sparse() {
+    use loom_sheets_core::CalcError;
+
+    let mut data = Sheet::new("Data");
+    data.set_str("A1", "5");
+    data.set_str("A2", "7");
+    let mut summary = Sheet::new("Summary");
+    summary.set_str("D1", "Data");
+    summary.set_str("A1", r#"=SUM(INDIRECT(D1&"!A:A"))"#);
+    summary.set_str("A2", r#"=SUM(INDIRECT(D1&"!A1:XFD1048576"))"#);
+    summary.set_str("A3", r#"=INDIRECT(D1&"!A:A")"#);
+
+    let vals = evaluate_workbook(&[data, summary]);
+    assert_eq!(
+        vals[1].get(&CellRef::parse("A1").unwrap()),
+        Some(&Value::Number(12.0)),
+        "dynamic whole-col INDIRECT intersects the used range, not #NUM!"
+    );
+    assert_eq!(
+        vals[1].get(&CellRef::parse("A2").unwrap()),
+        Some(&Value::Number(12.0))
+    );
+    assert_eq!(
+        vals[1].get(&CellRef::parse("A3").unwrap()),
+        Some(&Value::Number(5.0)),
+        "scalar dynamic whole-col is sparse top-left, not a dense #NUM!"
+    );
+    assert_ne!(
+        vals[1].get(&CellRef::parse("A3").unwrap()),
+        Some(&Value::Error(CalcError::Num))
+    );
+}
+
+#[test]
+fn dynamic_indirect_cycles_are_clean_circular_errors() {
+    use loom_sheets_core::CalcError;
+
+    // Direct self-reference through an own-sheet-qualified dynamic target.
+    let mut main = Sheet::new("Main");
+    main.set_str("A1", "=INDIRECT(B1)");
+    main.set_str("B1", "Main!A1");
+
+    // Mutual dynamic cycle across two sheets: each INDIRECT names the
+    // other sheet's formula cell.
+    let mut first = Sheet::new("First");
+    first.set_str("A1", "=INDIRECT(B1)");
+    first.set_str("B1", "Second!A1");
+    let mut second = Sheet::new("Second");
+    second.set_str("A1", "=INDIRECT(B1)");
+    second.set_str("B1", "First!A1");
+
+    let vals = evaluate_workbook(&[main, first, second]);
+    for (sheet, label) in [(0, "own-sheet self"), (1, "mutual A"), (2, "mutual B")] {
+        let value = vals[sheet].get(&CellRef::parse("A1").unwrap());
+        assert_eq!(
+            value,
+            Some(&Value::Error(CalcError::Circular)),
+            "{label} cycle must be a clean circular error, not a hang"
+        );
+        assert_eq!(value.unwrap().display(), "#REF!", "{label} display");
+    }
 }

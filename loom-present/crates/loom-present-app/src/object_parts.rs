@@ -5,7 +5,7 @@ use crate::ObjectPart;
 use loom_objects::{
     Chart, ChartType, HorizontalAlign, Table, TableStyleCatalog, TableStyleOptions,
 };
-use loom_present_core::{ElementType, SlideElement, TextAlign};
+use loom_present_core::{ElementType, SlideElement, TextAlign, VerticalAnchor};
 use slint::{Color, SharedString};
 
 /// Series colours used when a series carries none.
@@ -36,6 +36,7 @@ fn part(fx: f32, fy: f32, fw: f32, fh: f32) -> ObjectPart {
         fg: Color::from_argb_encoded(0xFF20_2020),
         bold: false,
         align: 0,
+        vanchor: 1,
         fs: 12.0,
         has_border: false,
         wrap: false,
@@ -71,6 +72,15 @@ fn type_defaults(kind: &ElementType) -> Option<(f32, bool, i32, bool)> {
         | ElementType::ShapeLine
         | ElementType::ShapeCallout => Some((16.0, false, 3, false)),
         _ => None,
+    }
+}
+
+/// A vertical anchor as the canvas draws it: 0 top, 1 middle, 2 bottom.
+fn vanchor_index(anchor: VerticalAnchor) -> i32 {
+    match anchor {
+        VerticalAnchor::Top => 0,
+        VerticalAnchor::Middle => 1,
+        VerticalAnchor::Bottom => 2,
     }
 }
 
@@ -120,6 +130,7 @@ fn styled_text_part(element: &SlideElement) -> Option<ObjectPart> {
         Some(TextAlign::Right) => 2,
         None => i32::from(centred),
     };
+    text.vanchor = vanchor_index(style.vertical_anchor);
     match style.color.as_deref() {
         Some(hex) => {
             text.fg = color(hex);
@@ -294,6 +305,13 @@ fn rich_run_parts(element: &SlideElement) -> Vec<ObjectPart> {
     let fs_scale = wrapped_row_scale(lines.len(), element.height, 0.8, max_fs);
     let line_count = lines.len().max(1) as f32;
     let line_h = 0.8 / line_count;
+    // The line slices tile a band of the box; the anchor picks where the band
+    // starts (centred, as before, for the default middle anchor).
+    let block_top = match style.vertical_anchor {
+        VerticalAnchor::Top => 0.0,
+        VerticalAnchor::Middle => 0.1,
+        VerticalAnchor::Bottom => 0.2,
+    };
     let mut out = Vec::new();
     for (line_idx, line) in lines.into_iter().enumerate() {
         let total_chars: usize = line
@@ -303,7 +321,7 @@ fn rich_run_parts(element: &SlideElement) -> Vec<ObjectPart> {
             .max(1);
         let mut x_cursor = 0.04f32;
         let max_w = 0.92f32;
-        let fy = 0.1 + (line_idx as f32) * line_h;
+        let fy = block_top + (line_idx as f32) * line_h;
         for (seg, run) in line {
             let remaining = (0.96 - x_cursor).max(0.0);
             let frac = ((seg.chars().count() as f32 / total_chars as f32) * max_w).min(remaining);
@@ -1045,6 +1063,42 @@ mod tests {
         };
         assert!(parts_for(&element).is_empty());
         assert_eq!(active_cell_for(&element).family.as_str(), "");
+    }
+
+    #[test]
+    fn a_vertical_anchor_reaches_the_canvas_part_and_the_edit_surface() {
+        let anchored = |anchor: VerticalAnchor| SlideElement {
+            runs: Vec::new(),
+            id: "anchored".into(),
+            element_type: ElementType::BodyText,
+            content: "Words".into(),
+            x: 0.0,
+            y: 0.0,
+            width: 300.0,
+            height: 80.0,
+            rotation_deg: 0.0,
+            action: None,
+            style: loom_present_core::ElementStyle {
+                vertical_anchor: anchor,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        for (anchor, vanchor) in [(VerticalAnchor::Top, 0), (VerticalAnchor::Bottom, 2)] {
+            let element = anchored(anchor);
+            let parts = parts_for(&element);
+            assert_eq!(parts.len(), 1, "{anchor:?} draws as a styled part");
+            assert_eq!(parts[0].vanchor, vanchor);
+            assert_eq!(
+                active_cell_for(&element).vanchor,
+                vanchor,
+                "editing keeps the anchor"
+            );
+        }
+        assert!(
+            parts_for(&anchored(VerticalAnchor::Middle)).is_empty(),
+            "the centred default is drawn by the canvas itself"
+        );
     }
 
     #[test]

@@ -82,7 +82,7 @@ fn button(app: &WriterApp, label: &str) {
 }
 
 fn zoom_button(app: &WriterApp) {
-    let label = format!("Zoom {}%", (app.get_page_zoom() * 100.0).round() as i32);
+    let label = toolbar_commands::zoom_accessible_name(app.get_page_zoom());
     button(app, &label);
 }
 
@@ -113,7 +113,8 @@ fn select_all(app: &WriterApp, state: &GuiState) {
 #[test]
 fn every_toolbar_item_is_a_named_button_in_three_groups() {
     let (app, _state) = launched("Hello");
-    let left = ["View options", "Zoom 100%"].map(|l| toolbar_x(&app, l));
+    let zoom = toolbar_commands::zoom_accessible_name(1.0);
+    let left = ["View options", zoom.as_str()].map(|l| toolbar_x(&app, l));
     let centre = ["Insert", "Text", "Style", "List"].map(|l| toolbar_x(&app, l));
     let right =
         ["Export", "Format inspector", "Document", "More actions"].map(|l| toolbar_x(&app, l));
@@ -656,7 +657,7 @@ fn zoom_menu_changes_the_page_zoom() {
     row(&app, "Zoom Out");
     assert!((state.viewport.borrow().zoom - 0.75).abs() < 1e-3);
     zoom_button(&app);
-    row(&app, "Actual Size");
+    row(&app, "100% Zoom");
     assert!((state.viewport.borrow().zoom - 1.0).abs() < 1e-3);
 }
 

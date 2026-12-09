@@ -42,10 +42,12 @@ export component LocalMenuBar inherits Rectangle {
         padding-right: Theme.rtl ? Theme.tokens.space.sm : 0px;
         alignment: Theme.rtl ? end : start;
 
-        // Right-to-left reads File first at the right edge.
+        // Right-to-left reads File first at the right edge. Buttons size to
+        // their label text (the layout spacing is 0, so the gap between label
+        // texts is LoomButton's own padding on both sides: one fixed gap for
+        // every menu, issue 111).
         for slot in root.labels.length : LoomButton {
             property <int> index: Theme.rtl ? root.labels.length - 1 - slot : slot;
-            width: Theme.menu-label-width;
             height: 36px;
             label: root.labels[self.index];
             variant: "ghost";
@@ -76,9 +78,9 @@ export component LocalMenuLabels inherits HorizontalLayout {
     spacing: 0px;
     alignment: Theme.rtl ? end : start;
 
+    // Content-sized like LocalMenuBar: one fixed text gap between labels.
     for slot in root.labels.length : LoomButton {
         property <int> index: Theme.rtl ? root.labels.length - 1 - slot : slot;
-        width: Theme.menu-label-width;
         height: 36px;
         label: root.labels[self.index];
         variant: "ghost";
@@ -156,6 +158,56 @@ export component LocalMenuPopup inherits Rectangle {
         }
     }
 
+    // The menu buttons size to their label text, and this popup is a separate
+    // component instance, so it measures the same label texts itself (same
+    // font size and weight as LoomButton's non-primary measure) and sums the
+    // button widths before the open menu. A button is text + LoomButton's md
+    // horizontal padding on both sides (`menu-extra`); the bar layouts use
+    // spacing 0. Twelve menus are measured; beyond that the old token pitch
+    // continues the sum so a longer menu still opens near its label.
+    property <length> menu-extra: Theme.tokens.space.lg * 2;
+    measure-0 := Text { visible: false; text: root.labels.length > 0 ? root.labels[0] : ""; font-size: Theme.type.body; font-weight: 500; }
+    measure-1 := Text { visible: false; text: root.labels.length > 1 ? root.labels[1] : ""; font-size: Theme.type.body; font-weight: 500; }
+    measure-2 := Text { visible: false; text: root.labels.length > 2 ? root.labels[2] : ""; font-size: Theme.type.body; font-weight: 500; }
+    measure-3 := Text { visible: false; text: root.labels.length > 3 ? root.labels[3] : ""; font-size: Theme.type.body; font-weight: 500; }
+    measure-4 := Text { visible: false; text: root.labels.length > 4 ? root.labels[4] : ""; font-size: Theme.type.body; font-weight: 500; }
+    measure-5 := Text { visible: false; text: root.labels.length > 5 ? root.labels[5] : ""; font-size: Theme.type.body; font-weight: 500; }
+    measure-6 := Text { visible: false; text: root.labels.length > 6 ? root.labels[6] : ""; font-size: Theme.type.body; font-weight: 500; }
+    measure-7 := Text { visible: false; text: root.labels.length > 7 ? root.labels[7] : ""; font-size: Theme.type.body; font-weight: 500; }
+    measure-8 := Text { visible: false; text: root.labels.length > 8 ? root.labels[8] : ""; font-size: Theme.type.body; font-weight: 500; }
+    measure-9 := Text { visible: false; text: root.labels.length > 9 ? root.labels[9] : ""; font-size: Theme.type.body; font-weight: 500; }
+    measure-10 := Text { visible: false; text: root.labels.length > 10 ? root.labels[10] : ""; font-size: Theme.type.body; font-weight: 500; }
+    measure-11 := Text { visible: false; text: root.labels.length > 11 ? root.labels[11] : ""; font-size: Theme.type.body; font-weight: 500; }
+    property <length> cum-1: measure-0.preferred-width + root.menu-extra;
+    property <length> cum-2: root.cum-1 + measure-1.preferred-width + root.menu-extra;
+    property <length> cum-3: root.cum-2 + measure-2.preferred-width + root.menu-extra;
+    property <length> cum-4: root.cum-3 + measure-3.preferred-width + root.menu-extra;
+    property <length> cum-5: root.cum-4 + measure-4.preferred-width + root.menu-extra;
+    property <length> cum-6: root.cum-5 + measure-5.preferred-width + root.menu-extra;
+    property <length> cum-7: root.cum-6 + measure-6.preferred-width + root.menu-extra;
+    property <length> cum-8: root.cum-7 + measure-7.preferred-width + root.menu-extra;
+    property <length> cum-9: root.cum-8 + measure-8.preferred-width + root.menu-extra;
+    property <length> cum-10: root.cum-9 + measure-9.preferred-width + root.menu-extra;
+    property <length> cum-11: root.cum-10 + measure-10.preferred-width + root.menu-extra;
+    property <length> cum-12: root.cum-11 + measure-11.preferred-width + root.menu-extra;
+    // Width of the buttons before the open menu, in reading order. The reading
+    // prefix is the same sum in RTL, where it is measured back from the right
+    // edge, so the popup mirrors exactly.
+    property <length> open-prefix: root.open-index <= 0 ? 0px
+        : root.open-index == 1 ? root.cum-1
+        : root.open-index == 2 ? root.cum-2
+        : root.open-index == 3 ? root.cum-3
+        : root.open-index == 4 ? root.cum-4
+        : root.open-index == 5 ? root.cum-5
+        : root.open-index == 6 ? root.cum-6
+        : root.open-index == 7 ? root.cum-7
+        : root.open-index == 8 ? root.cum-8
+        : root.open-index == 9 ? root.cum-9
+        : root.open-index == 10 ? root.cum-10
+        : root.open-index == 11 ? root.cum-11
+        : root.open-index == 12 ? root.cum-12
+        : root.cum-12 + (root.open-index - 12) * Theme.menu-label-width;
+
     TouchArea {
         clicked => { root.open-index = -1; }
     }
@@ -163,8 +215,8 @@ export component LocalMenuPopup inherits Rectangle {
     Rectangle {
         // Opens under its label, at the reading edge: left in LTR, right in RTL.
         x: Theme.rtl
-            ? root.width - 8px - root.open-index * Theme.menu-label-width - self.width
-            : 8px + root.open-index * Theme.menu-label-width;
+            ? root.width - 8px - root.open-prefix - self.width
+            : 8px + root.open-prefix;
         y: 0px;
         width: min(288px * max(1.0, Theme.text-scale), root.width - 16px);
         height: min(min(520px, root.height - 8px), popup-layout.preferred-height + 2px);

@@ -66,50 +66,7 @@ pub fn evaluate_workbook(sheets: &[Sheet]) -> Vec<HashMap<CellRef, Value>> {
                 // SheetCell/SheetRange nodes the foreign overlay below (and
                 // the dependency edges) already understand.
                 formula.root = rewrite_literal_cross_sheet_indirect(&formula.root, &names, index);
-                let mut local = HashSet::new();
-                let mut local_ranges = Vec::new();
-                collect_dep_targets(&formula.root, &mut local, &mut local_ranges);
-                let mut edges: HashSet<Node> = HashSet::new();
-                for dep in local {
-                    if sheets[index]
-                        .cells
-                        .get(&dep)
-                        .map(|c| c.is_formula())
-                        .unwrap_or(false)
-                    {
-                        edges.insert((index, dep));
-                    }
-                }
-                for range in local_ranges {
-                    for (dep, _) in sheets[index]
-                        .cells
-                        .iter_range_formulas(range.start, range.end)
-                    {
-                        edges.insert((index, *dep));
-                    }
-                }
-                let mut foreign_ranges: Vec<(String, CellRef, CellRef)> = Vec::new();
-                let mut foreign_singles: Vec<(String, CellRef)> = Vec::new();
-                collect_foreign_nodes(&formula.root, &mut foreign_ranges, &mut foreign_singles);
-                for (name, dep) in foreign_singles {
-                    if let Some(&target) = names.get(&name.to_ascii_lowercase()) {
-                        if sheets[target]
-                            .cells
-                            .get(&dep)
-                            .map(|c| c.is_formula())
-                            .unwrap_or(false)
-                        {
-                            edges.insert((target, dep));
-                        }
-                    }
-                }
-                for (name, start, end) in foreign_ranges {
-                    if let Some(&target) = names.get(&name.to_ascii_lowercase()) {
-                        for (dep, _) in sheets[target].cells.iter_range_formulas(start, end) {
-                            edges.insert((target, *dep));
-                        }
-                    }
-                }
+                let edges = workbook_dep_edges(sheets, &names, index, &formula.root);
                 deps.insert((index, cell), edges);
                 parsed.insert((index, cell), formula);
             }
@@ -129,174 +86,281 @@ pub fn evaluate_workbook(sheets: &[Sheet]) -> Vec<HashMap<CellRef, Value>> {
     // Ordinary formulas cannot change another formula's inputs during this
     // pass. Read snapshots are only needed when a dynamic-array formula can
     // spill into an otherwise blank cell after another formula read it.
-    let track_spill_dependencies = parsed
+    let mut track_spill_dependencies = parsed
         .values()
         .any(|formula| expression_may_spill(&formula.root));
 
-    // Iterative demand-driven resolution with an explicit stack: no recursion
-    // depth limits on long fill-down chains. Roots run in sorted order and
-    // dependency pushes are sorted, so resolution order is deterministic;
-    // memo maps never drive control flow. Spill placement can invalidate
-    // earlier reads, so evaluation runs in phases until no formula read a
-    // changed cell (cap = formula count + 2; leftovers become #REF!).
-    let mut reads: HashMap<Node, HashMap<Node, Value>> = HashMap::new();
-    let mut placed: HashSet<Node> = HashSet::new();
-    let mut claims: HashMap<Node, Node> = HashMap::new();
-    let mut pending: Vec<Node> = parsed.keys().cloned().collect();
-    pending.sort();
-    let phase_cap = pending.len() + 2;
-    let mut phases = 0usize;
-    enum Frame {
-        Expand(Node),
-        Eval(Node),
-    }
-    loop {
-        phases += 1;
-        let rerun: HashSet<Node> = pending.iter().cloned().collect();
-        // Clear spill targets owned by nodes about to re-run so shifted
-        // areas leave no phantom values behind.
-        let stale: Vec<Node> = claims
-            .iter()
-            .filter(|(_, owner)| rerun.contains(owner))
-            .map(|(target, _)| *target)
-            .collect();
-        for target in stale {
-            claims.remove(&target);
-            placed.remove(&target);
-            if target.0 < results.len() {
-                results[target.0].remove(&target.1);
-            }
+    // Dynamic cross-sheet INDIRECT targets are only known once their
+    // argument cells have values, so evaluation repeats in passes: after
+    // each pass, `rewrite_dynamic_indirect_targets` resolves INDIRECT
+    // arguments against that pass's results and rewrites resolved calls
+    // to the static foreign nodes above, and the dependency graph is
+    // rebuilt from the rewritten roots. Every continuing pass rewrites at
+    // least one call, so passes are bounded by the number of INDIRECT
+    // calls left after the literal rewrite. Arguments are read from the
+    // preceding pass: a call whose argument depends on an unresolved
+    // dynamic INDIRECT evaluates to an error there and is deferred to a
+    // later pass rather than locked in, while formula-cell targets gain
+    // real dependency edges (and therefore correct ordering and cycle
+    // detection on the next pass). Once an argument evaluates cleanly to
+    // sheet-qualified text the target is locked in permanently, so a
+    // volatile argument (e.g. `RAND`/`RANDBETWEEN`) is evaluated once for
+    // rewriting and is not re-rolled by later passes.
+    let pre_pass_results = results.clone();
+    let rewrite_pass_cap = parsed
+        .values()
+        .map(|formula| count_indirect_calls(&formula.root))
+        .sum::<usize>();
+    for pass in 0..=rewrite_pass_cap {
+        if pass > 0 {
+            results = pre_pass_results.clone();
+            deps = parsed
+                .iter()
+                .map(|(&(index, cell), formula)| {
+                    (
+                        (index, cell),
+                        workbook_dep_edges(sheets, &names, index, &formula.root),
+                    )
+                })
+                .collect();
+            track_spill_dependencies = parsed
+                .values()
+                .any(|formula| expression_may_spill(&formula.root));
+            eval_context::clear_spilled_cells();
+            eval_context::reset_ops();
         }
-        let mut evaluated: HashSet<Node> = HashSet::new();
-        let mut visiting: HashSet<Node> = HashSet::new();
-        let mut stack: Vec<Frame> = pending.iter().rev().cloned().map(Frame::Expand).collect();
-        while let Some(frame) = stack.pop() {
-            match frame {
-                Frame::Expand(node) => {
-                    if evaluated.contains(&node) || !rerun.contains(&node) {
-                        continue;
-                    }
-                    if !visiting.insert(node) {
-                        // A DFS back-edge is proof that this formula belongs
-                        // to a dependency cycle. Its dependents will propagate
-                        // the same error through normal evaluation.
-                        results[node.0].insert(node.1, Value::Error(CalcError::Circular));
-                        evaluated.insert(node);
-                        continue;
-                    }
-                    stack.push(Frame::Eval(node));
-                    if let Some(depset) = deps.get(&node) {
-                        let mut ordered: Vec<Node> = depset.iter().cloned().collect();
-                        ordered.sort();
-                        for dep in ordered.iter().rev() {
-                            stack.push(Frame::Expand(*dep));
-                        }
-                    }
-                }
-                Frame::Eval(node) => {
-                    visiting.remove(&node);
-                    if evaluated.contains(&node) || !rerun.contains(&node) {
-                        continue;
-                    }
-                    evaluated.insert(node);
-                    if let Some(formula) = parsed.get(&node) {
-                        eval_context::set_active_cell(node.0, Some(node.1));
-                        let (mut value, seen) = eval_workbook_node(
-                            sheets,
-                            &names,
-                            &results,
-                            node.0,
-                            &formula.root,
-                            track_spill_dependencies,
-                        );
-                        if matches!(value, Value::Error(CalcError::Parse | CalcError::Name)) {
-                            if let Some(cached) = sheets[node.0]
-                                .cells
-                                .get(&node.1)
-                                .and_then(|c| c.cached_value.as_ref())
-                            {
-                                value = cached.to_value();
-                            }
-                        }
-                        if let Some(seen) = seen {
-                            reads.insert(node, seen);
-                        }
-                        place_spill(sheets, &mut results, &mut claims, &mut placed, node, &value);
-                    }
-                }
-            }
-        }
-        if !track_spill_dependencies {
-            break;
-        }
-        // Dirty set: nodes whose recorded reads no longer match memo, plus
-        // transitive readers of dirty nodes.
-        let mut dirty: HashSet<Node> = HashSet::new();
-        for (node, seen) in &reads {
-            for (target, value) in seen {
-                let current = if target.0 < results.len() {
-                    results[target.0]
-                        .get(&target.1)
-                        .cloned()
-                        .unwrap_or(Value::Empty)
-                } else {
-                    Value::Error(CalcError::Ref)
-                };
-                if current != *value {
-                    dirty.insert(*node);
-                    break;
-                }
-            }
+
+        // Iterative demand-driven resolution with an explicit stack: no recursion
+        // depth limits on long fill-down chains. Roots run in sorted order and
+        // dependency pushes are sorted, so resolution order is deterministic;
+        // memo maps never drive control flow. Spill placement can invalidate
+        // earlier reads, so evaluation runs in phases until no formula read a
+        // changed cell (cap = formula count + 2; leftovers become #REF!).
+        let mut reads: HashMap<Node, HashMap<Node, Value>> = HashMap::new();
+        let mut placed: HashSet<Node> = HashSet::new();
+        let mut claims: HashMap<Node, Node> = HashMap::new();
+        let mut pending: Vec<Node> = parsed.keys().cloned().collect();
+        pending.sort();
+        let phase_cap = pending.len() + 2;
+        let mut phases = 0usize;
+        enum Frame {
+            Expand(Node),
+            Eval(Node),
         }
         loop {
-            let mut extra = Vec::new();
-            for (node, seen) in &reads {
-                if dirty.contains(node) {
-                    continue;
+            phases += 1;
+            let rerun: HashSet<Node> = pending.iter().cloned().collect();
+            // Clear spill targets owned by nodes about to re-run so shifted
+            // areas leave no phantom values behind.
+            let stale: Vec<Node> = claims
+                .iter()
+                .filter(|(_, owner)| rerun.contains(owner))
+                .map(|(target, _)| *target)
+                .collect();
+            for target in stale {
+                claims.remove(&target);
+                placed.remove(&target);
+                if target.0 < results.len() {
+                    results[target.0].remove(&target.1);
                 }
-                if seen.keys().any(|t| dirty.contains(t)) {
-                    extra.push(*node);
-                }
             }
-            if extra.is_empty() {
-                break;
-            }
-            for node in extra {
-                dirty.insert(node);
-            }
-        }
-        // Only parsed formula nodes can re-run.
-        pending = dirty
-            .into_iter()
-            .filter(|n| parsed.contains_key(n))
-            .collect();
-        pending.sort();
-        if pending.is_empty() {
-            break;
-        }
-        if phases >= phase_cap {
-            for node in &pending {
-                results[node.0].insert(node.1, Value::Error(CalcError::Ref));
-                // Drop spill targets owned by nodes that never converged so
-                // no phantom values linger on empty cells.
-                let owned: Vec<Node> = claims
-                    .iter()
-                    .filter(|(_, owner)| *owner == node)
-                    .map(|(target, _)| *target)
-                    .collect();
-                for target in owned {
-                    claims.remove(&target);
-                    placed.remove(&target);
-                    if target.0 < results.len() {
-                        results[target.0].remove(&target.1);
+            let mut evaluated: HashSet<Node> = HashSet::new();
+            let mut visiting: HashSet<Node> = HashSet::new();
+            let mut stack: Vec<Frame> = pending.iter().rev().cloned().map(Frame::Expand).collect();
+            while let Some(frame) = stack.pop() {
+                match frame {
+                    Frame::Expand(node) => {
+                        if evaluated.contains(&node) || !rerun.contains(&node) {
+                            continue;
+                        }
+                        if !visiting.insert(node) {
+                            // A DFS back-edge is proof that this formula belongs
+                            // to a dependency cycle. Its dependents will propagate
+                            // the same error through normal evaluation.
+                            results[node.0].insert(node.1, Value::Error(CalcError::Circular));
+                            evaluated.insert(node);
+                            continue;
+                        }
+                        stack.push(Frame::Eval(node));
+                        if let Some(depset) = deps.get(&node) {
+                            let mut ordered: Vec<Node> = depset.iter().cloned().collect();
+                            ordered.sort();
+                            for dep in ordered.iter().rev() {
+                                stack.push(Frame::Expand(*dep));
+                            }
+                        }
+                    }
+                    Frame::Eval(node) => {
+                        visiting.remove(&node);
+                        if evaluated.contains(&node) || !rerun.contains(&node) {
+                            continue;
+                        }
+                        evaluated.insert(node);
+                        if let Some(formula) = parsed.get(&node) {
+                            eval_context::set_active_cell(node.0, Some(node.1));
+                            let (mut value, seen) = eval_workbook_node(
+                                sheets,
+                                &names,
+                                &results,
+                                node.0,
+                                &formula.root,
+                                track_spill_dependencies,
+                            );
+                            if matches!(value, Value::Error(CalcError::Parse | CalcError::Name)) {
+                                if let Some(cached) = sheets[node.0]
+                                    .cells
+                                    .get(&node.1)
+                                    .and_then(|c| c.cached_value.as_ref())
+                                {
+                                    value = cached.to_value();
+                                }
+                            }
+                            if let Some(seen) = seen {
+                                reads.insert(node, seen);
+                            }
+                            place_spill(
+                                sheets,
+                                &mut results,
+                                &mut claims,
+                                &mut placed,
+                                node,
+                                &value,
+                            );
+                        }
                     }
                 }
             }
+            if !track_spill_dependencies {
+                break;
+            }
+            // Dirty set: nodes whose recorded reads no longer match memo, plus
+            // transitive readers of dirty nodes.
+            let mut dirty: HashSet<Node> = HashSet::new();
+            for (node, seen) in &reads {
+                for (target, value) in seen {
+                    let current = if target.0 < results.len() {
+                        results[target.0]
+                            .get(&target.1)
+                            .cloned()
+                            .unwrap_or(Value::Empty)
+                    } else {
+                        Value::Error(CalcError::Ref)
+                    };
+                    if current != *value {
+                        dirty.insert(*node);
+                        break;
+                    }
+                }
+            }
+            loop {
+                let mut extra = Vec::new();
+                for (node, seen) in &reads {
+                    if dirty.contains(node) {
+                        continue;
+                    }
+                    if seen.keys().any(|t| dirty.contains(t)) {
+                        extra.push(*node);
+                    }
+                }
+                if extra.is_empty() {
+                    break;
+                }
+                for node in extra {
+                    dirty.insert(node);
+                }
+            }
+            // Only parsed formula nodes can re-run.
+            pending = dirty
+                .into_iter()
+                .filter(|n| parsed.contains_key(n))
+                .collect();
+            pending.sort();
+            if pending.is_empty() {
+                break;
+            }
+            if phases >= phase_cap {
+                for node in &pending {
+                    results[node.0].insert(node.1, Value::Error(CalcError::Ref));
+                    // Drop spill targets owned by nodes that never converged so
+                    // no phantom values linger on empty cells.
+                    let owned: Vec<Node> = claims
+                        .iter()
+                        .filter(|(_, owner)| *owner == node)
+                        .map(|(target, _)| *target)
+                        .collect();
+                    for target in owned {
+                        claims.remove(&target);
+                        placed.remove(&target);
+                        if target.0 < results.len() {
+                            results[target.0].remove(&target.1);
+                        }
+                    }
+                }
+                break;
+            }
+        }
+        eval_context::reset_ops();
+        if rewrite_dynamic_indirect_targets(&mut parsed, sheets, &names, &results) == 0 {
             break;
         }
     }
 
     results
+}
+
+/// Dependency edges of one formula: local formula cells/ranges on its own
+/// sheet plus formula cells behind every foreign single/range node.
+fn workbook_dep_edges(
+    sheets: &[Sheet],
+    names: &HashMap<String, usize>,
+    index: usize,
+    root: &Expr,
+) -> HashSet<Node> {
+    let mut local = HashSet::new();
+    let mut local_ranges = Vec::new();
+    collect_dep_targets(root, &mut local, &mut local_ranges);
+    let mut edges: HashSet<Node> = HashSet::new();
+    for dep in local {
+        if sheets[index]
+            .cells
+            .get(&dep)
+            .map(|c| c.is_formula())
+            .unwrap_or(false)
+        {
+            edges.insert((index, dep));
+        }
+    }
+    for range in local_ranges {
+        for (dep, _) in sheets[index]
+            .cells
+            .iter_range_formulas(range.start, range.end)
+        {
+            edges.insert((index, *dep));
+        }
+    }
+    let mut foreign_ranges: Vec<(String, CellRef, CellRef)> = Vec::new();
+    let mut foreign_singles: Vec<(String, CellRef)> = Vec::new();
+    collect_foreign_nodes(root, &mut foreign_ranges, &mut foreign_singles);
+    for (name, dep) in foreign_singles {
+        if let Some(&target) = names.get(&name.to_ascii_lowercase()) {
+            if sheets[target]
+                .cells
+                .get(&dep)
+                .map(|c| c.is_formula())
+                .unwrap_or(false)
+            {
+                edges.insert((target, dep));
+            }
+        }
+    }
+    for (name, start, end) in foreign_ranges {
+        if let Some(&target) = names.get(&name.to_ascii_lowercase()) {
+            for (dep, _) in sheets[target].cells.iter_range_formulas(start, end) {
+                edges.insert((target, *dep));
+            }
+        }
+    }
+    edges
 }
 
 /// Evaluate one formula node: foreign references resolve from the current
@@ -611,10 +675,11 @@ fn collect_foreign_nodes(
 /// qualifies, and a present second argument must be a literal true A1-style.
 /// Malformed sheet-qualified text and unknown sheet names become `#REF!`.
 ///
-/// Dynamic (non-literal) arguments are left untouched: same-sheet dynamic
-/// targets keep resolving through `functions_util::indirect_target`, while
-/// cross-sheet dynamic targets stay `#REF!` because the local lookup cannot
-/// serve another sheet. Own-sheet qualified literals are also left untouched
+/// Dynamic (non-literal) arguments are left untouched here: same-sheet
+/// dynamic targets keep resolving through `functions_util::indirect_target`,
+/// while cross-sheet dynamic targets are rewritten by
+/// `rewrite_dynamic_indirect_targets` once a pass has produced their
+/// argument values. Own-sheet qualified literals are also left untouched
 /// so their sparse occupied-range aggregation path is preserved.
 fn rewrite_literal_cross_sheet_indirect(
     root: &Expr,
@@ -754,6 +819,207 @@ fn literal_bool(expr: &Expr) -> Option<bool> {
             _ => None,
         },
         _ => None,
+    }
+}
+
+/// Number of `INDIRECT` calls anywhere in `expr` (rewrite-pass budget).
+fn count_indirect_calls(expr: &Expr) -> usize {
+    match expr {
+        Expr::Func { name, args } => {
+            usize::from(name == "INDIRECT") + args.iter().map(count_indirect_calls).sum::<usize>()
+        }
+        Expr::Unary(inner) => count_indirect_calls(inner),
+        Expr::Binary { lhs, rhs, .. } => count_indirect_calls(lhs) + count_indirect_calls(rhs),
+        Expr::ArrayConst { rows } => rows
+            .iter()
+            .flat_map(|row| row.iter())
+            .map(count_indirect_calls)
+            .sum(),
+        _ => 0,
+    }
+}
+
+/// Rewrite every dynamic `INDIRECT` call in `parsed` whose argument now
+/// resolves (against the just-completed pass's `results`) to a
+/// sheet-qualified target, returning how many calls were rewritten. See
+/// the pass-loop comment in [`evaluate_workbook`] for locking/deferral
+/// semantics. Calls are visited in sorted node order for determinism.
+fn rewrite_dynamic_indirect_targets(
+    parsed: &mut HashMap<Node, crate::Formula>,
+    sheets: &[Sheet],
+    names: &HashMap<String, usize>,
+    results: &[HashMap<CellRef, Value>],
+) -> usize {
+    let mut nodes: Vec<Node> = parsed.keys().cloned().collect();
+    nodes.sort();
+    let mut rewritten = 0usize;
+    for node in nodes {
+        eval_context::set_active_cell(node.0, Some(node.1));
+        let (new_root, changed) = {
+            let Some(formula) = parsed.get(&node) else {
+                continue;
+            };
+            rewrite_dynamic_indirect_expr(&formula.root, node, sheets, names, results)
+        };
+        if changed > 0 {
+            if let Some(formula) = parsed.get_mut(&node) {
+                formula.root = new_root;
+            }
+            rewritten += changed;
+        }
+    }
+    rewritten
+}
+
+/// Children-first rewrite of one expression tree: nested `INDIRECT` calls
+/// in an argument become static nodes first, so the outer call's argument
+/// can then be evaluated through the workbook overlay in the same sweep.
+fn rewrite_dynamic_indirect_expr(
+    expr: &Expr,
+    node: Node,
+    sheets: &[Sheet],
+    names: &HashMap<String, usize>,
+    results: &[HashMap<CellRef, Value>],
+) -> (Expr, usize) {
+    match expr {
+        Expr::Func { name, args } => {
+            let mut changed = 0usize;
+            let new_args: Vec<Expr> = args
+                .iter()
+                .map(|arg| {
+                    let (rewritten, count) =
+                        rewrite_dynamic_indirect_expr(arg, node, sheets, names, results);
+                    changed += count;
+                    rewritten
+                })
+                .collect();
+            let candidate = Expr::Func {
+                name: name.clone(),
+                args: new_args,
+            };
+            if name == "INDIRECT" {
+                if let Some(replacement) =
+                    dynamic_indirect_replacement(&candidate, node, sheets, names, results)
+                {
+                    return (replacement, changed + 1);
+                }
+            }
+            (candidate, changed)
+        }
+        Expr::Unary(inner) => {
+            let (rewritten, changed) =
+                rewrite_dynamic_indirect_expr(inner, node, sheets, names, results);
+            (Expr::Unary(Box::new(rewritten)), changed)
+        }
+        Expr::Binary { lhs, op, rhs } => {
+            let (new_lhs, left) = rewrite_dynamic_indirect_expr(lhs, node, sheets, names, results);
+            let (new_rhs, right) = rewrite_dynamic_indirect_expr(rhs, node, sheets, names, results);
+            (
+                Expr::Binary {
+                    lhs: Box::new(new_lhs),
+                    op: *op,
+                    rhs: Box::new(new_rhs),
+                },
+                left + right,
+            )
+        }
+        Expr::ArrayConst { rows } => {
+            let mut changed = 0usize;
+            let new_rows: Vec<Vec<Expr>> = rows
+                .iter()
+                .map(|row| {
+                    row.iter()
+                        .map(|elem| {
+                            let (rewritten, count) =
+                                rewrite_dynamic_indirect_expr(elem, node, sheets, names, results);
+                            changed += count;
+                            rewritten
+                        })
+                        .collect()
+                })
+                .collect();
+            (Expr::ArrayConst { rows: new_rows }, changed)
+        }
+        other => (other.clone(), 0),
+    }
+}
+
+/// The static replacement for one dynamic `INDIRECT` call, or `None` to
+/// leave it on the local path this pass. Cross-sheet targets become the
+/// same `SheetCell`/`SheetRange` nodes the literal rewrite produces, so
+/// budgets, sparse used-range intersection, ordering edges and cycle
+/// detection are identical. Own-sheet qualified targets are left alone
+/// (the local sparse `INDIRECT` path already serves them) except a target
+/// covering the formula's own cell, which becomes `#REF!`-displayed
+/// circular. Unknown sheets and malformed sheet-qualified text become
+/// `#REF!`. An argument that evaluates to an error is deferred (`None`)
+/// rather than locked, so chains of dynamic `INDIRECT`s resolve over
+/// successive passes instead of freezing on a placeholder error.
+fn dynamic_indirect_replacement(
+    call: &Expr,
+    node: Node,
+    sheets: &[Sheet],
+    names: &HashMap<String, usize>,
+    results: &[HashMap<CellRef, Value>],
+) -> Option<Expr> {
+    let Expr::Func { args, .. } = call else {
+        return None;
+    };
+    if args.is_empty() || args.len() > 2 {
+        return None;
+    }
+    if let Some(second) = args.get(1) {
+        if !matches!(second, Expr::Missing) {
+            let (value, _) = eval_workbook_node(sheets, names, results, node.0, second, false);
+            match crate::functions_util::to_bool(value) {
+                Ok(true) => {}
+                Ok(false) => return Some(Expr::Error(CalcError::Ref)),
+                Err(_) => return None,
+            }
+        }
+    }
+    let (value, _) = eval_workbook_node(sheets, names, results, node.0, &args[0], false);
+    let text = crate::functions_util::to_text(value).ok()?;
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Some(Expr::Error(CalcError::Ref));
+    }
+    if !trimmed.contains('!') {
+        return None;
+    }
+    match parse_formula(trimmed) {
+        Ok(parsed_ref) => match &parsed_ref.root {
+            Expr::SheetCell { sheet, cell } => match names.get(&sheet.to_ascii_lowercase()) {
+                Some(&target) if target != node.0 => Some(Expr::SheetCell {
+                    sheet: sheet.clone(),
+                    cell: *cell,
+                }),
+                Some(_) if *cell == node.1 => Some(Expr::Error(CalcError::Circular)),
+                Some(_) => None,
+                None => Some(Expr::Error(CalcError::Ref)),
+            },
+            Expr::SheetRange { sheet, start, end } => {
+                match names.get(&sheet.to_ascii_lowercase()) {
+                    Some(&target) if target != node.0 => Some(Expr::SheetRange {
+                        sheet: sheet.clone(),
+                        start: *start,
+                        end: *end,
+                    }),
+                    Some(_)
+                        if start.row.min(end.row) <= node.1.row
+                            && node.1.row <= start.row.max(end.row)
+                            && start.col.min(end.col) <= node.1.col
+                            && node.1.col <= start.col.max(end.col) =>
+                    {
+                        Some(Expr::Error(CalcError::Circular))
+                    }
+                    Some(_) => None,
+                    None => Some(Expr::Error(CalcError::Ref)),
+                }
+            }
+            _ => Some(Expr::Error(CalcError::Ref)),
+        },
+        Err(_) => Some(Expr::Error(CalcError::Ref)),
     }
 }
 

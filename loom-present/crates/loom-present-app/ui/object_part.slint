@@ -15,6 +15,8 @@ export struct ObjectPart {
     bold: bool,
     /// 0 left, 1 centre, 2 right.
     align: int,
+    /// Vertical anchor of the text in its box: 0 top, 1 middle, 2 bottom.
+    vanchor: int,
     /// Font size in slide units (the slide is 1000 x 562.5).
     fs: float,
     has-border: bool,
@@ -418,7 +420,7 @@ export component ObjectPartView inherits Rectangle {
             : root.part.ink == 3 ? DocumentInk.ink
             : root.part.fg;
         horizontal-alignment: root.part.align == 1 ? center : root.part.align == 2 ? right : left;
-        vertical-alignment: center;
+        vertical-alignment: root.part.vanchor == 0 ? top : root.part.vanchor == 2 ? bottom : center;
         wrap: root.part.wrap ? word-wrap : no-wrap;
         overflow: elide;
         accessible-role: none;
@@ -435,10 +437,12 @@ export component ObjectPartView inherits Rectangle {
     property <length> deco-w: min(txt.width, txt.preferred-width);
     property <length> deco-x: root.part.align == 1 ? txt.x + (txt.width - self.deco-w) / 2
         : root.part.align == 2 ? txt.x + txt.width - self.deco-w : txt.x;
+    property <length> deco-cy: txt.y + (root.part.vanchor == 0 ? txt.preferred-height / 2
+        : root.part.vanchor == 2 ? txt.height - txt.preferred-height / 2 : txt.height * 0.5);
 
     if root.part.underline && root.part.text != "" : Rectangle {
         x: root.deco-x;
-        y: txt.y + txt.height * 0.5 + (root.part.fs * root.slide-height / 562.5) * 0.55;
+        y: root.deco-cy + (root.part.fs * root.slide-height / 562.5) * 0.55;
         width: max(0px, root.deco-w);
         height: max(1px, 1.2 * root.slide-height / 562.5);
         background: root.part.ink == 1 ? DocumentInk.ink
@@ -449,7 +453,7 @@ export component ObjectPartView inherits Rectangle {
 
     if root.part.strikethrough && root.part.text != "" : Rectangle {
         x: root.deco-x;
-        y: txt.y + txt.height * 0.5;
+        y: root.deco-cy;
         width: max(0px, root.deco-w);
         height: max(1px, 1.2 * root.slide-height / 562.5);
         background: root.part.ink == 1 ? DocumentInk.ink

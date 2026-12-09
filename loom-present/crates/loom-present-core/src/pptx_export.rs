@@ -24,7 +24,7 @@
 use crate::list_text::{format_list_paragraphs, paragraph_prefixes, ListParagraph, ListStyle};
 use crate::{
     normalize_angle_degrees, ElementType, PresentationDocument, PresentationSession, Slide,
-    SlideElement, TransitionKind, SLIDE_HEIGHT, SLIDE_WIDTH,
+    SlideElement, TransitionKind, VerticalAnchor, SLIDE_HEIGHT, SLIDE_WIDTH,
 };
 use loom_package::zip::PackageArchive;
 use std::collections::{BTreeMap, BTreeSet};
@@ -115,6 +115,8 @@ struct TextSpec {
     color: String,
     /// The paragraph's `algn`: `l`, `ctr` or `r`.
     algn: &'static str,
+    /// The text body's `anchor`: `t`, `ctr` or `b`.
+    anchor: VerticalAnchor,
     heading_font: bool,
     /// The element's own family; `None` follows the theme's face.
     font_family: Option<String>,
@@ -260,8 +262,9 @@ fn text_body(
             ""
         }
     );
-    let mut xml = String::from(
-        "<p:txBody><a:bodyPr wrap=\"square\" rtlCol=\"0\" anchor=\"ctr\"><a:noAutofit/></a:bodyPr><a:lstStyle/>",
+    let mut xml = format!(
+        "<p:txBody><a:bodyPr wrap=\"square\" rtlCol=\"0\" anchor=\"{}\"><a:noAutofit/></a:bodyPr><a:lstStyle/>",
+        spec.anchor.pptx_value()
     );
     let lines: Vec<&str> = if content.is_empty() {
         vec![""]
@@ -311,8 +314,9 @@ fn text_body_runs(
     paragraphs_model: &[ListParagraph],
 ) -> String {
     let algn = base.algn;
-    let mut xml = String::from(
-        "<p:txBody><a:bodyPr wrap=\"square\" rtlCol=\"0\" anchor=\"ctr\"><a:noAutofit/></a:bodyPr><a:lstStyle/>",
+    let mut xml = format!(
+        "<p:txBody><a:bodyPr wrap=\"square\" rtlCol=\"0\" anchor=\"{}\"><a:noAutofit/></a:bodyPr><a:lstStyle/>",
+        base.anchor.pptx_value()
     );
     // Split runs across newlines into paragraphs.
     let mut paragraphs: Vec<Vec<(String, &crate::StyledTextRun)>> = vec![Vec::new()];
@@ -442,6 +446,7 @@ fn element_shape(id: u32, element: &SlideElement, background: &str, title_ph: bo
                 italic: false,
                 heading_font: true,
                 font_family: None,
+                anchor: VerticalAnchor::Middle,
             },
         ),
         ElementType::Subtitle => (
@@ -455,6 +460,7 @@ fn element_shape(id: u32, element: &SlideElement, background: &str, title_ph: bo
                 italic: false,
                 heading_font: false,
                 font_family: None,
+                anchor: VerticalAnchor::Middle,
             },
         ),
         ElementType::BodyText => (
@@ -468,6 +474,7 @@ fn element_shape(id: u32, element: &SlideElement, background: &str, title_ph: bo
                 italic: false,
                 heading_font: false,
                 font_family: None,
+                anchor: VerticalAnchor::Middle,
             },
         ),
         ElementType::ShapeRectangle => (
@@ -481,6 +488,7 @@ fn element_shape(id: u32, element: &SlideElement, background: &str, title_ph: bo
                 italic: false,
                 heading_font: false,
                 font_family: None,
+                anchor: VerticalAnchor::Middle,
             },
         ),
         ElementType::ShapeCircle => (
@@ -494,6 +502,7 @@ fn element_shape(id: u32, element: &SlideElement, background: &str, title_ph: bo
                 italic: false,
                 heading_font: false,
                 font_family: None,
+                anchor: VerticalAnchor::Middle,
             },
         ),
         ElementType::ShapeRoundedRect => (
@@ -507,6 +516,7 @@ fn element_shape(id: u32, element: &SlideElement, background: &str, title_ph: bo
                 italic: false,
                 heading_font: false,
                 font_family: None,
+                anchor: VerticalAnchor::Middle,
             },
         ),
         ElementType::ShapeArrowRight => (
@@ -520,6 +530,7 @@ fn element_shape(id: u32, element: &SlideElement, background: &str, title_ph: bo
                 italic: false,
                 heading_font: false,
                 font_family: None,
+                anchor: VerticalAnchor::Middle,
             },
         ),
         ElementType::ShapeLine => (
@@ -533,6 +544,7 @@ fn element_shape(id: u32, element: &SlideElement, background: &str, title_ph: bo
                 italic: false,
                 heading_font: false,
                 font_family: None,
+                anchor: VerticalAnchor::Middle,
             },
         ),
         ElementType::ShapeCallout => (
@@ -546,6 +558,7 @@ fn element_shape(id: u32, element: &SlideElement, background: &str, title_ph: bo
                 italic: false,
                 heading_font: false,
                 font_family: None,
+                anchor: VerticalAnchor::Middle,
             },
         ),
         // Pictures, tables, and charts are written by their own shape emitters.
@@ -561,6 +574,7 @@ fn element_shape(id: u32, element: &SlideElement, background: &str, title_ph: bo
                 italic: false,
                 heading_font: false,
                 font_family: None,
+                anchor: VerticalAnchor::Middle,
             },
         ),
     };
@@ -584,6 +598,7 @@ fn element_shape(id: u32, element: &SlideElement, background: &str, title_ph: bo
             crate::TextAlign::Right => "r",
         };
     }
+    text.anchor = style.vertical_anchor;
     // A validated explicit family replaces the theme reference; a hand-edited
     // theme token or an unusable name writes nothing rather than a bad typeface.
     text.font_family = style
@@ -668,6 +683,7 @@ fn fallback_title_shape(id: u32, slide: &Slide, background: &str, sx: f32, sy: f
         italic: false,
         heading_font: true,
         font_family: None,
+        anchor: VerticalAnchor::Middle,
     };
     format!(
         "<p:sp><p:nvSpPr><p:cNvPr id=\"{id}\" name=\"Slide title\"/><p:cNvSpPr><a:spLocks noGrp=\"1\"/></p:cNvSpPr><p:nvPr><p:ph type=\"title\"/></p:nvPr></p:nvSpPr><p:spPr>{}<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr>{}</p:sp>",
@@ -787,6 +803,7 @@ fn notes_slide_xml(notes: &str) -> String {
         italic: false,
         heading_font: false,
         font_family: None,
+        anchor: VerticalAnchor::Middle,
     };
     let body = text_body(notes, &spec, false, false, &[]).replace(
         "<a:bodyPr wrap=\"square\" rtlCol=\"0\" anchor=\"ctr\"><a:noAutofit/></a:bodyPr>",

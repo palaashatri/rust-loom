@@ -435,7 +435,7 @@ export component PresentSlideCanvas inherits Rectangle {
                     font-italic: self.styled && ObjectParts.active-cells[idx].italic;
                     color: self.styled ? (ObjectParts.active-cells[idx].ink == 1 ? DocumentInk.ink : ObjectParts.active-cells[idx].ink == 2 ? DocumentInk.muted : ObjectParts.active-cells[idx].ink == 3 ? DocumentInk.ink : ObjectParts.active-cells[idx].fg) : DocumentInk.ink;
                     horizontal-alignment: self.styled ? (ObjectParts.active-cells[idx].align == 1 ? center : ObjectParts.active-cells[idx].align == 2 ? right : left) : root.element-types[idx] == 0 || root.element-types[idx] == 5 ? center : left;
-                    vertical-alignment: center;
+                    vertical-alignment: self.styled ? (ObjectParts.active-cells[idx].vanchor == 0 ? top : ObjectParts.active-cells[idx].vanchor == 2 ? bottom : center) : center;
                     wrap: word-wrap;
                     single-line: false;
                     accessible-label: "Edit text";
