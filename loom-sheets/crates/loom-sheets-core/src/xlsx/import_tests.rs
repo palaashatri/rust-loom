@@ -247,7 +247,7 @@ fn excel_unrepresentable_values_and_formats_are_reported() {
     // text "=not a formula" would be read as a formula; a time of day cannot
     // be shown.
     assert!(!has(&import, XlsxImportWarning::FormulaResultsDiffer));
-    assert!(has(&import, XlsxImportWarning::TextReadAsValue));
+    assert!(!has(&import, XlsxImportWarning::TextReadAsValue));
     assert!(has(&import, XlsxImportWarning::UnsupportedNumberFormats));
     let sheet = &import.sheets[0];
     assert_eq!(

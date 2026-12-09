@@ -286,15 +286,16 @@ export component StartHubModal inherits Rectangle {
                                         padding-right: Theme.tokens.space.md;
                                         spacing: Theme.tokens.space.md;
                                         alignment: space-between;
+                                        cross-axis-alignment: center;
 
                                         HorizontalLayout {
                                             spacing: Theme.tokens.space.md;
                                             horizontal-stretch: 1;
+                                            cross-axis-alignment: center;
 
                                             Rectangle {
                                                 width: 34px;
                                                 height: 34px;
-                                                y: (parent.height - self.height) / 2;
                                                 border-radius: Theme.tokens.metrics.radius-small;
                                                 background: Theme.palette().accent.with-alpha(0.15);
 
@@ -331,17 +332,24 @@ export component StartHubModal inherits Rectangle {
 
                                         HorizontalLayout {
                                             spacing: Theme.tokens.space.md;
+                                            cross-axis-alignment: center;
 
+                                            // The subtitle elides first; the
+                                            // Open button keeps a stable size
+                                            // and center line on every row.
                                             Text {
                                                 text: item.subtitle;
                                                 font-size: Theme.type.caption;
                                                 color: Theme.palette().ink-secondary;
                                                 vertical-alignment: center;
+                                                overflow: elide;
+                                                max-width: 168px;
                                             }
                                             LoomButton {
                                                 label: "Open";
                                                 variant: "secondary";
-                                                y: (parent.height - self.height) / 2;
+                                                width: 92px;
+                                                height: Theme.tokens.metrics.control-height;
                                                 clicked => { StartHubState.open-recent(item.path); }
                                             }
                                         }

@@ -1,6 +1,20 @@
 //! Excel's General number-to-text conversion: 15 significant digits, plain
 //! digits up to 1E+19 and for modest decimals, otherwise scientific.
 
+/// Parse a finite decimal number from text, rejecting IEEE non-finite
+/// spellings (`NaN`, `nan`, `inf`, `-inf`, `Infinity`) and overflow (`1e400`).
+pub fn parse_finite_number(s: &str) -> Option<f64> {
+    let trimmed = s.trim();
+    if trimmed.is_empty()
+        || trimmed
+            .bytes()
+            .any(|b| b.is_ascii_alphabetic() && b != b'e' && b != b'E')
+    {
+        return None;
+    }
+    trimmed.parse::<f64>().ok().filter(|n| n.is_finite())
+}
+
 /// Text of a number as Excel's General format and `&` produce it.
 pub(crate) fn general_text(n: f64) -> String {
     if n == 0.0 {

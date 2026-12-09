@@ -122,6 +122,7 @@ mod file_operation_completions;
 mod legacy_migration;
 mod mutation_guard;
 mod open_operations;
+mod recovery_crash_guard;
 mod recovery_pause;
 mod recovery_policy;
 mod save_operations;
@@ -140,6 +141,8 @@ mod journey;
 use journey::*;
 
 mod cell_spill;
+mod formula_edit;
+pub(crate) use formula_edit::commit_formula_edit;
 mod formula_assist;
 mod formula_catalog;
 mod responsive_layout;
@@ -854,21 +857,6 @@ pub(crate) fn push_history(stack: &mut Vec<SheetTransaction>, tx: SheetTransacti
     }
 }
 
-/// Apply one committed formula-bar edit and record one undo transaction.
-pub(crate) fn commit_formula_edit(
-    sheet: &mut Sheet,
-    undo_stack: &mut Vec<SheetTransaction>,
-    redo_stack: &mut Vec<SheetTransaction>,
-    selected: CellRef,
-    draft: &str,
-) -> bool {
-    let edit = RangeEdit::replace(sheet, selected, Some(draft.to_owned()));
-    if edit.is_noop() {
-        return false;
-    }
-    commit_transaction(sheet, undo_stack, redo_stack, SheetTransaction::Range(edit))
-}
-
 /// Apply a sparse range edit as one undoable transaction.
 pub(crate) fn commit_range_edit(
     sheet: &mut Sheet,
@@ -1177,7 +1165,6 @@ pub(crate) struct GuiState {
     pub(crate) clipboard: RefCell<Option<Vec<Vec<loom_sheets_core::Cell>>>>,
     pub(crate) object_gesture: RefCell<Option<object_actions::ObjectGesture>>,
     pub(crate) object_context_generation: Cell<u64>,
-    pub(crate) pending_first_run_welcome: Cell<bool>,
 }
 
 impl GuiState {
@@ -1233,7 +1220,6 @@ impl GuiState {
             clipboard: RefCell::new(None),
             object_gesture: RefCell::new(None),
             object_context_generation: Cell::new(0),
-            pending_first_run_welcome: Cell::new(false),
         }
     }
 
@@ -2132,12 +2118,13 @@ fn run_gui_with_dialogs(args: &Args, dialogs: Rc<dyn FileDialogService>) -> Resu
     if startup_open.is_none() && !session.recovered_unsaved && !args.objects && !args.chart {
         if args.template_chooser {
             app.set_template_chooser_open(true);
+        } else if welcome_guide::show_on_first_run(&app) {
+            // First launch: the Welcome Guide is shown now (and the shared
+            // first-run flag is already persisted, so quitting with it open
+            // cannot reopen it next launch). Later launches open the hub.
         } else {
             start_hub::open_hub(&app);
         }
-        state
-            .pending_first_run_welcome
-            .set(welcome_guide::should_show_on_first_run());
     }
     project_current(&app, &state);
     app.set_status_left("Calculating…".into());

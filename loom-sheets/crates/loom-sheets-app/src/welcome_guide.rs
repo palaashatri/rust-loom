@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use loom_desktop::first_run;
 use loom_desktop::settings_file;
 use loom_desktop::NativeMenuBar;
 use slint::{ComponentHandle, SharedString};
@@ -13,16 +14,13 @@ use crate::{
     apply_sheet, sync_menu_state, sync_sheet_tabs, sync_window_title, GuiState, SheetsApp,
 };
 
-const WELCOME_SEEN_KEY: &str = "welcome_guide_seen";
-
-/// True when the user has not yet dismissed or completed the Welcome Guide.
-pub(crate) fn should_show_on_first_run() -> bool {
-    let path = settings_file::path_for_application(APPLICATION_ID);
-    settings_file::read(&path, WELCOME_SEEN_KEY).as_deref() != Some("true")
-}
+/// The shared first-run key (`loom_desktop::first_run`); kept as a local
+/// alias so existing tests keep referring to the one canonical name.
+#[cfg(test)]
+const WELCOME_SEEN_KEY: &str = first_run::WELCOME_GUIDE_SEEN_KEY;
 
 fn mark_seen_at(path: &Path) {
-    let _ = settings_file::write(path, WELCOME_SEEN_KEY, "true");
+    let _ = first_run::mark_welcome_guide_seen_at(path);
 }
 
 /// Opens the Welcome Guide at Step 1 and moves keyboard focus into it.
@@ -31,6 +29,24 @@ pub(crate) fn open(app: &SheetsApp) {
     app.set_welcome_step(0);
     app.set_welcome_open(true);
     app.invoke_focus_welcome();
+}
+
+/// First-launch startup: shows the guide iff this is the first run.
+/// Consuming the shared first-run flag persists `welcome_guide_seen`
+/// *before* the guide appears, so closing the window while the guide is
+/// open cannot bring it back on the next launch (#88, #91). Returns false
+/// on later launches, where startup opens the Start Hub instead (#89).
+pub(crate) fn show_on_first_run(app: &SheetsApp) -> bool {
+    show_on_first_run_at(app, &settings_file::path_for_application(APPLICATION_ID))
+}
+
+fn show_on_first_run_at(app: &SheetsApp, settings_path: &Path) -> bool {
+    if first_run::consume_welcome_guide_at(settings_path) {
+        open(app);
+        true
+    } else {
+        false
+    }
 }
 
 /// Wires Welcome Guide close and interactive "Try" callbacks.
@@ -140,6 +156,37 @@ mod tests {
     use loom_desktop::{FileFilter, ScriptedFileDialogs};
 
     #[test]
+    fn first_run_shows_the_guide_once_and_marks_seen_before_any_dismissal() {
+        crate::set_platform();
+        let app = SheetsApp::new().expect("create SheetsApp");
+        let dir =
+            std::env::temp_dir().join(format!("loom-welcome-first-run-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let settings_path = dir.join(APPLICATION_ID).join("settings.toml");
+        settings_file::write(&settings_path, "theme", "dark").expect("write unrelated setting");
+
+        // First launch: guide appears and seen is already persisted, so a
+        // window-close quit with the guide still open cannot reopen it.
+        assert!(show_on_first_run_at(&app, &settings_path));
+        assert!(app.get_welcome_open());
+        assert_eq!(
+            settings_file::read(&settings_path, WELCOME_SEEN_KEY).as_deref(),
+            Some("true")
+        );
+        assert_eq!(
+            settings_file::read(&settings_path, "theme").as_deref(),
+            Some("dark"),
+            "consuming first run must keep other settings"
+        );
+
+        // Dismissing and relaunching must not show it automatically again.
+        app.set_welcome_open(false);
+        assert!(!show_on_first_run_at(&app, &settings_path));
+        assert!(!app.get_welcome_open());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn welcome_guide_seen_flag_persists_in_settings_file() {
         let dir = std::env::temp_dir().join(format!("loom-welcome-pref-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -244,8 +291,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// #90: Sheets now uses the shared LoomWelcomeGuide shell. The old
+    /// test pinned the removed body-scroll/highlights elements inside the
+    /// 680px modal's padded bounds; the equivalent property for the shell
+    /// is that its card stays inside the window and its header, scrolling
+    /// lesson and footer stay inside the card at every scale/RTL/step.
     #[test]
-    fn welcome_guide_highlights_card_stays_within_modal_bounds() {
+    fn welcome_guide_shell_stays_within_window_and_card_bounds() {
         use i_slint_backend_testing::ElementHandle;
 
         crate::set_platform();
@@ -260,28 +312,39 @@ mod tests {
                     app.set_welcome_step(step);
                     let _ = crate::snapshot_component(&app, 1280.0, 800.0, 1.0)
                         .expect("render Welcome Guide step");
-                    let panel = ElementHandle::find_by_element_id(&app, "WelcomeGuideModal::panel")
+                    let card = ElementHandle::find_by_element_id(&app, "LoomWelcomeGuide::card")
                         .next()
-                        .expect("WelcomeGuideModal::panel");
-                    let panel_left = panel.absolute_position().x;
-                    let panel_right = panel_left + panel.size().width;
-                    let inner_left = panel_left + 16.0;
-                    let inner_right = panel_right - 16.0;
+                        .expect("LoomWelcomeGuide::card");
+                    let card_left = card.absolute_position().x;
+                    let card_top = card.absolute_position().y;
+                    let card_right = card_left + card.size().width;
+                    let card_bottom = card_top + card.size().height;
+                    assert!(
+                        card_left >= -0.5
+                            && card_top >= -0.5
+                            && card_right <= 1280.5
+                            && card_bottom <= 800.5,
+                        "step {step} scale {scale} rtl={rtl}: card ({card_left:.1},{card_top:.1})..({card_right:.1},{card_bottom:.1}) escapes the 1280x800 window"
+                    );
 
                     for id in [
-                        "WelcomeGuideModal::body-scroll",
-                        "WelcomeGuideModal::highlights-card",
-                        "WelcomeGuideModal::highlights-text",
-                        "WelcomeGuideModal::footer",
+                        "LoomWelcomeGuide::header-bar",
+                        "LoomWelcomeGuide::lesson-scroll",
+                        "LoomWelcomeGuide::footer-bar",
                     ] {
                         let el = ElementHandle::find_by_element_id(&app, id)
                             .next()
                             .unwrap_or_else(|| panic!("missing {id}"));
                         let left = el.absolute_position().x;
+                        let top = el.absolute_position().y;
                         let right = left + el.size().width;
+                        let bottom = top + el.size().height;
                         assert!(
-                            left >= inner_left - 0.5 && right <= inner_right + 0.5,
-                            "step {step} scale {scale} rtl={rtl}: {id} ({left:.1}..{right:.1}) overflows modal padded bounds ({inner_left:.1}..{inner_right:.1})"
+                            left >= card_left - 0.5
+                                && right <= card_right + 0.5
+                                && top >= card_top - 0.5
+                                && bottom <= card_bottom + 0.5,
+                            "step {step} scale {scale} rtl={rtl}: {id} ({left:.1},{top:.1})..({right:.1},{bottom:.1}) escapes card ({card_left:.1},{card_top:.1})..({card_right:.1},{card_bottom:.1})"
                         );
                     }
                 }

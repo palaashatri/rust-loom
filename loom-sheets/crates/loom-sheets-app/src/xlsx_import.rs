@@ -196,8 +196,11 @@ pub(super) fn continue_pending_xlsx_import(
     if let Some(options) = pending.startup_options {
         super::open_operations::apply_startup_projection(app, state, options);
     }
+    // The action leads: the status line elides its tail on narrow windows,
+    // so "Use Save As…" must survive truncation instead of being cut off
+    // mid-instruction (#111).
     app.set_status_left(SharedString::from(format!(
-        "Imported {} ({} {}); dropped: {omitted}. Use Save As for a Loom workbook",
+        "Use Save As for a Loom workbook: imported {} ({} {}); dropped: {omitted}",
         pending.path.display(),
         tabs,
         if tabs == 1 { "sheet" } else { "sheets" }

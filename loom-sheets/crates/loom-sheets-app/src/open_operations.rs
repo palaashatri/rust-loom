@@ -614,7 +614,6 @@ pub(crate) fn open_workbook_at_path(
             }
             app.set_template_chooser_open(false);
             app.global::<crate::StartHubState>().set_open(false);
-            state.pending_first_run_welcome.set(false);
             crate::start_hub::record_recent_workbook(&path);
             app.set_status_left(SharedString::from(open_text));
         }

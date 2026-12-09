@@ -39,6 +39,8 @@ export component TableChartPreview inherits VerticalLayout {
 }
 
 export component PivotPreview inherits VerticalLayout {
+    // The Expense Summary sheet has two columns (Category / Amount); the
+    // preview draws the same two, with no phantom third column (#92 T5).
     spacing: 0px;
     Rectangle { height: 14px; background: #2563eb; }
     for idx in 4 : Rectangle {
@@ -47,7 +49,6 @@ export component PivotPreview inherits VerticalLayout {
         HorizontalLayout {
             spacing: 0px;
             Rectangle { width: 48px; border-width: 0.5px; border-color: #cbd5e1; }
-            Rectangle { width: 44px; border-width: 0.5px; border-color: #cbd5e1; }
             Rectangle { horizontal-stretch: 1; border-width: 0.5px; border-color: #cbd5e1; }
         }
     }

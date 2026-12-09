@@ -6,7 +6,7 @@
 
 use std::cmp::Ordering;
 
-use crate::functions_util::{arg_number, grid, opt_number, spill, to_bool, to_number};
+use crate::functions_util::{arg_number, grid_strict, opt_number, spill, to_bool, to_number};
 use crate::{eval_expr, CalcError, CellRef, Expr, Value};
 
 type Lookup<'a> = &'a dyn Fn(CellRef) -> Value;
@@ -29,7 +29,8 @@ impl Block {
 
 /// Evaluate an array argument. A scalar error passed directly is the result.
 fn block(expr: &Expr, lookup: Lookup) -> Result<Block, CalcError> {
-    let (cells, rows, cols) = grid(expr, lookup);
+    // Shape is output here, so over-budget ranges error instead of truncating.
+    let (cells, rows, cols) = grid_strict(expr, lookup);
     let is_reference = matches!(expr, Expr::Range { .. } | Expr::Cell(_));
     if !is_reference {
         if let [Value::Error(error)] = cells.as_slice() {

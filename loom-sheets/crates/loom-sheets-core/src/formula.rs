@@ -4,6 +4,26 @@
 use crate::functions::let_binding::repeats_a_name;
 use crate::{CalcError, CellRef, Value};
 
+/// Maximum formula body length in characters (matches Excel's 8,192-char limit).
+pub const MAX_FORMULA_CHARS: usize = 8_192;
+/// Maximum expression nesting depth to prevent stack overflow.
+pub const MAX_FORMULA_DEPTH: usize = 64;
+/// Maximum *function* nesting depth. Each function level adds several large
+/// evaluation frames (the extended-function dispatcher is a large function),
+/// and measured on a 1 MiB stack, evaluating nested IFs overflows between
+/// 48 and 64 levels while 32 leaves headroom — so function nesting (only)
+/// is capped lower than parenthesis/unary nesting (which the parser handles
+/// iteratively/shallowly and which stays at `MAX_FORMULA_DEPTH`).
+pub const MAX_FUNC_DEPTH: usize = 32;
+/// Maximum AST node count per formula.
+const MAX_EXPR_NODES: usize = 2_048;
+/// Maximum expression-tree height. Evaluation, dependency collection and
+/// cloning recurse per tree level, so height — not just node count — must be
+/// bounded for a 1 MiB stack: a ~500-term left-deep chain evaluates safely
+/// there while ~800 aborts (measured), so 384 leaves margin. Wide-but-shallow
+/// formulas (many arguments) are unaffected.
+const MAX_EXPR_HEIGHT: usize = 384;
+
 /// Token types for the formula lexer.
 #[derive(Debug, Clone, PartialEq)]
 enum Token {
@@ -32,6 +52,9 @@ enum Token {
     Ne,
     Amp,
     Percent,
+    LBrace,
+    RBrace,
+    Semicolon,
     /// An error literal such as `#N/A`.
     Error(CalcError),
 }
@@ -99,6 +122,18 @@ fn lex(input: &str) -> Result<Vec<Token>, CalcError> {
                 tokens.push(Token::Comma);
                 i += 1;
             }
+            '{' => {
+                tokens.push(Token::LBrace);
+                i += 1;
+            }
+            '}' => {
+                tokens.push(Token::RBrace);
+                i += 1;
+            }
+            ';' => {
+                tokens.push(Token::Semicolon);
+                i += 1;
+            }
             '!' => {
                 tokens.push(Token::Bang);
                 i += 1;
@@ -139,7 +174,10 @@ fn lex(input: &str) -> Result<Vec<Token>, CalcError> {
             // carries no evaluation semantics, so only a `$` directly
             // attached to a cell coordinate is accepted here.
             '$' => {
-                if i + 1 < bytes.len() && (bytes[i + 1] as char).is_ascii_alphabetic() {
+                if i + 1 < bytes.len()
+                    && ((bytes[i + 1] as char).is_ascii_alphabetic()
+                        || (bytes[i + 1] as char).is_ascii_digit())
+                {
                     i += 1;
                 } else {
                     return Err(CalcError::Parse);
@@ -342,6 +380,47 @@ pub(crate) enum Expr {
     Name(String),
     /// A value already computed by `LET`, standing in for a bound name.
     Constant(Value),
+    /// An inline array constant such as `{1,2;3,4}`.
+    ArrayConst {
+        rows: Vec<Vec<Expr>>,
+    },
+    /// An omitted function argument such as `SUM(1,,2)`.
+    Missing,
+}
+
+impl Drop for Expr {
+    fn drop(&mut self) {
+        // Iterative drop prevents stack overflow on deep linear expression chains.
+        let mut stack: Vec<Expr> = Vec::new();
+        self.push_children(&mut stack);
+        while let Some(mut node) = stack.pop() {
+            node.push_children(&mut stack);
+        }
+    }
+}
+
+impl Expr {
+    fn push_children(&mut self, stack: &mut Vec<Expr>) {
+        match self {
+            Expr::Unary(inner) => {
+                let dummy = Expr::Number(0.0);
+                stack.push(std::mem::replace(inner.as_mut(), dummy));
+            }
+            Expr::Binary { lhs, rhs, .. } => {
+                stack.push(std::mem::replace(lhs.as_mut(), Expr::Number(0.0)));
+                stack.push(std::mem::replace(rhs.as_mut(), Expr::Number(0.0)));
+            }
+            Expr::Func { args, .. } => {
+                stack.append(args);
+            }
+            Expr::ArrayConst { rows } => {
+                for row in rows.iter_mut() {
+                    stack.append(row);
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -364,11 +443,52 @@ pub(crate) enum BinOp {
 struct Parser {
     tokens: Vec<Token>,
     pos: usize,
+    depth: usize,
+    func_depth: usize,
+    nodes: usize,
 }
 
 impl Parser {
     fn new(tokens: Vec<Token>) -> Self {
-        Self { tokens, pos: 0 }
+        Self {
+            tokens,
+            pos: 0,
+            depth: 0,
+            func_depth: 0,
+            nodes: 0,
+        }
+    }
+
+    fn enter_depth(&mut self) -> Result<(), CalcError> {
+        if self.depth >= MAX_FORMULA_DEPTH {
+            return Err(CalcError::Parse);
+        }
+        self.depth += 1;
+        Ok(())
+    }
+
+    fn leave_depth(&mut self) {
+        self.depth = self.depth.saturating_sub(1);
+    }
+
+    fn enter_func_depth(&mut self) -> Result<(), CalcError> {
+        if self.func_depth >= MAX_FUNC_DEPTH {
+            return Err(CalcError::Parse);
+        }
+        self.func_depth += 1;
+        Ok(())
+    }
+
+    fn leave_func_depth(&mut self) {
+        self.func_depth = self.func_depth.saturating_sub(1);
+    }
+
+    fn bump_node(&mut self) -> Result<(), CalcError> {
+        if self.nodes >= MAX_EXPR_NODES {
+            return Err(CalcError::Parse);
+        }
+        self.nodes += 1;
+        Ok(())
     }
 
     fn peek(&self) -> Option<&Token> {
@@ -408,6 +528,7 @@ impl Parser {
             };
             self.pos += 1;
             let rhs = self.parse_concat()?;
+            self.bump_node()?;
             lhs = Expr::Binary {
                 lhs: Box::new(lhs),
                 op,
@@ -423,6 +544,7 @@ impl Parser {
         while self.peek() == Some(&Token::Amp) {
             self.pos += 1;
             let rhs = self.parse_additive()?;
+            self.bump_node()?;
             lhs = Expr::Binary {
                 lhs: Box::new(lhs),
                 op: BinOp::Concat,
@@ -443,6 +565,7 @@ impl Parser {
             if let Some(op) = op {
                 self.pos += 1;
                 let rhs = self.parse_multiplicative()?;
+                self.bump_node()?;
                 lhs = Expr::Binary {
                     lhs: Box::new(lhs),
                     op,
@@ -466,6 +589,7 @@ impl Parser {
             if let Some(op) = op {
                 self.pos += 1;
                 let rhs = self.parse_unary()?;
+                self.bump_node()?;
                 lhs = Expr::Binary {
                     lhs: Box::new(lhs),
                     op,
@@ -486,13 +610,17 @@ impl Parser {
     fn parse_negated(&mut self) -> Result<Expr, CalcError> {
         if let Some(Token::Minus) = self.peek() {
             self.pos += 1;
-            let inner = self.parse_negated()?;
-            return Ok(Expr::Unary(Box::new(inner)));
+            self.enter_depth()?;
+            let inner = self.parse_negated();
+            self.leave_depth();
+            self.bump_node()?;
+            return Ok(Expr::Unary(Box::new(inner?)));
         }
         let mut operand = self.parse_primary()?;
         // Postfix percent binds tighter than `^` and unary minus: `-50%` is -0.5.
         while let Some(Token::Percent) = self.peek() {
             self.pos += 1;
+            self.bump_node()?;
             operand = Expr::Binary {
                 lhs: Box::new(operand),
                 op: BinOp::Div,
@@ -507,6 +635,7 @@ impl Parser {
         while let Some(Token::Caret) = self.peek() {
             self.pos += 1;
             let rhs = self.parse_negated()?;
+            self.bump_node()?;
             lhs = Expr::Binary {
                 lhs: Box::new(lhs),
                 op: BinOp::Pow,
@@ -518,7 +647,31 @@ impl Parser {
 
     fn parse_primary(&mut self) -> Result<Expr, CalcError> {
         match self.next() {
-            Some(Token::Number(n)) => Ok(Expr::Number(n)),
+            Some(Token::Number(n)) => {
+                // Overflow literals (`1e400`) lex to infinity; Excel shows
+                // `#NUM!`, never a stored infinity.
+                if !n.is_finite() {
+                    return Ok(Expr::Error(CalcError::Num));
+                }
+                if let Some(Token::Colon) = self.peek() {
+                    if let Some(r1) = as_whole_row(n) {
+                        self.pos += 1;
+                        let r2 = match self.next() {
+                            Some(Token::Number(m)) => as_whole_row(m).ok_or(CalcError::Parse)?,
+                            _ => return Err(CalcError::Parse),
+                        };
+                        return Ok(Expr::Range {
+                            start: CellRef { row: r1, col: 0 },
+                            end: CellRef {
+                                row: r2,
+                                col: crate::MAX_COLUMNS - 1,
+                            },
+                        });
+                    }
+                    return Err(CalcError::Parse);
+                }
+                Ok(Expr::Number(n))
+            }
             Some(Token::String(s)) => Ok(Expr::Text(s)),
             Some(Token::Error(error)) => Ok(Expr::Error(error)),
             Some(Token::Cell(r)) => {
@@ -539,23 +692,59 @@ impl Parser {
                     self.pos += 1;
                     return self.parse_sheet_ref(name);
                 }
+                // Whole-column range: A:A, A:D, $A:$D.
+                if let Some(Token::Colon) = self.peek() {
+                    if let Some(c1) = parse_col_index(&name) {
+                        self.pos += 1;
+                        let c2 = match self.next() {
+                            Some(Token::Ident(other)) => {
+                                parse_col_index(&other).ok_or(CalcError::Parse)?
+                            }
+                            _ => return Err(CalcError::Parse),
+                        };
+                        return Ok(Expr::Range {
+                            start: CellRef { row: 0, col: c1 },
+                            end: CellRef {
+                                row: crate::MAX_ROWS - 1,
+                                col: c2,
+                            },
+                        });
+                    }
+                    return Err(CalcError::Parse);
+                }
                 // Function call or bare name.
                 if let Some(Token::LParen) = self.peek() {
                     self.pos += 1;
+                    self.enter_func_depth()?;
                     let mut args = Vec::new();
                     if let Some(Token::RParen) = self.peek() {
                         self.pos += 1;
                     } else {
                         loop {
-                            let arg = self.parse_expr()?;
+                            let arg = if matches!(self.peek(), Some(Token::Comma | Token::RParen)) {
+                                Expr::Missing
+                            } else {
+                                match self.parse_expr() {
+                                    Ok(a) => a,
+                                    Err(e) => {
+                                        self.leave_func_depth();
+                                        return Err(e);
+                                    }
+                                }
+                            };
                             args.push(arg);
                             match self.next() {
                                 Some(Token::Comma) => continue,
                                 Some(Token::RParen) => break,
-                                _ => return Err(CalcError::Parse),
+                                _ => {
+                                    self.leave_func_depth();
+                                    return Err(CalcError::Parse);
+                                }
                             }
                         }
                     }
+                    self.leave_func_depth();
+                    self.bump_node()?;
                     Ok(Expr::Func { name, args })
                 } else {
                     // Bare ident: could be TRUE/FALSE or named error.
@@ -575,10 +764,14 @@ impl Parser {
                 }
                 Err(CalcError::Parse)
             }
+            Some(Token::LBrace) => self.parse_array_const(),
             Some(Token::LParen) => {
-                let e = self.parse_expr()?;
-                self.expect(&Token::RParen)?;
-                Ok(e)
+                self.enter_depth()?;
+                let e = self.parse_expr();
+                let closed = self.expect(&Token::RParen);
+                self.leave_depth();
+                closed?;
+                e
             }
             _ => Err(CalcError::Parse),
         }
@@ -587,19 +780,127 @@ impl Parser {
     /// Parse the cell or range half of a cross-sheet reference after the
     /// sheet name and `!` were consumed.
     fn parse_sheet_ref(&mut self, sheet: String) -> Result<Expr, CalcError> {
-        let start = match self.next() {
-            Some(Token::Cell(cell)) => cell,
-            _ => return Err(CalcError::Parse),
-        };
-        if let Some(Token::Colon) = self.peek() {
-            self.pos += 1;
-            let end = match self.next() {
-                Some(Token::Cell(cell)) => cell,
-                _ => return Err(CalcError::Parse),
-            };
-            return Ok(Expr::SheetRange { sheet, start, end });
+        match self.next() {
+            Some(Token::Cell(start)) => {
+                if let Some(Token::Colon) = self.peek() {
+                    self.pos += 1;
+                    let end = match self.next() {
+                        Some(Token::Cell(cell)) => cell,
+                        _ => return Err(CalcError::Parse),
+                    };
+                    return Ok(Expr::SheetRange { sheet, start, end });
+                }
+                Ok(Expr::SheetCell { sheet, cell: start })
+            }
+            Some(Token::Ident(c1_str)) => {
+                let c1 = parse_col_index(&c1_str).ok_or(CalcError::Parse)?;
+                self.expect(&Token::Colon)?;
+                let c2 = match self.next() {
+                    Some(Token::Ident(c2_str)) => {
+                        parse_col_index(&c2_str).ok_or(CalcError::Parse)?
+                    }
+                    _ => return Err(CalcError::Parse),
+                };
+                Ok(Expr::SheetRange {
+                    sheet,
+                    start: CellRef { row: 0, col: c1 },
+                    end: CellRef {
+                        row: crate::MAX_ROWS - 1,
+                        col: c2,
+                    },
+                })
+            }
+            Some(Token::Number(n1)) => {
+                let r1 = as_whole_row(n1).ok_or(CalcError::Parse)?;
+                self.expect(&Token::Colon)?;
+                let r2 = match self.next() {
+                    Some(Token::Number(n2)) => as_whole_row(n2).ok_or(CalcError::Parse)?,
+                    _ => return Err(CalcError::Parse),
+                };
+                Ok(Expr::SheetRange {
+                    sheet,
+                    start: CellRef { row: r1, col: 0 },
+                    end: CellRef {
+                        row: r2,
+                        col: crate::MAX_COLUMNS - 1,
+                    },
+                })
+            }
+            _ => Err(CalcError::Parse),
         }
-        Ok(Expr::SheetCell { sheet, cell: start })
+    }
+
+    fn parse_array_const(&mut self) -> Result<Expr, CalcError> {
+        self.enter_depth()?;
+        let mut rows: Vec<Vec<Expr>> = Vec::new();
+        let mut current_row: Vec<Expr> = Vec::new();
+        let mut total_elems = 0usize;
+        loop {
+            let elem = match self.parse_expr() {
+                Ok(e) => e,
+                Err(e) => {
+                    self.leave_depth();
+                    return Err(e);
+                }
+            };
+            total_elems += 1;
+            if total_elems > 10_000 {
+                self.leave_depth();
+                return Err(CalcError::Parse);
+            }
+            current_row.push(elem);
+            match self.next() {
+                Some(Token::Comma) => continue,
+                Some(Token::Semicolon) => {
+                    if let Some(first) = rows.first() {
+                        if first.len() != current_row.len() {
+                            self.leave_depth();
+                            return Err(CalcError::Parse);
+                        }
+                    }
+                    rows.push(std::mem::take(&mut current_row));
+                }
+                Some(Token::RBrace) => {
+                    if let Some(first) = rows.first() {
+                        if first.len() != current_row.len() {
+                            self.leave_depth();
+                            return Err(CalcError::Parse);
+                        }
+                    }
+                    rows.push(current_row);
+                    break;
+                }
+                _ => {
+                    self.leave_depth();
+                    return Err(CalcError::Parse);
+                }
+            }
+        }
+        self.leave_depth();
+        self.bump_node()?;
+        Ok(Expr::ArrayConst { rows })
+    }
+}
+
+fn parse_col_index(name: &str) -> Option<u32> {
+    if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphabetic()) {
+        return None;
+    }
+    let mut col: u32 = 0;
+    for b in name.bytes() {
+        col = col * 26 + (b.to_ascii_uppercase() - b'A' + 1) as u32;
+        if col > crate::MAX_COLUMNS {
+            return None;
+        }
+    }
+    Some(col - 1)
+}
+
+fn as_whole_row(n: f64) -> Option<u32> {
+    if n.is_finite() && n >= 1.0 && n <= crate::MAX_ROWS as f64 && n.fract() == 0.0 {
+        Some(n as u32 - 1)
+    } else {
+        None
     }
 }
 
@@ -609,11 +910,49 @@ pub struct Formula {
     pub(crate) root: Expr,
 }
 
+/// Iterative tree height (root alone = 1), safe on unbounded trees.
+fn expr_height(root: &Expr) -> usize {
+    let mut max = 0usize;
+    let mut stack: Vec<(&Expr, usize)> = vec![(root, 1)];
+    while let Some((node, depth)) = stack.pop() {
+        max = max.max(depth);
+        match node {
+            Expr::Unary(inner) => stack.push((inner, depth + 1)),
+            Expr::Binary { lhs, rhs, .. } => {
+                stack.push((lhs, depth + 1));
+                stack.push((rhs, depth + 1));
+            }
+            Expr::Func { args, .. } => {
+                for arg in args {
+                    stack.push((arg, depth + 1));
+                }
+            }
+            Expr::ArrayConst { rows } => {
+                for row in rows {
+                    for elem in row {
+                        stack.push((elem, depth + 1));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    max
+}
+
 /// Parse a formula body (without leading `=`).
 pub fn parse_formula(body: &str) -> Result<Formula, CalcError> {
+    if body.chars().count() > MAX_FORMULA_CHARS {
+        return Err(CalcError::Parse);
+    }
     let tokens = lex(body)?;
     let mut p = Parser::new(tokens);
     let root = p.parse_expr()?;
+    // Height first: the LET-name walker below recurses, so it must never see
+    // an unbounded tree.
+    if expr_height(&root) > MAX_EXPR_HEIGHT {
+        return Err(CalcError::Parse);
+    }
     // Excel refuses to enter a LET that binds one name twice, so that is a parse error.
     if p.pos != p.tokens.len() || repeats_a_name(&root) {
         return Err(CalcError::Parse);

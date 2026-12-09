@@ -111,15 +111,47 @@ fn countblank(args: &[Expr], lookup: Lookup) -> Calc {
     if args.len() != 1 {
         return Err(CalcError::Value);
     }
-    let cells = expand_cells(&args[0]).ok_or(CalcError::Value)?;
-    Ok(cells
-        .iter()
-        .filter(|cell| match lookup(**cell) {
-            Value::Empty => true,
-            Value::Text(text) => text.is_empty(),
-            _ => false,
-        })
-        .count() as f64)
+    match &args[0] {
+        Expr::Range { start, end } => {
+            let rows = (start.row.max(end.row) - start.row.min(end.row)) as u64 + 1;
+            let cols = (start.col.max(end.col) - start.col.min(end.col)) as u64 + 1;
+            let total = rows.saturating_mul(cols);
+            if let Some(occupied) = crate::eval_context::occupied_in_range(*start, *end) {
+                let non_blank = occupied
+                    .into_iter()
+                    .filter(|cell| match lookup(*cell) {
+                        Value::Empty => false,
+                        Value::Text(text) => !text.is_empty(),
+                        _ => true,
+                    })
+                    .count() as u64;
+                return Ok(total.saturating_sub(non_blank) as f64);
+            }
+            if total > crate::eval_context::MAX_DENSE_RANGE_CELLS as u64 {
+                return Err(CalcError::Num);
+            }
+            let cells = expand_cells(&args[0]).ok_or(CalcError::Value)?;
+            Ok(cells
+                .iter()
+                .filter(|cell| match lookup(**cell) {
+                    Value::Empty => true,
+                    Value::Text(text) => text.is_empty(),
+                    _ => false,
+                })
+                .count() as f64)
+        }
+        _ => {
+            let cells = expand_cells(&args[0]).ok_or(CalcError::Value)?;
+            Ok(cells
+                .iter()
+                .filter(|cell| match lookup(**cell) {
+                    Value::Empty => true,
+                    Value::Text(text) => text.is_empty(),
+                    _ => false,
+                })
+                .count() as f64)
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -140,6 +172,9 @@ fn ifs(args: &[Expr], lookup: Lookup, kind: IfsKind) -> Calc {
     };
     if pairs.is_empty() || pairs.len() % 2 != 0 || (kind != IfsKind::Count && target.is_none()) {
         return Err(CalcError::Value);
+    }
+    if let Some(result) = ifs_sparse(target, pairs, lookup, kind) {
+        return result;
     }
     let target_cells = match target {
         Some(expr) => Some(expand_cells(expr).ok_or(CalcError::Value)?),
@@ -191,6 +226,149 @@ fn ifs(args: &[Expr], lookup: Lookup, kind: IfsKind) -> Calc {
         IfsKind::Min | IfsKind::Max => Ok(extreme.unwrap_or(0.0)),
         _ => Ok(total),
     }
+}
+
+/// Sparse `*IFS` for whole-column/row-sized ranges: iterate the union of
+/// occupied positions across target and criteria ranges (same-shape offsets)
+/// instead of expanding every coordinate. Returns `None` when the dense path
+/// applies (small ranges, non-range arguments, or no evaluation session).
+fn ifs_sparse(
+    target: Option<&Expr>,
+    pairs: &[Expr],
+    lookup: Lookup,
+    kind: IfsKind,
+) -> Option<Calc> {
+    fn shape_of(expr: &Expr) -> Option<(CellRef, u32, u32)> {
+        let Expr::Range { start, end } = expr else {
+            return None;
+        };
+        let origin = CellRef {
+            row: start.row.min(end.row),
+            col: start.col.min(end.col),
+        };
+        Some((
+            origin,
+            end.row.max(start.row) - origin.row + 1,
+            end.col.max(start.col) - origin.col + 1,
+        ))
+    }
+    let target_shape = match target {
+        Some(expr) => Some(shape_of(expr)?),
+        None => None,
+    };
+    let mut pair_shapes = Vec::with_capacity(pairs.len() / 2);
+    for pair in pairs.chunks(2) {
+        pair_shapes.push(shape_of(&pair[0])?);
+    }
+    let reference = target_shape.or_else(|| pair_shapes.first().copied())?;
+    let (rows, cols) = (reference.1, reference.2);
+    if pair_shapes.iter().any(|&(_, r, c)| r != rows || c != cols)
+        || target_shape.is_some_and(|(_, r, c)| r != rows || c != cols)
+    {
+        return Some(Err(CalcError::Value));
+    }
+    let total_positions = rows as u64 * cols as u64;
+    if total_positions <= crate::eval_context::MAX_DENSE_RANGE_CELLS as u64 {
+        return None;
+    }
+    let mut criteria_texts = Vec::with_capacity(pair_shapes.len());
+    for pair in pairs.chunks(2) {
+        match eval_expr(&pair[1], lookup) {
+            Value::Error(error) => return Some(Err(error)),
+            other => criteria_texts.push(other.display()),
+        }
+    }
+    let shifted = |origin: CellRef, dr: u32, dc: u32| -> Option<CellRef> {
+        Some(CellRef {
+            row: origin.row.checked_add(dr)?,
+            col: origin.col.checked_add(dc)?,
+        })
+    };
+    let mut union: std::collections::BTreeSet<(u32, u32)> = std::collections::BTreeSet::new();
+    fn collect(
+        origin: CellRef,
+        r: u32,
+        c: u32,
+        union: &mut std::collections::BTreeSet<(u32, u32)>,
+    ) -> Option<()> {
+        let end = CellRef {
+            row: origin.row.checked_add(r - 1)?,
+            col: origin.col.checked_add(c - 1)?,
+        };
+        let occupied = crate::eval_context::occupied_in_range(origin, end)?;
+        for cell in occupied {
+            union.insert((cell.row - origin.row, cell.col - origin.col));
+        }
+        Some(())
+    }
+    if let Some((origin, r, c)) = target_shape {
+        collect(origin, r, c, &mut union)?;
+    }
+    for &(origin, r, c) in &pair_shapes {
+        collect(origin, r, c, &mut union)?;
+    }
+    let matches_at = |dr: u32, dc: u32| -> Result<bool, CalcError> {
+        for (idx, &(origin, _, _)) in pair_shapes.iter().enumerate() {
+            let Some(cell) = shifted(origin, dr, dc) else {
+                return Err(CalcError::Ref);
+            };
+            if !criteria_matches(&lookup(cell), &criteria_texts[idx]) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    };
+    if kind == IfsKind::Count {
+        let mut count = 0u64;
+        for &(dr, dc) in &union {
+            match matches_at(dr, dc) {
+                Ok(true) => count += 1,
+                Ok(false) => {}
+                Err(e) => return Some(Err(e)),
+            }
+        }
+        // Positions in no range are all-empty: they match iff every
+        // criterion matches an empty cell.
+        if criteria_texts
+            .iter()
+            .all(|text| criteria_matches(&Value::Empty, text))
+        {
+            count += total_positions.saturating_sub(union.len() as u64);
+        }
+        return Some(Ok(count as f64));
+    }
+    let (target_origin, _, _) = target_shape?;
+    let (mut total, mut count) = (0.0, 0usize);
+    let mut extreme: Option<f64> = None;
+    for &(dr, dc) in &union {
+        match matches_at(dr, dc) {
+            Ok(true) => {}
+            Ok(false) => continue,
+            Err(e) => return Some(Err(e)),
+        }
+        let Some(cell) = shifted(target_origin, dr, dc) else {
+            return Some(Err(CalcError::Ref));
+        };
+        match lookup(cell) {
+            Value::Number(n) => {
+                total += n;
+                count += 1;
+                extreme = Some(match (kind, extreme) {
+                    (IfsKind::Min, Some(current)) => current.min(n),
+                    (IfsKind::Max, Some(current)) => current.max(n),
+                    _ => n,
+                });
+            }
+            Value::Error(error) => return Some(Err(error)),
+            _ => {}
+        }
+    }
+    Some(match kind {
+        IfsKind::Average if count == 0 => Err(CalcError::DivZero),
+        IfsKind::Average => Ok(total / count as f64),
+        IfsKind::Min | IfsKind::Max => Ok(extreme.unwrap_or(0.0)),
+        _ => Ok(total),
+    })
 }
 
 #[cfg(test)]

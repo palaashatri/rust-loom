@@ -45,16 +45,6 @@ fn is_spill_formula(body: &str) -> bool {
         .any(|function| name.starts_with(&format!("{function}(")))
 }
 
-/// Text that Loom, which has no separate text type for cells, reads as a
-/// number, a boolean or a formula.
-fn looks_like_value(text: &str) -> bool {
-    let text = text.trim();
-    text.parse::<f64>().is_ok()
-        || text.eq_ignore_ascii_case("true")
-        || text.eq_ignore_ascii_case("false")
-        || text.starts_with('=')
-}
-
 /// Parsed worksheet model plus known features that will be omitted by import.
 #[derive(Debug, Clone)]
 pub struct XlsxImport {
@@ -202,21 +192,32 @@ fn fill_sheet(
                 Some(format!("={}", text.trim()))
             }
             None if cell.formula.is_none() && spilled.contains(&cell.at) => None,
-            None => {
-                if matches!(&cell.value, Cached::Text(text) if looks_like_value(text)) {
-                    warnings.insert(XlsxImportWarning::TextReadAsValue);
-                }
-                cached_text(&cell.value)
-            }
+            None => cached_text(&cell.value),
         };
         if let Some(raw) = raw {
-            // A cached string cell that starts with `=` is data, not a
-            // formula: OOXML distinguishes them by the `<f>` element.
-            let text = cell.formula.is_none() && raw.starts_with('=');
+            // String-typed XLSX cells (`t="s"`, `t="str"`, `t="inlineStr"`)
+            // remain literal text so names like "Nan", "Infinity", or "00123"
+            // are never coerced into numbers or `#NUM!`.
+            let text = cell.formula.is_none()
+                && (matches!(&cell.value, Cached::Text(_)) || raw.starts_with('='));
             sheet.cells.insert(
                 cell.at,
                 if text {
                     Cell::literal(raw)
+                } else if cell.formula.is_some() {
+                    let cached = match &cell.value {
+                        Cached::Number(n) => {
+                            Some(crate::CachedFormulaValue::NumberBits(n.to_bits()))
+                        }
+                        Cached::Text(s) => Some(crate::CachedFormulaValue::Text(s.clone())),
+                        Cached::Bool(b) => Some(crate::CachedFormulaValue::Bool(*b)),
+                        Cached::Error(e) => Some(crate::CachedFormulaValue::Error(e.clone())),
+                        Cached::Empty => None,
+                    };
+                    match cached {
+                        Some(cv) => Cell::with_cached_value(raw, cv),
+                        None => Cell::new(raw),
+                    }
                 } else {
                     Cell::new(raw)
                 },

@@ -13,6 +13,7 @@ pub enum NumberFormat {
     Number,
     Scientific,
     DateIso,
+    Time,
     PlainText,
 }
 
@@ -60,34 +61,35 @@ pub fn format_cell_display(raw: &str, format: NumberFormat) -> String {
     match format {
         NumberFormat::General | NumberFormat::PlainText => raw.to_string(),
         NumberFormat::Currency => {
-            if let Ok(num) = raw.parse::<f64>() {
+            if let Some(num) = crate::number_text::parse_finite_number(raw) {
                 format_number_currency(num, "$", 2)
             } else {
                 raw.to_string()
             }
         }
         NumberFormat::Percentage => {
-            if let Ok(num) = raw.parse::<f64>() {
+            if let Some(num) = crate::number_text::parse_finite_number(raw) {
                 format_number_percentage(num, 1)
             } else {
                 raw.to_string()
             }
         }
         NumberFormat::Number => {
-            if let Ok(num) = raw.parse::<f64>() {
+            if let Some(num) = crate::number_text::parse_finite_number(raw) {
                 format!("{:.2}", functions_format::round_decimals(num, 2))
             } else {
                 raw.to_string()
             }
         }
         NumberFormat::Scientific => {
-            if let Ok(num) = raw.parse::<f64>() {
+            if let Some(num) = crate::number_text::parse_finite_number(raw) {
                 format!("{:e}", num)
             } else {
                 raw.to_string()
             }
         }
         NumberFormat::DateIso => raw.to_string(),
+        NumberFormat::Time => raw.to_string(),
     }
 }
 
@@ -384,7 +386,7 @@ impl CellStyle {
         }
 
         // If decimal places are explicitly set, format numerical values accordingly.
-        if let Ok(num) = raw.trim().parse::<f64>() {
+        if let Some(num) = crate::number_text::parse_finite_number(raw) {
             let decimals = self.decimal_places.unwrap_or(match self.number_format {
                 NumberFormat::Currency => 2,
                 NumberFormat::Percentage => 1,
@@ -417,10 +419,25 @@ impl CellStyle {
                 NumberFormat::DateIso => {
                     crate::dates::serial_to_iso(num).unwrap_or_else(|| raw.to_string())
                 }
+                NumberFormat::Time => format_time_fraction(num),
             }
         } else {
             format_cell_display(raw, self.number_format)
         }
+    }
+}
+
+/// Formats a fractional day (`0.0..1.0`) as `HH:MM` or `HH:MM:SS`.
+fn format_time_fraction(serial: f64) -> String {
+    let frac = serial.rem_euclid(1.0);
+    let total_secs = (frac * 86_400.0).round() as u32 % 86_400;
+    let h = total_secs / 3600;
+    let m = (total_secs % 3600) / 60;
+    let s = total_secs % 60;
+    if s == 0 {
+        format!("{h:02}:{m:02}")
+    } else {
+        format!("{h:02}:{m:02}:{s:02}")
     }
 }
 

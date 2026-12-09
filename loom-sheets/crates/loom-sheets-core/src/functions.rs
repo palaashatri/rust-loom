@@ -1,12 +1,11 @@
 //! Extended spreadsheet formula functions: lookups, text, conditional
 //! aggregations, financial functions, and date functions.
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use crate::{eval_expr, CalcError, CellRef, Value};
 
 mod date_more;
 mod dynamic_arrays;
+mod excel_more;
 mod finance_more;
 mod inventory;
 pub(crate) mod let_binding;
@@ -89,6 +88,9 @@ pub(crate) fn eval_extended_function(
         return Some(v);
     }
     if let Some(v) = crate::sparkline::eval_sparkline_function(name, raw_args, lookup) {
+        return Some(v);
+    }
+    if let Some(v) = excel_more::eval_excel_more_function(name, raw_args, lookup) {
         return Some(v);
     }
     match name {
@@ -220,15 +222,125 @@ pub(crate) fn eval_extended_function(
             if raw_args.len() < 2 || raw_args.len() > 3 {
                 return Some(Value::Error(CalcError::Value));
             }
-            let range_cells = match expand_cells(&raw_args[0]) {
-                Some(cells) if !cells.is_empty() => cells,
-                _ => return Some(Value::Error(CalcError::Value)),
-            };
             let criteria = eval_expr(&raw_args[1], lookup);
             if let Value::Error(e) = criteria {
                 return Some(Value::Error(e));
             }
             let criteria_text = criteria.display();
+            if let crate::Expr::Range { start, end } = &raw_args[0] {
+                if crate::eval_context::range_area(*start, *end)
+                    > crate::eval_context::MAX_DENSE_RANGE_CELLS
+                {
+                    // Sparse path: iterate occupied criteria cells only. The
+                    // sum range (when present) is anchored at its top-left
+                    // and resized to the criteria shape, as Excel does.
+                    let sum_origin = match raw_args.get(2) {
+                        None => Some(*start),
+                        Some(crate::Expr::Range { start: s, .. }) => Some(*s),
+                        Some(crate::Expr::Cell(c)) => Some(*c),
+                        Some(_) => None,
+                    };
+                    if let (Some(origin), Some(occupied)) = (
+                        sum_origin,
+                        crate::eval_context::occupied_in_range(*start, *end),
+                    ) {
+                        let rows = (start.row.max(end.row) - start.row.min(end.row)) as usize + 1;
+                        let cols = (start.col.max(end.col) - start.col.min(end.col)) as usize + 1;
+                        let total_cells = rows.saturating_mul(cols);
+                        let empty_matches = criteria_matches(&Value::Empty, &criteria_text);
+                        let offset_cell = |base: CellRef, dr: u32, dc: u32| -> Option<CellRef> {
+                            Some(CellRef {
+                                row: base.row.checked_add(dr)?,
+                                col: base.col.checked_add(dc)?,
+                            })
+                        };
+                        let crit_origin = CellRef {
+                            row: start.row.min(end.row),
+                            col: start.col.min(end.col),
+                        };
+                        let mut matched_occ = 0usize;
+                        let mut total = 0.0;
+                        let mut numeric_count = 0usize;
+                        for cell in &occupied {
+                            let v = lookup(*cell);
+                            if criteria_matches(&v, &criteria_text) {
+                                matched_occ += 1;
+                                let Some(sum_cell) = offset_cell(
+                                    origin,
+                                    cell.row - crit_origin.row,
+                                    cell.col - crit_origin.col,
+                                ) else {
+                                    return Some(Value::Error(CalcError::Ref));
+                                };
+                                match lookup(sum_cell) {
+                                    Value::Number(n) => {
+                                        total += n;
+                                        numeric_count += 1;
+                                    }
+                                    Value::Error(e) => return Some(Value::Error(e)),
+                                    _ => {}
+                                }
+                            }
+                        }
+                        if raw_args.len() == 3 && empty_matches {
+                            // Empty criteria cells matching the criteria can
+                            // still contribute numeric sum-range cells.
+                            let sum_end = offset_cell(origin, rows as u32 - 1, cols as u32 - 1);
+                            if let Some(sum_end) = sum_end {
+                                if let Some(occupied_sum) =
+                                    crate::eval_context::occupied_in_range(origin, sum_end)
+                                {
+                                    for sc in occupied_sum {
+                                        let Some(crit) = offset_cell(
+                                            crit_origin,
+                                            sc.row - origin.row,
+                                            sc.col - origin.col,
+                                        ) else {
+                                            continue;
+                                        };
+                                        if occupied.binary_search(&crit).is_err() {
+                                            match lookup(sc) {
+                                                Value::Number(n) => {
+                                                    total += n;
+                                                    numeric_count += 1;
+                                                }
+                                                Value::Error(e) => return Some(Value::Error(e)),
+                                                _ => {}
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        let count = if empty_matches {
+                            total_cells.saturating_sub(occupied.len()) + matched_occ
+                        } else {
+                            matched_occ
+                        };
+                        return Some(match name {
+                            "COUNTIF" => Value::Number(count as f64),
+                            "SUMIF" => Value::Number(total),
+                            "AVERAGEIF" => {
+                                let denom = if raw_args.len() == 3 {
+                                    numeric_count
+                                } else {
+                                    count
+                                };
+                                if denom == 0 {
+                                    Value::Error(CalcError::DivZero)
+                                } else {
+                                    Value::Number(total / denom as f64)
+                                }
+                            }
+                            _ => Value::Error(CalcError::Name),
+                        });
+                    }
+                }
+            }
+            let range_cells = match expand_cells(&raw_args[0]) {
+                Some(cells) if !cells.is_empty() => cells,
+                _ => return Some(Value::Error(CalcError::Num)),
+            };
             let mask_cells = range_cells.clone();
             // The sum range starts at its own top-left cell but takes the
             // shape of the criteria range, as Excel resizes it.
@@ -606,26 +718,15 @@ pub(crate) fn eval_extended_function(
             if !raw_args.is_empty() {
                 return Some(Value::Error(CalcError::Value));
             }
-            Some(Value::Number(today_serial()))
+            Some(Value::Number(crate::eval_context::today_serial()))
         }
         "NOW" => {
             if !raw_args.is_empty() {
                 return Some(Value::Error(CalcError::Value));
             }
-            match SystemTime::now().duration_since(UNIX_EPOCH) {
-                Ok(elapsed) => Some(Value::Number(elapsed.as_secs_f64() / 86_400.0)),
-                Err(_) => Some(Value::Error(CalcError::Value)),
-            }
+            Some(Value::Number(crate::eval_context::now_serial()))
         }
         _ => None,
-    }
-}
-
-/// Whole days since 1970-01-01 (UTC), matching the civil-date helpers.
-fn today_serial() -> f64 {
-    match SystemTime::now().duration_since(UNIX_EPOCH) {
-        Ok(elapsed) => (elapsed.as_secs() / 86_400) as f64,
-        Err(_) => 0.0,
     }
 }
 
@@ -633,7 +734,11 @@ fn today_serial() -> f64 {
 pub(crate) fn expand_cells(expr: &crate::Expr) -> Option<Vec<CellRef>> {
     match expr {
         crate::Expr::Range { start, end } => {
-            let mut cells = Vec::new();
+            let area = crate::eval_context::range_area(*start, *end);
+            if area > crate::eval_context::MAX_DENSE_RANGE_CELLS {
+                return None;
+            }
+            let mut cells = Vec::with_capacity(area);
             for row in start.row.min(end.row)..=start.row.max(end.row) {
                 for col in start.col.min(end.col)..=start.col.max(end.col) {
                     cells.push(CellRef { row, col });
@@ -669,7 +774,7 @@ pub(crate) fn criteria_matches(value: &Value, criteria: &str) -> bool {
     // A blank cell never satisfies an ordering test against text.
     if *value == Value::Empty
         && matches!(op, ">" | "<" | ">=" | "<=")
-        && operand.parse::<f64>().is_err()
+        && crate::number_text::parse_finite_number(operand).is_none()
     {
         return false;
     }
@@ -682,14 +787,14 @@ pub(crate) fn criteria_matches(value: &Value, criteria: &str) -> bool {
     };
     let ordering = matches!(op, ">" | "<" | ">=" | "<=");
     // Ordering against a number counts numbers only, never numeric text.
-    let numeric_operand = operand.trim().parse::<f64>().ok();
+    let numeric_operand = crate::number_text::parse_finite_number(operand);
     if ordering
         && (numeric_operand.is_some() != cell_num.is_some() || matches!(value, Value::Bool(_)))
     {
         return false;
     }
     // Numeric comparison when both sides are numbers.
-    if let (Some(cell), Ok(target)) = (cell_num, operand.trim().parse::<f64>()) {
+    if let (Some(cell), Some(target)) = (cell_num, numeric_operand) {
         return match op {
             "=" => cell == target,
             "<>" => cell != target,
@@ -760,6 +865,10 @@ fn to_matrix(
 ) -> (Vec<Vec<Value>>, usize, usize) {
     match arg {
         crate::Expr::Range { start, end } => {
+            let area = crate::eval_context::range_area(*start, *end);
+            if area > crate::eval_context::MAX_DENSE_RANGE_CELLS {
+                return (vec![vec![Value::Error(CalcError::Num)]], 1, 1);
+            }
             let min_row = start.row.min(end.row);
             let max_row = start.row.max(end.row);
             let min_col = start.col.min(end.col);
