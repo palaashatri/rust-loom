@@ -179,7 +179,7 @@ fn view_and_zoom_menus_run_their_commands_and_close() {
     button(&app, "Zoom");
     item(&app, "Zoom Out");
     button(&app, "Zoom");
-    item(&app, "Actual Size");
+    item(&app, "100% Zoom");
     assert_eq!(*calls.borrow(), ["in", "out", "actual"]);
 
     button(&app, "View");

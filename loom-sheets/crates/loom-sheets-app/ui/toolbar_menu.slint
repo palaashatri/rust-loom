@@ -22,7 +22,7 @@ export component SheetToolbarMenu inherits Rectangle {
 
     property <int> selected: 0;
     property <[string]> labels: root.kind == 1 ? ["Format Inspector", "Command Palette", "Welcome Guide", "Appearance: System", "Appearance: Light", "Appearance: Dark", "Appearance: High Contrast", "Appearance: High Contrast Light", "Appearance: Monokai Dark", "Appearance: Monokai Light", "Appearance: Solarized Dark", "Appearance: Solarized Light", "Appearance: Nord", "Appearance: Catppuccin Mocha", "Appearance: Catppuccin Latte"]
-        : root.kind == 2 ? ["Zoom In", "Zoom Out", "Actual Size"]
+        : root.kind == 2 ? ["Zoom In", "Zoom Out", "100% Zoom"]
         : root.kind == 3 ? ["Add Row", "Add Column", "Sort", "Sort Descending", "Delete Row", "Delete Column", "Freeze Header Row", "Delete Sheet"]
         : root.kind == 4 ? ["Bold", "Italic", "Underline", "Align Left", "Align Center", "Align Right"]
         : root.kind == 5 ? ["Export CSV", "Export Excel", "Export PDF"] : [];
