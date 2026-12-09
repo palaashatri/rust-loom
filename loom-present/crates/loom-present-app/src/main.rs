@@ -1100,10 +1100,12 @@ fn run_gui_with_dialogs(args: &Args, dialogs: Rc<dyn FileDialogService>) -> Resu
     // first-run flag before it shows, #88). Later launches go straight to
     // the Start Hub like Sheets, instead of a blank deck (#89). Explicit
     // surfaces (a file argument, --palette, --theme-chooser) win over both.
-    if !args.palette && !args.theme_chooser && args.open.is_none() {
-        if !welcome_guide::show_on_first_run(&app) {
-            start_hub::open(&app);
-        }
+    if !args.palette
+        && !args.theme_chooser
+        && args.open.is_none()
+        && !welcome_guide::show_on_first_run(&app)
+    {
+        start_hub::open(&app);
     }
 
     let menu_bar = local_menu::build_present_menu_bar();

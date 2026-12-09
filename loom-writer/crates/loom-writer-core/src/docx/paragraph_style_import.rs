@@ -54,7 +54,7 @@ pub(super) fn paragraph_style_from_docx(p_xml: &str) -> Result<ParagraphStyle, S
         let line_rule = attribute_value(tag, "w:lineRule");
         let auto_rule = line_rule
             .as_deref()
-            .is_none_or(|rule| rule.eq_ignore_ascii_case("auto"));
+            .map_or(true, |rule| rule.eq_ignore_ascii_case("auto"));
         if auto_rule {
             if let Some(line) = twips_value(tag, "line") {
                 if line > 0 {

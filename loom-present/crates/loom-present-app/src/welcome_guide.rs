@@ -17,6 +17,7 @@ use crate::{PresentApp, WelcomeGuideState};
 
 /// The shared first-run key (`loom_desktop::first_run`); kept as a local
 /// alias so existing tests keep referring to the one canonical name.
+#[cfg(test)]
 const WELCOME_SEEN_KEY: &str = first_run::WELCOME_GUIDE_SEEN_KEY;
 
 fn settings_path() -> PathBuf {

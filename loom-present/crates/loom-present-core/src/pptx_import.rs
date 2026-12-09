@@ -10,7 +10,8 @@ use std::collections::BTreeMap;
 use crate::list_text::{format_list_paragraphs, ListParagraph, ListStyle};
 use crate::pictures::ImageAsset;
 use crate::pptx_layout::{
-    layout_box_for, layout_placeholder_geometry, placeholder_box, placeholder_key, PlaceholderKey,
+    layout_box_for, layout_placeholder_geometry, placeholder_box, placeholder_key,
+    LayoutGeometryCache, PlaceholderBox, PlaceholderKey,
 };
 use crate::{ElementStyle, ElementType, PresentationDocument, Slide, SlideElement, TextAlign};
 
@@ -107,10 +108,7 @@ pub fn import_pptx(pptx_bytes: &[u8]) -> Result<PresentationDocument, String> {
     // EMU→Loom conversion and must not be applied to them a second time.
     let mut fallback_boxes: std::collections::BTreeSet<(usize, String)> =
         std::collections::BTreeSet::new();
-    let mut layout_geometry_cache: BTreeMap<
-        String,
-        BTreeMap<PlaceholderKey, (f32, f32, f32, f32)>,
-    > = BTreeMap::new();
+    let mut layout_geometry_cache: LayoutGeometryCache = BTreeMap::new();
 
     for (index, (slide_num, path)) in slide_parts.iter().enumerate() {
         let data = archive
@@ -548,7 +546,7 @@ pub(crate) fn find_tag_start(xml: &str, tag_name: &str) -> Option<usize> {
 /// (its own, or its layout's/master's) rather than the Loom-unit fallback.
 fn parse_slide_shapes(
     slide_xml: &str,
-    layout_geometry: &BTreeMap<PlaceholderKey, (f32, f32, f32, f32)>,
+    layout_geometry: &BTreeMap<PlaceholderKey, PlaceholderBox>,
 ) -> (Vec<SlideElement>, Vec<bool>) {
     let mut elements = Vec::new();
     let mut emu_derived = Vec::new();
@@ -599,7 +597,7 @@ fn parse_slide_shapes(
         // falls back to the Loom-unit box, which must not take the deck-size
         // EMU scale a second time.
         let layout_box =
-            placeholder_key(&sp_xml).and_then(|key| layout_box_for(layout_geometry, &key));
+            placeholder_key(sp_xml).and_then(|key| layout_box_for(layout_geometry, &key));
         let (x, y, width, height, derived) = if sp_xml.contains("<a:off") {
             (x, y, width, height, true)
         } else if let Some((lx, ly, lw, lh)) = layout_box {
@@ -627,7 +625,7 @@ fn parse_slide_shapes(
         // two-space indents) so they survive instead of flattening silently.
         // Runs carry the raw text, so a bulleted body keeps its bullets in
         // `content` and drops the runs that would draw them twice.
-        let parsed_paragraphs = parse_shape_paragraphs(&sp_xml, &element_type);
+        let parsed_paragraphs = parse_shape_paragraphs(sp_xml, &element_type);
         let has_list = text.trim().is_empty()
             || parsed_paragraphs
                 .iter()

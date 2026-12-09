@@ -265,10 +265,7 @@ fn read_reference(
         // without this variant (inspect warns) loses no body text.
         return Ok(None);
     }
-    let path = match resolve_target(&relationship.target) {
-        Ok(path) => path,
-        Err(error) => return Err(error),
-    };
+    let path = resolve_target(&relationship.target)?;
     let Some(bytes) = archive.get(&path) else {
         return Ok(None);
     };

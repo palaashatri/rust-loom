@@ -13,7 +13,7 @@ use crate::pptx_import::{extract_attr, find_tag_start, parse_rels_typed, parse_x
 use crate::ElementType;
 
 /// Where a placeholder with no geometry of its own goes, in slide units.
-pub(crate) fn placeholder_box(kind: &ElementType) -> (f32, f32, f32, f32) {
+pub(crate) fn placeholder_box(kind: &ElementType) -> PlaceholderBox {
     match kind {
         ElementType::Title => (60.0, 40.0, 880.0, 110.0),
         ElementType::Subtitle => (60.0, 170.0, 880.0, 80.0),
@@ -23,6 +23,12 @@ pub(crate) fn placeholder_box(kind: &ElementType) -> (f32, f32, f32, f32) {
 
 /// A placeholder's identity: its `type` and `idx` (`<p:ph type="body" idx="1"/>`).
 pub(crate) type PlaceholderKey = (String, u32);
+
+/// A placeholder box `(x, y, width, height)` in slide units.
+pub(crate) type PlaceholderBox = (f32, f32, f32, f32);
+
+/// Layout geometry cache, keyed first by layout path, then placeholder.
+pub(crate) type LayoutGeometryCache = BTreeMap<String, BTreeMap<PlaceholderKey, PlaceholderBox>>;
 
 /// The placeholder key a shape declares, if it is a placeholder at all.
 pub(crate) fn placeholder_key(sp_xml: &str) -> Option<PlaceholderKey> {
@@ -38,7 +44,7 @@ pub(crate) fn placeholder_key(sp_xml: &str) -> Option<PlaceholderKey> {
 
 /// Placeholder geometry keyed by (type, idx), from a layout or master part.
 /// Only shapes that carry their own `<a:off>` describe a box.
-fn parse_placeholder_geometry(part_xml: &str) -> BTreeMap<PlaceholderKey, (f32, f32, f32, f32)> {
+fn parse_placeholder_geometry(part_xml: &str) -> BTreeMap<PlaceholderKey, PlaceholderBox> {
     let mut geometry = BTreeMap::new();
     let mut cursor = 0usize;
     while let Some(rel) = find_tag_start(&part_xml[cursor..], "p:sp") {
@@ -64,8 +70,8 @@ fn parse_placeholder_geometry(part_xml: &str) -> BTreeMap<PlaceholderKey, (f32, 
 pub(crate) fn layout_placeholder_geometry(
     archive: &PackageArchive,
     slide_rels: &BTreeMap<String, (String, String)>,
-    cache: &mut BTreeMap<String, BTreeMap<PlaceholderKey, (f32, f32, f32, f32)>>,
-) -> BTreeMap<PlaceholderKey, (f32, f32, f32, f32)> {
+    cache: &mut LayoutGeometryCache,
+) -> BTreeMap<PlaceholderKey, PlaceholderBox> {
     let Some(layout_path) = slide_rels
         .values()
         .find(|(_, kind)| kind.ends_with("/slideLayout"))
@@ -114,9 +120,9 @@ pub(crate) fn layout_placeholder_geometry(
 
 /// The layout/master box for a slide placeholder, if either part describes it.
 pub(crate) fn layout_box_for(
-    geometry: &BTreeMap<PlaceholderKey, (f32, f32, f32, f32)>,
+    geometry: &BTreeMap<PlaceholderKey, PlaceholderBox>,
     key: &PlaceholderKey,
-) -> Option<(f32, f32, f32, f32)> {
+) -> Option<PlaceholderBox> {
     if let Some(found) = geometry.get(key) {
         return Some(*found);
     }
