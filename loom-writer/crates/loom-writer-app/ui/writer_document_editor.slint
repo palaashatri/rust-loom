@@ -2,6 +2,7 @@ import { FindBar } from "find_bar.slint";
 import { Theme } from "theme.slint";
 import { WriterFormatState } from "alignment_state.slint";
 import { PageImages, WriterCommentRect, WriterPageImage, WriterRenderBlock, WriterSelectionRect, WriterTableCellRect } from "writer_projection.slint";
+import { LoomCaret } from "foundation.slint";
 
 component PictureCornerHandle inherits Rectangle {
     width: 8px;
@@ -104,8 +105,11 @@ export component WriterDocumentEditor inherits Rectangle {
     in property <length> font-size: Theme.tokens.typography.body;
     in property <int> selection-anchor: 0;
     in property <int> selection-focus: 0;
-    // Caret blink phase: typing, clicking or moving the caret makes it solid.
-    in-out property <bool> caret-on: true;
+    // Caret blink phase lives in the shared LoomCaret (#96): typing,
+    // clicking or moving the caret bumps this pulse, which pokes the caret
+    // solid inside the component (a repeater element cannot be addressed
+    // from the editor handlers below, so the pulse is the poke channel).
+    property <int> caret-poke-pulse: 0;
     // Set false to freeze the caret phase (e.g. screenshot tests comparing
     // pixels across themes; also the hook for reduced-motion preferences).
     in property <bool> caret-blink-enabled: true;
@@ -134,6 +138,8 @@ export component WriterDocumentEditor inherits Rectangle {
 
     public function focus-editor() { editor.focus(); }
     public function select-all() { editor.select-all(); }
+    // Poke the shared caret solid (typing/clicking/moving/focus handlers).
+    public function poke-caret() { root.caret-poke-pulse += 1; }
 
     horizontal-stretch: 1;
     vertical-stretch: 1;
@@ -394,22 +400,26 @@ export component WriterDocumentEditor inherits Rectangle {
             pic: pic;
             page-zoom: root.page-zoom;
         }
-        for selection in root.selection-rects : Rectangle {
+        // Shared LoomCaret (#96): blink phase, timer and mark drawing live in
+        // loom-ui; the resolved mark colour stays here. Only the caret entry
+        // is shown and runs its timer, mirroring the old single-rectangle loop.
+        for selection in root.selection-rects : LoomCaret {
             // The caret sits exactly on the insertion point; a 1px mark never
             // needs to be nudged into the preceding glyph.
-            property <length> mark-width: max(1px, selection.width * root.page-zoom);
             x: selection.x * root.page-zoom;
             y: selection.y * root.page-zoom;
-            width: mark-width;
+            width: max(1px, selection.width * root.page-zoom);
             height: max(1px, selection.height * root.page-zoom);
             background: Theme.active-theme == "high-contrast" && selection.table-cell
                 ? Theme.palette().paper-ink
                 : selection.has-color ? selection.color
                 : Theme.active-theme == "high-contrast" ? Theme.palette().paper-ink
                 : root.page-appearance == "black" ? #FFFFFF : #000000;
-            visible: selection.caret && root.caret-on
+            shown: selection.caret
                 && (editor.has-focus || root.selection-anchor == root.selection-focus);
-            accessible-role: none;
+            blink-enabled: root.caret-blink-enabled;
+            blink-active: selection.caret && editor.has-focus && root.enabled;
+            poke-pulse: root.caret-poke-pulse;
         }
     }
 
@@ -435,22 +445,15 @@ export component WriterDocumentEditor inherits Rectangle {
         text-cursor-width: 0px;
         accessible-role: none;
         edited => {
-            root.caret-on = true;
+            root.poke-caret();
             root.edited(editor.text, editor.anchor-position-byte-offset, editor.cursor-position-byte-offset);
         }
         cursor-position-changed(_) => {
-            root.caret-on = true;
+            root.poke-caret();
             root.selection-changed(editor.anchor-position-byte-offset, editor.cursor-position-byte-offset);
         }
         key-pressed(event) => { return root.key-pressed(event); }
-        changed has-focus => { root.caret-on = true; }
-    }
-
-    // Standard ~530 ms caret blink, paused while the editor is not focused.
-    caret-blink := Timer {
-        interval: 530ms;
-        running: editor.has-focus && root.enabled && root.caret-blink-enabled;
-        triggered => { root.caret-on = !root.caret-on; }
+        changed has-focus => { root.poke-caret(); }
     }
 
     pointer-surface := TouchArea {
