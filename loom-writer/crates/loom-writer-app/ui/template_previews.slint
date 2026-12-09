@@ -158,24 +158,12 @@ export component WriterTemplateBackdrop inherits Rectangle {
         Text { x: 0px; y: parent.height - 14px; width: parent.width; text: "###"; font-size: 7px; font-weight: 700; color: #be123c; horizontal-alignment: center; }
     }
 
+    // No sidebar column or avatar circle: the created CV is a single-column
+    // heading/paragraph flow, so the card must not promise a two-column
+    // layout it never delivers (#92).
     if root.preview-kind == "cv" : Rectangle {
-        property <length> sb-w: max(22px, parent.width * 0.27);
         Rectangle { x: 0px; y: 0px; width: parent.width; height: 4px; background: #6241ad; }
-        Rectangle {
-            x: parent.width - parent.sb-w; y: 4px; width: parent.sb-w; height: parent.height - 4px; background: #f5f3ff;
-            Rectangle { x: 0px; y: 0px; width: 0.75px; height: parent.height; background: #e9d5ff; }
-            Rectangle {
-                x: (parent.width - self.width) / 2; y: 8px; width: max(10px, parent.width * 0.5); height: self.width;
-                border-radius: self.width / 2; background: #ddd6fe; border-width: 1px; border-color: #6241ad;
-            }
-            MiniRule { x: 4px; y: parent.height * 0.25; width: parent.width - 8px; bar-color: #6241ad; bar-h: 2px; }
-            MiniRule { x: 4px; y: parent.height * 0.31; width: (parent.width - 8px) * 0.85; bar-color: #a78bfa; bar-h: 2px; }
-            MiniRule { x: 4px; y: parent.height * 0.36; width: parent.width - 8px; bar-color: #c4b5fd; bar-h: 2px; }
-            MiniRule { x: 4px; y: parent.height * 0.41; width: (parent.width - 8px) * 0.65; bar-color: #c4b5fd; bar-h: 2px; }
-            MiniRule { x: 4px; y: parent.height * 0.52; width: (parent.width - 8px) * 0.9; bar-color: #6241ad; bar-h: 2px; }
-            MiniRule { x: 4px; y: parent.height * 0.58; width: parent.width - 8px; bar-color: #c4b5fd; bar-h: 2px; }
-            MiniRule { x: 4px; y: parent.height * 0.63; width: (parent.width - 8px) * 0.75; bar-color: #c4b5fd; bar-h: 2px; }
-        }
+        Rectangle { x: 0px; y: 4px; width: parent.width; height: 18px; background: #f5f3ff; }
     }
 
     if root.preview-kind == "academic-essay" : Rectangle {
@@ -194,22 +182,12 @@ export component WriterTemplateBackdrop inherits Rectangle {
         Text { x: 0px; y: parent.height - 11px; width: parent.width; text: "1 / 1"; font-size: 5.5px; color: #64748b; horizontal-alignment: center; }
     }
 
+    // No two-column footer boxes: the created Newsletter is an ordered
+    // single-column story flow, so the card must not promise side-by-side
+    // story columns it never delivers (#92).
     if root.preview-kind == "newsletter" : Rectangle {
         Rectangle { x: 0px; y: 0px; width: parent.width; height: 4px; background: #0284c7; }
         Rectangle { x: 0px; y: 4px; width: parent.width; height: 18px; background: #e0f2fe; }
-        HorizontalLayout {
-            x: 8px; y: parent.height - 40px; width: parent.width - 16px; height: 32px; spacing: 5px;
-            for col in [0, 1] : Rectangle {
-                horizontal-stretch: 1; border-radius: 3px;
-                background: col == 0 ? #f0f9ff : #f8fafc; border-width: 0.5px; border-color: #bae6fd;
-                VerticalLayout {
-                    padding: 4px; spacing: 3px;
-                    Rectangle { height: 12px; border-radius: 2px; background: col == 0 ? #38bdf8 : #7dd3fc; }
-                    MiniRule { width: 90%; bar-color: #64748b; bar-h: 2px; }
-                    MiniRule { width: 65%; bar-color: #cbd5e1; bar-h: 2px; }
-                }
-            }
-        }
     }
 
     if root.preview-kind == "book-chapter" : Rectangle {
@@ -261,7 +239,7 @@ export component StartHubTemplateThumb inherits Rectangle {
         MiniRule { width: 80%; bar-color: #cbd5e1; bar-h: 2px; }
     }
     if root.preview-kind == "cv" : VerticalLayout {
-        padding-left: 7px; padding-right: 32px; padding-top: 8px; spacing: 3px;
+        padding-left: 7px; padding-right: 7px; padding-top: 8px; spacing: 3px;
         MiniRule { width: 78%; bar-color: #1d1d1f; bar-h: 3.5px; }
         MiniRule { width: 90%; bar-color: #9ca3af; bar-h: 2px; }
         Rectangle { height: 4px; background: transparent; }
@@ -280,11 +258,10 @@ export component WriterTemplatePreview inherits Rectangle {
     in property <WriterTemplateDescriptor> descriptor;
 
     property <bool> is-black: root.descriptor.appearance == "black";
-    property <bool> is-cv: root.descriptor.preview-kind == "cv";
     property <bool> is-notebook: root.descriptor.preview-kind == "study-notes";
     property <bool> has-top-inset: root.descriptor.preview-kind == "academic-essay" || root.descriptor.preview-kind == "book-chapter";
     property <length> pad-left: root.is-notebook ? 16px : 8px;
-    property <length> pad-right: root.is-cv ? 40px : 8px;
+    property <length> pad-right: 8px;
     property <length> pad-top: root.has-top-inset ? 16px : 8px;
 
     clip: true;

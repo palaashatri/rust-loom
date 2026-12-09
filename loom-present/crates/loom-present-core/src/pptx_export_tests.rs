@@ -1,4 +1,5 @@
 use super::*;
+use crate::list_text::{format_list_paragraphs, ListParagraph, ListStyle};
 use crate::{extract_pptx_titles, PresentationDocument, PresentationSession, Slide, SlideElement};
 use std::collections::{BTreeSet, HashSet};
 
@@ -532,6 +533,302 @@ fn interop_writes_a_sample_deck_when_asked() {
     let path = std::path::Path::new(&dir).join("loom-present-sample.pptx");
     std::fs::write(&path, bytes).unwrap();
     println!("wrote {}", path.display());
+}
+
+fn deck_with_body(body: SlideElement) -> PresentationSession {
+    let mut doc = PresentationDocument::new("bullets-deck", "Bullets");
+    doc.slides.clear();
+    let mut slide = Slide::new("s1", "Bullets", "content");
+    slide.add_element(body);
+    doc.slides.push(slide);
+    PresentationSession::new(doc)
+}
+
+fn shape_run_texts(pptx: &Pptx, slide_no: u32, name: &str) -> Vec<String> {
+    let slide = pptx.doc(&format!("ppt/slides/slide{slide_no}.xml"));
+    let shape = shape_named(&slide, name);
+    names_in(&shape, "t")
+        .map(|t| t.text().unwrap_or("").to_string())
+        .collect()
+}
+
+#[test]
+fn structured_bullets_export_semantically_and_round_trip() {
+    let paragraphs = vec![
+        ListParagraph {
+            text: "one".into(),
+            style: ListStyle::Bullet,
+            indent_level: 0,
+        },
+        ListParagraph {
+            text: "two".into(),
+            style: ListStyle::Bullet,
+            indent_level: 1,
+        },
+        ListParagraph {
+            text: "three".into(),
+            style: ListStyle::Bullet,
+            indent_level: 2,
+        },
+        ListParagraph {
+            text: "first".into(),
+            style: ListStyle::Numbered,
+            indent_level: 0,
+        },
+        ListParagraph {
+            text: "second".into(),
+            style: ListStyle::Numbered,
+            indent_level: 0,
+        },
+        ListParagraph {
+            text: "plain".into(),
+            style: ListStyle::None,
+            indent_level: 0,
+        },
+    ];
+    let content = format_list_paragraphs(&paragraphs);
+    let mut body = element(
+        "body-bullets",
+        ElementType::BodyText,
+        &content,
+        (60.0, 140.0, 500.0, 300.0),
+        0.0,
+    );
+    body.paragraphs = paragraphs.clone();
+    let session = deck_with_body(body);
+
+    let pptx = Pptx::new(&session);
+    let xml = pptx.text("ppt/slides/slide1.xml");
+    for lvl in [0, 1, 2] {
+        assert!(
+            xml.contains(&format!(
+                "<a:pPr algn=\"l\" lvl=\"{lvl}\"><a:buChar char=\"•\"/>"
+            )),
+            "lvl {lvl} buChar missing: {xml}"
+        );
+    }
+    assert!(
+        xml.contains("<a:buAutoNum type=\"arabicPeriod\" startAt=\"1\"/>"),
+        "{xml}"
+    );
+    assert!(
+        xml.contains("<a:buAutoNum type=\"arabicPeriod\" startAt=\"2\"/>"),
+        "{xml}"
+    );
+    assert!(
+        xml.contains("<a:buNone/>"),
+        "explicit None paragraph: {xml}"
+    );
+    assert!(!xml.contains("<a:t>•"), "literal bullet in run text: {xml}");
+    assert!(
+        !xml.contains("<a:t>1. first"),
+        "literal number in run text: {xml}"
+    );
+    assert_eq!(
+        shape_run_texts(&pptx, 1, "body-bullets"),
+        vec!["one", "two", "three", "first", "second", "plain"]
+    );
+
+    let bytes = export_pptx(&session).expect("export");
+    let reimported = crate::pptx_import::import_pptx(&bytes).expect("import");
+    let re_body = reimported.slides[0]
+        .elements
+        .iter()
+        .find(|e| e.id == "body-bullets")
+        .expect("reimported body");
+    assert_eq!(re_body.paragraphs, paragraphs);
+    assert_eq!(re_body.content, content);
+}
+
+#[test]
+fn styled_runs_on_bulleted_paragraphs_export_semantically_and_round_trip() {
+    let paragraphs = vec![
+        ListParagraph {
+            text: "one".into(),
+            style: ListStyle::Bullet,
+            indent_level: 0,
+        },
+        ListParagraph {
+            text: "two".into(),
+            style: ListStyle::Bullet,
+            indent_level: 1,
+        },
+    ];
+    let mut body = element(
+        "body-runs",
+        ElementType::BodyText,
+        "• one\n  • two",
+        (60.0, 140.0, 500.0, 300.0),
+        0.0,
+    );
+    body.paragraphs = paragraphs.clone();
+    body.runs = vec![
+        crate::StyledTextRun {
+            text: "• o".into(),
+            bold: Some(true),
+            ..Default::default()
+        },
+        crate::StyledTextRun {
+            text: "ne\n  • two".into(),
+            ..Default::default()
+        },
+    ];
+    let session = deck_with_body(body);
+
+    let pptx = Pptx::new(&session);
+    let xml = pptx.text("ppt/slides/slide1.xml");
+    assert!(
+        xml.contains("<a:pPr algn=\"l\" lvl=\"1\"><a:buChar char=\"•\"/>"),
+        "{xml}"
+    );
+    assert!(!xml.contains("<a:t>•"), "literal bullet in run text: {xml}");
+    assert_eq!(
+        shape_run_texts(&pptx, 1, "body-runs"),
+        vec!["o", "ne", "two"]
+    );
+
+    let bytes = export_pptx(&session).expect("export");
+    let reimported = crate::pptx_import::import_pptx(&bytes).expect("import");
+    let re_body = reimported.slides[0]
+        .elements
+        .iter()
+        .find(|e| e.id == "body-runs")
+        .expect("reimported body");
+    assert_eq!(re_body.paragraphs, paragraphs);
+    assert_eq!(re_body.content, "• one\n  • two");
+    assert_eq!(
+        re_body
+            .runs
+            .iter()
+            .map(|r| r.text.as_str())
+            .collect::<String>(),
+        re_body.content,
+        "runs must carry the rendered prefixes, not double-draw raw text"
+    );
+    assert_eq!(re_body.runs.first().and_then(|r| r.bold), Some(true));
+}
+
+#[test]
+fn literal_list_prefixes_in_runs_export_semantically() {
+    let mut body = element(
+        "body-literal",
+        ElementType::BodyText,
+        "• alpha\n1. first\n2. second",
+        (60.0, 140.0, 500.0, 300.0),
+        0.0,
+    );
+    body.runs = vec![crate::StyledTextRun::plain("• alpha\n1. first\n2. second")];
+    let session = deck_with_body(body);
+
+    let pptx = Pptx::new(&session);
+    let xml = pptx.text("ppt/slides/slide1.xml");
+    assert!(
+        xml.contains("<a:pPr algn=\"l\" lvl=\"0\"><a:buChar char=\"•\"/>"),
+        "{xml}"
+    );
+    assert!(
+        xml.contains("<a:buAutoNum type=\"arabicPeriod\" startAt=\"1\"/>"),
+        "{xml}"
+    );
+    assert!(
+        xml.contains("<a:buAutoNum type=\"arabicPeriod\" startAt=\"2\"/>"),
+        "{xml}"
+    );
+    assert!(!xml.contains("<a:t>•"), "literal bullet in run text: {xml}");
+    assert!(
+        !xml.contains("<a:t>1. first"),
+        "literal number in run text: {xml}"
+    );
+    assert_eq!(
+        shape_run_texts(&pptx, 1, "body-literal"),
+        vec!["alpha", "first", "second"]
+    );
+
+    let bytes = export_pptx(&session).expect("export");
+    let reimported = crate::pptx_import::import_pptx(&bytes).expect("import");
+    let re_body = reimported.slides[0]
+        .elements
+        .iter()
+        .find(|e| e.id == "body-literal")
+        .expect("reimported body");
+    assert_eq!(
+        re_body.paragraphs,
+        vec![
+            ListParagraph {
+                text: "alpha".into(),
+                style: ListStyle::Bullet,
+                indent_level: 0,
+            },
+            ListParagraph {
+                text: "first".into(),
+                style: ListStyle::Numbered,
+                indent_level: 0,
+            },
+            ListParagraph {
+                text: "second".into(),
+                style: ListStyle::Numbered,
+                indent_level: 0,
+            },
+        ]
+    );
+    assert_eq!(re_body.content, "• alpha\n1. first\n2. second");
+}
+
+#[test]
+fn bulleted_import_preserves_per_run_styling() {
+    let slide = concat!(
+        "<p:sld><p:cSld><p:spTree>",
+        "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Body 1\"/><p:cNvSpPr txBox=\"1\"/><p:nvPr/></p:nvSpPr>",
+        "<p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"914400\" cy=\"914400\"/></a:xfrm></p:spPr>",
+        "<p:txBody><a:bodyPr/><a:lstStyle/>",
+        "<a:p><a:pPr lvl=\"0\"><a:buChar char=\"•\"/></a:pPr><a:r><a:rPr b=\"1\"/><a:t>o</a:t></a:r><a:r><a:t>ne</a:t></a:r></a:p>",
+        "<a:p><a:pPr lvl=\"1\"><a:buChar char=\"•\"/></a:pPr><a:r><a:t>two</a:t></a:r></a:p>",
+        "</p:txBody></p:sp></p:spTree></p:cSld></p:sld>"
+    );
+    let mut archive = PackageArchive::new();
+    archive
+        .add(
+            "ppt/presentation.xml",
+            br#"<p:presentation><p:sldSz cx="12192000" cy="6858000"/></p:presentation>"#.to_vec(),
+        )
+        .expect("presentation part");
+    archive
+        .add("ppt/slides/slide1.xml", slide.as_bytes().to_vec())
+        .expect("slide part");
+    let doc = crate::pptx_import::import_pptx(&archive.to_bytes().expect("archive"))
+        .expect("import styled bulleted body");
+    let body = doc.slides[0]
+        .elements
+        .iter()
+        .find(|e| e.element_type == ElementType::BodyText)
+        .expect("body element");
+    assert_eq!(body.content, "• one\n  • two");
+    assert_eq!(
+        body.paragraphs,
+        vec![
+            ListParagraph {
+                text: "one".into(),
+                style: ListStyle::Bullet,
+                indent_level: 0,
+            },
+            ListParagraph {
+                text: "two".into(),
+                style: ListStyle::Bullet,
+                indent_level: 1,
+            },
+        ]
+    );
+    assert!(!body.runs.is_empty(), "styled runs must survive: {body:?}");
+    assert_eq!(
+        body.runs
+            .iter()
+            .map(|r| r.text.as_str())
+            .collect::<String>(),
+        body.content,
+        "runs joined must equal content so renderers draw prefixes once"
+    );
+    assert_eq!(body.runs[0].text, "• o");
+    assert_eq!(body.runs[0].bold, Some(true));
 }
 
 #[test]

@@ -621,10 +621,8 @@ fn parse_slide_shapes(
         }
 
         // Bullet levels and glyphs: keep them in the structured paragraph
-        // model, and render them through the editor's list text (`• ` with
-        // two-space indents) so they survive instead of flattening silently.
-        // Runs carry the raw text, so a bulleted body keeps its bullets in
-        // `content` and drops the runs that would draw them twice.
+        // model, rendered as list text (`• ` with two-space indents). Runs
+        // carry raw text, so prefix them to match, or drop them (list_text).
         let parsed_paragraphs = parse_shape_paragraphs(sp_xml, &element_type);
         let has_list = text.trim().is_empty()
             || parsed_paragraphs
@@ -633,7 +631,10 @@ fn parse_slide_shapes(
         let (content, paragraphs) = if has_list && !text.trim().is_empty() {
             let formatted = format_list_paragraphs(&parsed_paragraphs);
             if formatted != text {
-                runs.clear();
+                match crate::list_text::prefix_runs_for_paragraphs(&runs, &parsed_paragraphs) {
+                    Some(prefixed) => runs = prefixed,
+                    None => runs.clear(),
+                }
                 (formatted, parsed_paragraphs)
             } else {
                 (text, parsed_paragraphs)

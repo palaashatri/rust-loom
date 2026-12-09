@@ -79,3 +79,7 @@ export { LoomFontPicker } from "foundation/font_picker.slint";
 // footer and Esc/arrow/Tab handling; apps supply content and the
 // @children illustration only.
 export { LoomWelcomeGuide } from "foundation/welcome_guide.slint";
+
+// Shared caret mark + 530 ms blink policy (#96): apps resolve the mark
+// colour and geometry, the component owns the blink phase and poke-to-solid.
+export { LoomCaret } from "foundation/caret.slint";

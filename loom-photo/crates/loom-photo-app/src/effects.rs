@@ -1,9 +1,9 @@
 //! Nondestructive/undoable creative filters, tone curve, levels, 3-way grading, and geometry transforms.
 
 use loom_photo_core::{
-    apply_levels, rotate_image_arbitrary, ChromaticAberrationConfig, FilterSpec, LayerKind,
-    LensDistortionConfig, LevelsConfig, LiftGammaGain, PhotoSession, RgbaImage, SplitToningConfig,
-    ToneCurveLUT,
+    apply_levels, rotate_image_arbitrary, ChromaticAberrationConfig, FilterKind, FilterSpec,
+    LayerKind, LensDistortionConfig, LevelsConfig, LiftGammaGain, PhotoSession, RgbaImage,
+    SplitToningConfig, ToneCurveLUT,
 };
 
 fn mutate_active_pixel_layer<F>(session: &mut PhotoSession, op: F) -> Result<(), String>
@@ -184,6 +184,145 @@ pub(crate) fn apply_film_grain_filter(
         "Film Grain",
     );
     Ok(())
+}
+
+/// Panel model for stack filters: the effects sliders live-edit the
+/// selected filter entry (this module's `edit_active_filter_*`), while the
+/// Apply buttons only create a new entry and stay gated to a pixel layer
+/// being active. One coherent model, no Apply-as-update ambiguity.
+///
+/// The `checkpoint` flag mirrors the adjustment sliders: the caller passes
+/// `should_checkpoint_slider`'s verdict, so a whole slider drag (or one
+/// keyboard step) is a single undo entry. The checkpointing tick goes
+/// through the core `set_filter_spec`; later ticks in the same drag mutate
+/// the entry directly after validation. Fields a control does not own
+/// (noise seed, sharpen radius, ...) are preserved from the stored spec.
+fn edit_active_filter<F>(
+    session: &mut PhotoSession,
+    expected: FilterKind,
+    checkpoint: bool,
+    transform: F,
+) -> Result<bool, String>
+where
+    F: FnOnce(&FilterSpec) -> FilterSpec,
+{
+    let Some(active) = session.canvas.document.active_layer() else {
+        return Ok(false);
+    };
+    if active.locked || active.kind != LayerKind::Filter {
+        return Ok(false);
+    }
+    let Some(current) = active.filter_spec else {
+        return Ok(false);
+    };
+    if current.kind != expected {
+        return Ok(false);
+    }
+    let next = transform(&current);
+    next.validate()?;
+    if next == current {
+        return Ok(false);
+    }
+    if checkpoint {
+        let index = session.canvas.document.active_layer_index;
+        session.set_filter_spec(index, next)?;
+    } else {
+        let index = session.canvas.document.active_layer_index;
+        session.canvas.document.layers[index].filter_spec = Some(next);
+    }
+    Ok(true)
+}
+
+pub(crate) fn edit_active_filter_blur(
+    session: &mut PhotoSession,
+    radius: u32,
+    checkpoint: bool,
+) -> Result<bool, String> {
+    let radius = radius.min(24);
+    edit_active_filter(session, FilterKind::GaussianBlur, checkpoint, |current| {
+        FilterSpec { radius, ..*current }
+    })
+}
+
+pub(crate) fn edit_active_filter_sharpen(
+    session: &mut PhotoSession,
+    amount: f32,
+    checkpoint: bool,
+) -> Result<bool, String> {
+    let amount = amount.clamp(0.0, 3.0);
+    edit_active_filter(session, FilterKind::Sharpen, checkpoint, |current| {
+        FilterSpec {
+            strength: amount,
+            ..*current
+        }
+    })
+}
+
+pub(crate) fn edit_active_filter_vignette(
+    session: &mut PhotoSession,
+    strength: f32,
+    midpoint: f32,
+    feather: f32,
+    checkpoint: bool,
+) -> Result<bool, String> {
+    let (strength, midpoint, feather) = (
+        strength.clamp(0.0, 1.0),
+        midpoint.clamp(0.0, 1.0),
+        feather.clamp(0.0, 1.0),
+    );
+    edit_active_filter(session, FilterKind::Vignette, checkpoint, |current| {
+        FilterSpec {
+            strength,
+            midpoint,
+            feather,
+            ..*current
+        }
+    })
+}
+
+pub(crate) fn edit_active_filter_noise(
+    session: &mut PhotoSession,
+    amount: f32,
+    colored: bool,
+    checkpoint: bool,
+) -> Result<bool, String> {
+    let amount = amount.clamp(0.0, 1.0);
+    edit_active_filter(session, FilterKind::Noise, checkpoint, |current| {
+        FilterSpec {
+            strength: amount,
+            colored,
+            ..*current
+        }
+    })
+}
+
+/// Short parameter readout for a filter layer row, e.g. `Blur · r2`.
+pub(crate) fn filter_param_summary(spec: &FilterSpec) -> String {
+    let pct = |v: f32| (v.clamp(0.0, 1.0) * 100.0).round() as i32;
+    match spec.kind {
+        FilterKind::GaussianBlur => format!("Gaussian Blur · r{}", spec.radius),
+        FilterKind::Sharpen => format!("Sharpen · {:.2}x", spec.strength),
+        FilterKind::Vignette => format!(
+            "Vignette · {}% · m{} f{}",
+            pct(spec.strength),
+            pct(spec.midpoint),
+            pct(spec.feather)
+        ),
+        FilterKind::Noise => format!(
+            "Noise · {}% {}",
+            pct(spec.strength),
+            if spec.colored { "color" } else { "mono" }
+        ),
+    }
+}
+
+/// Layer-row kind label: filter entries carry their live parameters so the
+/// stack stays legible without selecting each entry.
+pub(crate) fn layer_row_kind_label(layer: &loom_photo_core::Layer) -> String {
+    match (&layer.kind, layer.filter_spec) {
+        (LayerKind::Filter, Some(spec)) => filter_param_summary(&spec),
+        _ => crate::layer_kind_label(layer).to_string(),
+    }
 }
 
 pub(crate) fn apply_split_toning_filter(

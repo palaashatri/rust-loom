@@ -3139,6 +3139,7 @@ dependencies = [
 name = "loom-photo-core"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "image",
  "loom-color",
  "loom-document",

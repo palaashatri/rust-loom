@@ -1,22 +1,29 @@
-//! Camera RAW subset: uncompressed DNG develop to 8-bit sRGB.
+//! Camera RAW subset: DNG develop to 8-bit sRGB.
 //!
 //! Supported on read: little- or big-endian TIFF/DNG, 8- or 16-bit samples,
-//! compression 1 (uncompressed) only, strip or tile organization, single-plane
-//! CFA mosaics (Photometric 328 / LinearRaw 34892) and 3-sample linear RGB,
-//! CFA repeat patterns with R/G/B codes, BlackLevel/WhiteLevel (scalar,
-//! per-pattern-cell, or per-plane), AsShotNeutral white-balance gains,
-//! ActiveArea and DefaultCropOrigin/DefaultCropSize. Develop is black-level
-//! subtract, white-level normalize, white balance, simple bilinear demosaic
-//! (average of same-colour neighbours), then sRGB gamma encoding.
+//! compression 1 (uncompressed), 8/32946 (Deflate, TIFF Predictor 1 none or
+//! 2 horizontal differencing), and 7 (lossless JPEG, ITU T.81 SOF3, single
+//! interleaved scan per strip/tile, predictors 0-7, restart markers),
+//! strip or tile organization, single-plane CFA mosaics (Photometric 328 /
+//! LinearRaw 34892) and 3-sample linear RGB, CFA repeat patterns with R/G/B
+//! codes, BlackLevel/WhiteLevel (scalar, per-pattern-cell, or per-plane),
+//! AsShotNeutral white-balance gains, ActiveArea and
+//! DefaultCropOrigin/DefaultCropSize. Develop is black-level subtract,
+//! white-level normalize, white balance, simple bilinear demosaic (average
+//! of same-colour neighbours), then sRGB gamma encoding.
 //!
 //! Not applied: ColorMatrix/camera-to-XYZ conversion (parsed into metadata
-//! only), highlight recovery, noise reduction, lens corrections, and any
-//! lossy/lossless-JPEG or deflate compression. CR2/CR3/NEF/ARW proprietary
-//! files are detected by extension or header where a reliable signature
-//! exists and return a clear unsupported-format error; they are never faked.
+//! only), highlight recovery, noise reduction, and lens corrections. Lossy
+//! JPEG (34892), JPEG 2000 (34712), LZW and other compressions error
+//! cleanly. CR2/CR3/NEF/ARW proprietary files are detected by extension or
+//! header where a reliable signature exists and return a clear
+//! unsupported-format error; they are never faked.
 
 use crate::{RgbaImage, MAX_REFERENCE_PIXELS};
 use std::collections::BTreeMap;
+
+mod inflate;
+mod ljpeg;
 
 /// Metadata produced while developing a DNG.
 #[derive(Debug, Clone, PartialEq)]
@@ -310,7 +317,7 @@ pub fn proprietary_raw_kind(bytes: &[u8], extension: Option<&str>) -> Option<&'s
 /// Clear error text for a proprietary RAW kind this subset cannot decode.
 pub fn unsupported_raw_message(kind: &str) -> String {
     format!(
-        "unsupported proprietary camera RAW format '{kind}': Loom Photo supports uncompressed DNG (CFA mosaic or linear RGB, strips or tiles, 8/16-bit) in this subset; convert {kind} to DNG with the camera vendor tool or Adobe DNG Converter first"
+        "unsupported proprietary camera RAW format '{kind}': Loom Photo supports DNG (uncompressed, Deflate, or lossless-JPEG; CFA mosaic or linear RGB, strips or tiles, 8/16-bit) in this subset; convert {kind} to DNG with the camera vendor tool or Adobe DNG Converter first"
     )
 }
 
@@ -327,9 +334,11 @@ fn srgb_encode(linear: f32) -> u8 {
 fn compression_name(code: u32) -> &'static str {
     match code {
         1 => "uncompressed",
-        8 => "LZW",
-        32946 => "Deflate",
-        34712 => "lossless JPEG",
+        5 => "LZW",
+        7 => "lossless JPEG",
+        8 | 32946 => "Deflate",
+        34712 => "JPEG 2000",
+        34892 => "lossy JPEG",
         _ => "unknown",
     }
 }
@@ -365,7 +374,79 @@ fn decode_sample_bytes(
     Ok(())
 }
 
-/// Develops an uncompressed DNG to an 8-bit sRGB image with metadata.
+/// Decodes one strip/tile chunk of `want` samples at `bits` per sample.
+/// `count` is the on-disk byte count (compressed size for Compression 7/8).
+/// `row_samples` is the sample stride of one row inside the chunk (image or
+/// tile width times SamplesPerPixel), used only for Deflate Predictor=2.
+#[allow(clippy::too_many_arguments)]
+fn decode_chunk(
+    data: &[u8],
+    little: bool,
+    offset: usize,
+    count: usize,
+    want: usize,
+    bits: u32,
+    compression: u32,
+    predictor: u32,
+    row_samples: usize,
+    spp: u32,
+    ctx: &str,
+) -> Result<Vec<u32>, String> {
+    match compression {
+        1 => {
+            if count * 8 < want * bits as usize {
+                return Err(format!(
+                    "{ctx} declares {count} bytes but {want} samples are needed"
+                ));
+            }
+            let mut out = Vec::with_capacity(want);
+            decode_sample_bytes(data, little, offset, want, bits, &mut out, ctx)?;
+            Ok(out)
+        }
+        8 | 32946 => {
+            let slice = data
+                .get(offset..offset + count)
+                .ok_or_else(|| format!("truncated compressed sample data ({ctx})"))?;
+            let want_bytes = want
+                .checked_mul((bits / 8) as usize)
+                .ok_or("sample byte count overflow")?;
+            let raw = inflate::inflate_zlib(slice, want_bytes, ctx)?;
+            let mut out = Vec::with_capacity(want);
+            if bits == 8 {
+                out.extend(raw.iter().map(|&b| b as u32));
+            } else {
+                for pair in raw.chunks_exact(2) {
+                    out.push(if little {
+                        u16::from_le_bytes([pair[0], pair[1]]) as u32
+                    } else {
+                        u16::from_be_bytes([pair[0], pair[1]]) as u32
+                    });
+                }
+            }
+            if predictor == 2 {
+                inflate::undo_horizontal_predictor(
+                    &mut out,
+                    row_samples,
+                    spp as usize,
+                    bits,
+                );
+            }
+            Ok(out)
+        }
+        7 => {
+            let slice = data
+                .get(offset..offset + count)
+                .ok_or_else(|| format!("truncated compressed sample data ({ctx})"))?;
+            ljpeg::decode_lossless_jpeg(slice, want, bits, ctx)
+        }
+        _ => Err(format!(
+            "unsupported DNG compression {compression} ({}); subset supports uncompressed (1), lossless JPEG (7), and Deflate (8) only",
+            compression_name(compression)
+        )),
+    }
+}
+
+/// Develops a DNG to an 8-bit sRGB image with metadata.
 pub fn decode_dng_detailed(bytes: &[u8]) -> Result<DngImage, String> {
     let mut warnings: Vec<String> = Vec::new();
     let Some(little) = tiff_little_endian(bytes) else {
@@ -420,17 +501,36 @@ pub fn decode_dng_detailed(bytes: &[u8]) -> Result<DngImage, String> {
     let compression = tag_u32(259)?
         .and_then(|v| v.first().copied())
         .unwrap_or(1.0) as u32;
-    if compression != 1 {
+    if !matches!(compression, 1 | 7 | 8 | 32946) {
         return Err(format!(
-            "unsupported DNG compression {compression} ({}); subset supports uncompressed (1) only",
+            "unsupported DNG compression {compression} ({}); subset supports uncompressed (1), lossless JPEG (7), and Deflate (8) only",
             compression_name(compression)
         ));
     }
-    if let Some(predictor) = tag_u32(317)?.and_then(|v| v.first().copied()) {
-        if predictor > 1.0 {
-            return Err(format!(
-                "unsupported TIFF Predictor {predictor}; subset supports no prediction (uncompressed)"
-            ));
+    let predictor = tag_u32(317)?
+        .and_then(|v| v.first().copied())
+        .unwrap_or(1.0) as u32;
+    match compression {
+        8 | 32946 => {
+            if predictor != 1 && predictor != 2 {
+                return Err(format!(
+                    "unsupported TIFF Predictor {predictor} for Deflate; subset supports 1 (none) and 2 (horizontal differencing)"
+                ));
+            }
+        }
+        7 => {
+            if predictor != 1 {
+                return Err(format!(
+                    "TIFF Predictor {predictor} is not valid with lossless JPEG compression (7); the predictor is selected inside the JPEG stream"
+                ));
+            }
+        }
+        _ => {
+            if predictor != 1 {
+                return Err(format!(
+                    "unsupported TIFF Predictor {predictor}; subset supports no prediction (uncompressed)"
+                ));
+            }
         }
     }
     if let Some(planar) = tag_u32(284)?.and_then(|v| v.first().copied()) {
@@ -506,21 +606,20 @@ pub fn decode_dng_detailed(bytes: &[u8]) -> Result<DngImage, String> {
         for (i, (&off, &count)) in offsets.iter().zip(counts.iter()).enumerate() {
             let rows_here = rows_per_strip.min((mosaic_h as usize).saturating_sub(next_row));
             let want = rows_here * mosaic_w as usize * spp as usize;
-            if count as usize * 8 < want * bits as usize {
-                return Err(format!(
-                    "strip {i} declares {} bytes but {} samples are needed",
-                    count as usize, want
-                ));
-            }
-            decode_sample_bytes(
+            let decoded = decode_chunk(
                 bytes,
                 little,
                 off as usize,
+                count as usize,
                 want,
                 bits,
-                &mut samples,
+                compression,
+                predictor,
+                mosaic_w as usize * spp as usize,
+                spp,
                 &format!("strip {i}"),
             )?;
+            samples.extend(decoded);
             next_row += rows_here;
         }
         if next_row < mosaic_h as usize {
@@ -555,20 +654,17 @@ pub fn decode_dng_detailed(bytes: &[u8]) -> Result<DngImage, String> {
         samples = vec![0u32; expected_samples];
         let tile_samples = tile_w * tile_h * spp as usize;
         for (idx, (&off, &count)) in offsets.iter().zip(counts.iter()).enumerate() {
-            if count as usize * 8 < tile_samples * bits as usize {
-                return Err(format!(
-                    "tile {idx} declares {} bytes but {tile_samples} samples are needed",
-                    count as usize
-                ));
-            }
-            let mut tile: Vec<u32> = Vec::with_capacity(tile_samples);
-            decode_sample_bytes(
+            let tile = decode_chunk(
                 bytes,
                 little,
                 off as usize,
+                count as usize,
                 tile_samples,
                 bits,
-                &mut tile,
+                compression,
+                predictor,
+                tile_w * spp as usize,
+                spp,
                 &format!("tile {idx}"),
             )?;
             let (tx, ty) = (idx % tiles_across, idx / tiles_across);
@@ -796,7 +892,7 @@ pub fn decode_dng_detailed(bytes: &[u8]) -> Result<DngImage, String> {
                 let x = crop_left as usize + ox;
                 let own = color_at(x, y);
                 let idx = oy * ncw + ox;
-                for c in 0..3 {
+                for (c, &gain) in gains.iter().enumerate() {
                     let value = if c == own {
                         norm_at(ox, oy)
                     } else {
@@ -830,7 +926,7 @@ pub fn decode_dng_detailed(bytes: &[u8]) -> Result<DngImage, String> {
                         }
                         found.unwrap_or(0.0)
                     };
-                    image.pixels[idx * 4 + c] = srgb_encode(value * gains[c]);
+                    image.pixels[idx * 4 + c] = srgb_encode(value * gain);
                 }
                 image.pixels[idx * 4 + 3] = 255;
             }
@@ -880,7 +976,7 @@ fn check_count(w: u32, h: u32) -> Result<usize, String> {
     Ok(pixels)
 }
 
-/// Develops an uncompressed DNG to an 8-bit sRGB image.
+/// Develops a DNG (uncompressed, Deflate, or lossless JPEG) to 8-bit sRGB.
 pub fn decode_dng(bytes: &[u8]) -> Result<RgbaImage, String> {
     Ok(decode_dng_detailed(bytes)?.image)
 }
@@ -895,11 +991,11 @@ pub fn decode_raw(bytes: &[u8], extension: Option<&str>) -> Result<RgbaImage, St
     }
     if tiff_little_endian(bytes).is_some() {
         return Err(
-            "TIFF file without DNG raw tags is not supported as camera RAW; supported: uncompressed DNG (CFA mosaic or linear RGB)"
+            "TIFF file without DNG raw tags is not supported as camera RAW; supported: DNG (uncompressed/Deflate/lossless JPEG, CFA mosaic or linear RGB)"
                 .into(),
         );
     }
-    Err("not a DNG or known proprietary RAW file; supported RAW input: uncompressed DNG".into())
+    Err("not a DNG or known proprietary RAW file; supported RAW input: DNG (uncompressed/Deflate/lossless JPEG)".into())
 }
 
 /// Sniffing raster decoder used by the core import path: PSD (merged or
@@ -917,7 +1013,7 @@ pub fn decode_raster_any(bytes: &[u8], extension: Option<&str>) -> Result<RgbaIm
     }
     if tiff_little_endian(bytes).is_some() {
         return Err(
-            "TIFF file without DNG raw tags is not supported; supported: uncompressed DNG, PSD, PNG, JPEG, WebP"
+            "TIFF file without DNG raw tags is not supported; supported: DNG (uncompressed/Deflate/lossless JPEG), PSD, PNG, JPEG, WebP"
                 .into(),
         );
     }
@@ -946,6 +1042,10 @@ mod tests {
     struct Opts {
         little: bool,
         compression: u16,
+        /// TIFF Predictor for Deflate (1/2); lossless-JPEG predictor for Compression=7.
+        predictor: u16,
+        /// DRI restart interval for the lossless-JPEG test encoder (0 = none).
+        restart_interval: u32,
         black: u16,
         white: u32,
         neutrals: Option<[(u32, u32); 3]>,
@@ -961,6 +1061,8 @@ mod tests {
             Self {
                 little: true,
                 compression: 1,
+                predictor: 1,
+                restart_interval: 0,
                 black: 0,
                 white: 65535,
                 neutrals: Some([(1, 1), (1, 1), (1, 1)]),
@@ -1087,6 +1189,66 @@ mod tests {
         }
     }
 
+    fn blob_u16s(blob: &[u8], little: bool) -> Vec<u16> {
+        blob.chunks_exact(2)
+            .map(|c| {
+                if little {
+                    u16::from_le_bytes([c[0], c[1]])
+                } else {
+                    u16::from_be_bytes([c[0], c[1]])
+                }
+            })
+            .collect()
+    }
+
+    fn u16s_blob(samples: &[u16], little: bool) -> Vec<u8> {
+        let mut blob = Vec::with_capacity(samples.len() * 2);
+        for &v in samples {
+            blob.extend_from_slice(&enc16(v, little));
+        }
+        blob
+    }
+
+    /// Re-encodes raw sample blobs under the compression named by `opts`
+    /// (Deflate via flate2, lossless JPEG via the ljpeg test encoder).
+    fn transform_blobs(blobs: Vec<Vec<u8>>, opts: &Opts, row_len: usize) -> Vec<Vec<u8>> {
+        use std::io::Write;
+        blobs
+            .into_iter()
+            .map(|blob| match opts.compression {
+                8 | 32946 => {
+                    let mut samples = blob_u16s(&blob, opts.little);
+                    if opts.predictor == 2 {
+                        for row in samples.chunks_exact_mut(row_len) {
+                            let mut prev = row[0];
+                            for v in &mut row[1..] {
+                                let cur = *v;
+                                *v = cur.wrapping_sub(prev);
+                                prev = cur;
+                            }
+                        }
+                    }
+                    let raw = u16s_blob(&samples, opts.little);
+                    let mut encoder =
+                        flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+                    encoder.write_all(&raw).expect("zlib test encode");
+                    encoder.finish().expect("zlib test finish")
+                }
+                7 => {
+                    let samples = blob_u16s(&blob, opts.little);
+                    super::ljpeg::test_encoder::encode(
+                        &samples,
+                        row_len,
+                        16,
+                        opts.predictor as u32,
+                        opts.restart_interval,
+                    )
+                }
+                _ => blob,
+            })
+            .collect()
+    }
+
     fn build_dng(
         w: u32,
         h: u32,
@@ -1096,7 +1258,12 @@ mod tests {
         opts: &Opts,
     ) -> Vec<u8> {
         let little = opts.little;
-        let (blobs, dim_a, dim_b, _unused) = build_blobs(w, h, samples, little, opts.layout);
+        let (raw_blobs, dim_a, dim_b, _unused) = build_blobs(w, h, samples, little, opts.layout);
+        let row_len = match opts.layout {
+            Layout::Strips { .. } => w as usize,
+            Layout::Tiles { tile_w, .. } => tile_w as usize,
+        };
+        let blobs = transform_blobs(raw_blobs, opts, row_len);
         let is_tiles = matches!(opts.layout, Layout::Tiles { .. });
         struct Entry {
             tag: u16,
@@ -1156,6 +1323,9 @@ mod tests {
             ),
         );
         push_entry(&mut entries, 284, 3, value_u16s(&[1], little));
+        if opts.predictor != 1 && opts.compression != 7 {
+            push_entry(&mut entries, 317, 3, value_u16s(&[opts.predictor], little));
+        }
         push_entry(
             &mut entries,
             33421,
@@ -1383,7 +1553,8 @@ mod tests {
     }
 
     #[test]
-    fn compressed_dng_errors_cleanly() {
+    fn unsupported_compression_errors_cleanly() {
+        // 34712 is JPEG 2000 (not lossless JPEG); still rejected by name.
         let samples = vec![1000u16; 16];
         let opts = Opts {
             compression: 34712,
@@ -1391,9 +1562,130 @@ mod tests {
         };
         let bytes = build_dng(4, 4, (2, 2), &RGGB, &samples, &opts);
         let err = decode_dng(&bytes).unwrap_err();
+        assert!(err.contains("34712") && err.contains("JPEG 2000"), "{err}");
+    }
+
+    fn gradient(w: u32, h: u32) -> Vec<u16> {
+        let mut samples = Vec::with_capacity((w * h) as usize);
+        for y in 0..h {
+            for x in 0..w {
+                samples.push((x * 6000 + y * 1000).min(65000) as u16);
+            }
+        }
+        samples
+    }
+
+    #[test]
+    fn deflate_strip_matches_uncompressed() {
+        let samples = gradient(8, 4);
+        let plain = build_dng(8, 4, (2, 2), &RGGB, &samples, &Opts::default());
+        for predictor in [1u16, 2] {
+            let opts = Opts {
+                compression: 8,
+                predictor,
+                ..Opts::default()
+            };
+            let bytes = build_dng(8, 4, (2, 2), &RGGB, &samples, &opts);
+            assert_eq!(
+                decode_dng(&bytes).expect("deflate strip").pixels,
+                decode_dng(&plain).expect("plain strip").pixels,
+                "predictor {predictor}"
+            );
+        }
+    }
+
+    #[test]
+    fn deflate_tiles_with_predictor_match_uncompressed() {
+        let samples = gradient(8, 8);
+        let layout = Layout::Tiles {
+            tile_w: 4,
+            tile_h: 4,
+        };
+        let plain_opts = Opts {
+            layout,
+            ..Opts::default()
+        };
+        let plain = build_dng(8, 8, (2, 2), &RGGB, &samples, &plain_opts);
+        let opts = Opts {
+            compression: 32946,
+            predictor: 2,
+            ..plain_opts
+        };
+        let bytes = build_dng(8, 8, (2, 2), &RGGB, &samples, &opts);
+        assert_eq!(
+            decode_dng(&bytes).expect("deflate tiles").pixels,
+            decode_dng(&plain).expect("plain tiles").pixels
+        );
+    }
+
+    #[test]
+    fn lossless_jpeg_strip_matches_uncompressed() {
+        let samples = gradient(8, 4);
+        let plain = build_dng(8, 4, (2, 2), &RGGB, &samples, &Opts::default());
+        let opts = Opts {
+            compression: 7,
+            ..Opts::default()
+        };
+        let bytes = build_dng(8, 4, (2, 2), &RGGB, &samples, &opts);
+        assert_eq!(
+            decode_dng(&bytes).expect("lossless jpeg strip").pixels,
+            decode_dng(&plain).expect("plain strip").pixels
+        );
+    }
+
+    #[test]
+    fn lossless_jpeg_tiles_predictor7_restarts_match_uncompressed() {
+        let samples = gradient(8, 8);
+        let layout = Layout::Tiles {
+            tile_w: 4,
+            tile_h: 4,
+        };
+        let plain_opts = Opts {
+            layout,
+            ..Opts::default()
+        };
+        let plain = build_dng(8, 8, (2, 2), &RGGB, &samples, &plain_opts);
+        let opts = Opts {
+            compression: 7,
+            predictor: 7,
+            restart_interval: 5,
+            ..plain_opts
+        };
+        let bytes = build_dng(8, 8, (2, 2), &RGGB, &samples, &opts);
+        assert_eq!(
+            decode_dng(&bytes).expect("lossless jpeg tiles").pixels,
+            decode_dng(&plain).expect("plain tiles").pixels
+        );
+    }
+
+    #[test]
+    fn corrupt_deflate_and_truncated_ljpeg_error_cleanly() {
+        let samples = gradient(8, 4);
+        let opts = Opts {
+            compression: 8,
+            ..Opts::default()
+        };
+        let mut bytes = build_dng(8, 4, (2, 2), &RGGB, &samples, &opts);
+        // Corrupt the trailing zlib Adler-32 of the (single) strip blob.
+        let last = bytes.len() - 1;
+        bytes[last] ^= 0xFF;
+        assert!(decode_dng(&bytes).is_err(), "corrupt deflate must error");
+
+        // Truncated lossless-JPEG entropy data errors rather than panicking.
+        let stream = super::ljpeg::test_encoder::encode(&samples, 8, 16, 1, 0);
+        let cut = stream.len() / 2;
         assert!(
-            err.contains("34712") && err.contains("lossless JPEG"),
-            "{err}"
+            super::ljpeg::decode_lossless_jpeg(&stream[..cut], samples.len(), 16, "test").is_err(),
+            "truncated lossless JPEG must error"
+        );
+        // 8-bit precision path round-trips directly.
+        let small: Vec<u16> = vec![0, 40, 90, 200, 30, 60, 120, 255];
+        let stream8 = super::ljpeg::test_encoder::encode(&small, 4, 8, 4, 0);
+        let decoded =
+            super::ljpeg::decode_lossless_jpeg(&stream8, small.len(), 8, "test").expect("8-bit");
+        assert_eq!(
+            decoded,
+            small.iter().map(|&v| v as u32).collect::<Vec<u32>>()
         );
     }
 

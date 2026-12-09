@@ -221,6 +221,54 @@ mod tests {
     }
 
     #[test]
+    fn cv_and_newsletter_previews_do_not_promise_absent_columns() {
+        // #92: the CV card drew a sidebar column with an avatar circle and
+        // the Newsletter card drew two-column footer boxes, but both created
+        // documents are single-column flows with no table. The previews were
+        // corrected (not the documents) because neither template's identity
+        // is a two-column layout the editor can deliver as a typed block.
+        for (id, preview_kind) in [
+            (TemplateId::Cv, "cv"),
+            (TemplateId::Newsletter, "newsletter"),
+        ] {
+            let descriptor = id.descriptor();
+            assert_eq!(descriptor.preview_kind, preview_kind);
+            assert!(
+                !descriptor.has_table,
+                "{preview_kind} preview must not promise a table column"
+            );
+            let document = template_document(id);
+            assert!(
+                !document.blocks.iter().any(|block| block.is_chart()),
+                "{preview_kind} created document carries no chart the preview could promise"
+            );
+            assert!(
+                document
+                    .blocks
+                    .iter()
+                    .all(|block| block.kind != TABLE_BLOCK_KIND),
+                "{preview_kind} created document is a single-column flow, not a sidebar table"
+            );
+        }
+
+        // Pin the miniature artwork itself: no sidebar width, avatar inset or
+        // two-column footer loop may creep back into the backdrop.
+        let source = include_str!("../ui/template_previews.slint");
+        assert!(
+            !source.contains("sb-w"),
+            "CV preview backdrop must not draw a sidebar column"
+        );
+        assert!(
+            !source.contains("is-cv"),
+            "CV preview must not reserve a sidebar inset"
+        );
+        assert!(
+            !source.contains("for col in [0, 1]"),
+            "Newsletter preview backdrop must not draw two-column footer boxes"
+        );
+    }
+
+    #[test]
     fn newsletter_is_an_ordered_single_column_story_flow() {
         let document = template_document(TemplateId::Newsletter);
         assert_eq!(document.blocks.len(), 6);

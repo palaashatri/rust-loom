@@ -27,6 +27,11 @@ mod welcome_guide_probe_window {
     include!(concat!(env!("OUT_DIR"), "/welcome_guide_probe.rs"));
 }
 
+#[cfg(test)]
+mod caret_probe_window {
+    include!(concat!(env!("OUT_DIR"), "/caret_probe.rs"));
+}
+
 /// Icon names available on the shared [`Icon`] component, kept sorted so
 /// tooling and command metadata can validate icon references deterministically.
 pub const ICON_NAMES: &[&str] = &[
@@ -778,6 +783,113 @@ mod visual_tests {
         assert_eq!(
             leaked_pixels, 0,
             "long command rows must be clipped inside the palette surface"
+        );
+    }
+
+    #[test]
+    fn caret_blink_poke_and_freeze_contract() {
+        use super::caret_probe_window::CaretProbeWindow;
+        use std::time::Duration;
+
+        loom_test_support::capture::set_platform();
+        let window = CaretProbeWindow::new().expect("create caret probe");
+        window.set_probe_blink_enabled(true);
+        window.set_probe_blink_active(true);
+        window.set_probe_shown(true);
+
+        // Show the window so the blink timer starts running.
+        let _ = loom_test_support::capture::snapshot_component(&window, 400.0, 200.0, 1.0)
+            .expect("capture caret probe initial");
+        slint::platform::update_timers_and_animations();
+        assert!(window.get_probe_caret_on(), "caret starts solid");
+
+        // One 530 ms blink interval toggles the phase off.
+        std::thread::sleep(Duration::from_millis(560));
+        slint::platform::update_timers_and_animations();
+        assert!(
+            !window.get_probe_caret_on(),
+            "caret blinks off after one interval"
+        );
+
+        // Freeze the off phase and capture the bare paper at the caret mark.
+        window.set_probe_blink_enabled(false);
+        let off = loom_test_support::capture::snapshot_component(&window, 400.0, 200.0, 1.0)
+            .expect("capture caret off phase");
+
+        // Direct poke() makes it solid again, and the mark repaints.
+        window.invoke_poke_caret();
+        slint::platform::update_timers_and_animations();
+        assert!(window.get_probe_caret_on(), "poke() makes the caret solid");
+        caret_on_snapshot(&window, &off);
+
+        // The next interval would toggle it back off, but blink-enabled=false
+        // froze the timer: the phase stays solid (Writer's pixel-test pin).
+        std::thread::sleep(Duration::from_millis(560));
+        slint::platform::update_timers_and_animations();
+        assert!(
+            window.get_probe_caret_on(),
+            "blink-disabled caret stays frozen solid"
+        );
+
+        // Re-enable blinking, let it toggle off, then drive the poke-pulse
+        // binding Writer's repeater uses. The extra update registers the
+        // restarted timer's start time; the live event loop does this itself.
+        window.set_probe_blink_enabled(true);
+        slint::platform::update_timers_and_animations();
+        std::thread::sleep(Duration::from_millis(560));
+        slint::platform::update_timers_and_animations();
+        assert!(
+            !window.get_probe_caret_on(),
+            "re-enabled caret blinks off again"
+        );
+        window.set_probe_poke_pulse(1);
+        slint::platform::update_timers_and_animations();
+        assert!(
+            window.get_probe_caret_on(),
+            "poke-pulse makes the caret solid"
+        );
+
+        // blink-active=false also freezes the phase (host unfocused/disabled).
+        // Kick the timer loop so the stop registers before time advances.
+        window.set_probe_blink_active(false);
+        slint::platform::update_timers_and_animations();
+        std::thread::sleep(Duration::from_millis(560));
+        slint::platform::update_timers_and_animations();
+        assert!(
+            window.get_probe_caret_on(),
+            "inactive host freezes the caret phase"
+        );
+
+        // shown=false hides the mark without touching the blink phase.
+        window.set_probe_shown(false);
+        let hidden = loom_test_support::capture::snapshot_component(&window, 400.0, 200.0, 1.0)
+            .expect("capture caret hidden");
+        assert!(
+            window.get_probe_caret_on(),
+            "hiding does not change the blink phase"
+        );
+        assert_eq!(
+            hidden.get_pixel(20, 30),
+            off.get_pixel(20, 30),
+            "hidden caret draws nothing at the mark"
+        );
+    }
+
+    fn caret_on_snapshot(
+        window: &super::caret_probe_window::CaretProbeWindow,
+        off: &image::RgbaImage,
+    ) {
+        let on = loom_test_support::capture::snapshot_component(window, 400.0, 200.0, 1.0)
+            .expect("capture caret on phase");
+        assert_ne!(
+            on.get_pixel(20, 30),
+            off.get_pixel(20, 30),
+            "solid caret paints the mark"
+        );
+        assert_ne!(
+            on.get_pixel(20, 30),
+            &image::Rgba([255, 255, 255, 255]),
+            "caret mark paints over the paper"
         );
     }
 

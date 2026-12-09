@@ -646,6 +646,162 @@ fn pixelmator_pro_studio_callbacks_and_repair_tool() {
 }
 
 #[test]
+fn filter_panel_readback_and_live_edit_undo_as_one_drag_gesture() {
+    use slint::ComponentHandle as _;
+    let (app, state) = test_photo_app();
+    let studio = app.global::<crate::PhotoStudioState>();
+    let base_pixels = state
+        .session
+        .borrow()
+        .canvas
+        .layer_image("layer-bg")
+        .unwrap()
+        .pixels
+        .clone();
+
+    app.invoke_apply_blur(2);
+    let blur_idx: usize = 1;
+    app.invoke_select_layer(blur_idx as i32);
+    refresh_photo_with_state(&app, &state).expect("refresh after selecting filter");
+    assert_eq!(studio.get_active_filter_kind(), "Gaussian Blur");
+    assert_eq!(
+        studio.get_blur_radius(),
+        2.0,
+        "panel reads back stored radius"
+    );
+    let composite_r2 = state.session.borrow().canvas.composite().unwrap();
+
+    // One drag: two ticks, exactly one undo step back to the stored spec.
+    studio.invoke_slider_drag_started();
+    studio.invoke_filter_blur_changed(5.0);
+    studio.invoke_filter_blur_changed(7.0);
+    studio.invoke_slider_drag_ended();
+    {
+        let session = state.session.borrow();
+        assert_eq!(
+            session.canvas.document.layers[blur_idx].filter_spec,
+            Some(FilterSpec::gaussian_blur(7))
+        );
+        assert_eq!(studio.get_blur_radius(), 7.0, "read-back follows the edit");
+        assert_eq!(
+            session.canvas.layer_image("layer-bg").unwrap().pixels,
+            base_pixels,
+            "live edit must not bake into the base layer"
+        );
+        assert_ne!(session.canvas.composite().unwrap(), composite_r2);
+    }
+    // Layer row carries the live parameter readout.
+    {
+        use slint::Model as _;
+        let items = app.get_layer_items();
+        let row = items.row_data(blur_idx).expect("blur row");
+        assert_eq!(row.kind_label, "Gaussian Blur · r7");
+    }
+
+    assert!(
+        state.session.borrow_mut().undo(),
+        "one undo for the whole drag"
+    );
+    assert_eq!(
+        state.session.borrow().canvas.document.layers[blur_idx].filter_spec,
+        Some(FilterSpec::gaussian_blur(2)),
+        "undo restores the pre-drag parameters, not an intermediate tick"
+    );
+    assert!(state.session.borrow_mut().redo());
+    assert_eq!(
+        state.session.borrow().canvas.document.layers[blur_idx].filter_spec,
+        Some(FilterSpec::gaussian_blur(7))
+    );
+}
+
+#[test]
+fn filter_panel_edit_covers_sharpen_vignette_and_noise() {
+    use slint::ComponentHandle as _;
+    let (app, state) = test_photo_app();
+    let studio = app.global::<crate::PhotoStudioState>();
+    let spec_at = |state: &Rc<GuiState>, idx: usize| {
+        state.session.borrow().canvas.document.layers[idx]
+            .filter_spec
+            .expect("filter entry")
+    };
+
+    // Sharpen: strength read-back and live edit, radius preserved.
+    app.invoke_apply_sharpen(0.8);
+    app.invoke_select_layer(1);
+    refresh_photo_with_state(&app, &state).expect("refresh sharpen");
+    assert_eq!(studio.get_active_filter_kind(), "Sharpen");
+    assert!((studio.get_sharpen_amount() - 0.8).abs() < 1e-6);
+    studio.invoke_filter_sharpen_changed(1.5);
+    assert_eq!(spec_at(&state, 1), FilterSpec::sharpen(1.5));
+    assert!(state.session.borrow_mut().undo());
+    assert_eq!(spec_at(&state, 1), FilterSpec::sharpen(0.8));
+
+    // Vignette: strength/midpoint/feather all read back and edit together.
+    app.invoke_select_layer(0);
+    app.invoke_apply_vignette(0.4);
+    app.invoke_select_layer(2);
+    refresh_photo_with_state(&app, &state).expect("refresh vignette");
+    assert_eq!(studio.get_active_filter_kind(), "Vignette");
+    assert_eq!(studio.get_vignette_strength(), 40.0);
+    assert_eq!(studio.get_vignette_midpoint(), 45.0);
+    assert_eq!(studio.get_vignette_feather(), 45.0);
+    studio.invoke_filter_vignette_changed(60.0, 30.0, 70.0);
+    assert_eq!(
+        spec_at(&state, 2),
+        FilterSpec {
+            strength: 0.6,
+            midpoint: 0.3,
+            feather: 0.7,
+            ..FilterSpec::vignette(0.6)
+        }
+    );
+    assert!(state.session.borrow_mut().undo());
+    assert_eq!(spec_at(&state, 2), FilterSpec::vignette(0.4));
+
+    // Noise: amount/colored edit preserves the stored seed; a locked entry
+    // and a mismatched-kind slider are both no-ops.
+    app.invoke_select_layer(0);
+    app.invoke_apply_grain(0.2, false);
+    app.invoke_select_layer(3);
+    refresh_photo_with_state(&app, &state).expect("refresh noise");
+    assert_eq!(studio.get_active_filter_kind(), "Noise");
+    assert_eq!(studio.get_grain_amount(), 20.0);
+    assert!(!studio.get_grain_colored());
+    studio.invoke_filter_grain_changed(50.0, true);
+    assert_eq!(spec_at(&state, 3), FilterSpec::noise(0.5, true, 42));
+
+    let layer_count = state.session.borrow().canvas.document.layers.len();
+    studio.invoke_filter_blur_changed(9.0);
+    assert_eq!(
+        spec_at(&state, 3),
+        FilterSpec::noise(0.5, true, 42),
+        "blur slider must not edit a noise entry"
+    );
+    assert_eq!(
+        state.session.borrow().canvas.document.layers.len(),
+        layer_count,
+        "mismatched slider must not create an entry"
+    );
+
+    app.invoke_toggle_layer_lock();
+    studio.invoke_filter_grain_changed(90.0, false);
+    assert_eq!(
+        spec_at(&state, 3),
+        FilterSpec::noise(0.5, true, 42),
+        "locked filter entry rejects panel edits"
+    );
+    app.invoke_toggle_layer_lock();
+
+    refresh_photo_with_state(&app, &state).expect("refresh final");
+    {
+        use slint::Model as _;
+        let items = app.get_layer_items();
+        let row = items.row_data(3).expect("noise row");
+        assert_eq!(row.kind_label, "Noise · 50% color");
+    }
+}
+
+#[test]
 fn release_frame_bench_gate() {
     let enforce = std::env::var("LOOM_FRAME_BENCH").ok().as_deref() == Some("enforce");
     let (w, h) = if enforce { (3840, 2160) } else { (640, 360) };

@@ -1,0 +1,48 @@
+// Shared caret mark + blink policy (#96).
+//
+// Before this component Writer drew its own caret inline in the editor
+// repeater (530 ms blink timer, `caret-on` state, mark rectangle), so the
+// blink mechanics lived in the app instead of the foundation. The component
+// now owns exactly those mechanics once: the internal `caret-on` phase, the
+// ~530 ms repeating timer, and the solid-on-poke behaviour. Geometry is the
+// inherited Rectangle geometry (`x`/`y`/`width` = mark width/`height`) and
+// the resolved mark colour is the inherited `background`, so hosts keep full
+// control of colour rules (selection colour, high-contrast ink, page
+// appearance) and only delegate blink + drawing.
+//
+// `shown` is the host's gate beyond the blink phase (e.g. Writer only shows
+// the caret rect when it is the caret entry and the editor is focused or the
+// selection is collapsed); `blink-active` is the host's timer gate (e.g.
+// editor focused and enabled). When `blink-enabled` or `blink-active` is
+// false the timer stops and the phase freezes exactly as it was, mirroring
+// the original Writer pin used by pixel-comparison tests.
+export component LoomCaret inherits Rectangle {
+    in property <bool> shown: true;
+    in property <bool> blink-enabled: true;
+    in property <bool> blink-active: true;
+    // Incrementing this pulse pokes the caret solid. Hosts whose caret lives
+    // inside a repeater cannot address the repeated element from sibling
+    // handlers, so they bind a counter their edited/selection/focus handlers
+    // bump; `changed` then calls `poke()` below. Single-instance hosts may
+    // call `poke()` directly instead.
+    in property <int> poke-pulse: 0;
+    out property <bool> caret-on: true;
+
+    accessible-role: none;
+    visible: root.shown && root.caret-on;
+
+    /// Make the caret solid. Slint timers have no restart API, so this only
+    /// sets the phase on, exactly like the original Writer handlers did.
+    public function poke() {
+        root.caret-on = true;
+    }
+
+    // Standard ~530 ms caret blink, paused while the host is inactive.
+    Timer {
+        interval: 530ms;
+        running: root.blink-enabled && root.blink-active;
+        triggered => { root.caret-on = !root.caret-on; }
+    }
+
+    changed poke-pulse => { root.poke(); }
+}
