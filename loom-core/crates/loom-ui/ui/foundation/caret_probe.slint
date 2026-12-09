@@ -1,0 +1,32 @@
+import { Theme } from "../theme.slint";
+export { Theme } from "../theme.slint";
+import { LoomCaret } from "../foundation.slint";
+
+/// Test host for the shared LoomCaret: exposes the blink phase and lets Rust
+/// tests drive `poke()` directly, the `poke-pulse` binding Writer's repeater
+/// uses, and the blink-enabled/blink-active/shown gates.
+export component CaretProbeWindow inherits Window {
+    width: 400px;
+    height: 200px;
+    background: Theme.palette().canvas;
+
+    in-out property <bool> probe-blink-enabled: true;
+    in-out property <bool> probe-blink-active: true;
+    in-out property <bool> probe-shown: true;
+    in-out property <int> probe-poke-pulse: 0;
+    out property <bool> probe-caret-on: caret.caret-on;
+
+    public function poke-caret() { caret.poke(); }
+
+    caret := LoomCaret {
+        x: 20px;
+        y: 20px;
+        width: 2px;
+        height: 40px;
+        background: Theme.palette().ink;
+        shown: root.probe-shown;
+        blink-enabled: root.probe-blink-enabled;
+        blink-active: root.probe-blink-active;
+        poke-pulse: root.probe-poke-pulse;
+    }
+}
