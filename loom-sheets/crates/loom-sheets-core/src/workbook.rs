@@ -10,8 +10,8 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::{
-    collect_dep_targets, eval_context, eval_expr, parse_formula, parse_literal, CalcError, CellRef,
-    Expr, Sheet, Value,
+    collect_dep_targets, eval_context, eval_expr, parse_formula, parse_literal, BinOp, CalcError,
+    CellRef, Expr, Sheet, Value,
 };
 
 /// A node in the combined workbook dependency graph.
@@ -61,7 +61,11 @@ pub fn evaluate_workbook(sheets: &[Sheet]) -> Vec<HashMap<CellRef, Value>> {
             crate::data_tools::expand_named_ranges_in_formula(raw_body, &sheets[index].named_ranges)
         };
         match parse_formula(&body) {
-            Ok(formula) => {
+            Ok(mut formula) => {
+                // Literal cross-sheet INDIRECT targets become the static
+                // SheetCell/SheetRange nodes the foreign overlay below (and
+                // the dependency edges) already understand.
+                formula.root = rewrite_literal_cross_sheet_indirect(&formula.root, &names, index);
                 let mut local = HashSet::new();
                 let mut local_ranges = Vec::new();
                 collect_dep_targets(&formula.root, &mut local, &mut local_ranges);
@@ -597,6 +601,159 @@ fn collect_foreign_nodes(
             }
         }
         _ => {}
+    }
+}
+
+/// Rewrite literal cross-sheet `INDIRECT("Sheet!Ref")` calls into the static
+/// `SheetCell`/`SheetRange` nodes the workbook overlay resolves, applying the
+/// same used-range intersection and dense budgets as a typed cross-sheet
+/// reference. Only a string literal (or a `&` concatenation of literals)
+/// qualifies, and a present second argument must be a literal true A1-style.
+/// Malformed sheet-qualified text and unknown sheet names become `#REF!`.
+///
+/// Dynamic (non-literal) arguments are left untouched: same-sheet dynamic
+/// targets keep resolving through `functions_util::indirect_target`, while
+/// cross-sheet dynamic targets stay `#REF!` because the local lookup cannot
+/// serve another sheet. Own-sheet qualified literals are also left untouched
+/// so their sparse occupied-range aggregation path is preserved.
+fn rewrite_literal_cross_sheet_indirect(
+    root: &Expr,
+    names: &HashMap<String, usize>,
+    active: usize,
+) -> Expr {
+    match root {
+        Expr::Func { name, args } if name == "INDIRECT" => {
+            if let Some(rewritten) = literal_cross_sheet_indirect(root, names, active) {
+                return rewritten;
+            }
+            Expr::Func {
+                name: name.clone(),
+                args: args
+                    .iter()
+                    .map(|arg| rewrite_literal_cross_sheet_indirect(arg, names, active))
+                    .collect(),
+            }
+        }
+        Expr::Func { name, args } => Expr::Func {
+            name: name.clone(),
+            args: args
+                .iter()
+                .map(|arg| rewrite_literal_cross_sheet_indirect(arg, names, active))
+                .collect(),
+        },
+        Expr::Unary(inner) => Expr::Unary(Box::new(rewrite_literal_cross_sheet_indirect(
+            inner, names, active,
+        ))),
+        Expr::Binary { lhs, op, rhs } => Expr::Binary {
+            lhs: Box::new(rewrite_literal_cross_sheet_indirect(lhs, names, active)),
+            rhs: Box::new(rewrite_literal_cross_sheet_indirect(rhs, names, active)),
+            op: *op,
+        },
+        Expr::ArrayConst { rows } => Expr::ArrayConst {
+            rows: rows
+                .iter()
+                .map(|row| {
+                    row.iter()
+                        .map(|elem| rewrite_literal_cross_sheet_indirect(elem, names, active))
+                        .collect()
+                })
+                .collect(),
+        },
+        other => other.clone(),
+    }
+}
+
+/// Classify one whole `INDIRECT` call; see
+/// [`rewrite_literal_cross_sheet_indirect`] for the rules. `None` leaves the
+/// call on the existing local `INDIRECT` path.
+fn literal_cross_sheet_indirect(
+    call: &Expr,
+    names: &HashMap<String, usize>,
+    active: usize,
+) -> Option<Expr> {
+    let Expr::Func { name, args } = call else {
+        return None;
+    };
+    if name != "INDIRECT" {
+        return None;
+    }
+    if args.is_empty() || args.len() > 2 {
+        return None;
+    }
+    if let Some(second) = args.get(1) {
+        if !matches!(second, Expr::Missing) {
+            match literal_bool(second)? {
+                true => {}
+                false => {
+                    let text = literal_text(&args[0])?;
+                    return text
+                        .trim()
+                        .contains('!')
+                        .then_some(Expr::Error(CalcError::Ref));
+                }
+            }
+        }
+    }
+    let text = literal_text(&args[0])?;
+    let trimmed = text.trim();
+    if !trimmed.contains('!') {
+        return None;
+    }
+    match parse_formula(trimmed) {
+        Ok(parsed) => match &parsed.root {
+            Expr::SheetCell { sheet, cell } => match names.get(&sheet.to_ascii_lowercase()) {
+                Some(&target) if target != active => Some(Expr::SheetCell {
+                    sheet: sheet.clone(),
+                    cell: *cell,
+                }),
+                Some(_) => None,
+                None => Some(Expr::Error(CalcError::Ref)),
+            },
+            Expr::SheetRange { sheet, start, end } => {
+                match names.get(&sheet.to_ascii_lowercase()) {
+                    Some(&target) if target != active => Some(Expr::SheetRange {
+                        sheet: sheet.clone(),
+                        start: *start,
+                        end: *end,
+                    }),
+                    Some(_) => None,
+                    None => Some(Expr::Error(CalcError::Ref)),
+                }
+            }
+            _ => Some(Expr::Error(CalcError::Ref)),
+        },
+        Err(_) => Some(Expr::Error(CalcError::Ref)),
+    }
+}
+
+/// The constant text `expr` denotes when it is a literal or a `&`
+/// concatenation of literals, else `None` (a dynamic reference).
+fn literal_text(expr: &Expr) -> Option<String> {
+    match expr {
+        Expr::Text(text) => Some(text.clone()),
+        Expr::Number(n) => Some(Value::Number(*n).display()),
+        Expr::Bool(b) => Some(if *b { "TRUE" } else { "FALSE" }.to_string()),
+        Expr::Binary {
+            lhs,
+            op: BinOp::Concat,
+            rhs,
+        } => Some(format!("{}{}", literal_text(lhs)?, literal_text(rhs)?)),
+        _ => None,
+    }
+}
+
+/// The constant truth value of a literal second `INDIRECT` argument
+/// (A1-style flag), else `None` when dynamic or not coercible as a literal.
+fn literal_bool(expr: &Expr) -> Option<bool> {
+    match expr {
+        Expr::Bool(b) => Some(*b),
+        Expr::Number(n) => Some(*n != 0.0),
+        Expr::Text(text) => match text.trim().to_ascii_uppercase().as_str() {
+            "TRUE" => Some(true),
+            "FALSE" => Some(false),
+            _ => None,
+        },
+        _ => None,
     }
 }
 
