@@ -271,13 +271,23 @@ fn test_cell_format_and_undo() {
         "$1200.00",
     );
     assert!(committed);
-    assert_eq!(state.current.borrow().raw(cell), Some("$1200.00"));
+    // Typed currency is stored as the numeric value (1200) with Currency
+    // format (#101), not as literal "$1200.00" text.
+    assert_eq!(state.current.borrow().raw(cell), Some("1200"));
+    assert_eq!(
+        state.current.borrow().cell_style(cell).number_format,
+        loom_sheets_core::NumberFormat::Currency
+    );
     assert_eq!(state.undo_stack.borrow().len(), 1);
 
     // Undo formatting
     let tx = state.undo_stack.borrow_mut().pop().unwrap();
     tx.revert(&mut state.current.borrow_mut());
     assert_eq!(state.current.borrow().raw(cell), Some("1200"));
+    assert_eq!(
+        state.current.borrow().cell_style(cell).number_format,
+        loom_sheets_core::NumberFormat::General
+    );
 }
 
 #[test]
