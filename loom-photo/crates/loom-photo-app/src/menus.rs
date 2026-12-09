@@ -4,8 +4,8 @@ use slint::ComponentHandle;
 
 use crate::{rebuild_palette, set_status, GuiState, PhotoApp};
 use loom_desktop::{
-    build_standard_menu_bar, CommandAction, CommandStateProjection, DesktopError, Menu, MenuBar,
-    MenuBarService, MenuItem, MenuShortcut, NativeMenuBar,
+    build_standard_menu_bar, CommandAction, CommandState, CommandStateProjection, DesktopError,
+    Menu, MenuBar, MenuBarService, MenuItem, MenuShortcut, NativeMenuBar,
 };
 
 pub(crate) const SUPPORTED_COMMANDS: &[&str] = &[
@@ -76,6 +76,9 @@ pub(crate) const SUPPORTED_COMMANDS: &[&str] = &[
     "theme.solarized-light",
     "theme.system",
     "app.palette",
+    "help.welcome_guide",
+    "help.shortcuts",
+    "help.about",
 ];
 
 pub(crate) fn build_photo_menu_bar(app: &PhotoApp) -> MenuBar {
@@ -191,6 +194,25 @@ pub(crate) fn build_photo_menu_bar(app: &PhotoApp) -> MenuBar {
             ),
         ],
     );
+    // Help menu: Welcome Guide, Keyboard Shortcuts (opens the command
+    // palette), and About are wired end-to-end; the standard documentation
+    // and feedback entries stay disabled, as in Sheets/Writer.
+    menu_bar.apply_command_state(
+        &CommandState::action("help.shortcuts", "Keyboard Shortcuts")
+            .with_shortcut(MenuShortcut::primary_shift("P")),
+    );
+    if let Some(help) = menu_bar.menus.iter_mut().find(|menu| menu.title == "Help") {
+        help.items.insert(
+            0,
+            MenuItem::action_with_shortcut(
+                "help.welcome_guide",
+                "Welcome Guide",
+                MenuShortcut::primary_shift("/"),
+            ),
+        );
+        help.items
+            .push(MenuItem::action("help.about", "About Loom Photo"));
+    }
     menu_bar.disable_items_except(SUPPORTED_COMMANDS.iter().copied());
     for menu in &mut menu_bar.menus {
         for item in &mut menu.items {
@@ -381,7 +403,13 @@ pub(crate) fn dispatch_command(app: &PhotoApp, id: &str) -> bool {
         id if id.starts_with("theme.") => {
             app.invoke_apply_theme((&id["theme.".len()..]).into());
         }
-        "app.palette" => app.invoke_open_palette(),
+        "app.palette" | "help.shortcuts" => app.invoke_open_palette(),
+        "help.welcome_guide" => app.global::<crate::PhotoWelcomeGuideState>().set_open(true),
+        "help.about" => {
+            let about = app.global::<crate::PhotoAboutState>();
+            about.set_version(env!("CARGO_PKG_VERSION").into());
+            about.set_open(true);
+        }
         _ => return false,
     }
     true
@@ -457,6 +485,9 @@ pub(crate) fn is_photo_menu_command(id: &str) -> bool {
             | "theme.solarized-light"
             | "theme.system"
             | "app.palette"
+            | "help.welcome_guide"
+            | "help.shortcuts"
+            | "help.about"
     )
 }
 

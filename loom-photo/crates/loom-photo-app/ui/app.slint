@@ -12,6 +12,7 @@ export { Theme, ResponsivePolicy } from "theme.slint";
 export { PhotoStudioState } from "studio_state.slint";
 export { PhotoStartHubState } from "start_hub.slint";
 export { PhotoWelcomeGuideState } from "welcome_guide.slint";
+export { PhotoAboutState } from "about_dialog.slint";
 export { PhotoColorPickerState } from "color_picker_popover.slint";
 export { LocalMenu, LocalMenuEntry, LoomToasts, LoomToastItem, LoomPerfHudState, LoomPanelLayout } from "foundation.slint";
 export component PhotoApp inherits Window {
@@ -119,6 +120,8 @@ export component PhotoApp inherits Window {
       if (root.local-menu-visible && menu-idx >= 0) { root.local-menu-open-index = menu-idx; return accept; }
       let primary = event.modifiers.control || event.modifiers.meta;
       if (primary && (event.text == Key.K || event.text == "k" || event.text == "K")) { root.open-palette(); return accept; }
+      if (primary && event.modifiers.shift && (event.text == "p" || event.text == "P")) { root.open-palette(); return accept; }
+      if (primary && (event.text == "?" || (event.modifiers.shift && event.text == "/"))) { PhotoStudioState.show-welcome-guide(); return accept; }
       if (primary && event.modifiers.shift && (event.text == "z" || event.text == "Z")) { if (root.can-redo) { root.redo(); } return accept; }
       if (primary && (event.text == "z" || event.text == "Z")) { if (root.can-undo) { root.undo(); } return accept; }
       if (primary && event.modifiers.shift && (event.text == "s" || event.text == "S")) { root.save-as-project(); return accept; }

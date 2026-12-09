@@ -1,0 +1,62 @@
+import { LoomButton } from "foundation.slint";
+import { Theme } from "theme.slint";
+
+export global PhotoAboutState {
+    in-out property <bool> open: false;
+    in-out property <string> version: "";
+}
+
+export component PhotoAboutModal inherits Rectangle {
+    in property <bool> open: PhotoAboutState.open;
+    width: 100%;
+    height: 100%;
+    visible: root.open;
+    background: Theme.palette().scrim;
+
+    TouchArea { clicked => { PhotoAboutState.open = false; } }
+
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: min(440px, parent.width - 48px);
+        height: 280px;
+        border-radius: Theme.tokens.metrics.radius-large;
+        background: Theme.palette().surface-raised;
+        border-width: 1px;
+        border-color: Theme.palette().border;
+        drop-shadow-blur: 24px;
+        drop-shadow-color: #00000040;
+
+        VerticalLayout {
+            padding: Theme.tokens.space.lg;
+            spacing: Theme.tokens.space.md;
+
+            Text {
+                text: "About Loom Photo";
+                font-size: Theme.type.title;
+                font-weight: 700;
+                color: Theme.palette().ink;
+            }
+            if PhotoAboutState.version != "" : Text {
+                text: "Version " + PhotoAboutState.version;
+                font-size: Theme.type.caption;
+                color: Theme.palette().ink-secondary;
+            }
+            Text {
+                text: "Layer-based raster and image design with non-destructive adjustments and local-first .loomphoto projects.";
+                font-size: Theme.type.body;
+                color: Theme.palette().ink;
+                wrap: word-wrap;
+                vertical-stretch: 1;
+            }
+            HorizontalLayout {
+                alignment: end;
+                LoomButton {
+                    label: "OK";
+                    variant: "primary";
+                    clicked => { PhotoAboutState.open = false; }
+                }
+            }
+        }
+    }
+}
