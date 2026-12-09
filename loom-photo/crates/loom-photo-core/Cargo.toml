@@ -15,3 +15,5 @@ serde_json.workspace = true
 loom-vision-core.workspace = true
 
 image.workspace = true
+# Already resolved in loom-photo/Cargo.lock (1.1.9, pure-Rust miniz_oxide backend).
+flate2 = "1.1.9"

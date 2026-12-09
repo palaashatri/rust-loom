@@ -21,12 +21,9 @@ export component PhotoEffectsPanel inherits VerticalLayout {
     in-out property <float> shape-stroke: 2.0;
 
     in-out property <float> free-rotate-deg: 0.0;
-    in-out property <float> blur-radius: 2.0;
-    in-out property <float> sharpen-amount: 1.0;
+    // Blur/sharpen/vignette/grain values live in PhotoStudioState so Rust
+    // refresh can read the selected filter entry's spec back into them.
     in-out property <float> highpass-radius: 2.0;
-    in-out property <float> vignette-strength: 45.0;
-    in-out property <float> grain-amount: 25.0;
-    in-out property <bool> grain-colored: false;
     in-out property <float> lens-distortion: -12.0;
     in-out property <float> ca-shift: 2.0;
 
@@ -128,19 +125,81 @@ export component PhotoEffectsPanel inherits VerticalLayout {
     LoomButton { label: "Apply Rotate"; size: "sm"; enabled: root.active-is-pixel; clicked => { root.rotate-arbitrary(root.free-rotate-deg); } }
 
     LoomSectionHeader { title: "Creative & Optical Filters"; }
-    PhotoPropertyRow { label: "Blur Radius"; unit: " px"; minimum: 1; maximum: 12; enabled: root.active-is-pixel; value <=> root.blur-radius; }
-    LoomButton { label: "Apply Gaussian Blur"; size: "sm"; enabled: root.active-is-pixel; clicked => { root.apply-blur(Math.round(root.blur-radius)); } }
-    PhotoPropertyRow { label: "Sharpen"; unit: "x"; decimals: 2; minimum: 0; maximum: 3; enabled: root.active-is-pixel; value <=> root.sharpen-amount; }
-    LoomButton { label: "Apply Unsharp Mask"; size: "sm"; enabled: root.active-is-pixel; clicked => { root.apply-sharpen(root.sharpen-amount); } }
+    // Model: sliders live-edit the selected filter entry; Apply buttons
+    // only add a new entry and stay gated to a pixel layer being active.
+    if PhotoStudioState.active-filter-kind != "" : Text {
+        text: "Editing the selected " + PhotoStudioState.active-filter-kind + " filter — sliders update it live (one undo step per drag). Select a pixel layer to add a new filter entry.";
+        font-size: Theme.tokens.typography.caption;
+        color: Theme.palette().ink-secondary;
+        wrap: word-wrap;
+    }
+    PhotoPropertyRow {
+        label: "Blur Radius"; unit: " px"; minimum: 1; maximum: 24;
+        enabled: root.active-is-pixel || (PhotoStudioState.active-filter-kind == "Gaussian Blur" && !PhotoStudioState.sidebar-locked);
+        value <=> PhotoStudioState.blur-radius;
+        drag-started => { PhotoStudioState.slider-drag-started(); }
+        drag-ended => { PhotoStudioState.slider-drag-ended(); }
+        changed(v) => { if (PhotoStudioState.active-filter-kind == "Gaussian Blur") { PhotoStudioState.filter-blur-changed(v); } }
+    }
+    LoomButton { label: "Apply Gaussian Blur"; size: "sm"; enabled: root.active-is-pixel; clicked => { root.apply-blur(Math.round(PhotoStudioState.blur-radius)); } }
+    PhotoPropertyRow {
+        label: "Sharpen"; unit: "x"; decimals: 2; minimum: 0; maximum: 3;
+        enabled: root.active-is-pixel || (PhotoStudioState.active-filter-kind == "Sharpen" && !PhotoStudioState.sidebar-locked);
+        value <=> PhotoStudioState.sharpen-amount;
+        drag-started => { PhotoStudioState.slider-drag-started(); }
+        drag-ended => { PhotoStudioState.slider-drag-ended(); }
+        changed(v) => { if (PhotoStudioState.active-filter-kind == "Sharpen") { PhotoStudioState.filter-sharpen-changed(v); } }
+    }
+    LoomButton { label: "Apply Unsharp Mask"; size: "sm"; enabled: root.active-is-pixel; clicked => { root.apply-sharpen(PhotoStudioState.sharpen-amount); } }
     PhotoPropertyRow { label: "High Pass"; unit: " px"; minimum: 1; maximum: 8; enabled: root.active-is-pixel; value <=> root.highpass-radius; }
     LoomButton { label: "Apply High Pass"; size: "sm"; enabled: root.active-is-pixel; clicked => { root.apply-high-pass(Math.round(root.highpass-radius)); } }
-    PhotoPropertyRow { label: "Vignette"; unit: "%"; minimum: 0; maximum: 100; enabled: root.active-is-pixel; value <=> root.vignette-strength; }
-    LoomButton { label: "Apply Vignette"; size: "sm"; enabled: root.active-is-pixel; clicked => { root.apply-vignette(root.vignette-strength / 100.0); } }
-    PhotoPropertyRow { label: "Film Grain"; unit: "%"; minimum: 0; maximum: 100; enabled: root.active-is-pixel; value <=> root.grain-amount; }
+    PhotoPropertyRow {
+        label: "Vignette"; unit: "%"; minimum: 0; maximum: 100;
+        enabled: root.active-is-pixel || (PhotoStudioState.active-filter-kind == "Vignette" && !PhotoStudioState.sidebar-locked);
+        value <=> PhotoStudioState.vignette-strength;
+        drag-started => { PhotoStudioState.slider-drag-started(); }
+        drag-ended => { PhotoStudioState.slider-drag-ended(); }
+        changed(v) => { if (PhotoStudioState.active-filter-kind == "Vignette") { PhotoStudioState.filter-vignette-changed(v, PhotoStudioState.vignette-midpoint, PhotoStudioState.vignette-feather); } }
+    }
+    PhotoPropertyRow {
+        label: "Vignette Midpoint"; unit: "%"; minimum: 0; maximum: 100;
+        enabled: PhotoStudioState.active-filter-kind == "Vignette" && !PhotoStudioState.sidebar-locked;
+        value <=> PhotoStudioState.vignette-midpoint;
+        drag-started => { PhotoStudioState.slider-drag-started(); }
+        drag-ended => { PhotoStudioState.slider-drag-ended(); }
+        changed(v) => { if (PhotoStudioState.active-filter-kind == "Vignette") { PhotoStudioState.filter-vignette-changed(PhotoStudioState.vignette-strength, v, PhotoStudioState.vignette-feather); } }
+    }
+    PhotoPropertyRow {
+        label: "Vignette Feather"; unit: "%"; minimum: 0; maximum: 100;
+        enabled: PhotoStudioState.active-filter-kind == "Vignette" && !PhotoStudioState.sidebar-locked;
+        value <=> PhotoStudioState.vignette-feather;
+        drag-started => { PhotoStudioState.slider-drag-started(); }
+        drag-ended => { PhotoStudioState.slider-drag-ended(); }
+        changed(v) => { if (PhotoStudioState.active-filter-kind == "Vignette") { PhotoStudioState.filter-vignette-changed(PhotoStudioState.vignette-strength, PhotoStudioState.vignette-midpoint, v); } }
+    }
+    LoomButton { label: "Apply Vignette"; size: "sm"; enabled: root.active-is-pixel; clicked => { root.apply-vignette(PhotoStudioState.vignette-strength / 100.0); } }
+    PhotoPropertyRow {
+        label: "Film Grain"; unit: "%"; minimum: 0; maximum: 100;
+        enabled: root.active-is-pixel || (PhotoStudioState.active-filter-kind == "Noise" && !PhotoStudioState.sidebar-locked);
+        value <=> PhotoStudioState.grain-amount;
+        drag-started => { PhotoStudioState.slider-drag-started(); }
+        drag-ended => { PhotoStudioState.slider-drag-ended(); }
+        changed(v) => { if (PhotoStudioState.active-filter-kind == "Noise") { PhotoStudioState.filter-grain-changed(v, PhotoStudioState.grain-colored); } }
+    }
     HorizontalLayout {
         spacing: Theme.tokens.space.xs;
-        LoomButton { label: "Apply Grain"; size: "sm"; enabled: root.active-is-pixel; clicked => { root.apply-grain(root.grain-amount / 100.0, root.grain-colored); } }
-        LoomButton { label: root.grain-colored ? "Color" : "Mono"; size: "sm"; selected: root.grain-colored; clicked => { root.grain-colored = !root.grain-colored; } }
+        LoomButton { label: "Apply Grain"; size: "sm"; enabled: root.active-is-pixel; clicked => { root.apply-grain(PhotoStudioState.grain-amount / 100.0, PhotoStudioState.grain-colored); } }
+        LoomButton {
+            label: PhotoStudioState.grain-colored ? "Color" : "Mono"; size: "sm";
+            enabled: root.active-is-pixel || (PhotoStudioState.active-filter-kind == "Noise" && !PhotoStudioState.sidebar-locked);
+            selected: PhotoStudioState.grain-colored;
+            clicked => {
+                PhotoStudioState.grain-colored = !PhotoStudioState.grain-colored;
+                if (PhotoStudioState.active-filter-kind == "Noise") {
+                    PhotoStudioState.filter-grain-changed(PhotoStudioState.grain-amount, PhotoStudioState.grain-colored);
+                }
+            }
+        }
     }
     HorizontalLayout {
         spacing: Theme.tokens.space.xs;

@@ -4,7 +4,9 @@ use std::rc::Rc;
 
 use slint::{ComponentHandle, SharedString};
 
-use loom_photo_core::{invert_selection_mask, Layer, LayerKind, PhotoSession, VectorShapeKind};
+use loom_photo_core::{
+    invert_selection_mask, FilterKind, Layer, LayerKind, PhotoSession, VectorShapeKind,
+};
 
 use crate::{
     desktop_polish, histogram, mark_mutated, refresh_photo_mode, refresh_photo_with_state,
@@ -123,6 +125,117 @@ pub(crate) fn wire(app: &PhotoApp, state: &Rc<GuiState>) {
                     RefreshMode::Full
                 };
                 let _ = refresh_photo_mode(&app, &state, mode);
+            }
+        });
+    }
+
+    // Effects-panel live edit of the selected filter entry. Sliders call
+    // these only while a matching filter layer is active; the checkpoint
+    // verdict mirrors the adjustment sliders (one undo step per drag).
+    {
+        let state = state.clone();
+        let app_ref = app.as_weak();
+        studio.on_filter_blur_changed(move |v| {
+            if let Some(app) = app_ref.upgrade() {
+                let changed = {
+                    let checkpoint = should_checkpoint_slider(&state);
+                    crate::effects::edit_active_filter_blur(
+                        &mut state.session.borrow_mut(),
+                        v.round().clamp(0.0, 24.0) as u32,
+                        checkpoint,
+                    )
+                    .unwrap_or(false)
+                };
+                if changed {
+                    mark_mutated(&state);
+                    let mode = if state.in_slider_drag.get() {
+                        RefreshMode::InteractiveCanvas
+                    } else {
+                        RefreshMode::Full
+                    };
+                    let _ = refresh_photo_mode(&app, &state, mode);
+                }
+            }
+        });
+    }
+    {
+        let state = state.clone();
+        let app_ref = app.as_weak();
+        studio.on_filter_sharpen_changed(move |v| {
+            if let Some(app) = app_ref.upgrade() {
+                let changed = {
+                    let checkpoint = should_checkpoint_slider(&state);
+                    crate::effects::edit_active_filter_sharpen(
+                        &mut state.session.borrow_mut(),
+                        v,
+                        checkpoint,
+                    )
+                    .unwrap_or(false)
+                };
+                if changed {
+                    mark_mutated(&state);
+                    let mode = if state.in_slider_drag.get() {
+                        RefreshMode::InteractiveCanvas
+                    } else {
+                        RefreshMode::Full
+                    };
+                    let _ = refresh_photo_mode(&app, &state, mode);
+                }
+            }
+        });
+    }
+    {
+        let state = state.clone();
+        let app_ref = app.as_weak();
+        studio.on_filter_vignette_changed(move |strength_pct, midpoint_pct, feather_pct| {
+            if let Some(app) = app_ref.upgrade() {
+                let changed = {
+                    let checkpoint = should_checkpoint_slider(&state);
+                    crate::effects::edit_active_filter_vignette(
+                        &mut state.session.borrow_mut(),
+                        strength_pct / 100.0,
+                        midpoint_pct / 100.0,
+                        feather_pct / 100.0,
+                        checkpoint,
+                    )
+                    .unwrap_or(false)
+                };
+                if changed {
+                    mark_mutated(&state);
+                    let mode = if state.in_slider_drag.get() {
+                        RefreshMode::InteractiveCanvas
+                    } else {
+                        RefreshMode::Full
+                    };
+                    let _ = refresh_photo_mode(&app, &state, mode);
+                }
+            }
+        });
+    }
+    {
+        let state = state.clone();
+        let app_ref = app.as_weak();
+        studio.on_filter_grain_changed(move |amount_pct, colored| {
+            if let Some(app) = app_ref.upgrade() {
+                let changed = {
+                    let checkpoint = should_checkpoint_slider(&state);
+                    crate::effects::edit_active_filter_noise(
+                        &mut state.session.borrow_mut(),
+                        amount_pct / 100.0,
+                        colored,
+                        checkpoint,
+                    )
+                    .unwrap_or(false)
+                };
+                if changed {
+                    mark_mutated(&state);
+                    let mode = if state.in_slider_drag.get() {
+                        RefreshMode::InteractiveCanvas
+                    } else {
+                        RefreshMode::Full
+                    };
+                    let _ = refresh_photo_mode(&app, &state, mode);
+                }
             }
         });
     }
@@ -494,6 +607,31 @@ pub(crate) fn sync_studio_state(
             });
             studio.set_shape_stroke(spec.stroke_width);
             studio.set_shape_corner_radius(spec.corner_radius);
+        }
+        // Effects-panel read-back: mirror only the active filter kind's own
+        // fields, so the presets a pixel layer would Apply with stay put.
+        match (&active.kind, active.filter_spec) {
+            (LayerKind::Filter, Some(spec)) => {
+                studio.set_active_filter_kind(spec.label().into());
+                match spec.kind {
+                    FilterKind::GaussianBlur => {
+                        studio.set_blur_radius(spec.radius as f32);
+                    }
+                    FilterKind::Sharpen => {
+                        studio.set_sharpen_amount(spec.strength);
+                    }
+                    FilterKind::Vignette => {
+                        studio.set_vignette_strength(spec.strength * 100.0);
+                        studio.set_vignette_midpoint(spec.midpoint * 100.0);
+                        studio.set_vignette_feather(spec.feather * 100.0);
+                    }
+                    FilterKind::Noise => {
+                        studio.set_grain_amount(spec.strength * 100.0);
+                        studio.set_grain_colored(spec.colored);
+                    }
+                }
+            }
+            _ => studio.set_active_filter_kind("".into()),
         }
     }
     let adj_val = |kind: &str| {

@@ -248,7 +248,7 @@ fn refresh_photo_with_cache(
                 PhotoLayerItem {
                     id: layer.id.as_str().into(),
                     name: layer.name.as_str().into(),
-                    kind_label: layer_kind_label(layer).into(),
+                    kind_label: effects::layer_row_kind_label(layer).into(),
                     visible: layer.visible,
                     locked: layer.locked,
                     has_mask: session.canvas.layer_mask(&layer.id).is_some(),
