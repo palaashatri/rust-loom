@@ -28,6 +28,7 @@ export component WriterApp inherits Window {
     title: root.window-title;
     default-font-family: Theme.ui-font-family;
     in property <bool> custom-chrome: false;
+    in-out property <bool> caret-blink-enabled: true;
     no-frame: root.custom-chrome;
     callback window-drag;
     callback window-close;
@@ -480,6 +481,7 @@ export component WriterApp inherits Window {
                         page-width-pt: root.page-width-pt;
                         page-height-pt: root.page-height-pt;
                         page-appearance: root.page-appearance;
+                        caret-blink-enabled: root.caret-blink-enabled;
                         overlay-start-inset: root.rtl && root.compact-inspector-visible ? inspector.width : 0px;
                         overlay-end-inset: !root.rtl && root.compact-inspector-visible ? inspector.width : 0px;
                         page-geometry: root.page-geometry;
