@@ -226,6 +226,55 @@ fn registry_orders_providers_by_registration() {
 }
 
 #[test]
+fn classical_image_ops_run_through_capability_registry() {
+    use loom_vision_core::image_ops::{ClassicalUpscaleProvider, DenoisingProvider};
+
+    let registry = CapabilityRegistry::new();
+    registry.register(Box::new(DenoisingProvider::new()));
+    registry.register(Box::new(ClassicalUpscaleProvider::new()));
+
+    let input = ProviderInput::Image {
+        width: 4,
+        height: 4,
+        channels: 1,
+        data: (0..16_u8).map(|value| value * 16).collect(),
+        format: "gray".to_string(),
+    };
+    let mut ctx = RunContext::new();
+    let denoised = registry
+        .run_first_success(CapabilityId::Denoising, &input, &mut ctx)
+        .expect("denoise");
+    assert!(matches!(
+        denoised,
+        ProviderOutput::TransformedImage {
+            width: 4,
+            height: 4,
+            channels: 1,
+            ..
+        }
+    ));
+
+    let mut ctx = RunContext::new();
+    let upscaled = registry
+        .run_first_success(CapabilityId::SuperResolution, &input, &mut ctx)
+        .expect("upscale");
+    assert!(matches!(
+        upscaled,
+        ProviderOutput::TransformedImage {
+            width: 8,
+            height: 8,
+            channels: 1,
+            ..
+        }
+    ));
+
+    // A capability with no registered provider (model-required) is unavailable.
+    let mut ctx = RunContext::new();
+    let missing = registry.run_first_success(CapabilityId::Matting, &input, &mut ctx);
+    assert!(matches!(missing, Err(VisionError::ProviderUnavailable(_))));
+}
+
+#[test]
 fn reference_providers_report_their_descriptors() {
     let qr = QrCodeProvider::new();
     let stats = ImageStatsProvider::new();

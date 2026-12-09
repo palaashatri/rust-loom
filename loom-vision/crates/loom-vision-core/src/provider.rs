@@ -45,6 +45,14 @@ pub enum CapabilityId {
     Inpainting,
     /// Super-resolution.
     SuperResolution,
+    /// Image denoising.
+    Denoising,
+    /// Color-banding reduction in smooth gradients.
+    Debanding,
+    /// Reference-image color matching (palette / statistics transfer).
+    ColorMatching,
+    /// Automatic tone and color enhancement.
+    AutoEnhance,
     /// Barcode recognition.
     Barcode,
     /// QR-code detection and decoding.
@@ -71,6 +79,10 @@ impl CapabilityId {
             CapabilityId::ImageGeneration => "image_generation",
             CapabilityId::Inpainting => "inpainting",
             CapabilityId::SuperResolution => "super_resolution",
+            CapabilityId::Denoising => "denoising",
+            CapabilityId::Debanding => "debanding",
+            CapabilityId::ColorMatching => "color_matching",
+            CapabilityId::AutoEnhance => "auto_enhance",
             CapabilityId::Barcode => "barcode",
             CapabilityId::QrDetection => "qr_detection",
             CapabilityId::ImageStats => "image_stats",
@@ -360,7 +372,12 @@ pub fn image_to_luma_checked(
     Ok(luma)
 }
 
-fn validate_image(width: u32, height: u32, channels: u8, data: &[u8]) -> Result<(), VisionError> {
+pub(crate) fn validate_image(
+    width: u32,
+    height: u32,
+    channels: u8,
+    data: &[u8],
+) -> Result<(), VisionError> {
     if !matches!(channels, 1 | 3 | 4) {
         return Err(VisionError::UnsupportedInput);
     }
@@ -454,6 +471,27 @@ pub enum ProviderOutput {
     Generic {
         /// The message.
         message: String,
+    },
+    /// A transformed image produced by an image-to-image provider.
+    ///
+    /// Uses the same layout conventions as [`ProviderInput::Image`]:
+    /// row-major bytes, `channels` is 1 (`"gray"`), 3 (`"rgb"`), or 4
+    /// (`"rgba"`), and `data.len()` must equal `width * height * channels`.
+    /// Dimensions may differ from the input (for example, upscaling).
+    /// This variant carries classical/reference image operations as well as
+    /// any future model-backed image results; the originating provider's
+    /// descriptor states which kind it is.
+    TransformedImage {
+        /// Image width in pixels.
+        width: u32,
+        /// Image height in pixels.
+        height: u32,
+        /// Channels per pixel: 1 (gray), 3 (rgb), or 4 (rgba).
+        channels: u8,
+        /// Row-major pixel data.
+        data: Vec<u8>,
+        /// Channel layout name: `"gray"`, `"rgb"`, or `"rgba"`.
+        format: String,
     },
 }
 
@@ -685,6 +723,16 @@ mod tests {
         assert_eq!(CapabilityId::DocumentAnalysis.as_str(), "document_analysis");
         assert_eq!(CapabilityId::ImageStats.as_str(), "image_stats");
         assert_eq!(CapabilityId::Ocr.to_string(), "ocr");
+        assert_eq!(CapabilityId::Denoising.as_str(), "denoising");
+        assert_eq!(CapabilityId::Debanding.as_str(), "debanding");
+        assert_eq!(CapabilityId::ColorMatching.as_str(), "color_matching");
+        assert_eq!(CapabilityId::AutoEnhance.as_str(), "auto_enhance");
+        assert_eq!(CapabilityId::SuperResolution.as_str(), "super_resolution");
+        // Serde snake_case forms match the stable string forms.
+        let json = serde_json::to_string(&CapabilityId::ColorMatching).unwrap();
+        assert_eq!(json, "\"color_matching\"");
+        let parsed: CapabilityId = serde_json::from_str("\"auto_enhance\"").unwrap();
+        assert_eq!(parsed, CapabilityId::AutoEnhance);
     }
 
     #[test]
