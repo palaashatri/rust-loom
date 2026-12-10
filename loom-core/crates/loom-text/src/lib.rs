@@ -195,6 +195,23 @@ pub struct CharacterStyle {
     /// flag existed carry no flag, and [`CharacterStyle::has_own_size`] still
     /// reads a size other than the default as chosen.
     pub explicit_size: bool,
+    /// Complex-script font family (`w:rFonts/@w:cs`) for runs whose text is in
+    /// a complex script, when the source document named one. `None` for runs
+    /// that carry no complex-script text or named no such font.
+    ///
+    /// These four complex-script fields are data modeling for DOCX
+    /// interoperability only: shaping and drawing keep using the Latin
+    /// (`font_family`/`weight`/`italic`/`font_size`) path, so they never
+    /// restyle Latin text and are not used to select a complex-script face
+    /// when rendering.
+    pub cs_font_family: Option<String>,
+    /// Complex-script bold (`w:bCs`): `Some(true)`/`Some(false)` when the
+    /// source document stated it, `None` when it did not.
+    pub cs_bold: Option<bool>,
+    /// Complex-script italic (`w:iCs`), mirroring [`Self::cs_bold`].
+    pub cs_italic: Option<bool>,
+    /// Complex-script font size in points (`w:szCs`), when stated.
+    pub cs_font_size: Option<f32>,
 }
 
 impl CharacterStyle {
@@ -222,6 +239,10 @@ impl Default for CharacterStyle {
             color: Some("#000000FF".to_owned()),
             background: None,
             explicit_size: false,
+            cs_font_family: None,
+            cs_bold: None,
+            cs_italic: None,
+            cs_font_size: None,
         }
     }
 }
