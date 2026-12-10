@@ -16,6 +16,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         libfontconfig1-dev \
         libx11-dev \
         libxkbcommon-dev \
+        libxkbcommon-x11-0 \
+        libxcb-xkb1 \
         libwayland-dev \
         libgl1-mesa-dev \
         libglu1-mesa-dev \
