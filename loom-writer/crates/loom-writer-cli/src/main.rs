@@ -10,6 +10,17 @@ use loom_writer_core::{
 };
 use std::io::Write;
 
+/// Write an output file atomically: a same-directory temporary file is
+/// synced and renamed over the destination, so a failed write (e.g. a full
+/// volume) never truncates a pre-existing output. The underlying I/O error
+/// message is surfaced unchanged.
+fn write_output(path: &str, bytes: &[u8]) -> Result<(), String> {
+    loom_storage::atomic_write(std::path::Path::new(path), bytes).map_err(|error| match error {
+        loom_storage::StorageError::Io(message) => message,
+        other => other.to_string(),
+    })
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let mut stdout = std::io::stdout();
@@ -124,21 +135,21 @@ fn cmd_info(path: &str, stdout: &mut impl Write) -> Result<(), String> {
 fn cmd_export_md(path: &str, out: &str, stdout: &mut impl Write) -> Result<(), String> {
     let doc = read_document(path)?;
     let md = doc.to_markdown();
-    std::fs::write(out, md).map_err(|e| e.to_string())?;
+    write_output(out, md.as_bytes())?;
     writeln!(stdout, "wrote {out}").map_err(|e| e.to_string())
 }
 
 fn cmd_export_pdf(path: &str, out: &str, stdout: &mut impl Write) -> Result<(), String> {
     let doc = read_document(path)?;
     let pdf = export_pdf(&doc).map_err(|e| e.to_string())?;
-    std::fs::write(out, pdf).map_err(|e| e.to_string())?;
+    write_output(out, &pdf)?;
     writeln!(stdout, "wrote {out}").map_err(|e| e.to_string())
 }
 
 fn cmd_export_docx(path: &str, out: &str, stdout: &mut impl Write) -> Result<(), String> {
     let doc = read_document(path)?;
     let export = export_docx(&doc).map_err(|e| e.to_string())?;
-    std::fs::write(out, export.bytes).map_err(|e| e.to_string())?;
+    write_output(out, &export.bytes)?;
     writeln!(stdout, "wrote {out}").map_err(|e| e.to_string())
 }
 
@@ -155,7 +166,7 @@ fn cmd_import_docx(
     }
     let doc = import_docx(&docx_bytes)?;
     let bytes = save_document(&doc).map_err(|e| e.to_string())?;
-    std::fs::write(out, bytes).map_err(|e| e.to_string())?;
+    write_output(out, &bytes)?;
     writeln!(stdout, "wrote {out}").map_err(|e| e.to_string())
 }
 
@@ -164,7 +175,7 @@ fn cmd_create(path: &str, title: &str, body: &str, stdout: &mut impl Write) -> R
     d.push(RichBlock::new(d.next_id(), "heading1", title));
     d.push(RichBlock::new(d.next_id(), "paragraph", body));
     let bytes = save_document(&d).map_err(|e| e.to_string())?;
-    std::fs::write(path, bytes).map_err(|e| e.to_string())?;
+    write_output(path, &bytes)?;
     writeln!(stdout, "wrote {path}").map_err(|e| e.to_string())
 }
 
@@ -213,7 +224,7 @@ fn cmd_replace(
     let mut document = read_document(path)?;
     let count = document.replace_all(query, replacement, false);
     let bytes = save_document(&document).map_err(|error| error.to_string())?;
-    std::fs::write(out, bytes).map_err(|error| error.to_string())?;
+    write_output(out, &bytes)?;
     writeln!(stdout, "replaced {count} occurrence(s); wrote {out}").map_err(|e| e.to_string())
 }
 

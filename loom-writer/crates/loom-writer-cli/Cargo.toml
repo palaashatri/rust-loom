@@ -13,3 +13,4 @@ path = "src/main.rs"
 [dependencies]
 loom-writer-core = { path = "../loom-writer-core" }
 loom-package = { workspace = true }
+loom-storage = { path = "../../../loom-core/crates/loom-storage" }

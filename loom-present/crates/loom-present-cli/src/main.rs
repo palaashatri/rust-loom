@@ -123,9 +123,20 @@ fn read_deck(path: &str) -> Result<PresentationDocument, String> {
     load_presentation(&bytes)
 }
 
+/// Write an output file atomically: a same-directory temporary file is
+/// synced and renamed over the destination, so a failed write (e.g. a full
+/// volume) never truncates a pre-existing output. The underlying I/O error
+/// message is surfaced unchanged.
+fn write_output(path: &str, bytes: &[u8]) -> Result<(), String> {
+    loom_storage::atomic_write(std::path::Path::new(path), bytes).map_err(|error| match error {
+        loom_storage::StorageError::Io(message) => message,
+        other => other.to_string(),
+    })
+}
+
 fn write_deck(path: &str, doc: &PresentationDocument) -> Result<(), String> {
     let bytes = save_presentation(doc)?;
-    std::fs::write(path, bytes).map_err(|e| format!("write error: {e}"))
+    write_output(path, &bytes).map_err(|e| format!("write error: {e}"))
 }
 
 fn cmd_create(out_path: &str, title: &str, stdout: &mut impl Write) -> Result<(), String> {
@@ -227,7 +238,7 @@ fn cmd_scene(in_path: &str, index: usize, stdout: &mut impl Write) -> Result<(),
 fn cmd_export_pdf(in_path: &str, out_path: &str, stdout: &mut impl Write) -> Result<(), String> {
     let doc = read_deck(in_path)?;
     let pdf_bytes = export_pdf(&doc);
-    std::fs::write(out_path, pdf_bytes).map_err(|e| format!("write pdf error: {e}"))?;
+    write_output(out_path, &pdf_bytes).map_err(|e| format!("write pdf error: {e}"))?;
     writeln!(stdout, "Exported PDF: {out_path}").map_err(|e| e.to_string())
 }
 
@@ -235,7 +246,7 @@ fn cmd_export_pptx(in_path: &str, out_path: &str, stdout: &mut impl Write) -> Re
     let doc = read_deck(in_path)?;
     let session = PresentationSession::new(doc);
     let pptx_bytes = export_pptx(&session)?;
-    std::fs::write(out_path, pptx_bytes).map_err(|e| format!("write pptx error: {e}"))?;
+    write_output(out_path, &pptx_bytes).map_err(|e| format!("write pptx error: {e}"))?;
     writeln!(stdout, "Exported PPTX: {out_path}").map_err(|e| e.to_string())
 }
 

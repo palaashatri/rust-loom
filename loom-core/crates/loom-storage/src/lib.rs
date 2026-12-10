@@ -175,30 +175,49 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {
     let tmp_name = format!(".{file_name}.{pid}.{count}.{now}.loom-tmp");
     let tmp_path = parent.join(tmp_name);
 
-    {
+    // Write and sync the temporary file first. On any failure (including a
+    // full volume mid-write) remove the temporary sibling so no orphan is
+    // left behind; the destination has not been touched yet.
+    let write_outcome = (|| -> Result<()> {
         let mut file = File::create(&tmp_path)?;
         check_fail_point(FailPoint::DuringWrite)?;
         file.write_all(data)?;
         file.flush()?;
         check_fail_point(FailPoint::BeforeSync)?;
         file.sync_all()?;
+        Ok(())
+    })();
+    if let Err(error) = write_outcome {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(error);
     }
 
-    check_fail_point(FailPoint::BeforeRename)?;
+    if let Err(error) = check_fail_point(FailPoint::BeforeRename) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(error);
+    }
 
     #[cfg(windows)]
     if path.exists() {
         // ReplaceFileW keeps the existing target recoverable until replacement
-        // succeeds. Its backup path is in the same directory and volume.
+        // succeeds. Its backup path is in the same directory and volume, and
+        // its failures retain the staged replacement for recovery; leave both
+        // in place rather than deleting the path its error reports.
         windows_replace::replace_existing(path, &tmp_path)?;
     } else {
         // A newly created target has nothing to preserve. Rename fails rather
         // than overwriting if another process creates it after the exists check.
-        fs::rename(&tmp_path, path)?;
+        if let Err(error) = fs::rename(&tmp_path, path) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(error.into());
+        }
     }
 
     #[cfg(not(windows))]
-    fs::rename(&tmp_path, path)?;
+    if let Err(error) = fs::rename(&tmp_path, path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(error.into());
+    }
 
     // Durably sync directory on Unix
     #[cfg(unix)]
@@ -702,6 +721,41 @@ mod tests {
         }
 
         set_fail_point(None);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn interrupted_write_removes_tmp_and_preserves_destination() {
+        let dir = temp_dir("tmp-cleanup");
+        let path = dir.join("important.loomdoc");
+        atomic_write(&path, b"original-good-data").unwrap();
+
+        for fp in [
+            FailPoint::BeforeTempCreate,
+            FailPoint::DuringWrite,
+            FailPoint::BeforeSync,
+            FailPoint::BeforeRename,
+        ] {
+            set_fail_point(Some(fp));
+            let res = atomic_write(&path, b"corrupted-overwrite");
+            set_fail_point(None);
+            assert!(res.is_err(), "failpoint {:?} should cause error", fp);
+            // Prior valid file must be completely intact.
+            assert_eq!(read_file(&path).unwrap(), b"original-good-data");
+            // The interrupted attempt must not leave its temporary sibling.
+            let leftovers: Vec<_> = fs::read_dir(&dir)
+                .unwrap()
+                .filter_map(|entry| entry.ok())
+                .filter(|entry| entry.file_name().to_string_lossy().contains("loom-tmp"))
+                .collect();
+            assert!(
+                leftovers.is_empty(),
+                "failpoint {:?} left temp files behind: {:?}",
+                fp,
+                leftovers.iter().map(|e| e.file_name()).collect::<Vec<_>>()
+            );
+        }
+
         let _ = fs::remove_dir_all(&dir);
     }
 

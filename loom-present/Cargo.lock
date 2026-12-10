@@ -3172,6 +3172,7 @@ name = "loom-present-cli"
 version = "0.1.0"
 dependencies = [
  "loom-present-core",
+ "loom-storage",
 ]
 
 [[package]]

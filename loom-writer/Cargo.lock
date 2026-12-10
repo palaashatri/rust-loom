@@ -3216,6 +3216,7 @@ name = "loom-writer-cli"
 version = "0.1.0"
 dependencies = [
  "loom-package",
+ "loom-storage",
  "loom-writer-core",
 ]
 
