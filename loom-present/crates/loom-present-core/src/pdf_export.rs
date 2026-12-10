@@ -891,6 +891,16 @@ const CHART_COLORS: [(f32, f32, f32); 6] = [
     (0.647, 0.647, 0.647),
 ];
 
+/// A series' authored colour when it parses, else its place in the palette —
+/// the same choice the editor canvas makes.
+fn series_rgb(index: usize, series: &loom_objects::ChartSeries) -> (f32, f32, f32) {
+    series
+        .color
+        .as_deref()
+        .and_then(parse_rgb)
+        .unwrap_or(CHART_COLORS[index % CHART_COLORS.len()])
+}
+
 fn draw_pie_chart(
     pdf: &mut PdfDocument,
     page: PageIndex,
@@ -907,6 +917,13 @@ fn draw_pie_chart(
     if total <= 0.0 {
         return;
     }
+    let slice_color = |ci: usize| {
+        if ci == 0 {
+            series_rgb(ci, series)
+        } else {
+            CHART_COLORS[ci % CHART_COLORS.len()]
+        }
+    };
     let cx = elem.width * 0.31;
     let cy = elem.height * 0.55;
     let r = (elem.width * 0.22).min(elem.height * 0.32).max(12.0);
@@ -918,7 +935,7 @@ fn draw_pie_chart(
         let sweep = (v / total) as f32 * std::f32::consts::TAU;
         let end_angle = start_angle + sweep;
         let steps = ((sweep.to_degrees() / 3.0).ceil() as usize).max(2);
-        let color = CHART_COLORS[ci % CHART_COLORS.len()];
+        let color = slice_color(ci);
         for s in 0..steps {
             let a = start_angle + sweep * ((s as f32 + 0.5) / steps as f32);
             for ring in 1..=16usize {
@@ -943,7 +960,7 @@ fn draw_pie_chart(
     let row_step = (elem.height * 0.62 / cat_count.max(1) as f32).min(24.0 * UNITS_PER_EDITOR_PX);
     for (ci, v) in values.iter().copied().enumerate() {
         let ry = elem.height * 0.24 + ci as f32 * row_step;
-        let color = CHART_COLORS[ci % CHART_COLORS.len()];
+        let color = slice_color(ci);
         pdf.draw_rect_with_transform(
             page,
             (
@@ -1061,7 +1078,7 @@ fn draw_chart(
                         width * (end - zero).abs(),
                         (bar_height - 1.0).max(1.0),
                     ),
-                    PathStyle::filled(CHART_COLORS[s_idx % CHART_COLORS.len()]),
+                    PathStyle::filled(series_rgb(s_idx, series)),
                     transform,
                 );
             }
@@ -1093,7 +1110,10 @@ fn draw_chart(
             | loom_objects::ChartType::Scatter
     );
     for (s_idx, s_norm) in norm_values.iter().enumerate() {
-        let color = CHART_COLORS[s_idx % CHART_COLORS.len()];
+        let Some(series) = chart.series.get(s_idx) else {
+            continue;
+        };
+        let color = series_rgb(s_idx, series);
         let pts: Vec<(f32, f32)> = s_norm
             .iter()
             .copied()
@@ -1205,6 +1225,28 @@ mod tests {
         assert!(
             content.contains("(Q1)") && content.contains("(Q2)") && content.contains("(Q3)"),
             "line chart PDF export must include category labels, got:\n{content}"
+        );
+    }
+
+    #[test]
+    fn pdf_export_uses_authored_series_colours() {
+        let mut doc = PresentationDocument::new("colors", "Colors");
+        doc.slides.clear();
+        let mut slide = Slide::new("s1", "Colors", "blank");
+        let mut chart = Chart::new("c1", ChartType::Column);
+        chart.title = Some("Series colours".into());
+        chart.categories = vec!["A".into(), "B".into()];
+        chart.add_series("Red", vec![10.0, 20.0], Some("#ff0000".into()));
+        chart.add_series("Green", vec![30.0, 40.0], Some("#00ff00".into()));
+        slide.add_element(SlideElement::new_chart(
+            "el-c", 40.0, 80.0, 400.0, 260.0, chart,
+        ));
+        doc.slides.push(slide);
+        let pdf_bytes = export_pdf(&doc);
+        let content = loom_pdf::inspect::readable_content(&pdf_bytes).expect("readable PDF");
+        assert!(
+            content.contains("1.000 0.000 0.000 rg") && content.contains("0.000 1.000 0.000 rg"),
+            "PDF export must use authored series colours, got:\n{content}"
         );
     }
 
