@@ -25,10 +25,12 @@ slint::include_modules!();
 mod audio_keyframes;
 mod journey;
 mod menus;
+mod palette;
 mod procedural_controls;
 mod sequence_export;
 mod video_export;
 use journey::run_journey;
+use palette::{master_palette, PaletteAction};
 
 const DEFAULT_SIZE: (u32, u32) = (1280, 800);
 const SAVE_FILENAME: &str = "comp.loommotion";
@@ -582,144 +584,6 @@ fn apply_motion(app: &MotionApp, doc: &CompositionDocument) -> Result<(), String
 
 fn apply_theme(app: &MotionApp, theme: &str) {
     Theme::get(app).set_active_theme(SharedString::from(theme));
-}
-
-/// Commands exposed through the command palette. Each palette entry maps to
-/// one of the application callbacks, so palette invocation and toolbar clicks
-/// share a single dispatch path.
-#[derive(Debug, Clone)]
-enum PaletteAction {
-    NewComp,
-    OpenComp,
-    SaveComp,
-    SaveAsComp,
-    Undo,
-    Redo,
-    ExportFrame,
-    ExportPngSequence,
-    ExportVideo,
-    GenerateAudioKeyframes,
-    AddLayer,
-    PlayPause,
-    StepBack,
-    StepForward,
-    ToggleLoop,
-    Zoom,
-}
-
-struct PaletteCommand {
-    action: PaletteAction,
-    id: &'static str,
-    label: &'static str,
-    shortcut: &'static str,
-}
-
-fn master_palette(app: &MotionApp) -> Vec<PaletteCommand> {
-    vec![
-        PaletteCommand {
-            action: PaletteAction::NewComp,
-            id: "motion.new",
-            label: "New Composition",
-            shortcut: "Ctrl+N",
-        },
-        PaletteCommand {
-            action: PaletteAction::OpenComp,
-            id: "motion.open",
-            label: "Open Composition",
-            shortcut: "Ctrl+O",
-        },
-        PaletteCommand {
-            action: PaletteAction::SaveComp,
-            id: "motion.save",
-            label: "Save Composition",
-            shortcut: "Ctrl+S",
-        },
-        PaletteCommand {
-            action: PaletteAction::SaveAsComp,
-            id: "motion.save-as",
-            label: "Save Composition As",
-            shortcut: "Ctrl+Shift+S",
-        },
-        PaletteCommand {
-            action: PaletteAction::Undo,
-            id: "motion.undo",
-            label: "Undo",
-            shortcut: "Ctrl+Z",
-        },
-        PaletteCommand {
-            action: PaletteAction::Redo,
-            id: "motion.redo",
-            label: "Redo",
-            shortcut: "Ctrl+Shift+Z",
-        },
-        PaletteCommand {
-            action: PaletteAction::ExportFrame,
-            id: "motion.export-frame",
-            label: "Export SVG Frame",
-            shortcut: "Ctrl+E",
-        },
-        PaletteCommand {
-            action: PaletteAction::ExportPngSequence,
-            id: "motion.export-png-sequence",
-            label: "Export PNG Sequence",
-            shortcut: "",
-        },
-        PaletteCommand {
-            action: PaletteAction::ExportVideo,
-            id: "motion.export-video",
-            label: "Export Video (MP4)",
-            shortcut: "",
-        },
-        PaletteCommand {
-            action: PaletteAction::GenerateAudioKeyframes,
-            id: "motion.audio-keyframes",
-            label: "Generate Audio-Driven Keyframes",
-            shortcut: "",
-        },
-        PaletteCommand {
-            action: PaletteAction::AddLayer,
-            id: "motion.layer.add",
-            label: "Add Motion Layer",
-            shortcut: "",
-        },
-        PaletteCommand {
-            action: PaletteAction::PlayPause,
-            id: "motion.play",
-            label: "Play / Pause Preview",
-            shortcut: "Space",
-        },
-        PaletteCommand {
-            action: PaletteAction::StepBack,
-            id: "motion.step-back",
-            label: "Step Back One Frame",
-            shortcut: "Left",
-        },
-        PaletteCommand {
-            action: PaletteAction::StepForward,
-            id: "motion.step-forward",
-            label: "Step Forward One Frame",
-            shortcut: "Right",
-        },
-        PaletteCommand {
-            action: PaletteAction::ToggleLoop,
-            id: "motion.loop",
-            label: "Toggle Loop",
-            shortcut: "L",
-        },
-        PaletteCommand {
-            action: PaletteAction::Zoom,
-            id: "motion.zoom",
-            label: "Zoom",
-            shortcut: "",
-        },
-    ]
-    .into_iter()
-    .filter(|c| match c.action {
-        PaletteAction::Undo => app.get_can_undo(),
-        PaletteAction::Redo => app.get_can_redo(),
-        _ => true,
-    })
-    .collect()
 }
 
 fn rebuild_palette(app: &MotionApp, query: &str) {
@@ -1823,6 +1687,7 @@ fn wire_palette(app: &MotionApp) {
                             app.invoke_generate_audio_keyframes()
                         }
                         PaletteAction::AddLayer => app.invoke_add_layer(),
+                        PaletteAction::AddParticleEmitter => app.invoke_add_particle_emitter(),
                         PaletteAction::PlayPause => app.invoke_play_pause(),
                         PaletteAction::StepBack => app.invoke_step_back(),
                         PaletteAction::StepForward => app.invoke_step_forward(),

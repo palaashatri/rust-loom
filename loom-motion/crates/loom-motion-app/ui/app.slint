@@ -69,6 +69,7 @@ export component MotionApp inherits Window {
     in-out property <float> wiggle-frequency: 2.0;
     in-out property <float> wiggle-amplitude: 20.0;
     in-out property <int> wiggle-dimensions: 1;
+    in-out property <string> wiggle-seed-text: "42";
     in-out property <bool> handheld-enabled: false;
     in-out property <float> handheld-amplitude: 12.0;
     in-out property <float> handheld-frequency: 0.8;
@@ -79,6 +80,11 @@ export component MotionApp inherits Window {
     in-out property <float> emitter-lifetime: 1.5;
     in-out property <float> emitter-gravity: 200.0;
     in-out property <float> emitter-size: 6.0;
+    in-out property <float> emitter-velocity-spread: 25.0;
+    in-out property <float> emitter-speed: 120.0;
+    in-out property <float> emitter-direction: 90.0;
+    in-out property <float> emitter-max-particles: 500.0;
+    in-out property <string> emitter-color-text: "#b86f4b";
     in-out property <bool> time-remap-enabled: false;
     in-out property <float> time-remap-speed: 1.0;
     in-out property <float> time-remap-offset: 0.0;
@@ -118,12 +124,14 @@ export component MotionApp inherits Window {
     callback wiggle-changed(string, float);
     callback wiggle-toggled(bool);
     callback wiggle-dimensions-changed(int);
+    callback wiggle-seed-changed(string);
     callback handheld-changed(string, float);
     callback handheld-toggled(bool);
     callback shutter-changed(string, float);
     callback add-particle-emitter;
     callback emitter-changed(string, float);
     callback emitter-toggled(bool);
+    callback emitter-color-changed(string);
     callback time-remap-changed(string, float);
     callback time-remap-toggled(bool);
     callback time-remap-mode-changed(int);
@@ -265,6 +273,7 @@ export component MotionApp inherits Window {
                     wiggle-frequency <=> root.wiggle-frequency;
                     wiggle-amplitude <=> root.wiggle-amplitude;
                     wiggle-dimensions <=> root.wiggle-dimensions;
+                    wiggle-seed-text <=> root.wiggle-seed-text;
                     handheld-enabled <=> root.handheld-enabled;
                     handheld-amplitude <=> root.handheld-amplitude;
                     handheld-frequency <=> root.handheld-frequency;
@@ -275,6 +284,11 @@ export component MotionApp inherits Window {
                     emitter-lifetime <=> root.emitter-lifetime;
                     emitter-gravity <=> root.emitter-gravity;
                     emitter-size <=> root.emitter-size;
+                    emitter-velocity-spread <=> root.emitter-velocity-spread;
+                    emitter-speed <=> root.emitter-speed;
+                    emitter-direction <=> root.emitter-direction;
+                    emitter-max-particles <=> root.emitter-max-particles;
+                    emitter-color-text <=> root.emitter-color-text;
                     time-remap-enabled <=> root.time-remap-enabled;
                     time-remap-speed <=> root.time-remap-speed;
                     time-remap-offset <=> root.time-remap-offset;
@@ -285,11 +299,13 @@ export component MotionApp inherits Window {
                     wiggle-changed(property, value) => { root.wiggle-changed(property, value); }
                     wiggle-toggled(value) => { root.wiggle-toggled(value); }
                     wiggle-dimensions-changed(value) => { root.wiggle-dimensions-changed(value); }
+                    wiggle-seed-changed(value) => { root.wiggle-seed-changed(value); }
                     handheld-changed(property, value) => { root.handheld-changed(property, value); }
                     handheld-toggled(value) => { root.handheld-toggled(value); }
                     shutter-changed(property, value) => { root.shutter-changed(property, value); }
                     emitter-changed(property, value) => { root.emitter-changed(property, value); }
                     emitter-toggled(value) => { root.emitter-toggled(value); }
+                    emitter-color-changed(value) => { root.emitter-color-changed(value); }
                     time-remap-changed(property, value) => { root.time-remap-changed(property, value); }
                     time-remap-toggled(value) => { root.time-remap-toggled(value); }
                     time-remap-mode-changed(value) => { root.time-remap-mode-changed(value); }
@@ -347,6 +363,7 @@ export component MotionApp inherits Window {
                     wiggle-frequency <=> root.wiggle-frequency;
                     wiggle-amplitude <=> root.wiggle-amplitude;
                     wiggle-dimensions <=> root.wiggle-dimensions;
+                    wiggle-seed-text <=> root.wiggle-seed-text;
                     handheld-enabled <=> root.handheld-enabled;
                     handheld-amplitude <=> root.handheld-amplitude;
                     handheld-frequency <=> root.handheld-frequency;
@@ -357,6 +374,11 @@ export component MotionApp inherits Window {
                     emitter-lifetime <=> root.emitter-lifetime;
                     emitter-gravity <=> root.emitter-gravity;
                     emitter-size <=> root.emitter-size;
+                    emitter-velocity-spread <=> root.emitter-velocity-spread;
+                    emitter-speed <=> root.emitter-speed;
+                    emitter-direction <=> root.emitter-direction;
+                    emitter-max-particles <=> root.emitter-max-particles;
+                    emitter-color-text <=> root.emitter-color-text;
                     time-remap-enabled <=> root.time-remap-enabled;
                     time-remap-speed <=> root.time-remap-speed;
                     time-remap-offset <=> root.time-remap-offset;
@@ -367,11 +389,13 @@ export component MotionApp inherits Window {
                     wiggle-changed(property, value) => { root.wiggle-changed(property, value); }
                     wiggle-toggled(value) => { root.wiggle-toggled(value); }
                     wiggle-dimensions-changed(value) => { root.wiggle-dimensions-changed(value); }
+                    wiggle-seed-changed(value) => { root.wiggle-seed-changed(value); }
                     handheld-changed(property, value) => { root.handheld-changed(property, value); }
                     handheld-toggled(value) => { root.handheld-toggled(value); }
                     shutter-changed(property, value) => { root.shutter-changed(property, value); }
                     emitter-changed(property, value) => { root.emitter-changed(property, value); }
                     emitter-toggled(value) => { root.emitter-toggled(value); }
+                    emitter-color-changed(value) => { root.emitter-color-changed(value); }
                     time-remap-changed(property, value) => { root.time-remap-changed(property, value); }
                     time-remap-toggled(value) => { root.time-remap-toggled(value); }
                     time-remap-mode-changed(value) => { root.time-remap-mode-changed(value); }

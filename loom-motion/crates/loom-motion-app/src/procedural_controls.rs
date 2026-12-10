@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 use loom_motion_core::{
     CompositionDocument, LayerEmitterSettings, LayerTimeRemapSettings, MotionLayer, TimeRemapMode,
-    WiggleDimensions,
+    WiggleDimensions, MAX_PARTICLE_COUNT,
 };
 use slint::ComponentHandle;
 
@@ -57,6 +57,19 @@ pub fn set_wiggle_dimensions(doc: &mut CompositionDocument, index: i32) -> Resul
         other => return Err(format!("unsupported wiggle dimensions index: {other}")),
     };
     active_layer_mut(doc)?.wiggle.dimensions = dimensions;
+    Ok(())
+}
+
+/// Applies a text-committed wiggle seed edit to the active layer,
+/// mirroring Photo's grain-seed text field: the `u64` seed range is
+/// slider-hostile, so the inspector edits it as decimal text and only
+/// whole numbers `>= 0` that fit in `u64` are accepted.
+pub fn apply_wiggle_seed(doc: &mut CompositionDocument, text: &str) -> Result<(), String> {
+    let seed: u64 = text
+        .trim()
+        .parse()
+        .map_err(|_| format!("wiggle seed must be a whole number >= 0, got {text:?}"))?;
+    active_layer_mut(doc)?.wiggle.seed = seed;
     Ok(())
 }
 
@@ -118,8 +131,39 @@ pub fn apply_emitter_edit(
         "emitter-size" => {
             layer.emitter.size_px = finite_clamped(value, 0.0, 40.0, property)?;
         }
+        "emitter-spread" => {
+            layer.emitter.velocity_spread_degrees = finite_clamped(value, 0.0, 180.0, property)?;
+        }
+        "emitter-speed" => {
+            layer.emitter.speed_px_per_sec = finite_clamped(value, 0.0, 600.0, property)?;
+        }
+        "emitter-direction" => {
+            layer.emitter.direction_degrees = finite_clamped(value, -180.0, 180.0, property)?;
+        }
+        "emitter-max-particles" => {
+            let count = finite_clamped(value, 0.0, MAX_PARTICLE_COUNT as f32, property)?;
+            layer.emitter.max_particles = count.round() as u32;
+        }
         _ => return Err(format!("unsupported emitter property: {property}")),
     }
+    Ok(())
+}
+
+/// Applies a text-committed emitter color edit to the active layer. Only
+/// `#RRGGBB` hex is accepted; valid values are stored lowercased so the
+/// persisted form is canonical. Anything else is rejected and the
+/// inspector resynchronizes from the untouched document.
+pub fn apply_emitter_color(doc: &mut CompositionDocument, text: &str) -> Result<(), String> {
+    let color = text.trim().to_lowercase();
+    let valid = color.len() == 7
+        && color.starts_with('#')
+        && color[1..].chars().all(|c| c.is_ascii_hexdigit());
+    if !valid {
+        return Err(format!(
+            "emitter color must be a #RRGGBB hex value, got {text:?}"
+        ));
+    }
+    active_layer_mut(doc)?.emitter.color = color;
     Ok(())
 }
 
@@ -194,6 +238,17 @@ fn finite_or(value: f32, fallback: f32) -> f32 {
     }
 }
 
+/// Normalizes a persisted emitter direction into the inspector slider's
+/// `[-180, 180)` range; the core engine accepts any finite angle, so
+/// hand-edited values such as `270` display as their equivalent `-90`.
+fn normalize_degrees(value: f32, fallback: f32) -> f32 {
+    if value.is_finite() {
+        (value + 180.0).rem_euclid(360.0) - 180.0
+    } else {
+        fallback
+    }
+}
+
 /// Pushes the persisted wiggle, handheld, and shutter settings into the
 /// inspector properties. Called on every refresh so undo, layer switches,
 /// and rejected edits resynchronize the controls.
@@ -209,6 +264,8 @@ pub fn sync_to_app(app: &MotionApp, doc: &CompositionDocument) {
         WiggleDimensions::OneD => 0,
         WiggleDimensions::TwoD => 1,
     });
+    let seed_text = wiggle.seed.to_string();
+    app.set_wiggle_seed_text(seed_text.as_str().into());
 
     let emitter_defaults = LayerEmitterSettings::default();
     let emitter = layer.map(|layer| layer.emitter.clone()).unwrap_or_default();
@@ -223,6 +280,21 @@ pub fn sync_to_app(app: &MotionApp, doc: &CompositionDocument) {
         emitter_defaults.gravity_px_per_sec2,
     ));
     app.set_emitter_size(finite_or(emitter.size_px, emitter_defaults.size_px));
+    app.set_emitter_velocity_spread(finite_or(
+        emitter.velocity_spread_degrees,
+        emitter_defaults.velocity_spread_degrees,
+    ));
+    app.set_emitter_speed(finite_or(
+        emitter.speed_px_per_sec,
+        emitter_defaults.speed_px_per_sec,
+    ));
+    app.set_emitter_direction(normalize_degrees(
+        emitter.direction_degrees,
+        emitter_defaults.direction_degrees,
+    ));
+    app.set_emitter_max_particles(emitter.max_particles.min(MAX_PARTICLE_COUNT as u32) as f32);
+    let color_text = emitter.color_hex();
+    app.set_emitter_color_text(color_text.as_str().into());
 
     let remap_defaults = LayerTimeRemapSettings::default();
     let remap = layer
@@ -337,6 +409,23 @@ pub fn wire_procedural_callbacks(app: &MotionApp, state: &Rc<GuiState>) {
     {
         let state = state.clone();
         let app_ref = app.as_weak();
+        app.on_wiggle_seed_changed(move |text| {
+            if let Some(app) = app_ref.upgrade() {
+                let text = text.to_string();
+                let active = state.current.borrow().active_layer_index;
+                commit(
+                    &app,
+                    &state,
+                    format!("wiggle-seed:{active}"),
+                    |doc| apply_wiggle_seed(doc, &text),
+                    "Updated wiggle seed".to_string(),
+                );
+            }
+        });
+    }
+    {
+        let state = state.clone();
+        let app_ref = app.as_weak();
         app.on_handheld_changed(move |property, value| {
             if let Some(app) = app_ref.upgrade() {
                 let property = property.to_string();
@@ -422,6 +511,23 @@ pub fn wire_procedural_callbacks(app: &MotionApp, state: &Rc<GuiState>) {
                         "Particle emitter {}",
                         if enabled { "enabled" } else { "disabled" }
                     ),
+                );
+            }
+        });
+    }
+    {
+        let state = state.clone();
+        let app_ref = app.as_weak();
+        app.on_emitter_color_changed(move |text| {
+            if let Some(app) = app_ref.upgrade() {
+                let text = text.to_string();
+                let active = state.current.borrow().active_layer_index;
+                commit(
+                    &app,
+                    &state,
+                    format!("emitter-color:{active}"),
+                    |doc| apply_emitter_color(doc, &text),
+                    "Updated emitter color".to_string(),
                 );
             }
         });
@@ -651,9 +757,14 @@ mod tests {
             enabled: true,
             birth_rate: 240.0,
             lifetime_secs: 2.5,
+            velocity_spread_degrees: 55.0,
+            speed_px_per_sec: 150.0,
+            direction_degrees: 270.0,
             gravity_px_per_sec2: 300.0,
             size_px: 11.0,
-            ..LayerEmitterSettings::default()
+            color: "#12abef".to_string(),
+            seed: 777,
+            max_particles: 250,
         };
         doc.layers[0].time_remap = LayerTimeRemapSettings {
             enabled: true,
@@ -666,6 +777,7 @@ mod tests {
         assert_eq!(app.get_wiggle_frequency(), 3.25);
         assert_eq!(app.get_wiggle_amplitude(), 45.0);
         assert_eq!(app.get_wiggle_dimensions(), 0);
+        assert_eq!(app.get_wiggle_seed_text().as_str(), "9");
         assert!(app.get_handheld_enabled());
         assert_eq!(app.get_handheld_amplitude(), 18.0);
         assert_eq!(app.get_handheld_frequency(), 2.0);
@@ -676,6 +788,12 @@ mod tests {
         assert_eq!(app.get_emitter_lifetime(), 2.5);
         assert_eq!(app.get_emitter_gravity(), 300.0);
         assert_eq!(app.get_emitter_size(), 11.0);
+        assert_eq!(app.get_emitter_velocity_spread(), 55.0);
+        assert_eq!(app.get_emitter_speed(), 150.0);
+        // 270 degrees displays at its equivalent -90 on the slider.
+        assert_eq!(app.get_emitter_direction(), -90.0);
+        assert_eq!(app.get_emitter_max_particles(), 250.0);
+        assert_eq!(app.get_emitter_color_text().as_str(), "#12abef");
         assert!(app.get_time_remap_enabled());
         assert_eq!(app.get_time_remap_speed(), 1.5);
         assert_eq!(app.get_time_remap_offset(), 0.75);
@@ -686,7 +804,13 @@ mod tests {
         sync_to_app(&app, &doc);
         assert!(!app.get_wiggle_enabled());
         assert_eq!(app.get_wiggle_dimensions(), 1);
+        assert_eq!(app.get_wiggle_seed_text().as_str(), "42");
         assert!(!app.get_emitter_enabled());
+        assert_eq!(app.get_emitter_velocity_spread(), 25.0);
+        assert_eq!(app.get_emitter_speed(), 120.0);
+        assert_eq!(app.get_emitter_direction(), 90.0);
+        assert_eq!(app.get_emitter_max_particles(), 500.0);
+        assert_eq!(app.get_emitter_color_text().as_str(), "#b86f4b");
         assert!(!app.get_time_remap_enabled());
         assert_eq!(app.get_time_remap_mode(), 0);
     }
@@ -702,6 +826,16 @@ mod tests {
         assert_eq!(doc.layers[0].emitter.gravity_px_per_sec2, 600.0);
         apply_emitter_edit(&mut doc, "emitter-size", 9999.0).expect("apply size");
         assert_eq!(doc.layers[0].emitter.size_px, 40.0);
+        apply_emitter_edit(&mut doc, "emitter-spread", 999.0).expect("apply spread");
+        assert_eq!(doc.layers[0].emitter.velocity_spread_degrees, 180.0);
+        apply_emitter_edit(&mut doc, "emitter-speed", -50.0).expect("apply speed");
+        assert_eq!(doc.layers[0].emitter.speed_px_per_sec, 0.0);
+        apply_emitter_edit(&mut doc, "emitter-direction", 999.0).expect("apply direction");
+        assert_eq!(doc.layers[0].emitter.direction_degrees, 180.0);
+        apply_emitter_edit(&mut doc, "emitter-max-particles", 250.6).expect("apply max");
+        assert_eq!(doc.layers[0].emitter.max_particles, 251);
+        apply_emitter_edit(&mut doc, "emitter-max-particles", 99999.0).expect("clamp max");
+        assert_eq!(doc.layers[0].emitter.max_particles, 2000);
         assert_eq!(doc.layers[1].emitter, LayerEmitterSettings::default());
         assert!(apply_emitter_edit(&mut doc, "emitter-color", 1.0).is_err());
         assert!(apply_emitter_edit(&mut doc, "emitter-size", f32::NAN).is_err());
@@ -801,6 +935,149 @@ mod tests {
         assert_ne!(
             export_svg_frame(&remapped, 1.0),
             export_svg_frame(&plain, 1.0)
+        );
+    }
+
+    #[test]
+    fn wiggle_seed_text_edit_preserves_other_fields_and_rejects_invalid() {
+        let mut doc = document();
+        doc.layers[0].wiggle = LayerWiggleSettings {
+            enabled: true,
+            frequency_hz: 3.25,
+            amplitude_px: 45.0,
+            dimensions: WiggleDimensions::OneD,
+            seed: 9,
+            octaves: 3,
+        };
+        apply_wiggle_seed(&mut doc, " 777 ").expect("apply seed");
+        let wiggle = doc.layers[0].wiggle;
+        assert_eq!(wiggle.seed, 777);
+        assert_eq!(wiggle.frequency_hz, 3.25);
+        assert_eq!(wiggle.amplitude_px, 45.0);
+        assert_eq!(wiggle.dimensions, WiggleDimensions::OneD);
+        assert_eq!(wiggle.octaves, 3);
+        assert_eq!(doc.layers[1].wiggle, LayerWiggleSettings::default());
+
+        // The full u64 range round-trips through the text field.
+        apply_wiggle_seed(&mut doc, "18446744073709551615").expect("apply max seed");
+        assert_eq!(doc.layers[0].wiggle.seed, u64::MAX);
+
+        for invalid in ["", "nope", "-1", "1.5", "18446744073709551616"] {
+            assert!(
+                apply_wiggle_seed(&mut doc, invalid).is_err(),
+                "seed {invalid:?} must be rejected"
+            );
+            assert_eq!(doc.layers[0].wiggle.seed, u64::MAX);
+        }
+
+        let mut empty = CompositionDocument::new("empty", "Empty");
+        assert!(apply_wiggle_seed(&mut empty, "1").is_err());
+    }
+
+    #[test]
+    fn emitter_color_edit_validates_hex_and_preserves_other_fields() {
+        let mut doc = document();
+        doc.layers[0].emitter = LayerEmitterSettings {
+            enabled: true,
+            birth_rate: 240.0,
+            velocity_spread_degrees: 55.0,
+            speed_px_per_sec: 150.0,
+            direction_degrees: 45.0,
+            max_particles: 250,
+            color: "#b86f4b".to_string(),
+            ..LayerEmitterSettings::default()
+        };
+        apply_emitter_color(&mut doc, "#12ABEF").expect("apply color");
+        let emitter = &doc.layers[0].emitter;
+        assert_eq!(emitter.color, "#12abef");
+        assert_eq!(emitter.birth_rate, 240.0);
+        assert_eq!(emitter.velocity_spread_degrees, 55.0);
+        assert_eq!(emitter.speed_px_per_sec, 150.0);
+        assert_eq!(emitter.direction_degrees, 45.0);
+        assert_eq!(emitter.max_particles, 250);
+
+        for invalid in ["", "red", "12abef", "#12345", "#1234567", "#gggggg"] {
+            assert!(
+                apply_emitter_color(&mut doc, invalid).is_err(),
+                "color {invalid:?} must be rejected"
+            );
+            assert_eq!(doc.layers[0].emitter.color, "#12abef");
+        }
+        assert_eq!(doc.layers[1].emitter, LayerEmitterSettings::default());
+
+        let mut empty = CompositionDocument::new("empty", "Empty");
+        assert!(apply_emitter_color(&mut empty, "#12abef").is_err());
+    }
+
+    fn wired_state(document: CompositionDocument) -> Rc<GuiState> {
+        use crate::{clock_for_document, FileFilter, MotionHistory};
+        use loom_desktop::{FileDialogService, ScriptedFileDialogs};
+        use std::cell::RefCell;
+        use std::path::PathBuf;
+        let dialogs: Rc<dyn FileDialogService> = Rc::new(ScriptedFileDialogs::default());
+        Rc::new(GuiState {
+            saved: RefCell::new(document.clone()),
+            current: RefCell::new(document.clone()),
+            clock: RefCell::new(clock_for_document(&document)),
+            history: RefCell::new(MotionHistory::default()),
+            selected_keyframe: RefCell::new(None),
+            transform_gesture_active: RefCell::new(false),
+            transform_gesture_checkpointed: RefCell::new(false),
+            save_path: RefCell::new(Some(PathBuf::from("projects/demo.loommotion"))),
+            dialogs,
+            composition_filter: FileFilter::new("Loom Motion composition", ["loommotion"])
+                .expect("composition filter"),
+            svg_filter: FileFilter::new("SVG image", ["svg"]).expect("svg filter"),
+            png_filter: FileFilter::new("PNG image", ["png"]).expect("png filter"),
+            mp4_filter: FileFilter::new("MP4 video", ["mp4"]).expect("mp4 filter"),
+            wav_filter: FileFilter::new("WAV audio", ["wav"]).expect("wav filter"),
+        })
+    }
+
+    #[test]
+    fn wired_seed_and_color_edits_commit_undo_and_revert_invalid_text() {
+        loom_test_support::capture::set_platform();
+        let app = MotionApp::new().expect("create app");
+        let mut doc = document();
+        doc.layers[0].wiggle.seed = 42;
+        doc.layers[0].emitter.color = "#b86f4b".to_string();
+        let state = wired_state(doc);
+        wire_procedural_callbacks(&app, &state);
+        sync_to_app(&app, &state.current.borrow());
+        assert_eq!(app.get_wiggle_seed_text().as_str(), "42");
+
+        app.invoke_wiggle_seed_changed("777".into());
+        assert_eq!(state.current.borrow().layers[0].wiggle.seed, 777);
+        assert_eq!(app.get_wiggle_seed_text().as_str(), "777");
+        assert!(app.get_can_undo(), "valid seed edit must checkpoint");
+
+        {
+            let mut current = state.current.borrow_mut();
+            assert!(state.history.borrow_mut().undo(&mut current));
+        }
+        assert_eq!(state.current.borrow().layers[0].wiggle.seed, 42);
+        sync_to_app(&app, &state.current.borrow());
+        assert_eq!(app.get_wiggle_seed_text().as_str(), "42");
+
+        app.invoke_wiggle_seed_changed("nope".into());
+        assert_eq!(state.current.borrow().layers[0].wiggle.seed, 42);
+        assert_eq!(app.get_wiggle_seed_text().as_str(), "42");
+        assert!(
+            !app.get_can_undo(),
+            "rejected seed edit must not checkpoint"
+        );
+
+        app.invoke_emitter_color_changed("#12ABEF".into());
+        assert_eq!(state.current.borrow().layers[0].emitter.color, "#12abef");
+        assert_eq!(app.get_emitter_color_text().as_str(), "#12abef");
+        assert!(app.get_can_undo(), "valid color edit must checkpoint");
+
+        app.invoke_emitter_color_changed("red".into());
+        assert_eq!(state.current.borrow().layers[0].emitter.color, "#12abef");
+        assert_eq!(
+            app.get_emitter_color_text().as_str(),
+            "#12abef",
+            "invalid color text reverts on resync"
         );
     }
 }
