@@ -25,6 +25,114 @@ mod tests {
         (app, state)
     }
 
+    // UI-25 (#86): generate a tiny real-media fixture with lavfi and run
+    // it through the live Start Queue path when ffmpeg is present,
+    // skipping cleanly otherwise. The LOOM_FFMPEG seam mirrors
+    // loom-motion/loom-video: a non-empty override names the ffmpeg
+    // executable; empty/unset falls back to PATH discovery.
+    fn ffmpeg_override_path(value: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+        value.filter(|value| !value.is_empty()).map(PathBuf::from)
+    }
+
+    fn backend_for_ffmpeg(path: &Path) -> Result<(EncoderBackend, PathBuf), String> {
+        let backend = configured_backend(path)?;
+        let sibling = path.with_file_name(if cfg!(windows) {
+            "ffprobe.exe"
+        } else {
+            "ffprobe"
+        });
+        let ffprobe = if sibling.is_file() {
+            sibling
+        } else {
+            PathBuf::from(if cfg!(windows) {
+                "ffprobe.exe"
+            } else {
+                "ffprobe"
+            })
+        };
+        media_setup::version(&ffprobe, "ffprobe")?;
+        Ok((backend, ffprobe))
+    }
+
+    fn test_backend() -> Option<(EncoderBackend, PathBuf)> {
+        if let Some(path) = ffmpeg_override_path(std::env::var_os("LOOM_FFMPEG").as_deref()) {
+            match backend_for_ffmpeg(&path) {
+                Ok(pair) => return Some(pair),
+                Err(error) => {
+                    eprintln!(
+                        "LOOM_FFMPEG override unusable ({error}); falling back to PATH discovery"
+                    );
+                }
+            }
+        }
+        let bare = PathBuf::from(if cfg!(windows) {
+            "ffmpeg.exe"
+        } else {
+            "ffmpeg"
+        });
+        match backend_for_ffmpeg(&bare) {
+            Ok(pair) => Some(pair),
+            Err(error) => {
+                eprintln!("skipping real-media encode test: {error}");
+                None
+            }
+        }
+    }
+
+    fn create_generated_video_fixture(backend: &EncoderBackend, dir: &Path) -> PathBuf {
+        let path = dir.join("generated-input.mp4");
+        let output = std::process::Command::new(&backend.executable)
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=size=160x90:rate=10",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:sample_rate=48000",
+                "-t",
+                "1",
+                "-c:v",
+                "mpeg4",
+                "-c:a",
+                "aac",
+                "-pix_fmt",
+                "yuv420p",
+                "-shortest",
+            ])
+            .arg(&path)
+            .output()
+            .expect("start generated-media fixture generator");
+        assert!(
+            output.status.success(),
+            "generated-media fixture failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(path.is_file(), "generated-media fixture was not written");
+        path
+    }
+
+    fn install_queue(state: &AppState, queue: EncodeQueue) {
+        *state.saved_queue.lock().unwrap() = queue.clone();
+        *state.queue.lock().unwrap() = queue;
+    }
+
+    fn wait_for_queue_idle(state: &AppState) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while state.running.load(Ordering::SeqCst) {
+            assert!(
+                Instant::now() < deadline,
+                "encode worker did not finish within 10 seconds"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     #[test]
     fn invalid_backend_selection_preserves_queue_and_reports_error() {
         let (app, state) = test_app_and_state(ScriptedFileDialogs::new(
@@ -440,5 +548,158 @@ mod tests {
         assert!(!queue.contains("ToolbarButton"));
         assert!(!queue.contains("min-width: 28px;"));
         assert_eq!(queue.matches("horizontal-stretch: 1;").count(), 3);
+    }
+
+    #[test]
+    fn loom_ffmpeg_override_only_honors_nonempty_values() {
+        assert_eq!(
+            ffmpeg_override_path(Some(std::ffi::OsStr::new("/opt/ffmpeg/bin/ffmpeg"))),
+            Some(PathBuf::from("/opt/ffmpeg/bin/ffmpeg"))
+        );
+        assert_eq!(ffmpeg_override_path(None), None);
+        assert_eq!(ffmpeg_override_path(Some(std::ffi::OsStr::new(""))), None);
+    }
+
+    #[test]
+    fn generated_media_encodes_through_start_queue_and_missing_input_fails_cleanly() {
+        // UI-25: real generated media (lavfi) through the media-setup
+        // readiness probe and the app's Start Queue execution path
+        // (plan -> probe_duration -> execute_job_with_cancel), then a
+        // missing-input job. Skips cleanly when ffmpeg/ffprobe absent.
+        let Some((backend, ffprobe)) = test_backend() else {
+            return;
+        };
+        assert!(
+            backend.version.starts_with("ffmpeg version"),
+            "readiness probe must report the ffmpeg version, got {:?}",
+            backend.version
+        );
+        let dir =
+            std::env::temp_dir().join(format!("loom-encode-generated-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = create_generated_video_fixture(&backend, &dir);
+        let output = dir.join("generated-output.mp4");
+
+        let (app, state) = test_app_and_state(ScriptedFileDialogs::default());
+        *state.backend.lock().unwrap() = Some(backend.clone());
+        let mut job = EncodeJob::new(
+            "generated-job",
+            source.to_string_lossy(),
+            output.to_string_lossy(),
+            EncodePreset::h264_1080p(),
+        );
+        job.video.bitrate_kbps = 200;
+        job.audio.bitrate_kbps = 64;
+        let mut queue = EncodeQueue::new("generated-queue", "Generated Media Queue");
+        queue.jobs.clear();
+        queue.add_job(job);
+        install_queue(&state, queue.clone());
+        refresh(&app, &queue, Some(&backend), false);
+        assert!(app.get_backend_available());
+        assert_eq!(app.get_backend_version().as_str(), backend.version.as_str());
+        assert!(
+            app.get_can_start(),
+            "ready backend + valid job must enable Start"
+        );
+
+        let started = Instant::now();
+        app.invoke_start_queue();
+        wait_for_queue_idle(&state);
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "generated encode must stay bounded, took {:?}",
+            started.elapsed()
+        );
+        let finished = snapshot(&state)
+            .jobs
+            .into_iter()
+            .next()
+            .expect("generated job remains in queue");
+        assert_eq!(
+            finished.status,
+            JobStatus::Complete,
+            "real encode must complete, got {:?}",
+            finished.status
+        );
+        assert!(output.is_file(), "encoded output must exist");
+        assert!(
+            std::fs::metadata(&output).unwrap().len() > 0,
+            "encoded output must be non-empty"
+        );
+
+        // The app's own probe path (the same probe_duration the Start
+        // Queue worker runs before executing) reports a real duration.
+        let duration = probe_duration(&backend, &output)
+            .expect("probe encoded output")
+            .expect("encoded output must report a duration");
+        assert!(
+            (0.8..1.5).contains(&duration),
+            "1 s fixture encoded output probed as {duration} s"
+        );
+        // Resolution and codec via the sibling ffprobe the probe path uses.
+        let probe_output = std::process::Command::new(&ffprobe)
+            .args([
+                "-v",
+                "error",
+                "-select_streams",
+                "v:0",
+                "-show_entries",
+                "stream=width,height,codec_name",
+                "-of",
+                "default=noprint_wrappers=1",
+            ])
+            .arg(&output)
+            .output()
+            .expect("run ffprobe on encoded output");
+        assert!(probe_output.status.success());
+        let probe_text = String::from_utf8_lossy(&probe_output.stdout);
+        assert!(
+            probe_text.contains("width=160")
+                && probe_text.contains("height=90")
+                && probe_text.contains("codec_name=h264"),
+            "encoded output must be 160x90 h264, got: {probe_text}"
+        );
+
+        // Missing-input job: clean failed status, no output claimed.
+        let missing = dir.join("missing-input.mp4");
+        let missing_output = dir.join("missing-output.mp4");
+        assert!(
+            probe_duration(&backend, &missing)
+                .unwrap_err()
+                .to_string()
+                .contains("input does not exist"),
+            "probe of a missing input must fail truthfully"
+        );
+        let mut missing_job = EncodeJob::new(
+            "missing-job",
+            missing.to_string_lossy(),
+            missing_output.to_string_lossy(),
+            EncodePreset::h264_1080p(),
+        );
+        missing_job.video.bitrate_kbps = 200;
+        let mut missing_queue = EncodeQueue::new("missing-queue", "Missing Media Queue");
+        missing_queue.jobs.clear();
+        missing_queue.add_job(missing_job);
+        install_queue(&state, missing_queue);
+        app.invoke_start_queue();
+        wait_for_queue_idle(&state);
+        let failed = snapshot(&state)
+            .jobs
+            .into_iter()
+            .next()
+            .expect("missing-input job remains in queue");
+        match &failed.status {
+            JobStatus::Failed(message) => assert!(
+                message.contains("input does not exist"),
+                "missing-input failure must be truthful, got: {message}"
+            ),
+            other => panic!("missing-input job must fail, got {other:?}"),
+        }
+        assert!(
+            !missing_output.exists(),
+            "missing-input job must not claim an output file"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
