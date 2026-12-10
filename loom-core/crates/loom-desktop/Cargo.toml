@@ -10,6 +10,10 @@ description = "Native desktop service contracts and adapters for Loom applicatio
 raw-window-handle = "0.6.2"
 rfd = "0.17.2"
 
+[target.'cfg(target_os = "windows")'.dependencies]
+i-slint-backend-winit = { version = "=1.17.1", default-features = false }
+slint = "1.17.1"
+
 [target.'cfg(target_os = "macos")'.dependencies]
 muda = "0.19.3"
 objc2 = "0.6.4"

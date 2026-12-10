@@ -377,6 +377,7 @@ export component LoomSearchField inherits VerticalLayout {
     in property <bool> enabled: true;
     out property <length> clear-button-width: clear-btn.width;
     callback edited(string);
+    public function focus-input() { input.focus(); input.set-selection-offsets(input.text.character-count, input.text.character-count); }
 
     spacing: Theme.tokens.space.xs;
     horizontal-stretch: 1;

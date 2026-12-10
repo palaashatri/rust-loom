@@ -1,0 +1,546 @@
+// Loom font picker primitive: searchable, scrollable, keyboard-accessible font selector.
+//
+// Pure visual primitive consuming Theme tokens exclusively (zero hardcoded hexes,
+// zero app-local geometry). Supports RTL mirroring, bounded popup height,
+// search filtering callback, wheel/scrollbar scrolling, and full keyboard grammar
+// (Down/Up/PageDown/PageUp navigate, Return/Space open or commit, Escape dismisses).
+//
+// Additive optional capabilities (all default off, so existing consumers keep the
+// plain [string] behaviour): a rich line model (`lines` with section headings,
+// per-font tags and preview families), a trigger note and Mixed display, a
+// loading/count footer, closed-field type-ahead, a floating anchored popup, an
+// external-control mode where the host owns open/highlight/selection through
+// the requested callbacks, and a field-only mode (`embedded-list: false`) for
+// hosts that place the shared `LoomFontList` themselves (for example floating
+// it anchored below a field inside a scrolling panel, where an inline popup
+// would be clipped).
+
+import { Theme } from "../theme.slint";
+import { Icon } from "../icons.slint";
+import { LoomSearchField } from "controls.slint";
+
+/// One row of the rich font model: a section heading or a font. `index` is the
+/// position among the fonts (-1 for a heading); `value` is what choosing the
+/// row stores (empty for a document-default row); `label` is what the row
+/// shows; `tag` is an optional trailing note ("In use", "Not installed", …)
+/// drawn in the warning colour when `tag-alert` is set; `family` is the face
+/// the label is previewed in (empty keeps the chrome face).
+export struct LoomFontLine {
+    index: int,
+    value: string,
+    label: string,
+    tag: string,
+    tag-alert: bool,
+    family: string,
+    heading: bool,
+}
+
+/// The open list body: search field, virtualized rows and an optional
+/// loading/count footer. Used inline by `LoomFontPicker` and standalone by
+/// hosts that float the list anchored to a separate field. In the default
+/// self-contained mode it owns highlight movement (skipping headings in rich
+/// mode) and emits `picked-font`/`picked-index`; with `external-control` it
+/// emits `move-requested`/`choose-requested` and never mutates highlight or
+/// search state, leaving both to the host.
+export component LoomFontList inherits Rectangle {
+    in property <[string]> fonts: [];
+    in property <[LoomFontLine]> lines: [];
+    in property <bool> rich-lines: false;
+    in-out property <string> search-query: "";
+    /// Highlighted font position: a row index in simple mode, a line `index`
+    /// in rich mode.
+    in-out property <int> highlighted-index: 0;
+    /// Highlighted line position (headings count) used to reveal the row in
+    /// rich mode; -1 derives the reveal line from `highlighted-index`.
+    in-out property <int> highlighted-line: -1;
+    in-out property <int> search-focus-tick: 0;
+    in property <bool> external-control: false;
+    in property <string> selected-font: "";
+    in property <string> label: "Font family";
+    in property <string> search-placeholder: "Filter fonts…";
+    in property <string> empty-text: "No matching fonts";
+    in property <bool> loading: false;
+    in property <string> loading-text: "Looking for installed fonts…";
+    /// Footer count; negative hides the footer (the default).
+    in property <int> match-count: -1;
+    in property <length> max-popup-height: 260px;
+
+    callback picked-font(string);
+    callback picked-index(int);
+    callback move-requested(int);
+    callback choose-requested(int);
+    callback search-changed(string);
+    callback cancelled();
+
+    private property <int> row-count: root.rich-lines ? root.lines.length : root.fonts.length;
+    private property <bool> footer-shown: root.match-count >= 0;
+    private property <length> row-height: max(24px, Theme.scaled-control-height);
+    private property <length> content-height: root.row-count * root.row-height;
+    private property <length> footer-height: root.footer-shown
+        ? Theme.leading.caption + Theme.tokens.space.xs
+        : 0px;
+    private property <length> list-max-height: max(
+        root.row-height,
+        root.max-popup-height - Theme.scaled-control-height - Theme.tokens.space.md * 3 - root.footer-height,
+    );
+    private property <length> list-height: root.row-count > 0
+        ? min(root.list-max-height, max(root.row-height, root.content-height))
+        : root.row-height;
+    private property <length> max-scroll: max(0px, root.content-height - root.list-height);
+    private property <int> page-rows: max(1, Math.floor(root.list-height / root.row-height) - 1);
+    private property <length> scroll-y: 0px;
+    private property <int> effective-line: root.highlighted-line >= 0
+        ? root.highlighted-line
+        : root.highlighted-index;
+
+    clip: true;
+    background: Theme.palette().overlay;
+    border-width: 1px;
+    border-color: Theme.palette().border-strong;
+    border-radius: Theme.tokens.metrics.radius-large;
+    drop-shadow-blur: 16px;
+    drop-shadow-offset-x: 0px;
+    drop-shadow-offset-y: 4px;
+    drop-shadow-color: Theme.palette().shadow;
+    accessible-role: groupbox;
+    accessible-label: root.label + " picker";
+
+    init => {
+        if (root.search-focus-tick > 0) {
+            search-field.focus-input();
+        }
+        root.reveal();
+    }
+
+    changed highlighted-line => {
+        root.reveal();
+    }
+
+    changed highlighted-index => {
+        root.reveal();
+    }
+
+    changed search-focus-tick => {
+        if (root.search-focus-tick > 0) {
+            search-field.focus-input();
+        }
+    }
+
+    /// Scrolls the minimum that brings the highlighted line fully into view.
+    function reveal() {
+        if (root.effective-line < 0 || root.row-count == 0) {
+            return;
+        }
+        let top = root.effective-line * root.row-height;
+        let bottom = top + root.row-height;
+        if (top < -root.scroll-y) {
+            root.scroll-y = clamp(-top, -root.max-scroll, 0px);
+        } else if (bottom > -root.scroll-y + root.list-height) {
+            root.scroll-y = clamp(root.list-height - bottom, -root.max-scroll, 0px);
+        }
+    }
+
+    public function focus-search() {
+        search-field.focus-input();
+    }
+
+    public function scroll-to-top() {
+        root.scroll-y = 0px;
+    }
+
+    // Rich-mode movement walks lines from `highlighted-line` (maintained by
+    // every internal path that changes the highlight; hosts that set only
+    // `highlighted-index` get the index as an approximate line). Section
+    // headings are isolated single lines, so one nudge past a landed heading
+    // skips it; page moves count lines, plus that same nudge.
+    public function move-highlight(delta: int) {
+        if (root.external-control) {
+            root.move-requested(delta);
+            return;
+        }
+        if (root.rich-lines) {
+            if (root.lines.length == 0) {
+                root.highlighted-index = -1;
+                root.highlighted-line = -1;
+                return;
+            }
+            let dir: int = delta > 0 ? 1 : -1;
+            let cur-line: int = root.highlighted-line >= 0
+                ? root.highlighted-line
+                : clamp(root.highlighted-index, 0, root.lines.length - 1);
+            let target: int = clamp(cur-line + delta, 0, root.lines.length - 1);
+            if (root.lines[target].heading) {
+                let adjusted: int = clamp(target + dir, 0, root.lines.length - 1);
+                if (adjusted == target || root.lines[adjusted].heading) {
+                    return;
+                }
+                root.highlighted-index = root.lines[adjusted].index;
+                root.highlighted-line = adjusted;
+            } else {
+                root.highlighted-index = root.lines[target].index;
+                root.highlighted-line = target;
+            }
+            root.reveal();
+            return;
+        }
+        if (root.fonts.length == 0) {
+            root.highlighted-index = -1;
+            return;
+        }
+        let next: int = clamp(root.highlighted-index + delta, 0, root.fonts.length - 1);
+        root.highlighted-index = next;
+        root.reveal();
+    }
+
+    function pick-row(font-idx: int, value: string) {
+        if (root.external-control) {
+            root.choose-requested(font-idx);
+        } else {
+            root.picked-index(font-idx);
+            root.picked-font(value);
+        }
+    }
+
+    public function commit-highlighted() {
+        if (root.external-control) {
+            root.choose-requested(root.highlighted-index);
+            return;
+        }
+        if (root.rich-lines) {
+            // Internal paths keep `highlighted-line` on the highlighted font;
+            // without one, the font index is the approximate line.
+            let line: int = root.highlighted-line >= 0
+                ? root.highlighted-line
+                : clamp(root.highlighted-index, 0, root.lines.length - 1);
+            if (line >= 0 && line < root.lines.length && !root.lines[line].heading) {
+                root.pick-row(root.highlighted-index, root.lines[line].value);
+            }
+            return;
+        }
+        if (root.highlighted-index >= 0 && root.highlighted-index < root.fonts.length) {
+            root.pick-row(root.highlighted-index, root.fonts[root.highlighted-index]);
+        }
+    }
+
+    FocusScope {
+        width: parent.width;
+        height: parent.height;
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.cancelled();
+                return accept;
+            }
+            if (event.text == Key.DownArrow) {
+                root.move-highlight(1);
+                return accept;
+            }
+            if (event.text == Key.UpArrow) {
+                root.move-highlight(-1);
+                return accept;
+            }
+            if (event.text == Key.PageDown) {
+                root.move-highlight(root.page-rows);
+                return accept;
+            }
+            if (event.text == Key.PageUp) {
+                root.move-highlight(-root.page-rows);
+                return accept;
+            }
+            if (event.text == Key.Return) {
+                root.commit-highlighted();
+                return accept;
+            }
+            return reject;
+        }
+
+        layout := VerticalLayout {
+            padding: Theme.tokens.space.sm;
+            spacing: Theme.tokens.space.xs;
+
+            search-field := LoomSearchField {
+                label: "Search fonts";
+                placeholder: root.search-placeholder;
+                value <=> root.search-query;
+                edited(text) => {
+                    if (!root.external-control) {
+                        root.scroll-y = 0px;
+                        if (root.rich-lines) {
+                            if (root.lines.length == 0) {
+                                root.highlighted-index = -1;
+                                root.highlighted-line = -1;
+                            } else if (root.lines[0].heading) {
+                                root.highlighted-index = root.lines.length > 1 ? root.lines[1].index : -1;
+                                root.highlighted-line = root.lines.length > 1 ? 1 : -1;
+                            } else {
+                                root.highlighted-index = root.lines[0].index;
+                                root.highlighted-line = 0;
+                            }
+                        } else {
+                            root.highlighted-index = root.fonts.length > 0 ? 0 : -1;
+                            root.highlighted-line = -1;
+                        }
+                    }
+                    root.search-changed(text);
+                }
+            }
+
+            Rectangle {
+                height: root.list-height;
+                clip: true;
+                accessible-role: list;
+                accessible-label: root.label + " list";
+
+                if root.row-count == 0 : Text {
+                    width: parent.width;
+                    height: parent.height;
+                    text: root.loading ? root.loading-text : root.empty-text;
+                    font-size: Theme.type.body;
+                    color: Theme.palette().ink-secondary;
+                    vertical-alignment: center;
+                    horizontal-alignment: Theme.rtl ? right : left;
+                    accessible-role: text;
+                }
+
+                if root.row-count > 0 : TouchArea {
+                    width: parent.width;
+                    height: parent.height;
+                    scroll-event(event) => {
+                        if (root.max-scroll > 0px) {
+                            root.scroll-y = clamp(
+                                root.scroll-y + event.delta-y,
+                                -root.max-scroll,
+                                0px,
+                            );
+                            return accept;
+                        }
+                        return reject;
+                    }
+                }
+
+                scroller := Flickable {
+                    interactive: false;
+                    width: parent.width;
+                    height: parent.height;
+                    viewport-y <=> root.scroll-y;
+                    viewport-width: self.width;
+                    viewport-height: max(self.height, root.content-height);
+
+                    Rectangle {
+                        width: scroller.viewport-width;
+                        height: root.content-height;
+                        background: transparent;
+
+                        property <int> first-visible: max(0, Math.floor(-root.scroll-y / root.row-height) - 2);
+                        property <int> visible-count: min(
+                            max(0, root.row-count - self.first-visible),
+                            Math.ceil(scroller.height / root.row-height) + 5
+                        );
+
+                        for offset in self.visible-count : font-row := Rectangle {
+                            property <int> idx: parent.first-visible + offset;
+                            property <bool> is-heading: root.rich-lines && root.lines[idx].heading;
+                            property <int> font-index: root.rich-lines ? root.lines[idx].index : idx;
+                            property <string> row-value: root.rich-lines ? root.lines[idx].value : root.fonts[idx];
+                            property <string> row-label: root.rich-lines ? root.lines[idx].label : root.fonts[idx];
+                            property <string> row-family: root.rich-lines
+                                ? (root.lines[idx].family == "" ? Theme.ui-font-family : root.lines[idx].family)
+                                : root.fonts[idx];
+                            property <string> row-tag: root.rich-lines ? root.lines[idx].tag : "";
+                            property <bool> row-tag-alert: root.rich-lines ? root.lines[idx].tag-alert : false;
+                            property <bool> is-highlighted: !font-row.is-heading && font-row.font-index == root.highlighted-index;
+                            property <bool> is-checked: !font-row.is-heading && root.selected-font != "" && font-row.row-value == root.selected-font;
+                            x: 0px;
+                            y: idx * root.row-height;
+                            width: parent.width;
+                            height: root.row-height;
+                            border-radius: Theme.tokens.metrics.radius-small;
+
+                            if font-row.is-heading : Text {
+                                x: Theme.tokens.space.md;
+                                width: parent.width - 2 * Theme.tokens.space.md;
+                                height: parent.height;
+                                text: font-row.row-label;
+                                font-size: Theme.type.caption;
+                                font-weight: 600;
+                                color: Theme.palette().ink-secondary;
+                                vertical-alignment: center;
+                                horizontal-alignment: Theme.rtl ? right : left;
+                                overflow: elide;
+                                accessible-role: text;
+                            }
+
+                            if !font-row.is-heading : Rectangle {
+                                width: parent.width;
+                                height: parent.height;
+                                border-radius: Theme.tokens.metrics.radius-small;
+                                border-width: font-row.is-highlighted ? 1px : 0px;
+                                border-color: font-row.is-highlighted ? Theme.palette().focus : transparent;
+                                background: font-row.is-highlighted ? Theme.palette().selection-soft
+                                    : row-touch.has-hover ? Theme.palette().surface-sunken
+                                    : transparent;
+                                accessible-role: list-item;
+                                accessible-label: font-row.row-label + (font-row.row-tag != "" ? ", " + font-row.row-tag : "");
+                                accessible-checkable: true;
+                                accessible-checked: font-row.is-checked;
+                                accessible-action-default => {
+                                    root.highlighted-index = font-row.font-index;
+                                    if (root.rich-lines) {
+                                        root.highlighted-line = font-row.idx;
+                                    }
+                                    root.pick-row(font-row.font-index, font-row.row-value);
+                                }
+
+                                row-touch := TouchArea {
+                                    width: parent.width;
+                                    height: parent.height;
+                                    clicked => {
+                                        root.highlighted-index = font-row.font-index;
+                                        if (root.rich-lines) {
+                                            root.highlighted-line = font-row.idx;
+                                        }
+                                        root.pick-row(font-row.font-index, font-row.row-value);
+                                    }
+                                }
+
+                                if !Theme.rtl : HorizontalLayout {
+                                    padding-left: Theme.tokens.space.md;
+                                    padding-right: Theme.tokens.space.md;
+                                    spacing: Theme.tokens.space.sm;
+                                    cross-axis-alignment: center;
+
+                                    Rectangle {
+                                        width: root.rich-lines ? 0px : Theme.tokens.metrics.icon-small;
+                                        height: Theme.tokens.metrics.icon-small;
+                                        background: transparent;
+                                        if font-row.is-checked : Icon {
+                                            size: Theme.tokens.metrics.icon-small;
+                                            icon: "check";
+                                            tint: Theme.palette().accent;
+                                        }
+                                    }
+
+                                    Text {
+                                        min-width: 0px;
+                                        text: font-row.row-label;
+                                        font-family: font-row.row-family;
+                                        font-size: Theme.type.body;
+                                        font-weight: font-row.is-checked ? 600 : 400;
+                                        color: Theme.palette().ink;
+                                        vertical-alignment: center;
+                                        horizontal-alignment: left;
+                                        horizontal-stretch: 1;
+                                        overflow: elide;
+                                        accessible-role: none;
+                                    }
+
+                                    if font-row.row-tag != "" : Text {
+                                        text: font-row.row-tag;
+                                        font-size: Theme.type.caption;
+                                        color: font-row.row-tag-alert ? Theme.palette().warning : Theme.palette().ink-secondary;
+                                        vertical-alignment: center;
+                                        accessible-role: none;
+                                    }
+                                }
+
+                                if Theme.rtl : HorizontalLayout {
+                                    padding-left: Theme.tokens.space.md;
+                                    padding-right: Theme.tokens.space.md;
+                                    spacing: Theme.tokens.space.sm;
+                                    cross-axis-alignment: center;
+
+                                    if font-row.row-tag != "" : Text {
+                                        text: font-row.row-tag;
+                                        font-size: Theme.type.caption;
+                                        color: font-row.row-tag-alert ? Theme.palette().warning : Theme.palette().ink-secondary;
+                                        vertical-alignment: center;
+                                        accessible-role: none;
+                                    }
+
+                                    Text {
+                                        min-width: 0px;
+                                        text: font-row.row-label;
+                                        font-family: font-row.row-family;
+                                        font-size: Theme.type.body;
+                                        font-weight: font-row.is-checked ? 600 : 400;
+                                        color: Theme.palette().ink;
+                                        vertical-alignment: center;
+                                        horizontal-alignment: right;
+                                        horizontal-stretch: 1;
+                                        overflow: elide;
+                                        accessible-role: none;
+                                    }
+
+                                    Rectangle {
+                                        width: root.rich-lines ? 0px : Theme.tokens.metrics.icon-small;
+                                        height: Theme.tokens.metrics.icon-small;
+                                        background: transparent;
+                                        if font-row.is-checked : Icon {
+                                            size: Theme.tokens.metrics.icon-small;
+                                            icon: "check";
+                                            tint: Theme.palette().accent;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if root.max-scroll > 0px : Rectangle {
+                    property <length> thumb-h: max(24px, (parent.height - 4px) * root.list-height / root.content-height);
+                    property <float> scroll-ratio: clamp(-scroller.viewport-y / root.max-scroll, 0.0, 1.0);
+                    property <length> thumb-y: 2px + (parent.height - 4px - self.thumb-h) * self.scroll-ratio;
+                    property <length> grab-offset: 0px;
+                    x: Theme.rtl ? 1px : parent.width - self.width - 1px;
+                    y: 0px;
+                    width: 10px;
+                    height: parent.height;
+                    background: transparent;
+
+                    Rectangle {
+                        x: (parent.width - self.width) / 2;
+                        y: parent.thumb-y;
+                        width: 4px;
+                        height: parent.thumb-h;
+                        border-radius: 2px;
+                        background: Theme.palette().ink-secondary;
+                        opacity: track-touch.has-hover || track-touch.pressed ? 0.85 : 0.55;
+                    }
+
+                    track-touch := TouchArea {
+                        width: parent.width;
+                        height: parent.height;
+                        pointer-event(event) => {
+                            if (event.kind == PointerEventKind.down) {
+                                if (self.mouse-y >= parent.thumb-y && self.mouse-y <= parent.thumb-y + parent.thumb-h) {
+                                    parent.grab-offset = self.mouse-y - parent.thumb-y;
+                                } else {
+                                    parent.grab-offset = parent.thumb-h / 2;
+                                    let ratio: float = clamp((self.mouse-y - parent.grab-offset - 2px) / max(1px, parent.height - 4px - parent.thumb-h), 0.0, 1.0);
+                                    root.scroll-y = -ratio * root.max-scroll;
+                                }
+                            }
+                        }
+                        moved => {
+                            if (self.pressed) {
+                                let ratio: float = clamp((self.mouse-y - parent.grab-offset - 2px) / max(1px, parent.height - 4px - parent.thumb-h), 0.0, 1.0);
+                                root.scroll-y = -ratio * root.max-scroll;
+                            }
+                        }
+                    }
+                }
+            }
+
+            if root.footer-shown : Text {
+                text: root.match-count + " fonts"
+                    + (root.loading ? " · " + root.loading-text : "");
+                font-size: Theme.type.caption;
+                color: Theme.palette().ink-secondary;
+                horizontal-alignment: Theme.rtl ? right : left;
+                accessible-role: text;
+                accessible-live-region: AccessibleLiveness.polite;
+            }
+        }
+    }
+}
+

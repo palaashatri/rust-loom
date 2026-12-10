@@ -1,13 +1,12 @@
-// Loom font picker primitive: searchable, scrollable, keyboard-accessible font selector.
-//
-// Pure visual primitive consuming Theme tokens exclusively (zero hardcoded hexes,
-// zero app-local geometry). Supports RTL mirroring, bounded popup height,
-// search filtering callback, wheel/scrollbar scrolling, and full keyboard grammar
-// (Down/Up/PageDown/PageUp navigate, Return/Space open or commit, Escape dismisses).
+// Loom font picker field + popup: see font_list.slint for the shared list body
+// (rich lines, headings, tags, loading/count footer) this composes inline by
+// default, or standalone when `embedded-list` is false.
 
 import { Theme } from "../theme.slint";
 import { Icon } from "../icons.slint";
-import { LoomSearchField } from "controls.slint";
+import { LoomFontList, LoomFontLine } from "font_list.slint";
+
+export { LoomFontLine } from "font_list.slint";
 
 export component LoomFontPicker inherits Rectangle {
     in property <[string]> fonts: [
@@ -20,6 +19,8 @@ export component LoomFontPicker inherits Rectangle {
         "SF Mono",
         "JetBrains Mono",
     ];
+    in property <[LoomFontLine]> lines: [];
+    in property <bool> rich-lines: false;
     in-out property <string> selected-font: "Inter";
     in-out property <string> search-query: "";
     in-out property <bool> open: false;
@@ -28,33 +29,72 @@ export component LoomFontPicker inherits Rectangle {
     in property <string> empty-text: "No matching fonts";
     in property <bool> enabled: true;
     in property <length> max-popup-height: 260px;
+    /// Trigger display overrides for hosts whose shown name differs from the
+    /// stored font (a default row, a fallback preview face, a Mixed state).
+    in property <string> display-text: "";
+    in property <string> display-font: "";
+    in property <string> selected-note: "";
+    in property <bool> selected-note-alert: false;
+    in property <bool> mixed: false;
+    in property <bool> loading: false;
+    in property <string> loading-text: "Looking for installed fonts…";
+    in property <int> match-count: -1;
+    in property <bool> type-ahead-enabled: false;
+    /// Host owns open/highlight/selection; the picker only emits requests.
+    in property <bool> external-control: false;
+    /// False renders only the field; the host places a `LoomFontList`.
+    in property <bool> embedded-list: true;
+    /// Positions the embedded popup from `anchor-x`/`anchor-y` (window-relative)
+    /// instead of directly below the trigger. Anchors are recomputed from the
+    /// trigger whenever the popup is requested.
+    in property <bool> floating-popup: false;
+    in-out property <length> anchor-x: 0px;
+    in-out property <length> anchor-y: 0px;
+    in-out property <int> highlighted-line: -1;
+    in-out property <int> field-focus-tick: 0;
+    in-out property <int> search-focus-tick: 0;
 
     callback font-selected(string);
     callback search-changed(string);
     callback cancelled();
+    callback type-ahead(string);
+    callback open-requested();
+    callback close-requested();
+    callback move-requested(int);
+    callback choose-requested(int);
 
     in-out property <int> highlighted-index: 0;
     public function grab-focus() { trigger-scope.focus(); }
-    public function close-popup() { root.dismiss(); }
+    public function close-popup() { root.request-close(); }
+    public function focus-search() { root.search-focus-tick += 1; }
 
     private property <length> row-height: max(24px, Theme.scaled-control-height);
-    private property <length> content-height: root.fonts.length * root.row-height;
-    private property <length> list-max-height: max(
-        root.row-height,
-        root.max-popup-height - Theme.scaled-control-height - Theme.tokens.space.md * 3,
-    );
-    private property <length> list-height: root.fonts.length > 0
-        ? min(root.list-max-height, max(root.row-height, root.content-height))
-        : root.row-height;
-    private property <length> max-scroll: max(0px, root.content-height - root.list-height);
-    private property <length> scroll-y: 0px;
-    private property <int> page-rows: max(1, Math.floor(root.list-height / root.row-height) - 1);
+    private property <int> page-rows: max(1, Math.floor(root.popup-list-height() / root.row-height) - 1);
+    private property <string> effective-display: root.display-text != "" ? root.display-text : root.selected-font;
+    private property <string> effective-font: root.display-font != ""
+        ? root.display-font
+        : root.display-text != "" ? Theme.ui-font-family
+        : root.selected-font == "" ? Theme.ui-font-family : root.selected-font;
 
     min-height: Theme.scaled-control-height;
     preferred-height: Theme.scaled-control-height;
     min-width: 180px;
     background: transparent;
     accessible-role: none;
+
+    function popup-list-height() -> length {
+        let rows: int = root.rich-lines ? root.lines.length : root.fonts.length;
+        let footer: length = root.match-count >= 0
+            ? Theme.leading.caption + Theme.tokens.space.xs
+            : 0px;
+        let cap: length = max(root.row-height, root.max-popup-height - Theme.scaled-control-height - Theme.tokens.space.md * 3 - footer);
+        return rows > 0 ? min(cap, max(root.row-height, rows * root.row-height)) : root.row-height;
+    }
+
+    function compute-anchor() {
+        root.anchor-x = root.absolute-position.x;
+        root.anchor-y = root.absolute-position.y + root.height + 4px;
+    }
 
     function select-font(font: string) {
         if (!root.enabled) {
@@ -70,12 +110,37 @@ export component LoomFontPicker inherits Rectangle {
         if (!root.enabled) {
             return;
         }
+        root.compute-anchor();
         root.open = true;
-        if (root.fonts.length == 0) {
+        if (root.rich-lines) {
+            if (root.lines.length == 0) {
+                root.highlighted-index = -1;
+                root.highlighted-line = -1;
+            } else {
+                root.highlighted-index = clamp(root.highlighted-index, 0, root.lines.length - 1);
+            }
+        } else if (root.fonts.length == 0) {
             root.highlighted-index = -1;
         } else {
             root.highlighted-index = clamp(root.highlighted-index, 0, root.fonts.length - 1);
-            root.reveal-highlighted();
+            root.highlighted-line = -1;
+        }
+    }
+
+    function request-open() {
+        root.compute-anchor();
+        if (root.external-control) {
+            root.open-requested();
+        } else {
+            root.open-popup();
+        }
+    }
+
+    function request-close() {
+        if (root.external-control) {
+            root.close-requested();
+        } else {
+            root.dismiss();
         }
     }
 
@@ -85,26 +150,40 @@ export component LoomFontPicker inherits Rectangle {
         }
     }
 
-    function move-highlight(delta: int) {
-        if (root.fonts.length == 0) {
-            root.highlighted-index = -1;
-            return;
+    changed open => {
+        if (root.open) {
+            root.compute-anchor();
         }
-        let next = clamp(root.highlighted-index + delta, 0, root.fonts.length - 1);
-        root.highlighted-index = next;
-        root.reveal-highlighted();
     }
 
-    function reveal-highlighted() {
-        if (!root.open || root.highlighted-index < 0) {
+    changed field-focus-tick => {
+        if (root.field-focus-tick > 0) {
+            trigger-scope.focus();
+        }
+    }
+
+    function move-highlight(delta: int) {
+        if (root.external-control) {
+            root.move-requested(delta);
             return;
         }
-        let top = root.highlighted-index * root.row-height;
-        let bottom = top + root.row-height;
-        if (top < -root.scroll-y) {
-            root.scroll-y = clamp(-top, -root.max-scroll, 0px);
-        } else if (bottom > -root.scroll-y + root.list-height) {
-            root.scroll-y = clamp(root.list-height - bottom, -root.max-scroll, 0px);
+        if (root.embedded-list) {
+            font-list.move-highlight(delta);
+        }
+    }
+
+    function commit-highlighted() {
+        if (!root.enabled) {
+            return;
+        }
+        if (root.external-control) {
+            root.choose-requested(root.highlighted-index);
+            return;
+        }
+        if (root.embedded-list) {
+            font-list.commit-highlighted();
+        } else if (!root.rich-lines && root.highlighted-index >= 0 && root.highlighted-index < root.fonts.length) {
+            root.select-font(root.fonts[root.highlighted-index]);
         }
     }
 
@@ -114,6 +193,33 @@ export component LoomFontPicker inherits Rectangle {
             root.cancelled();
             trigger-scope.focus();
         }
+    }
+
+    function type-ahead-key(text: string) {
+        root.compute-anchor();
+        if (root.external-control) {
+            root.type-ahead(text);
+            return;
+        }
+        root.search-query = text;
+        if (root.rich-lines) {
+            if (root.lines.length == 0) {
+                root.highlighted-index = -1;
+                root.highlighted-line = -1;
+            } else if (root.lines[0].heading) {
+                root.highlighted-index = root.lines.length > 1 ? root.lines[1].index : -1;
+                root.highlighted-line = root.lines.length > 1 ? 1 : -1;
+            } else {
+                root.highlighted-index = root.lines[0].index;
+                root.highlighted-line = 0;
+            }
+        } else {
+            root.highlighted-index = 0;
+            root.highlighted-line = -1;
+        }
+        root.open-popup();
+        root.search-changed(text);
+        root.type-ahead(text);
     }
 
     trigger-box := Rectangle {
@@ -137,14 +243,14 @@ export component LoomFontPicker inherits Rectangle {
             enabled: root.enabled;
             accessible-role: combobox;
             accessible-label: root.label;
-            accessible-value: root.selected-font;
+            accessible-value: root.effective-display + (root.selected-note != "" ? ", " + root.selected-note : "");
             accessible-expandable: true;
             accessible-expanded: root.open;
             accessible-action-default => {
                 if (root.open) {
-                    root.dismiss();
+                    root.request-close();
                 } else {
-                    root.open-popup();
+                    root.request-open();
                 }
             }
 
@@ -154,7 +260,7 @@ export component LoomFontPicker inherits Rectangle {
                 }
                 if (event.text == Key.DownArrow) {
                     if (!root.open) {
-                        root.open-popup();
+                        root.request-open();
                     } else {
                         root.move-highlight(1);
                     }
@@ -177,14 +283,26 @@ export component LoomFontPicker inherits Rectangle {
                 }
                 if (event.text == Key.Return || event.text == Key.Space) {
                     if (!root.open) {
-                        root.open-popup();
-                    } else if (root.highlighted-index >= 0 && root.highlighted-index < root.fonts.length) {
-                        root.select-font(root.fonts[root.highlighted-index]);
+                        root.request-open();
+                    } else {
+                        root.commit-highlighted();
                     }
                     return accept;
                 }
                 if (event.text == Key.Escape && root.open) {
-                    root.dismiss();
+                    root.request-close();
+                    return accept;
+                }
+                if (root.type-ahead-enabled && !root.open
+                    && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta
+                    && event.text.character-count == 1
+                    && event.text != Key.Tab && event.text != Key.Backtab
+                    && event.text != Key.Escape && event.text != Key.UpArrow
+                    && event.text != Key.F1 && event.text != Key.F2 && event.text != Key.F3
+                    && event.text != Key.F4 && event.text != Key.F5 && event.text != Key.F6
+                    && event.text != Key.F7 && event.text != Key.F8 && event.text != Key.F9
+                    && event.text != Key.F10 && event.text != Key.F11 && event.text != Key.F12) {
+                    root.type-ahead-key(event.text);
                     return accept;
                 }
                 return reject;
@@ -199,9 +317,9 @@ export component LoomFontPicker inherits Rectangle {
             clicked => {
                 trigger-scope.focus();
                 if (root.open) {
-                    root.dismiss();
+                    root.request-close();
                 } else {
-                    root.open-popup();
+                    root.request-open();
                 }
             }
         }
@@ -214,14 +332,23 @@ export component LoomFontPicker inherits Rectangle {
 
             Text {
                 min-width: 0px;
-                text: root.selected-font;
-                color: root.enabled ? Theme.palette().ink : Theme.palette().ink-disabled;
+                text: root.effective-display;
+                color: root.mixed ? Theme.palette().ink-secondary
+                    : root.enabled ? Theme.palette().ink : Theme.palette().ink-disabled;
                 font-size: Theme.type.body;
-                font-family: root.selected-font == "" ? Theme.ui-font-family : root.selected-font;
+                font-family: root.effective-font;
                 vertical-alignment: center;
                 horizontal-alignment: left;
                 horizontal-stretch: 1;
                 overflow: elide;
+                accessible-role: none;
+            }
+
+            if root.selected-note != "" : Text {
+                text: root.selected-note;
+                font-size: Theme.type.caption;
+                color: root.selected-note-alert ? Theme.palette().warning : Theme.palette().ink-secondary;
+                vertical-alignment: center;
                 accessible-role: none;
             }
 
@@ -244,12 +371,21 @@ export component LoomFontPicker inherits Rectangle {
                 tint: root.enabled ? Theme.palette().ink-secondary : Theme.palette().ink-disabled;
             }
 
+            if root.selected-note != "" : Text {
+                text: root.selected-note;
+                font-size: Theme.type.caption;
+                color: root.selected-note-alert ? Theme.palette().warning : Theme.palette().ink-secondary;
+                vertical-alignment: center;
+                accessible-role: none;
+            }
+
             Text {
                 min-width: 0px;
-                text: root.selected-font;
-                color: root.enabled ? Theme.palette().ink : Theme.palette().ink-disabled;
+                text: root.effective-display;
+                color: root.mixed ? Theme.palette().ink-secondary
+                    : root.enabled ? Theme.palette().ink : Theme.palette().ink-disabled;
                 font-size: Theme.type.body;
-                font-family: root.selected-font == "" ? Theme.ui-font-family : root.selected-font;
+                font-family: root.effective-font;
                 vertical-alignment: center;
                 horizontal-alignment: right;
                 horizontal-stretch: 1;
@@ -259,244 +395,55 @@ export component LoomFontPicker inherits Rectangle {
         }
     }
 
-    if root.open && root.enabled : popup := Rectangle {
-        x: 0px;
-        y: trigger-box.height + Theme.tokens.space.xs;
+    // Always instantiated (visibility toggles it) so the trigger scope can
+    // delegate movement/commit to the list by id.
+    popup := Rectangle {
+        visible: root.open && root.enabled && root.embedded-list;
+        x: root.floating-popup
+            ? clamp(root.anchor-x - root.absolute-position.x, 0px, max(0px, root.width - self.width))
+            : 0px;
+        y: root.floating-popup
+            ? max(0px, root.anchor-y - root.absolute-position.y)
+            : trigger-box.height + Theme.tokens.space.xs;
         width: max(root.width, 220px);
-        height: min(root.max-popup-height, popup-layout.preferred-height);
+        height: min(root.max-popup-height, font-list.preferred-height);
         clip: true;
-        background: Theme.palette().overlay;
-        border-width: 1px;
-        border-color: Theme.palette().border-strong;
-        border-radius: Theme.tokens.metrics.radius-large;
-        drop-shadow-blur: 16px;
-        drop-shadow-offset-x: 0px;
-        drop-shadow-offset-y: 4px;
-        drop-shadow-color: Theme.palette().shadow;
+        background: transparent;
         z: 100;
-        accessible-role: groupbox;
-        accessible-label: root.label + " picker";
 
-        FocusScope {
+        font-list := LoomFontList {
             width: parent.width;
             height: parent.height;
-            capture-key-pressed(event) => {
-                if (event.text == Key.Escape) {
-                    root.dismiss();
-                    return accept;
-                }
-                if (event.text == Key.DownArrow) {
-                    root.move-highlight(1);
-                    return accept;
-                }
-                if (event.text == Key.UpArrow) {
-                    root.move-highlight(-1);
-                    return accept;
-                }
-                if (event.text == Key.PageDown) {
-                    root.move-highlight(root.page-rows);
-                    return accept;
-                }
-                if (event.text == Key.PageUp) {
-                    root.move-highlight(-root.page-rows);
-                    return accept;
-                }
-                if (event.text == Key.Return) {
-                    if (root.highlighted-index >= 0 && root.highlighted-index < root.fonts.length) {
-                        root.select-font(root.fonts[root.highlighted-index]);
-                    }
-                    return accept;
-                }
-                return reject;
+            fonts: root.fonts;
+            lines: root.lines;
+            rich-lines: root.rich-lines;
+            search-query <=> root.search-query;
+            highlighted-index <=> root.highlighted-index;
+            highlighted-line <=> root.highlighted-line;
+            search-focus-tick: root.search-focus-tick;
+            external-control: root.external-control;
+            selected-font: root.selected-font;
+            label: root.label;
+            search-placeholder: root.search-placeholder;
+            empty-text: root.empty-text;
+            loading: root.loading;
+            loading-text: root.loading-text;
+            match-count: root.match-count;
+            max-popup-height: root.max-popup-height;
+            picked-font(font) => {
+                root.select-font(font);
             }
-
-            popup-layout := VerticalLayout {
-                padding: Theme.tokens.space.sm;
-                spacing: Theme.tokens.space.xs;
-
-                LoomSearchField {
-                    label: "Search fonts";
-                    placeholder: root.search-placeholder;
-                    value <=> root.search-query;
-                    edited(text) => {
-                        root.scroll-y = 0px;
-                        root.highlighted-index = root.fonts.length > 0 ? 0 : -1;
-                        root.search-changed(text);
-                    }
-                }
-
-                Rectangle {
-                    height: root.list-height;
-                    clip: true;
-                    accessible-role: list;
-                    accessible-label: root.label + " list";
-
-                    if root.fonts.length == 0 : Text {
-                        width: parent.width;
-                        height: parent.height;
-                        text: root.empty-text;
-                        font-size: Theme.type.body;
-                        color: Theme.palette().ink-secondary;
-                        vertical-alignment: center;
-                        horizontal-alignment: Theme.rtl ? right : left;
-                        accessible-role: text;
-                    }
-
-                    if root.fonts.length > 0 : TouchArea {
-                        width: parent.width;
-                        height: parent.height;
-                        scroll-event(event) => {
-                            if (root.max-scroll > 0px) {
-                                root.scroll-y = clamp(
-                                    root.scroll-y + event.delta-y,
-                                    -root.max-scroll,
-                                    0px,
-                                );
-                                return accept;
-                            }
-                            return reject;
-                        }
-                    }
-
-                    scroller := Flickable {
-                        interactive: false;
-                        width: parent.width;
-                        height: parent.height;
-                        viewport-y <=> root.scroll-y;
-                        viewport-width: self.width;
-                        viewport-height: max(self.height, root.content-height);
-
-                        Rectangle {
-                            width: scroller.viewport-width;
-                            height: root.content-height;
-                            background: transparent;
-
-                            property <int> first-visible: max(0, Math.floor(-root.scroll-y / root.row-height) - 2);
-                            property <int> visible-count: min(
-                                max(0, root.fonts.length - self.first-visible),
-                                Math.ceil(scroller.height / root.row-height) + 5
-                            );
-
-                            for offset in self.visible-count : Rectangle {
-                                property <int> idx: parent.first-visible + offset;
-                                property <string> font: root.fonts[idx];
-                                x: 0px;
-                                y: idx * root.row-height;
-                                width: parent.width;
-                                height: root.row-height;
-                                border-radius: Theme.tokens.metrics.radius-small;
-                                border-width: idx == root.highlighted-index ? 1px : 0px;
-                                border-color: idx == root.highlighted-index ? Theme.palette().focus : transparent;
-                                background: idx == root.highlighted-index ? Theme.palette().selection-soft
-                                    : row-touch.has-hover ? Theme.palette().surface-sunken
-                                    : transparent;
-
-                                accessible-role: list-item;
-                                accessible-label: font;
-                                accessible-checkable: true;
-                                accessible-checked: font == root.selected-font;
-                                accessible-action-default => {
-                                    root.highlighted-index = idx;
-                                    root.select-font(font);
-                                }
-
-                                row-touch := TouchArea {
-                                    width: parent.width;
-                                    height: parent.height;
-                                    clicked => {
-                                        root.highlighted-index = idx;
-                                        root.select-font(font);
-                                    }
-                                }
-
-                                if !Theme.rtl : HorizontalLayout {
-                                    padding-left: Theme.tokens.space.md;
-                                    padding-right: Theme.tokens.space.md;
-                                    spacing: Theme.tokens.space.sm;
-                                    cross-axis-alignment: center;
-
-                                    Rectangle {
-                                        width: Theme.tokens.metrics.icon-small;
-                                        height: Theme.tokens.metrics.icon-small;
-                                        background: transparent;
-                                        if font == root.selected-font : Icon {
-                                            size: Theme.tokens.metrics.icon-small;
-                                            icon: "check";
-                                            tint: Theme.palette().accent;
-                                        }
-                                    }
-
-                                    Text {
-                                        min-width: 0px;
-                                        text: font;
-                                        font-family: font;
-                                        font-size: Theme.type.body;
-                                        font-weight: font == root.selected-font ? 600 : 400;
-                                        color: Theme.palette().ink;
-                                        vertical-alignment: center;
-                                        horizontal-alignment: left;
-                                        horizontal-stretch: 1;
-                                        overflow: elide;
-                                        accessible-role: none;
-                                    }
-                                }
-
-                                if Theme.rtl : HorizontalLayout {
-                                    padding-left: Theme.tokens.space.md;
-                                    padding-right: Theme.tokens.space.md;
-                                    spacing: Theme.tokens.space.sm;
-                                    cross-axis-alignment: center;
-
-                                    Text {
-                                        min-width: 0px;
-                                        text: font;
-                                        font-family: font;
-                                        font-size: Theme.type.body;
-                                        font-weight: font == root.selected-font ? 600 : 400;
-                                        color: Theme.palette().ink;
-                                        vertical-alignment: center;
-                                        horizontal-alignment: right;
-                                        horizontal-stretch: 1;
-                                        overflow: elide;
-                                        accessible-role: none;
-                                    }
-
-                                    Rectangle {
-                                        width: Theme.tokens.metrics.icon-small;
-                                        height: Theme.tokens.metrics.icon-small;
-                                        background: transparent;
-                                        if font == root.selected-font : Icon {
-                                            size: Theme.tokens.metrics.icon-small;
-                                            icon: "check";
-                                            tint: Theme.palette().accent;
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    if root.max-scroll > 0px : Rectangle {
-                        property <length> thumb-h: max(24px, (parent.height - 4px) * root.list-height / root.content-height);
-                        property <float> scroll-ratio: clamp(-scroller.viewport-y / root.max-scroll, 0.0, 1.0);
-                        property <length> thumb-y: 2px + (parent.height - 4px - self.thumb-h) * self.scroll-ratio;
-                        x: Theme.rtl ? 1px : parent.width - self.width - 1px;
-                        y: 0px;
-                        width: 6px;
-                        height: parent.height;
-                        background: transparent;
-
-                        Rectangle {
-                            x: 1px;
-                            y: parent.thumb-y;
-                            width: 4px;
-                            height: parent.thumb-h;
-                            border-radius: 2px;
-                            background: Theme.palette().ink-secondary;
-                            opacity: 0.55;
-                        }
-                    }
-                }
+            search-changed(text) => {
+                root.search-changed(text);
+            }
+            cancelled => {
+                root.dismiss();
+            }
+            move-requested(delta) => {
+                root.move-requested(delta);
+            }
+            choose-requested(idx) => {
+                root.choose-requested(idx);
             }
         }
     }
