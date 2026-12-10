@@ -21,5 +21,5 @@ pub(crate) fn init_backend_if_needed() -> Result<(), String> {
 /// Clear any stale Alt modifier state left behind when Windows modal system
 /// menus or move/size loops consume `VK_MENU` release events.
 pub(crate) fn install_alt_modifier_guard(app: &crate::SheetsApp) {
-    loom_desktop::windows_platform::install_alt_modifier_guard(&app.window());
+    loom_desktop::windows_platform::install_alt_modifier_guard(app.window());
 }
