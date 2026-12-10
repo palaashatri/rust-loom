@@ -1,9 +1,12 @@
 //! The inspector's text style controls: showing the selected object's look and
 //! applying a choice to every selected text object or shape as one undo step.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
-use loom_present_core::{ElementStyle, PresentationSession, TextAlign, VerticalAnchor, PALETTE};
+use loom_present_core::{
+    ElementStyle, PresentationSession, TextAlign, TextRangeStyleChange, VerticalAnchor, PALETTE,
+};
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 use crate::object_parts::{color, look};
@@ -444,6 +447,90 @@ pub(crate) fn apply_geometry_with_aspect(
     })
 }
 
+thread_local! {
+    /// The text range currently selected in the canvas editor, as
+    /// `(element id, byte start, byte end)`. The editor reports it on every
+    /// cursor move (the Writer's selection-changed pattern); a collapsed
+    /// cursor, a changed slide or undo clears it, so styling then applies
+    /// to the whole element as before.
+    static ACTIVE_TEXT_RANGE: RefCell<Option<(String, usize, usize)>> =
+        const { RefCell::new(None) };
+}
+
+/// Records the editor's selection for `element_id`; a collapsed cursor
+/// (anchor == cursor) clears any previous range.
+pub(crate) fn set_active_text_range(element_id: &str, anchor: i32, cursor: i32) {
+    let range = if anchor < 0 || cursor < 0 || anchor == cursor {
+        None
+    } else {
+        let (start, end) = (anchor.min(cursor) as usize, anchor.max(cursor) as usize);
+        Some((element_id.to_string(), start, end))
+    };
+    ACTIVE_TEXT_RANGE.with(|cell| *cell.borrow_mut() = range);
+}
+
+pub(crate) fn clear_active_text_range() {
+    ACTIVE_TEXT_RANGE.with(|cell| *cell.borrow_mut() = None);
+}
+
+fn active_text_range_for(element_id: &str) -> Option<(usize, usize)> {
+    ACTIVE_TEXT_RANGE.with(|cell| match &*cell.borrow() {
+        Some((id, start, end)) if id == element_id => Some((*start, *end)),
+        _ => None,
+    })
+}
+
+/// Whether every run overlapping `range` reads as styled by `effective`.
+fn range_all_effective(
+    element: &loom_present_core::SlideElement,
+    range: (usize, usize),
+    effective: impl Fn(&loom_present_core::StyledTextRun) -> bool,
+) -> bool {
+    let (start, end) = range;
+    let mut cursor = 0usize;
+    let mut any = false;
+    let mut all = true;
+    for run in element.effective_runs() {
+        let run_end = cursor + run.text.len();
+        let overlaps = run_end > start && cursor < end;
+        cursor = run_end;
+        if overlaps {
+            any = true;
+            if !effective(&run) {
+                all = false;
+            }
+        }
+    }
+    any && all
+}
+
+/// Applies `change` to `range` of one element as one undoable step (through
+/// the session's checkpointing) and reports whether anything changed.
+fn apply_range_change(
+    session: &mut PresentationSession,
+    element_id: &str,
+    range: (usize, usize),
+    change: TextRangeStyleChange,
+) -> bool {
+    let before = session
+        .document
+        .active_slide()
+        .and_then(|slide| slide.elements.iter().find(|e| e.id == element_id))
+        .map(|element| (element.content.clone(), element.runs.clone()));
+    if session
+        .style_text_range(element_id, range.0, range.1, change)
+        .is_err()
+    {
+        return false;
+    }
+    let after = session
+        .document
+        .active_slide()
+        .and_then(|slide| slide.elements.iter().find(|e| e.id == element_id))
+        .map(|element| (element.content.clone(), element.runs.clone()));
+    before != after
+}
+
 /// Apply one control's choice to the selected text objects and shapes.
 /// Returns the status words for a change, or `None` when nothing changed.
 pub(crate) fn apply(state: &GuiState, kind: &str, value: i32) -> Option<String> {
@@ -458,38 +545,110 @@ pub(crate) fn apply(state: &GuiState, kind: &str, value: i32) -> Option<String> 
     let (_, base) = styleable.first()?;
     let (size, bold, italic) = (base.size_pt, base.bold, base.italic);
     let ids: Vec<String> = styleable.iter().map(|(id, _)| id.clone()).collect();
+    // A text selection in the editor styles only that range; alignment,
+    // anchoring and fills stay element-level, as in the Writer.
+    let range = if ids.len() == 1 {
+        active_text_range_for(&ids[0])
+    } else {
+        None
+    };
+    let range_element = range.and_then(|_| {
+        slide
+            .elements
+            .iter()
+            .find(|element| element.id == ids[0])
+            .cloned()
+    });
     let slot = usize::try_from(value)
         .ok()
         .and_then(|slot| PALETTE.get(slot));
     let (changed, words) = match kind {
         "size" => {
             let next = ElementStyle::stepped_size(size, value);
-            (
-                session.restyle_elements_and_runs(
+            let changed = match (range, &range_element) {
+                (Some(range), _) => apply_range_change(
+                    &mut session,
+                    &ids[0],
+                    range,
+                    TextRangeStyleChange {
+                        font_size_pt: Some(Some(next)),
+                        ..Default::default()
+                    },
+                ),
+                _ => session.restyle_elements_and_runs(
                     &ids,
                     |style| style.font_size_pt = Some(next),
                     |run| run.font_size_pt = Some(next),
                 ),
-                format!("Text size {next:.0} pt"),
-            )
+            };
+            (changed, format!("Text size {next:.0} pt"))
         }
-        "bold" => (
-            session.restyle_elements_and_runs(
-                &ids,
-                |style| style.bold = Some(!bold),
-                |run| run.bold = Some(!bold),
+        "bold" => match (range, &range_element) {
+            (Some(range), Some(element)) => {
+                let on = !range_all_effective(element, range, |run| run.bold.unwrap_or(bold));
+                (
+                    apply_range_change(
+                        &mut session,
+                        &ids[0],
+                        range,
+                        TextRangeStyleChange {
+                            bold: Some(Some(on)),
+                            ..Default::default()
+                        },
+                    ),
+                    format!("Bold {}", if on { "on" } else { "off" }),
+                )
+            }
+            _ => (
+                session.restyle_elements_and_runs(
+                    &ids,
+                    |style| style.bold = Some(!bold),
+                    |run| run.bold = Some(!bold),
+                ),
+                format!("Bold {}", if bold { "off" } else { "on" }),
             ),
-            format!("Bold {}", if bold { "off" } else { "on" }),
-        ),
-        "italic" => (
-            session.restyle_elements_and_runs(
-                &ids,
-                |style| style.italic = !italic,
-                |run| run.italic = Some(!italic),
+        },
+        "italic" => match (range, &range_element) {
+            (Some(range), Some(element)) => {
+                let on = !range_all_effective(element, range, |run| run.italic.unwrap_or(italic));
+                (
+                    apply_range_change(
+                        &mut session,
+                        &ids[0],
+                        range,
+                        TextRangeStyleChange {
+                            italic: Some(on),
+                            ..Default::default()
+                        },
+                    ),
+                    format!("Italic {}", if on { "on" } else { "off" }),
+                )
+            }
+            _ => (
+                session.restyle_elements_and_runs(
+                    &ids,
+                    |style| style.italic = !italic,
+                    |run| run.italic = Some(!italic),
+                ),
+                format!("Italic {}", if italic { "off" } else { "on" }),
             ),
-            format!("Italic {}", if italic { "off" } else { "on" }),
-        ),
+        },
         "underline" => {
+            if let (Some(range), Some(element)) = (range, &range_element) {
+                let on = !range_all_effective(element, range, |run| {
+                    run.underline.unwrap_or(element.style.underline)
+                });
+                return apply_range_change(
+                    &mut session,
+                    &ids[0],
+                    range,
+                    TextRangeStyleChange {
+                        underline: Some(on),
+                        ..Default::default()
+                    },
+                )
+                .then(|| format!("Underline {}", if on { "on" } else { "off" }));
+            }
             let current = slide
                 .elements
                 .iter()
@@ -513,6 +672,21 @@ pub(crate) fn apply(state: &GuiState, kind: &str, value: i32) -> Option<String> 
             )
         }
         "strikethrough" => {
+            if let (Some(range), Some(element)) = (range, &range_element) {
+                let on = !range_all_effective(element, range, |run| {
+                    run.strikethrough.unwrap_or(element.style.strikethrough)
+                });
+                return apply_range_change(
+                    &mut session,
+                    &ids[0],
+                    range,
+                    TextRangeStyleChange {
+                        strikethrough: Some(on),
+                        ..Default::default()
+                    },
+                )
+                .then(|| format!("Strikethrough {}", if on { "on" } else { "off" }));
+            }
             let current = slide
                 .elements
                 .iter()
@@ -559,12 +733,24 @@ pub(crate) fn apply(state: &GuiState, kind: &str, value: i32) -> Option<String> 
         }
         "color" => {
             let hex = slot.map(|hex| (*hex).to_string());
-            (
-                session.restyle_elements_and_runs(
+            let changed = match range {
+                Some(range) => apply_range_change(
+                    &mut session,
+                    &ids[0],
+                    range,
+                    TextRangeStyleChange {
+                        color: Some(hex.clone()),
+                        ..Default::default()
+                    },
+                ),
+                None => session.restyle_elements_and_runs(
                     &ids,
                     |style| style.color = hex.clone(),
                     |run| run.color = hex.clone(),
                 ),
+            };
+            (
+                changed,
                 if slot.is_some() {
                     "Text colour set"
                 } else {
@@ -655,6 +841,23 @@ pub(crate) fn apply_font_with_reset(
     if ids.is_empty() {
         return Ok(None);
     }
+    if ids.len() == 1 {
+        if let Some(range) = active_text_range_for(&ids[0]) {
+            let changed = apply_range_change(
+                &mut session,
+                &ids[0],
+                range,
+                TextRangeStyleChange {
+                    font_family: Some(family.clone()),
+                    ..Default::default()
+                },
+            );
+            return Ok(changed.then(|| match family {
+                Some(family) => format!("Font family {family}"),
+                None => "Font family follows the theme".to_string(),
+            }));
+        }
+    }
     let changed = session.restyle_elements_and_runs(
         &ids,
         |style| style.font_family = family.clone(),
@@ -675,6 +878,26 @@ pub(crate) fn request(app: &PresentApp, kind: &str, value: i32) {
 
 pub(crate) fn wire(app: &PresentApp, state: &Rc<GuiState>) {
     parity_ui::wire(app, state);
+    {
+        let state = state.clone();
+        app.on_element_text_selection_changed(move |index, anchor, cursor| {
+            if index < 0 {
+                clear_active_text_range();
+                return;
+            }
+            let element_id = state
+                .session
+                .borrow()
+                .document
+                .active_slide()
+                .and_then(|slide| slide.elements.get(index as usize))
+                .map(|element| element.id.clone());
+            match element_id {
+                Some(id) => set_active_text_range(&id, anchor, cursor),
+                None => clear_active_text_range(),
+            }
+        });
+    }
     let ink = app.global::<ElementInk>();
     ink.set_palette(ModelRc::new(VecModel::from(
         PALETTE.iter().map(|hex| color(hex)).collect::<Vec<_>>(),
@@ -798,11 +1021,29 @@ pub(crate) fn wire(app: &PresentApp, state: &Rc<GuiState>) {
             let changed = match kind.as_str() {
                 "text" => {
                     let ids: Vec<String> = session.selected_elements.clone();
-                    session.restyle_elements_and_runs(
-                        &ids,
-                        |s| s.color = hex_val.clone(),
-                        |r| r.color = hex_val.clone(),
-                    )
+                    match ids.as_slice() {
+                        [id] => match active_text_range_for(id) {
+                            Some(range) => apply_range_change(
+                                &mut session,
+                                id,
+                                range,
+                                TextRangeStyleChange {
+                                    color: Some(hex_val.clone()),
+                                    ..Default::default()
+                                },
+                            ),
+                            None => session.restyle_elements_and_runs(
+                                &ids,
+                                |s| s.color = hex_val.clone(),
+                                |r| r.color = hex_val.clone(),
+                            ),
+                        },
+                        _ => session.restyle_elements_and_runs(
+                            &ids,
+                            |s| s.color = hex_val.clone(),
+                            |r| r.color = hex_val.clone(),
+                        ),
+                    }
                 }
                 "fill" => {
                     let ids: Vec<String> = session.selected_elements.clone();

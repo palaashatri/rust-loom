@@ -288,6 +288,7 @@ export component PresentApp inherits Window {
     callback transform-element(string, float, float, float, float);
     callback set-element-rotation(string, float);
     callback update-element-content(string);
+    callback element-text-selection-changed(int, int, int);
     callback end-table-cell-edit;
     callback apply-template(int);
     callback set-transition(int);
@@ -534,6 +535,7 @@ export component PresentApp inherits Window {
                         handle-released(idx, kind) => { root.handle-released(idx, kind); }
                         handle-cancelled(idx, kind) => { root.handle-cancelled(idx, kind); }
                         content-edited(text) => { root.update-element-content(text); }
+                        text-selection-changed(idx, anchor, cursor) => { root.element-text-selection-changed(idx, anchor, cursor); }
                         table-text-edit-ended => { root.end-table-cell-edit(); }
                         region-key(backwards) => { root.cycle-region(0, backwards); }
                     }
