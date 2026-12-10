@@ -888,6 +888,79 @@ fn typing_is_mirrored_inside_the_active_cell() {
 }
 
 #[test]
+fn grid_edit_caret_sits_at_the_mirrored_formula_bar_cursor_position() {
+    set_platform();
+    let app = SheetsApp::new().expect("create SheetsApp");
+    app.window().set_size(PhysicalSize::new(1280, 800));
+    apply_layout_breakpoints(&app, 1280);
+    apply_headless_viewport_size(&app, 1280, 800);
+    project_sheet(&app, &Sheet::new("Empty"));
+
+    // Longest run of ink-dark pixels down one column inside A1 (the same
+    // region the mirror test samples). A glyph stem is at most ~13px at the
+    // default 14px cell font; the 2px caret is ~17px tall, so a run of 14+
+    // identifies the caret column.
+    let caret_column = |image: &image::RgbaImage| -> (u32, u32) {
+        let mut best = (0u32, 0u32);
+        for x in 38..114u32 {
+            let mut run = 0u32;
+            for y in 178..198u32 {
+                let px = image.get_pixel(x, y).0;
+                if px[0] < 100 && px[1] < 100 && px[2] < 100 {
+                    run += 1;
+                    if run > best.1 {
+                        best = (x, run);
+                    }
+                } else {
+                    run = 0;
+                }
+            }
+        }
+        best
+    };
+
+    let idle = snapshot_component(&app, 1280.0, 800.0, 1.0).expect("idle frame");
+    let (idle_x, idle_run) = caret_column(&idle);
+    assert!(
+        idle_run < 14,
+        "idle A1 must have no caret-like column, found run {idle_run} at x={idle_x}"
+    );
+
+    app.set_is_editing(true);
+    app.set_formula_edit_buffer("typed text".into());
+    // A1 spans x=36..116 (36px band + 80px column); mirror text starts at
+    // +8px. caret-x is measured at the 13px formula font, the cell renders
+    // at 14px: 13 formula px mirror to 14 cell px, 39 to 42.
+    app.global::<FormulaAssist>().set_caret_x(13.0);
+    let first = snapshot_component(&app, 1280.0, 800.0, 1.0).expect("first caret frame");
+    let (first_x, first_run) = caret_column(&first);
+    assert!(
+        first_run >= 14,
+        "editing A1 must draw a caret column, longest run was {first_run} at x={first_x}"
+    );
+    assert!(
+        (56..=61).contains(&first_x),
+        "caret at 13 formula px must sit near x=58, found x={first_x}"
+    );
+
+    app.global::<FormulaAssist>().set_caret_x(39.0);
+    let second = snapshot_component(&app, 1280.0, 800.0, 1.0).expect("second caret frame");
+    let (second_x, second_run) = caret_column(&second);
+    assert!(
+        second_run >= 14,
+        "moved caret must still draw, longest run was {second_run} at x={second_x}"
+    );
+    assert!(
+        (84..=89).contains(&second_x),
+        "caret at 39 formula px must sit near x=86, found x={second_x}"
+    );
+    assert!(
+        second_x > first_x + 20,
+        "caret must follow the formula-bar cursor: {first_x} -> {second_x}"
+    );
+}
+
+#[test]
 fn a_pointer_click_on_a_cell_reports_that_cell() {
     use slint::platform::{PointerEventButton, WindowEvent};
     set_platform();

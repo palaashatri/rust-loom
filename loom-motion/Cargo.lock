@@ -3052,13 +3052,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "loom-document"
-version = "0.1.0"
-dependencies = [
- "loom-package",
-]
-
-[[package]]
 name = "loom-motion-app"
 version = "0.1.0"
 dependencies = [
@@ -3068,7 +3061,6 @@ dependencies = [
  "loom-production",
  "loom-storage",
  "loom-test-support",
- "loom-ui",
  "resvg",
  "serde_json",
  "slint",
@@ -3086,7 +3078,6 @@ dependencies = [
 name = "loom-motion-core"
 version = "0.1.0"
 dependencies = [
- "loom-document",
  "loom-package",
  "serde",
  "serde_json",
@@ -3124,14 +3115,6 @@ dependencies = [
  "image",
  "serde_json",
  "slint",
-]
-
-[[package]]
-name = "loom-ui"
-version = "0.1.0"
-dependencies = [
- "slint",
- "slint-build",
 ]
 
 [[package]]

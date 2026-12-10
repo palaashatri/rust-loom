@@ -1,7 +1,7 @@
 import {
     LoomButton, LoomIconButton, LoomTextField, LoomSearchField, LoomSegmentedControl,
     LoomToolbarGroup, LoomToolbarSpacer, LoomToolbarDivider, LoomOverflowButton,
-    LoomSectionHeader, LoomTabStrip,
+    LoomSectionHeader, LoomTabStrip, LoomCaret,
 } from "foundation.slint";
 import { Icon } from "icons.slint";
 import { Theme } from "theme.slint";
@@ -262,6 +262,20 @@ export component SheetTable inherits Rectangle {
                                     horizontal-alignment: left;
                                     vertical-alignment: center;
                                     overflow: elide;
+                                }
+                                // Shared caret (#96): the formula bar holds the
+                                // native caret; this mirrors it at the grid
+                                // cell's font scale. FormulaAssist.caret-x is
+                                // measured at the formula font (Theme.type.body),
+                                // so scale by mirror/formula font size and clamp
+                                // to the text area. Colour matches the mirror ink.
+                                LoomCaret {
+                                    x: 8px + max(0px, min(FormulaAssist.caret-x * (font-px * root.zoom-factor * max(1.0, Theme.text-scale)) / (Theme.type.body / 1px), parent.width - 18px));
+                                    y: (parent.height - self.height) / 2;
+                                    width: 2px;
+                                    height: max(1px, min(parent.height - 8px, font-px * 1px * root.zoom-factor * max(1.0, Theme.text-scale) * 1.2));
+                                    background: Theme.palette().ink;
+                                    poke-pulse: FormulaAssist.caret-byte-offset;
                                 }
                             }
 

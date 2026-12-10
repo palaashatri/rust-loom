@@ -3265,13 +3265,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "loom-document"
-version = "0.1.0"
-dependencies = [
- "loom-package",
-]
-
-[[package]]
 name = "loom-package"
 version = "0.1.0"
 dependencies = [
@@ -3308,7 +3301,6 @@ dependencies = [
  "loom-storage",
  "loom-studio-core",
  "loom-test-support",
- "loom-ui",
  "midir",
  "serde_json",
  "slint",
@@ -3327,7 +3319,6 @@ name = "loom-studio-core"
 version = "0.1.0"
 dependencies = [
  "hound",
- "loom-document",
  "loom-package",
  "serde",
  "serde_json",
@@ -3340,14 +3331,6 @@ dependencies = [
  "image",
  "serde_json",
  "slint",
-]
-
-[[package]]
-name = "loom-ui"
-version = "0.1.0"
-dependencies = [
- "slint",
- "slint-build",
 ]
 
 [[package]]

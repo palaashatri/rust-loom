@@ -187,6 +187,32 @@ pub(crate) fn wire(app: &PhotoApp, state: &Rc<GuiState>) {
     {
         let state = state.clone();
         let app_ref = app.as_weak();
+        studio.on_filter_sharpen_radius_changed(move |v| {
+            if let Some(app) = app_ref.upgrade() {
+                let changed = {
+                    let checkpoint = should_checkpoint_slider(&state);
+                    crate::effects::edit_active_filter_sharpen_radius(
+                        &mut state.session.borrow_mut(),
+                        v.round().clamp(1.0, 64.0) as u32,
+                        checkpoint,
+                    )
+                    .unwrap_or(false)
+                };
+                if changed {
+                    mark_mutated(&state);
+                    let mode = if state.in_slider_drag.get() {
+                        RefreshMode::InteractiveCanvas
+                    } else {
+                        RefreshMode::Full
+                    };
+                    let _ = refresh_photo_mode(&app, &state, mode);
+                }
+            }
+        });
+    }
+    {
+        let state = state.clone();
+        let app_ref = app.as_weak();
         studio.on_filter_vignette_changed(move |strength_pct, midpoint_pct, feather_pct| {
             if let Some(app) = app_ref.upgrade() {
                 let changed = {
@@ -235,6 +261,48 @@ pub(crate) fn wire(app: &PhotoApp, state: &Rc<GuiState>) {
                         RefreshMode::Full
                     };
                     let _ = refresh_photo_mode(&app, &state, mode);
+                }
+            }
+        });
+    }
+
+    {
+        // Seed commits on Enter (the numeric field's `accepted`), never
+        // per keystroke: one commit is one undo step. Unparseable text, an
+        // unchanged seed, or a non-editable entry reverts the field to the
+        // stored seed; a successful commit refreshes and sync normalizes
+        // the display (e.g. leading zeros dropped).
+        let state = state.clone();
+        let app_ref = app.as_weak();
+        studio.on_filter_grain_seed_changed(move |text| {
+            if let Some(app) = app_ref.upgrade() {
+                let seed = text.trim().parse::<u64>().ok();
+                let (changed, stored_seed_text) = {
+                    let mut session = state.session.borrow_mut();
+                    let stored = match session.canvas.document.active_layer() {
+                        Some(l)
+                            if l.kind == LayerKind::Filter
+                                && l.filter_spec.is_some_and(|s| s.kind == FilterKind::Noise) =>
+                        {
+                            Some(l.filter_spec.expect("checked above").seed.to_string())
+                        }
+                        _ => None,
+                    };
+                    let changed = match seed {
+                        Some(seed) => {
+                            crate::effects::edit_active_filter_noise_seed(&mut session, seed, true)
+                                .unwrap_or(false)
+                        }
+                        None => false,
+                    };
+                    (changed, stored)
+                };
+                if changed {
+                    mark_mutated(&state);
+                    let _ = refresh_photo_mode(&app, &state, RefreshMode::Full);
+                } else if let Some(stored) = stored_seed_text {
+                    app.global::<PhotoStudioState>()
+                        .set_grain_seed_text(stored.as_str().into());
                 }
             }
         });
@@ -619,6 +687,7 @@ pub(crate) fn sync_studio_state(
                     }
                     FilterKind::Sharpen => {
                         studio.set_sharpen_amount(spec.strength);
+                        studio.set_sharpen_radius(spec.radius as f32);
                     }
                     FilterKind::Vignette => {
                         studio.set_vignette_strength(spec.strength * 100.0);
@@ -628,6 +697,7 @@ pub(crate) fn sync_studio_state(
                     FilterKind::Noise => {
                         studio.set_grain_amount(spec.strength * 100.0);
                         studio.set_grain_colored(spec.colored);
+                        studio.set_grain_seed_text(spec.seed.to_string().as_str().into());
                     }
                 }
             }

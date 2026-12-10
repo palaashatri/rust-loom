@@ -29,19 +29,25 @@ export global PhotoStudioState {
     in-out property <float> free-rotate-deg: 0.0;
     in-out property <float> blur-radius: 2.0;
     in-out property <float> sharpen-amount: 1.0;
+    in-out property <float> sharpen-radius: 1.0;
     in-out property <float> highpass-radius: 2.0;
     in-out property <float> vignette-strength: 45.0;
     in-out property <float> vignette-midpoint: 45.0;
     in-out property <float> vignette-feather: 45.0;
     in-out property <float> grain-amount: 25.0;
     in-out property <bool> grain-colored: false;
+    // Noise seed as decimal text: the u64 seed range is slider-hostile, so
+    // the panel commits it from a text field instead of a float property.
+    in-out property <string> grain-seed-text: "42";
     // Label of the active filter entry ("Gaussian Blur", ...), "" when the
     // active layer is not a filter. Synced from the stored FilterSpec.
     in-out property <string> active-filter-kind: "";
     callback filter-blur-changed(float);
     callback filter-sharpen-changed(float);
+    callback filter-sharpen-radius-changed(float);
     callback filter-vignette-changed(float, float, float);
     callback filter-grain-changed(float, bool);
+    callback filter-grain-seed-changed(string);
     in-out property <float> lens-distortion: -12.0;
     in-out property <float> ca-shift: 2.0;
 

@@ -179,6 +179,13 @@ export component PresentFormatSection inherits VerticalLayout {
         selected(idx) => { ElementInk.requested("align", idx); }
     }
 
+    LoomSegmentedControl {
+        items: ["Top", "Middle", "Bottom"];
+        label: "Vertical anchor";
+        current: ElementInk.vertical-anchor-mixed ? -1 : ElementInk.vertical-anchor;
+        selected(idx) => { ElementInk.requested("vertical-anchor", idx); }
+    }
+
     Text {
         text: "Text Color";
         font-size: Theme.type.caption;

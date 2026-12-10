@@ -71,6 +71,9 @@ component FormulaFieldScope inherits FocusScope {
                 FormulaAssist.caret-moved(self.cursor-position-byte-offset);
             }
         }
+        changed cursor-x => {
+            FormulaAssist.caret-x = self.cursor-x;
+        }
         edited(text) => {
             FormulaAssist.caret-byte-offset = self.cursor-position-byte-offset;
             FormulaAssist.formula-edited(text);

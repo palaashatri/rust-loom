@@ -113,8 +113,8 @@ export global ElementInk {
     in-out property <bool> font-family-mixed: false;
     /// The seven colours the swatches offer (the eighth swatch resets).
     in property <[color]> palette: [];
-    /// `kind` is size, bold, italic, align, color or fill; `value` is the step,
-    /// the alignment or the palette slot (7 resets).
+    /// `kind` is size, bold, italic, align, vertical-anchor, color or fill;
+    /// `value` is the step, the alignment or the palette slot (7 resets).
     callback requested(string, int);
     /// A family was submitted; empty text means "follow the theme again".
     callback font-requested(string);
@@ -143,6 +143,9 @@ export global ElementInk {
     in-out property <bool> strikethrough-mixed: false;
     in-out property <bool> size-mixed: false;
     in-out property <bool> align-mixed: false;
+    /// 0 top, 1 middle, 2 bottom: where the text block sits in its box.
+    in-out property <int> vertical-anchor: 1;
+    in-out property <bool> vertical-anchor-mixed: false;
 
     // 48-color palette state (Text Color, Shape Fill, Slide Background)
     in-out property <[LoomColorSwatch]> color-swatches: [];

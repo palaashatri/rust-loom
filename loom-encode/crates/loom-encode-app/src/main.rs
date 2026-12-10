@@ -24,13 +24,15 @@ use loom_test_support::journey::{record_keyboard_palette_journey, PaletteProbe};
 use slint::private_unstable_api::re_exports::DataTransfer;
 use slint::{ComponentHandle, Model, ModelRc, PhysicalSize, SharedString, VecModel};
 
+mod history;
 mod media_setup;
 mod menus;
+
+use history::QueueHistory;
 
 slint::include_modules!();
 
 const DEFAULT_SIZE: (u32, u32) = (1280, 800);
-const HISTORY_LIMIT: usize = 128;
 
 loom_production::define_snapshot_recovery!(ENCODE_RECOVERY, "org.loom.encode", "loom.encode/1");
 
@@ -584,7 +586,7 @@ fn set_selected_source_path(app: &EncodeApp, state: &Arc<AppState>, path: impl I
         job.set_source_file(path);
     }
     if before.queue_digest() != queue.queue_digest() {
-        checkpoint_queue(state, &before);
+        checkpoint_queue(state, &before, &queue);
     }
     refresh(
         app,
@@ -616,7 +618,7 @@ fn set_selected_output_path(app: &EncodeApp, state: &Arc<AppState>, path: impl I
         job.set_output_file(path);
     }
     if before.queue_digest() != queue.queue_digest() {
-        checkpoint_queue(state, &before);
+        checkpoint_queue(state, &before, &queue);
     }
     refresh(
         app,
@@ -650,7 +652,7 @@ fn set_selected_subtitle_path(app: &EncodeApp, state: &Arc<AppState>, path: impl
         job.status = JobStatus::Queued;
     }
     if before.queue_digest() != queue.queue_digest() {
-        checkpoint_queue(state, &before);
+        checkpoint_queue(state, &before, &queue);
     }
     refresh(
         app,
@@ -1293,40 +1295,6 @@ impl PaletteProbe for EncodeApp {
     }
 }
 
-#[derive(Default)]
-struct QueueHistory {
-    undo: Vec<EncodeQueue>,
-    redo: Vec<EncodeQueue>,
-}
-
-impl QueueHistory {
-    fn checkpoint(&mut self, queue: &EncodeQueue) {
-        self.undo.push(queue.clone());
-        if self.undo.len() > HISTORY_LIMIT {
-            self.undo.remove(0);
-        }
-        self.redo.clear();
-    }
-
-    fn undo(&mut self, queue: &mut EncodeQueue) -> bool {
-        let Some(previous) = self.undo.pop() else {
-            return false;
-        };
-        self.redo.push(queue.clone());
-        *queue = previous;
-        true
-    }
-
-    fn redo(&mut self, queue: &mut EncodeQueue) -> bool {
-        let Some(next) = self.redo.pop() else {
-            return false;
-        };
-        self.undo.push(queue.clone());
-        *queue = next;
-        true
-    }
-}
-
 struct AppState {
     queue: Mutex<EncodeQueue>,
     /// Last loaded/saved queue; dirty when the live queue differs.
@@ -1379,16 +1347,16 @@ fn update_history_controls(app: &EncodeApp, state: &AppState) {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let editable = !state.running.load(Ordering::Relaxed);
-    app.set_can_undo(editable && !history.undo.is_empty());
-    app.set_can_redo(editable && !history.redo.is_empty());
+    app.set_can_undo(editable && history.can_undo());
+    app.set_can_redo(editable && history.can_redo());
 }
 
-fn checkpoint_queue(state: &AppState, queue: &EncodeQueue) {
+fn checkpoint_queue(state: &AppState, before: &EncodeQueue, after: &EncodeQueue) {
     state
         .history
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .checkpoint(queue);
+        .checkpoint(before, after);
 }
 
 fn post_refresh(weak: &slint::Weak<EncodeApp>, state: &Arc<AppState>, message: String) {
@@ -1495,7 +1463,7 @@ fn wire_application(app: &EncodeApp, state: Arc<AppState>) {
                     ($operation)(&mut queue);
                     let changed = before.queue_digest() != queue.queue_digest();
                     if changed {
-                        checkpoint_queue(&state, &before);
+                        checkpoint_queue(&state, &before, &queue);
                     }
                     refresh(
                         &app,
@@ -1765,7 +1733,7 @@ fn wire_application(app: &EncodeApp, state: Arc<AppState>) {
                 let before = queue.clone();
                 let changed = queue.move_job(from as usize, to as usize);
                 if changed {
-                    checkpoint_queue(&state, &before);
+                    checkpoint_queue(&state, &before, &queue);
                     refresh(
                         &app,
                         &queue,
@@ -1821,7 +1789,7 @@ fn wire_application(app: &EncodeApp, state: Arc<AppState>) {
                         job.set_source_file(value.as_str());
                     }
                     if before.queue_digest() != queue.queue_digest() {
-                        checkpoint_queue(&state, &before);
+                        checkpoint_queue(&state, &before, &queue);
                     }
                     refresh(
                         &app,
@@ -1850,7 +1818,7 @@ fn wire_application(app: &EncodeApp, state: Arc<AppState>) {
                         job.set_output_file(value.as_str());
                     }
                     if before.queue_digest() != queue.queue_digest() {
-                        checkpoint_queue(&state, &before);
+                        checkpoint_queue(&state, &before, &queue);
                     }
                     refresh(
                         &app,
@@ -1893,7 +1861,7 @@ fn wire_application(app: &EncodeApp, state: Arc<AppState>) {
                             .into_owned();
                     }
                     if before.queue_digest() != queue.queue_digest() {
-                        checkpoint_queue(&state, &before);
+                        checkpoint_queue(&state, &before, &queue);
                     }
                     refresh(
                         &app,
@@ -2035,7 +2003,7 @@ fn wire_application(app: &EncodeApp, state: Arc<AppState>) {
                     return;
                 }
                 if before.queue_digest() != queue.queue_digest() {
-                    checkpoint_queue(&state, &before);
+                    checkpoint_queue(&state, &before, &queue);
                 }
                 refresh(&app, &queue, state.backend().as_ref(), false);
                 update_history_controls(&app, &state);
@@ -2075,7 +2043,7 @@ fn wire_application(app: &EncodeApp, state: Arc<AppState>) {
                     job.set_subtitle_mode(mode);
                 }
                 if before.queue_digest() != queue.queue_digest() {
-                    checkpoint_queue(&state, &before);
+                    checkpoint_queue(&state, &before, &queue);
                 }
                 refresh(&app, &queue, state.backend().as_ref(), false);
                 update_history_controls(&app, &state);
@@ -2105,7 +2073,7 @@ fn wire_application(app: &EncodeApp, state: Arc<AppState>) {
                     job.set_metadata_copy(copy);
                 }
                 if before.queue_digest() != queue.queue_digest() {
-                    checkpoint_queue(&state, &before);
+                    checkpoint_queue(&state, &before, &queue);
                 }
                 refresh(&app, &queue, state.backend().as_ref(), false);
                 update_history_controls(&app, &state);
@@ -2151,7 +2119,7 @@ fn wire_application(app: &EncodeApp, state: Arc<AppState>) {
                     job.set_collision_policy(policy);
                 }
                 if before.queue_digest() != queue.queue_digest() {
-                    checkpoint_queue(&state, &before);
+                    checkpoint_queue(&state, &before, &queue);
                 }
                 refresh(&app, &queue, state.backend().as_ref(), false);
                 update_history_controls(&app, &state);
@@ -2236,7 +2204,7 @@ fn wire_application(app: &EncodeApp, state: Arc<AppState>) {
                     return;
                 }
                 if before.queue_digest() != queue.queue_digest() {
-                    checkpoint_queue(&state, &before);
+                    checkpoint_queue(&state, &before, &queue);
                 }
             }
             state.cancel.store(false, Ordering::SeqCst);

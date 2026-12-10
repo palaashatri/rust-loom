@@ -15,7 +15,6 @@ loom-desktop = { path = "../../../loom-core/crates/loom-desktop" }
 loom-production = { path = "../../../loom-core/crates/loom-production" }
 loom-storage = { path = "../../../loom-core/crates/loom-storage" }
 loom-test-support.workspace = true
-loom-ui.workspace = true
 slint = "1.17.1"
 cpal.workspace = true
 midir.workspace = true

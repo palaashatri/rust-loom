@@ -21,6 +21,8 @@ fn test_state_with_dialogs(
             .expect("filter"),
         svg_filter: FileFilter::new("SVG image", ["svg"]).expect("filter"),
         png_filter: FileFilter::new("PNG image", ["png"]).expect("filter"),
+        mp4_filter: FileFilter::new("MP4 video", ["mp4"]).expect("filter"),
+        wav_filter: FileFilter::new("WAV audio", ["wav"]).expect("filter"),
     }
 }
 

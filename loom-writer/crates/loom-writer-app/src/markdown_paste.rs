@@ -6,6 +6,7 @@
 //! runs, and tables. Markup characters are never inserted as text. Text that
 //! does not read as Markdown pastes exactly as before.
 
+use loom_objects::table::{CellStyleOverride, HorizontalAlign, TextRun};
 use loom_objects::Table;
 use loom_writer_core::{TextSelection, WriterDocument};
 
@@ -22,8 +23,12 @@ pub(crate) enum Block {
     Paragraph(Vec<Span>),
     Bullet(Vec<Span>),
     Numbered(Vec<Span>),
-    /// Rows of plain cell text. The first row is the header.
-    Table(Vec<Vec<String>>),
+    /// Rows of cells as emphasis spans, plus each column's alignment from
+    /// the divider row. The first row is the header.
+    Table {
+        rows: Vec<Vec<Vec<Span>>>,
+        alignments: Vec<HorizontalAlign>,
+    },
 }
 
 /// A run of text with its emphasis.
@@ -80,6 +85,7 @@ pub(crate) fn parse(text: &str) -> Vec<Block> {
             && is_table_separator(lines[index + 1])
         {
             flush_paragraph(&mut paragraph, &mut blocks);
+            let alignments = divider_alignments(lines[index + 1]);
             let mut rows = vec![table_cells(line).unwrap_or_default()];
             let mut next = index + 2;
             while next < lines.len() {
@@ -90,20 +96,19 @@ pub(crate) fn parse(text: &str) -> Vec<Block> {
                 next += 1;
             }
             let width = rows.iter().map(Vec::len).max().unwrap_or(0);
-            let plain_rows: Vec<Vec<String>> = rows
+            let span_rows: Vec<Vec<Vec<Span>>> = rows
                 .iter()
                 .map(|row| {
                     (0..width)
-                        .map(|col| {
-                            row.get(col)
-                                .map(|cell| plain_text(&inline(cell)))
-                                .unwrap_or_default()
-                        })
+                        .map(|col| row.get(col).map(|cell| inline(cell)).unwrap_or_default())
                         .collect()
                 })
                 .collect();
             if width > 0 {
-                blocks.push(Block::Table(plain_rows));
+                blocks.push(Block::Table {
+                    rows: span_rows,
+                    alignments,
+                });
             }
             index = next;
             continue;
@@ -143,7 +148,7 @@ pub(crate) fn parse(text: &str) -> Vec<Block> {
 /// next land in a paragraph below the table, not in its last cell.
 pub(crate) fn plain_lines(blocks: &[Block]) -> String {
     let mut text = blocks.iter().map(block_text).collect::<Vec<_>>().join("\n");
-    if matches!(blocks.last(), Some(Block::Table(_))) {
+    if matches!(blocks.last(), Some(Block::Table { .. })) {
         text.push('\n');
     }
     text
@@ -159,7 +164,12 @@ pub(crate) fn format_inserted(
     insert_at: usize,
 ) -> Summary {
     let mut summary = Summary::default();
-    let mut tables: Vec<(usize, Vec<Vec<String>>)> = Vec::new();
+    struct PendingTable<'a> {
+        offset: usize,
+        rows: &'a [Vec<Vec<Span>>],
+        alignments: &'a [HorizontalAlign],
+    }
+    let mut tables: Vec<PendingTable<'_>> = Vec::new();
     let mut cursor = insert_at;
     // The length of exactly the text that `plain_lines` inserted at `insert_at`.
     let total = plain_lines(blocks).len();
@@ -188,28 +198,53 @@ pub(crate) fn format_inserted(
                 set_selection_list_style(document, TextSelection::range(start, end), index);
                 add_emphasis(document, start, spans);
             }
-            Block::Table(rows) => {
+            Block::Table { rows, alignments } => {
                 summary.tables += 1;
-                tables.push((start, rows.clone()));
+                tables.push(PendingTable {
+                    offset: start,
+                    rows,
+                    alignments,
+                });
             }
         }
         cursor = end + 1;
     }
     // Later tables first, so the offsets of earlier ones stay valid.
     let before = document.editor_text().len();
-    for (offset, rows) in tables.iter().rev() {
+    for pending in tables.iter().rev() {
+        let (offset, rows, alignments) = (pending.offset, pending.rows, pending.alignments);
         let width = rows.first().map(Vec::len).unwrap_or(0);
         if rows.is_empty() || width == 0 {
             continue;
         }
         let mut table = Table::new(rows.len(), width);
         for (row_index, row) in rows.iter().enumerate() {
-            for (col_index, cell) in row.iter().enumerate() {
-                table.set_cell_text(row_index, col_index, cell.clone());
+            for (col_index, spans) in row.iter().enumerate() {
+                let runs: Vec<TextRun> = spans
+                    .iter()
+                    .map(|span| {
+                        let mut run = TextRun::plain(span.text.clone());
+                        run.bold = span.bold;
+                        run.italic = span.italic;
+                        run
+                    })
+                    .collect();
+                table.set_cell_rich_text(row_index, col_index, runs);
+                let alignment = alignments
+                    .get(col_index)
+                    .copied()
+                    .filter(|align| *align != HorizontalAlign::Left);
+                if let Some(align) = alignment {
+                    if let Some(cell) = table.cell_mut(row_index, col_index) {
+                        cell.style_override
+                            .get_or_insert_with(CellStyleOverride::default)
+                            .horizontal_align = Some(align);
+                    }
+                }
             }
         }
         // A rejected table leaves its empty line in place, which is harmless.
-        let _ = document.insert_table_object(*offset, &table);
+        let _ = document.insert_table_object(offset, &table);
     }
     let added_by_tables = document.editor_text().len().saturating_sub(before);
     document.set_selection(TextSelection::caret(insert_at + total + added_by_tables));
@@ -235,7 +270,7 @@ fn block_text(block: &Block) -> String {
     match block {
         Block::Heading { spans, .. } | Block::Paragraph(spans) => plain_text(spans),
         Block::Bullet(spans) | Block::Numbered(spans) => plain_text(spans),
-        Block::Table(_) => String::new(),
+        Block::Table { .. } => String::new(),
     }
 }
 
@@ -302,6 +337,23 @@ fn table_cells(line: &str) -> Option<Vec<String>> {
             .map(|cell| cell.trim().to_string())
             .collect(),
     )
+}
+
+/// Each divider cell's alignment, as GitHub-flavoured Markdown reads it:
+/// colons on both sides centre, a trailing colon right-aligns.
+fn divider_alignments(line: &str) -> Vec<HorizontalAlign> {
+    table_cells(line)
+        .unwrap_or_default()
+        .iter()
+        .map(|cell| {
+            let trimmed = cell.trim();
+            match (trimmed.starts_with(':'), trimmed.ends_with(':')) {
+                (true, true) => HorizontalAlign::Center,
+                (false, true) => HorizontalAlign::Right,
+                _ => HorizontalAlign::Left,
+            }
+        })
+        .collect()
 }
 
 fn is_table_separator(line: &str) -> bool {
@@ -523,13 +575,82 @@ mod tests {
 
     #[test]
     fn pipe_tables_keep_their_header_and_rows() {
+        fn plain(text: &str) -> Span {
+            Span {
+                text: text.to_string(),
+                bold: false,
+                italic: false,
+            }
+        }
         let blocks = parse("| Name | Score |\n| --- | --- |\n| Ada | **9** |");
         assert_eq!(
             blocks,
-            vec![Block::Table(vec![
-                vec!["Name".to_string(), "Score".to_string()],
-                vec!["Ada".to_string(), "9".to_string()],
-            ])]
+            vec![Block::Table {
+                rows: vec![
+                    vec![vec![plain("Name")], vec![plain("Score")]],
+                    vec![
+                        vec![plain("Ada")],
+                        vec![Span {
+                            text: "9".to_string(),
+                            bold: true,
+                            italic: false,
+                        }],
+                    ],
+                ],
+                alignments: vec![HorizontalAlign::Left, HorizontalAlign::Left],
+            }]
+        );
+    }
+
+    #[test]
+    fn pasted_table_cells_keep_emphasis_and_divider_alignment() {
+        let blocks =
+            parse("| Name | Score | Note |\n| :--- | :---: | ---: |\n| Ada | **9** | *ok* |");
+        let mut document = document_with("");
+        document.replace_paragraphs(&plain_lines(&blocks));
+        format_inserted(&mut document, &blocks, 0);
+
+        let table_id = document
+            .blocks
+            .iter()
+            .find(|block| block.kind == "table")
+            .map(|block| block.id)
+            .expect("the paste created a table");
+        let table = document
+            .loom_table_from_block(table_id)
+            .expect("a typed table");
+        let score = &table.cell(1, 1).expect("score cell").content.runs;
+        assert!(
+            score.iter().any(|run| run.text == "9" && run.bold),
+            "bold inside a pasted cell survives: {score:?}"
+        );
+        let note = &table.cell(1, 2).expect("note cell").content.runs;
+        assert!(
+            note.iter().any(|run| run.text == "ok" && run.italic),
+            "italic inside a pasted cell survives: {note:?}"
+        );
+        let alignment = |row: usize, column: usize| {
+            table
+                .cell(row, column)
+                .expect("cell")
+                .style_override
+                .as_ref()
+                .and_then(|style| style.horizontal_align)
+        };
+        assert_eq!(
+            alignment(0, 1),
+            Some(loom_objects::table::HorizontalAlign::Center),
+            "the centred divider column stays centred"
+        );
+        assert_eq!(
+            alignment(1, 2),
+            Some(loom_objects::table::HorizontalAlign::Right),
+            "the right-aligned divider column stays right-aligned"
+        );
+        let markdown = document.to_markdown();
+        assert!(
+            markdown.contains(":---:") && markdown.contains("---:"),
+            "exporting the pasted table to Markdown carries its alignment: {markdown:?}"
         );
     }
 

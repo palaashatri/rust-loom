@@ -257,7 +257,6 @@ struct GuiState {
     audio: RefCell<Option<AudioIo>>,
     midi_status: RefCell<String>,
     metronome_enabled: Cell<bool>,
-    audio_error: RefCell<Option<String>>,
     gesture: RefCell<Option<RegionGesture>>,
     job: RefCell<JobUiState>,
     models: StableModels,
@@ -656,8 +655,8 @@ fn refresh(app: &StudioApp, state: &GuiState) {
         format!(
             "{path_label} · {} tracks · {} audio assets · {} MIDI assets",
             project.tracks.len(),
-            assets::asset_count_for_kind(&project, &state.assets.borrow(), TrackKind::Audio),
-            assets::asset_count_for_kind(&project, &state.assets.borrow(), TrackKind::Midi),
+            assets::asset_count_for_kind(project, &state.assets.borrow(), TrackKind::Audio),
+            assets::asset_count_for_kind(project, &state.assets.borrow(), TrackKind::Midi),
         )
         .into(),
     );
@@ -1168,7 +1167,6 @@ fn render_headless(args: &Args, output: &str) -> Result<(), String> {
         // bar, while this pill should remain a concise device-state label.
         midi_status: RefCell::new("MIDI unavailable (headless)".into()),
         metronome_enabled: Cell::new(true),
-        audio_error: RefCell::new(Some("headless harness".into())),
         gesture: RefCell::new(None),
         job: RefCell::new(JobUiState::default()),
         models: StableModels::new(),
@@ -1271,7 +1269,6 @@ fn run_journey(args: &Args, out_dir: &str) -> Result<(), String> {
         audio: RefCell::new(None),
         midi_status: RefCell::new("MIDI unavailable (headless)".into()),
         metronome_enabled: Cell::new(true),
-        audio_error: RefCell::new(Some("headless harness".into())),
         gesture: RefCell::new(None),
         job: RefCell::new(JobUiState::default()),
         models: StableModels::new(),
@@ -2646,7 +2643,7 @@ fn main() -> Result<(), String> {
             None => initial_session(&args)?,
         }
     };
-    let (audio, audio_error) = match AudioIo::open_default() {
+    let (audio, _audio_error) = match AudioIo::open_default() {
         Ok(audio) => (Some(audio), None),
         Err(error) => (None, Some(error)),
     };
@@ -2671,7 +2668,6 @@ fn main() -> Result<(), String> {
             "MIDI input available".into()
         }),
         metronome_enabled: Cell::new(true),
-        audio_error: RefCell::new(audio_error),
         gesture: RefCell::new(None),
         job: RefCell::new(JobUiState::default()),
         models: StableModels::new(),

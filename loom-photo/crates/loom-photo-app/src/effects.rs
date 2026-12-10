@@ -195,8 +195,9 @@ pub(crate) fn apply_film_grain_filter(
 /// `should_checkpoint_slider`'s verdict, so a whole slider drag (or one
 /// keyboard step) is a single undo entry. The checkpointing tick goes
 /// through the core `set_filter_spec`; later ticks in the same drag mutate
-/// the entry directly after validation. Fields a control does not own
-/// (noise seed, sharpen radius, ...) are preserved from the stored spec.
+/// the entry directly after validation. Fields a control does not own are
+/// preserved from the stored spec (e.g. the noise seed when only the grain
+/// amount changes, or the sharpen radius when only its amount changes).
 fn edit_active_filter<F>(
     session: &mut PhotoSession,
     expected: FilterKind,
@@ -255,6 +256,29 @@ pub(crate) fn edit_active_filter_sharpen(
             strength: amount,
             ..*current
         }
+    })
+}
+
+pub(crate) fn edit_active_filter_sharpen_radius(
+    session: &mut PhotoSession,
+    radius: u32,
+    checkpoint: bool,
+) -> Result<bool, String> {
+    // FilterSpec::validate caps radius at 64; the panel slider's minimum is
+    // 1 because the sharpen kernel treats 0 as 1 anyway.
+    let radius = radius.clamp(1, 64);
+    edit_active_filter(session, FilterKind::Sharpen, checkpoint, |current| {
+        FilterSpec { radius, ..*current }
+    })
+}
+
+pub(crate) fn edit_active_filter_noise_seed(
+    session: &mut PhotoSession,
+    seed: u64,
+    checkpoint: bool,
+) -> Result<bool, String> {
+    edit_active_filter(session, FilterKind::Noise, checkpoint, |current| {
+        FilterSpec { seed, ..*current }
     })
 }
 

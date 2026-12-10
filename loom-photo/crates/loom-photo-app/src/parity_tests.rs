@@ -725,14 +725,57 @@ fn filter_panel_edit_covers_sharpen_vignette_and_noise() {
             .expect("filter entry")
     };
 
-    // Sharpen: strength read-back and live edit, radius preserved.
+    // Sharpen: strength read-back and live edit, radius preserved; radius
+    // read-back and its own drag-gesture edit leave strength untouched.
     app.invoke_apply_sharpen(0.8);
     app.invoke_select_layer(1);
     refresh_photo_with_state(&app, &state).expect("refresh sharpen");
     assert_eq!(studio.get_active_filter_kind(), "Sharpen");
     assert!((studio.get_sharpen_amount() - 0.8).abs() < 1e-6);
+    assert_eq!(
+        studio.get_sharpen_radius(),
+        1.0,
+        "radius reads back as stored"
+    );
     studio.invoke_filter_sharpen_changed(1.5);
     assert_eq!(spec_at(&state, 1), FilterSpec::sharpen(1.5));
+    assert!(state.session.borrow_mut().undo());
+    assert_eq!(spec_at(&state, 1), FilterSpec::sharpen(0.8));
+
+    // Radius drag: two ticks, one undo step, amount preserved throughout.
+    studio.invoke_slider_drag_started();
+    studio.invoke_filter_sharpen_radius_changed(3.0);
+    studio.invoke_filter_sharpen_radius_changed(5.0);
+    studio.invoke_slider_drag_ended();
+    assert_eq!(
+        spec_at(&state, 1),
+        FilterSpec {
+            radius: 5,
+            ..FilterSpec::sharpen(0.8)
+        }
+    );
+    assert_eq!(
+        studio.get_sharpen_radius(),
+        5.0,
+        "read-back follows the edit"
+    );
+    assert!(
+        state.session.borrow_mut().undo(),
+        "one undo for the radius drag"
+    );
+    assert_eq!(
+        spec_at(&state, 1),
+        FilterSpec::sharpen(0.8),
+        "undo restores pre-drag radius, not an intermediate tick"
+    );
+    assert!(state.session.borrow_mut().redo());
+    assert_eq!(
+        spec_at(&state, 1),
+        FilterSpec {
+            radius: 5,
+            ..FilterSpec::sharpen(0.8)
+        }
+    );
     assert!(state.session.borrow_mut().undo());
     assert_eq!(spec_at(&state, 1), FilterSpec::sharpen(0.8));
 
@@ -767,8 +810,64 @@ fn filter_panel_edit_covers_sharpen_vignette_and_noise() {
     assert_eq!(studio.get_active_filter_kind(), "Noise");
     assert_eq!(studio.get_grain_amount(), 20.0);
     assert!(!studio.get_grain_colored());
+    assert_eq!(
+        studio.get_grain_seed_text(),
+        "42",
+        "seed reads back as stored"
+    );
     studio.invoke_filter_grain_changed(50.0, true);
     assert_eq!(spec_at(&state, 3), FilterSpec::noise(0.5, true, 42));
+
+    // Seed commit: valid text edits only the seed (one undo step), the
+    // display normalizes, and a later amount edit preserves the new seed.
+    studio.invoke_filter_grain_seed_changed("007".into());
+    assert_eq!(spec_at(&state, 3), FilterSpec::noise(0.5, true, 7));
+    assert_eq!(
+        studio.get_grain_seed_text(),
+        "7",
+        "display drops leading zeros"
+    );
+    studio.invoke_filter_grain_changed(60.0, false);
+    assert_eq!(spec_at(&state, 3), FilterSpec::noise(0.6, false, 7));
+    assert!(state.session.borrow_mut().undo());
+    assert_eq!(spec_at(&state, 3), FilterSpec::noise(0.5, true, 7));
+    assert!(state.session.borrow_mut().undo());
+    assert_eq!(spec_at(&state, 3), FilterSpec::noise(0.5, true, 42));
+    refresh_photo_with_state(&app, &state).expect("refresh after seed undo");
+    assert_eq!(studio.get_grain_seed_text(), "42");
+
+    // Seeds past u32::MAX are valid (the stored field is u64).
+    studio.invoke_filter_grain_seed_changed("5000000000".into());
+    assert_eq!(
+        spec_at(&state, 3),
+        FilterSpec::noise(0.5, true, 5_000_000_000)
+    );
+    assert!(state.session.borrow_mut().undo());
+    assert_eq!(spec_at(&state, 3), FilterSpec::noise(0.5, true, 42));
+    refresh_photo_with_state(&app, &state).expect("refresh after large-seed undo");
+
+    // Invalid seed text is a no-op and reverts the field display.
+    for bad in ["abc", "-1", "1.5", "", "99999999999999999999999"] {
+        studio.invoke_filter_grain_seed_changed(bad.into());
+        assert_eq!(
+            spec_at(&state, 3),
+            FilterSpec::noise(0.5, true, 42),
+            "invalid seed {bad:?} must not edit"
+        );
+        assert_eq!(
+            studio.get_grain_seed_text(),
+            "42",
+            "invalid seed {bad:?} reverts the display"
+        );
+    }
+
+    // Radius slider against a noise entry is likewise a no-op.
+    studio.invoke_filter_sharpen_radius_changed(9.0);
+    assert_eq!(
+        spec_at(&state, 3),
+        FilterSpec::noise(0.5, true, 42),
+        "sharpen-radius slider must not edit a noise entry"
+    );
 
     let layer_count = state.session.borrow().canvas.document.layers.len();
     studio.invoke_filter_blur_changed(9.0);
@@ -790,6 +889,13 @@ fn filter_panel_edit_covers_sharpen_vignette_and_noise() {
         FilterSpec::noise(0.5, true, 42),
         "locked filter entry rejects panel edits"
     );
+    studio.invoke_filter_grain_seed_changed("9".into());
+    assert_eq!(
+        spec_at(&state, 3),
+        FilterSpec::noise(0.5, true, 42),
+        "locked filter entry rejects seed commits"
+    );
+    assert_eq!(studio.get_grain_seed_text(), "42");
     app.invoke_toggle_layer_lock();
 
     refresh_photo_with_state(&app, &state).expect("refresh final");

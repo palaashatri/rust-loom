@@ -77,9 +77,16 @@ pub(crate) fn install_video_menu(app: &VideoApp, mut menu_bar: MenuBar) -> Arc<N
                     app.set_show_inspector(!app.get_show_inspector());
                 }
             }
-            "view.zoom_in" => app.set_timeline_zoom((app.get_timeline_zoom() + 0.5).min(16.0)),
-            "view.zoom_out" => app.set_timeline_zoom((app.get_timeline_zoom() - 0.5).max(1.0)),
-            "view.zoom_actual" => app.set_timeline_zoom(1.0),
+            // Scroll anchoring for these zoom changes happens in Rust via
+            // the timeline zoom-changed callback (single path for slider,
+            // buttons, wheel, and menus); ranges come from timeline_viewport.
+            "view.zoom_in" => app.set_timeline_zoom(crate::timeline_viewport::clamp_zoom(
+                f64::from(app.get_timeline_zoom()) + 0.5,
+            ) as f32),
+            "view.zoom_out" => app.set_timeline_zoom(crate::timeline_viewport::clamp_zoom(
+                f64::from(app.get_timeline_zoom()) - 0.5,
+            ) as f32),
+            "view.zoom_actual" => app.set_timeline_zoom(crate::timeline_viewport::MIN_ZOOM as f32),
             "app.quit" => {
                 app.window()
                     .dispatch_event(slint::platform::WindowEvent::CloseRequested);

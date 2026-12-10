@@ -22,9 +22,11 @@ use slint::{ComponentHandle, Image, Model, ModelRc, PhysicalSize, SharedString, 
 
 slint::include_modules!();
 
+mod audio_keyframes;
 mod journey;
 mod menus;
 mod sequence_export;
+mod video_export;
 use journey::run_journey;
 
 const DEFAULT_SIZE: (u32, u32) = (1280, 800);
@@ -571,6 +573,8 @@ enum PaletteAction {
     Redo,
     ExportFrame,
     ExportPngSequence,
+    ExportVideo,
+    GenerateAudioKeyframes,
     AddLayer,
     PlayPause,
     StepBack,
@@ -634,6 +638,18 @@ fn master_palette(app: &MotionApp) -> Vec<PaletteCommand> {
             action: PaletteAction::ExportPngSequence,
             id: "motion.export-png-sequence",
             label: "Export PNG Sequence",
+            shortcut: "",
+        },
+        PaletteCommand {
+            action: PaletteAction::ExportVideo,
+            id: "motion.export-video",
+            label: "Export Video (MP4)",
+            shortcut: "",
+        },
+        PaletteCommand {
+            action: PaletteAction::GenerateAudioKeyframes,
+            id: "motion.audio-keyframes",
+            label: "Generate Audio-Driven Keyframes",
             shortcut: "",
         },
         PaletteCommand {
@@ -833,6 +849,8 @@ struct GuiState {
     composition_filter: FileFilter,
     svg_filter: FileFilter,
     png_filter: FileFilter,
+    mp4_filter: FileFilter,
+    wav_filter: FileFilter,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1157,6 +1175,8 @@ fn main() -> Result<(), String> {
             .map_err(|error| error.to_string())?,
         svg_filter: FileFilter::new("SVG image", ["svg"]).map_err(|error| error.to_string())?,
         png_filter: FileFilter::new("PNG image", ["png"]).map_err(|error| error.to_string())?,
+        mp4_filter: FileFilter::new("MP4 video", ["mp4"]).map_err(|error| error.to_string())?,
+        wav_filter: FileFilter::new("WAV audio", ["wav"]).map_err(|error| error.to_string())?,
     });
 
     let startup_recovery_error = state.record_recovery().err();
@@ -1538,6 +1558,26 @@ fn main() -> Result<(), String> {
     {
         let state = state.clone();
         let app_ref = app.as_weak();
+        app.on_export_video(move || {
+            if let Some(app) = app_ref.upgrade() {
+                video_export::run_export_video_dialog(&app, &state);
+            }
+        });
+    }
+
+    {
+        let state = state.clone();
+        let app_ref = app.as_weak();
+        app.on_generate_audio_keyframes(move || {
+            if let Some(app) = app_ref.upgrade() {
+                audio_keyframes::run_generate_audio_keyframes_dialog(&app, &state);
+            }
+        });
+    }
+
+    {
+        let state = state.clone();
+        let app_ref = app.as_weak();
         app.on_save_comp(move || {
             if let Some(app) = app_ref.upgrade() {
                 if let Err(error) = save_current_motion(&app, &state, false) {
@@ -1568,6 +1608,7 @@ fn main() -> Result<(), String> {
                 MenuShortcut::primary("E"),
             ),
             MenuItem::action("file.export_png_sequence", "Export PNG Sequence..."),
+            MenuItem::action("file.export_video", "Export Video (MP4)..."),
         ],
         vec![],
         vec![MenuItem::check("view.inspector", "Inspector", true)],
@@ -1581,6 +1622,10 @@ fn main() -> Result<(), String> {
                 ),
                 MenuItem::action("comp.duplicate_layer", "Duplicate Layer"),
                 MenuItem::action("comp.delete_layer", "Delete Layer"),
+                MenuItem::action(
+                    "comp.generate_audio_keyframes",
+                    "Generate Audio-Driven Keyframes...",
+                ),
             ],
         )],
     );
@@ -1747,6 +1792,10 @@ fn wire_palette(app: &MotionApp) {
                         PaletteAction::Redo => app.invoke_redo(),
                         PaletteAction::ExportFrame => app.invoke_export_frame(),
                         PaletteAction::ExportPngSequence => app.invoke_export_png_sequence(),
+                        PaletteAction::ExportVideo => app.invoke_export_video(),
+                        PaletteAction::GenerateAudioKeyframes => {
+                            app.invoke_generate_audio_keyframes()
+                        }
                         PaletteAction::AddLayer => app.invoke_add_layer(),
                         PaletteAction::PlayPause => app.invoke_play_pause(),
                         PaletteAction::StepBack => app.invoke_step_back(),

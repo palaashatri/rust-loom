@@ -1173,6 +1173,104 @@ mod tests {
     }
 
     #[test]
+    fn timeline_zoom_16_scroll_reaches_second_clip_after_refresh() {
+        // UI-19 reproduction: the sample project spans 16.5 s with the second
+        // clip starting at 6 s. At 16x zoom only ~1.03 s is visible, so the
+        // second clip is reachable only if the scroll offset can move across
+        // the full [0, duration - visible] range and refresh() does not snap
+        // the zoom back to 4x (which would shrink that range and destroy the
+        // viewport the user scrolled to).
+        let (app, state) = test_app_and_state(ScriptedFileDialogs::default());
+        assert_eq!(app.get_timeline_duration(), 16.5);
+
+        app.set_timeline_zoom(16.0);
+        app.set_timeline_scroll(6.0);
+        refresh(&app, &state);
+        assert_eq!(
+            app.get_timeline_zoom(),
+            16.0,
+            "refresh must preserve the 16x zoom the Slint slider/menu allow"
+        );
+        assert!(
+            (app.get_timeline_scroll() - 6.0).abs() < 1e-4,
+            "scroll to the second clip start must survive refresh at 16x, got {}",
+            app.get_timeline_scroll()
+        );
+
+        app.set_timeline_scroll(999.0);
+        refresh(&app, &state);
+        assert!(
+            (app.get_timeline_scroll() - 15.46875).abs() < 1e-4,
+            "scroll must clamp to duration - visible at 16x (16.5 - 1.03125), got {}",
+            app.get_timeline_scroll()
+        );
+
+        app.set_timeline_scroll(-5.0);
+        refresh(&app, &state);
+        assert_eq!(app.get_timeline_scroll(), 0.0);
+    }
+
+    #[test]
+    fn timeline_zoom_change_keeps_playhead_anchored_in_ui() {
+        // Playhead at 12 s of 16.5 s: at 1x it sits at fraction 12/16.5 of
+        // the lane. Zooming to 16x through the same property the slider,
+        // buttons, wheel, and menus all set must re-anchor the scroll so
+        // the playhead keeps that fraction (scroll 11.25 at 16x) instead
+        // of vanishing past the right edge at scroll 0.
+        let (app, state) = test_app_and_state(ScriptedFileDialogs::default());
+        app.set_playhead_seconds(12.0);
+        app.set_timeline_zoom(16.0);
+        slint::platform::update_timers_and_animations();
+        assert!(
+            (app.get_timeline_scroll() - 11.25).abs() < 1e-3,
+            "zoom must anchor on the playhead, got scroll {}",
+            app.get_timeline_scroll()
+        );
+        refresh(&app, &state);
+        assert_eq!(app.get_timeline_zoom(), 16.0);
+        assert!(
+            (app.get_timeline_scroll() - 11.25).abs() < 1e-3,
+            "anchored scroll must survive refresh, got {}",
+            app.get_timeline_scroll()
+        );
+    }
+
+    #[test]
+    fn timeline_wheel_events_scroll_and_zoom_the_viewport() {
+        // Headless wheel path: Slint TouchAreas forward delta_x/delta_y and
+        // the lane width to these callbacks; Rust owns the math.
+        let (app, _state) = test_app_and_state(ScriptedFileDialogs::default());
+        app.set_timeline_zoom(16.0);
+
+        // Plain wheel down (delta_y < 0) scrolls forward by
+        // 100/800 of the 1.03125 s visible span at 16x.
+        app.invoke_timeline_wheel_scroll(0.0, -100.0, 800.0);
+        assert!(
+            (app.get_timeline_scroll() - 100.0 / 800.0 * 1.03125).abs() < 1e-4,
+            "wheel down must scroll forward, got {}",
+            app.get_timeline_scroll()
+        );
+        app.invoke_timeline_wheel_scroll(0.0, 100.0, 800.0);
+        assert!(app.get_timeline_scroll().abs() < 1e-4);
+
+        // Ctrl+wheel (via the zoom callback) zooms in one factor step and
+        // re-anchors on the playhead at its lane fraction.
+        app.set_playhead_seconds(12.0);
+        app.set_timeline_zoom(8.0);
+        slint::platform::update_timers_and_animations();
+        app.invoke_timeline_wheel_zoom(120.0);
+        slint::platform::update_timers_and_animations();
+        let zoom = f64::from(app.get_timeline_zoom());
+        assert!((zoom - 8.8).abs() < 1e-3, "wheel zoom must step 8x -> 8.8x");
+        let visible = 16.5 / zoom;
+        let fraction = (12.0 - f64::from(app.get_timeline_scroll())) / visible;
+        assert!(
+            (fraction - 12.0 / 16.5).abs() < 1e-3,
+            "wheel zoom must keep the playhead fraction, got {fraction}"
+        );
+    }
+
+    #[test]
     fn dirty_state_tracks_project_edits_until_saved() {
         let (_app, state) = test_app_and_state(ScriptedFileDialogs::default());
         assert!(!state.is_dirty(), "freshly loaded sample project is clean");

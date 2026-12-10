@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use loom_desktop::{FileFilter, ScriptedFileDialogs};
-use loom_present_core::{ElementType, SlideElement, PALETTE};
+use loom_present_core::{ElementType, SlideElement, VerticalAnchor, PALETTE};
 use slint::platform::Key;
 use slint::{ComponentHandle, Model};
 
@@ -1114,4 +1114,71 @@ fn single_run_elements_with_different_fonts_are_mixed_and_preserve_overrides_on_
         slide.elements[1].runs[0].font_family.as_deref(),
         Some("Georgia")
     );
+}
+
+#[test]
+fn vertical_anchor_applies_bottom_as_one_undoable_step_and_reads_back_on_selection() {
+    let mut top = text_element("b", ElementType::BodyText, "two", 50.0, 200.0, 300.0, 80.0);
+    top.style.vertical_anchor = VerticalAnchor::Top;
+    let (app, state) = fixture(vec![
+        text_element("a", ElementType::BodyText, "one", 50.0, 50.0, 300.0, 80.0),
+        top,
+    ]);
+    app.set_show_inspector(true);
+    select(&app, &state, "a");
+    crate::keyboard_flow_tests::render(&app);
+    let ink = app.global::<ElementInk>();
+    assert_eq!(
+        ink.get_vertical_anchor(),
+        1,
+        "an unstyled object is middle-anchored"
+    );
+    assert!(!ink.get_vertical_anchor_mixed());
+    assert!(
+        ElementHandle::find_by_accessible_label(&app, "Vertical anchor")
+            .next()
+            .is_some(),
+        "the inspector offers the vertical anchor control for a text object"
+    );
+
+    ink.invoke_requested("vertical-anchor".into(), 2);
+    assert_eq!(style_of(&state, 0).vertical_anchor, VerticalAnchor::Bottom);
+    assert_eq!(ink.get_vertical_anchor(), 2);
+    assert!(
+        parts_of(&app, 0).iter().any(|part| part.vanchor == 2),
+        "the canvas part carries the bottom anchor"
+    );
+
+    app.invoke_undo();
+    assert_eq!(style_of(&state, 0).vertical_anchor, VerticalAnchor::Middle);
+    assert_eq!(ink.get_vertical_anchor(), 1);
+    app.invoke_redo();
+    assert_eq!(style_of(&state, 0).vertical_anchor, VerticalAnchor::Bottom);
+    assert_eq!(ink.get_vertical_anchor(), 2);
+
+    // Selection change reads back the newly selected object's anchor.
+    select(&app, &state, "b");
+    assert_eq!(ink.get_vertical_anchor(), 0);
+    assert!(!ink.get_vertical_anchor_mixed());
+
+    // A mixed selection reports mixed, and one choice sets both as one step.
+    state.session.borrow_mut().select_element("a", false);
+    state.session.borrow_mut().select_element("b", true);
+    refresh(&app, &state);
+    assert!(ink.get_vertical_anchor_mixed());
+    ink.invoke_requested("vertical-anchor".into(), 2);
+    assert_eq!(style_of(&state, 0).vertical_anchor, VerticalAnchor::Bottom);
+    assert_eq!(style_of(&state, 1).vertical_anchor, VerticalAnchor::Bottom);
+    assert!(!ink.get_vertical_anchor_mixed());
+    app.invoke_undo();
+    assert_eq!(style_of(&state, 0).vertical_anchor, VerticalAnchor::Bottom);
+    assert_eq!(style_of(&state, 1).vertical_anchor, VerticalAnchor::Top);
+    assert!(ink.get_vertical_anchor_mixed());
+
+    // With no selection the handler changes nothing.
+    state.session.borrow_mut().selected_elements.clear();
+    refresh(&app, &state);
+    ink.invoke_requested("vertical-anchor".into(), 0);
+    assert_eq!(style_of(&state, 0).vertical_anchor, VerticalAnchor::Bottom);
+    assert_eq!(style_of(&state, 1).vertical_anchor, VerticalAnchor::Top);
 }
