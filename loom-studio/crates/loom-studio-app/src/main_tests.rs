@@ -15,7 +15,6 @@ fn test_app_and_state(scripted: ScriptedFileDialogs) -> (StudioApp, Rc<GuiState>
         audio: RefCell::new(None),
         midi_status: RefCell::new("Test MIDI harness".into()),
         metronome_enabled: Cell::new(true),
-        audio_error: RefCell::new(Some("test harness".into())),
         gesture: RefCell::new(None),
         job: RefCell::new(JobUiState::default()),
         models: StableModels::new(),
@@ -569,7 +568,6 @@ fn midi_asset_is_named_and_counted_as_midi_not_audio() {
         "Copper Keys is the single MIDI asset"
     );
     drop(assets);
-    drop(project);
     let status = app.get_status_left().to_string();
     assert!(status.contains("2 audio assets"), "{status}");
     assert!(status.contains("1 MIDI assets"), "{status}");
