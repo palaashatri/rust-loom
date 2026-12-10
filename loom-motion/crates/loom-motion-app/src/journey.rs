@@ -69,6 +69,8 @@ pub(super) fn run_journey(args: &Args, out_dir: &str) -> Result<(), String> {
             .map_err(|error| error.to_string())?,
         svg_filter: FileFilter::new("SVG image", ["svg"]).map_err(|error| error.to_string())?,
         png_filter: FileFilter::new("PNG image", ["png"]).map_err(|error| error.to_string())?,
+        mp4_filter: FileFilter::new("MP4 video", ["mp4"]).map_err(|error| error.to_string())?,
+        wav_filter: FileFilter::new("WAV audio", ["wav"]).map_err(|error| error.to_string())?,
     };
     // Keep transport and sampled state aligned with the edited document.
     *state.clock.borrow_mut() = clock_for_document(&state.current.borrow());
