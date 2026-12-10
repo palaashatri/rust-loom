@@ -1,5 +1,5 @@
 import {
-    LoomButton, LoomSectionHeader, LoomSegmentedControl, LoomTextField, LoomToggle,
+    LoomButton, LoomNumericField, LoomSectionHeader, LoomSegmentedControl, LoomTextField, LoomToggle,
 } from "foundation.slint";
 import { Theme } from "theme.slint";
 import { PhotoStudioState } from "studio_state.slint";
@@ -150,6 +150,20 @@ export component PhotoEffectsPanel inherits VerticalLayout {
         drag-ended => { PhotoStudioState.slider-drag-ended(); }
         changed(v) => { if (PhotoStudioState.active-filter-kind == "Sharpen") { PhotoStudioState.filter-sharpen-changed(v); } }
     }
+    PhotoPropertyRow {
+        label: "Sharpen Radius"; unit: " px"; minimum: 1; maximum: 64;
+        enabled: PhotoStudioState.active-filter-kind == "Sharpen" && !PhotoStudioState.sidebar-locked;
+        value <=> PhotoStudioState.sharpen-radius;
+        drag-started => { PhotoStudioState.slider-drag-started(); }
+        drag-ended => { PhotoStudioState.slider-drag-ended(); }
+        changed(v) => { if (PhotoStudioState.active-filter-kind == "Sharpen") { PhotoStudioState.filter-sharpen-radius-changed(v); } }
+    }
+    if PhotoStudioState.active-filter-kind == "Sharpen" : Text {
+        text: "Radius edits this entry only — new Sharpen entries start at 1 px.";
+        font-size: Theme.tokens.typography.caption;
+        color: Theme.palette().ink-secondary;
+        wrap: word-wrap;
+    }
     LoomButton { label: "Apply Unsharp Mask"; size: "sm"; enabled: root.active-is-pixel; clicked => { root.apply-sharpen(PhotoStudioState.sharpen-amount); } }
     PhotoPropertyRow { label: "High Pass"; unit: " px"; minimum: 1; maximum: 8; enabled: root.active-is-pixel; value <=> root.highpass-radius; }
     LoomButton { label: "Apply High Pass"; size: "sm"; enabled: root.active-is-pixel; clicked => { root.apply-high-pass(Math.round(root.highpass-radius)); } }
@@ -200,6 +214,19 @@ export component PhotoEffectsPanel inherits VerticalLayout {
                 }
             }
         }
+    }
+    LoomNumericField {
+        title: "Noise Seed";
+        label: "Noise Seed";
+        enabled: PhotoStudioState.active-filter-kind == "Noise" && !PhotoStudioState.sidebar-locked;
+        value <=> PhotoStudioState.grain-seed-text;
+        accepted(t) => { PhotoStudioState.filter-grain-seed-changed(t); }
+    }
+    if PhotoStudioState.active-filter-kind == "Noise" : Text {
+        text: "Press Enter to apply the seed (whole number, 0 or more). New grain entries start at seed 42.";
+        font-size: Theme.tokens.typography.caption;
+        color: Theme.palette().ink-secondary;
+        wrap: word-wrap;
     }
     HorizontalLayout {
         spacing: Theme.tokens.space.xs;
