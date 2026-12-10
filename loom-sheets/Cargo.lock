@@ -3180,6 +3180,7 @@ version = "0.1.0"
 dependencies = [
  "loom-package",
  "loom-sheets-core",
+ "loom-storage",
 ]
 
 [[package]]
