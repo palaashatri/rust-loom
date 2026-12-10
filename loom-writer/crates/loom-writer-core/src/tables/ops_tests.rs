@@ -310,6 +310,94 @@ fn table_insert_and_delete_rows_and_columns() {
     assert_eq!(table_of(&document, block_id).col_count(), 2);
 }
 
+#[test]
+fn delete_table_row_at_the_edges_keeps_the_caret_inside_the_table() {
+    let mut table = Table::new(3, 2);
+    for row in 0..3 {
+        for column in 0..2 {
+            table.set_cell_text(row, column, format!("r{row}c{column}"));
+        }
+    }
+    let mut document = WriterDocument::new("doc", "Doc");
+    document.push(RichBlock::table_block(1, table));
+
+    // Deleting the last row from its last cell lands the caret in the new
+    // last row, in the same column, never past the table's end.
+    let ranges = document.table_cell_ranges(1).expect("cell ranges");
+    let caret = document
+        .delete_table_row_at_offset(ranges[2][1].0)
+        .expect("delete the last row");
+    assert_eq!(table_of(&document, 1).row_count(), 2);
+    let location = document
+        .table_cell_at_offset(caret)
+        .expect("caret stays in a cell after deleting the last row");
+    assert_eq!((location.row, location.col), (1, 1));
+    assert_eq!(
+        table_of(&document, 1).cell_text(1, 1).as_deref(),
+        Some("r1c1")
+    );
+
+    // Deleting the first row lands in the row that took its place.
+    let ranges = document.table_cell_ranges(1).expect("cell ranges");
+    let caret = document
+        .delete_table_row_at_offset(ranges[0][1].0)
+        .expect("delete the first row");
+    assert_eq!(table_of(&document, 1).row_count(), 1);
+    let location = document
+        .table_cell_at_offset(caret)
+        .expect("caret stays in a cell after deleting the first row");
+    assert_eq!((location.row, location.col), (0, 1));
+    assert_eq!(
+        table_of(&document, 1).cell_text(0, 1).as_deref(),
+        Some("r1c1"),
+        "the surviving row keeps its own text"
+    );
+
+    // The only remaining row cannot be deleted, and the document is unchanged.
+    let before = document.editor_text();
+    assert!(document.delete_table_row_at_offset(caret).is_err());
+    assert_eq!(document.editor_text(), before);
+    assert_eq!(table_of(&document, 1).row_count(), 1);
+}
+
+#[test]
+fn delete_table_row_below_a_vertical_merge_keeps_spans_in_bounds() {
+    let mut table = Table::new(3, 2);
+    table.set_cell_text(0, 0, "merged");
+    table.set_cell_text(0, 1, "b0");
+    table.set_cell_text(1, 1, "b1");
+    table.set_cell_text(2, 0, "c0");
+    table.set_cell_text(2, 1, "c1");
+    table.merge_cells(0, 0, 2, 1).expect("merge");
+    let mut document = WriterDocument::new("doc", "Doc");
+    document.push(RichBlock::table_block(1, table));
+
+    // Delete the covered row through its uncovered column.
+    let ranges = document.table_cell_ranges(1).expect("cell ranges");
+    let caret = document
+        .delete_table_row_at_offset(ranges[1][1].0)
+        .expect("delete a row covered by a merge");
+    let table = table_of(&document, 1);
+    assert_eq!(table.row_count(), 2);
+    for row in 0..table.row_count() {
+        for column in 0..table.col_count() {
+            let cell = table.cell(row, column).expect("cell");
+            assert!(
+                row + cell.row_span <= table.row_count(),
+                "row span at ({row},{column}) runs past the table"
+            );
+            assert!(
+                column + cell.col_span <= table.col_count(),
+                "column span at ({row},{column}) runs past the table"
+            );
+        }
+    }
+    assert!(
+        document.table_cell_at_offset(caret).is_some(),
+        "the caret stays in the table after deleting a covered row"
+    );
+}
+
 /// A 2x2 table whose (0,0) cell is bold and whose (1,1) cell is centred.
 fn styled_document() -> (WriterDocument, u64) {
     let mut table = Table::new(2, 2);
