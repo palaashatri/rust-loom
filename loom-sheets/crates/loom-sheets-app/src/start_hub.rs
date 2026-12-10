@@ -11,8 +11,8 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::appearance::APPLICATION_ID;
 use crate::{
-    request_replacement_after_dialog, GuiState, PendingReplacement, SheetsApp, StartHubRecentItem,
-    StartHubState,
+    request_replacement_after_dialog, GuiState, LoomStartHubItem as StartHubRecentItem,
+    PendingReplacement, SheetsApp, StartHubState,
 };
 
 const RECENT_WORKBOOKS_KEY: &str = "recent_workbooks";

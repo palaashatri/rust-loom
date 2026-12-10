@@ -1,13 +1,14 @@
-import { LoomButton, LoomSearchField } from "foundation.slint";
-import { Icon } from "icons.slint";
-import { Theme } from "theme.slint";
+// Loom Sheets Start Hub: app state and content only. The shell (scrim,
+// card, sidebar, search, recents list, footer, keyboard handling) is the
+// shared LoomStartHub from loom-ui (#96); Sheets supplies its name, brand
+// icon, tab/title labels, empty copy and button labels. The recent-item
+// struct is the shell's, re-exported under Sheets' existing name so the
+// Rust `StartHubState` global and recents model are unchanged. Sheets'
+// footer "Blank Workbook" (ghost) button keeps its original meaning: it
+// closes the hub, forwarded here from the shell's blank-document callback.
+import { LoomStartHub, LoomStartHubItem as StartHubRecentItem } from "foundation.slint";
 
-export struct StartHubRecentItem {
-    name: string,
-    path: string,
-    subtitle: string,
-    kind: string,
-}
+export { LoomStartHubItem as StartHubRecentItem } from "foundation.slint";
 
 export global StartHubState {
     in-out property <bool> open: false;
@@ -25,360 +26,46 @@ export global StartHubState {
     callback tab-changed(int);
 }
 
-component StartHubSidebarItem inherits Rectangle {
-    in property <string> label: "";
-    in property <bool> active: false;
-    callback clicked();
-
-    height: 34px;
-    border-radius: Theme.tokens.metrics.radius-medium;
-    background: root.active
-        ? Theme.palette().accent.with-alpha(0.14)
-        : (item-touch.has-hover ? Theme.palette().surface-sunken : transparent);
-
-    HorizontalLayout {
-        padding-left: Theme.tokens.space.md;
-        padding-right: Theme.tokens.space.md;
-        alignment: start;
-
-        Text {
-            text: root.label;
-            font-size: Theme.type.body;
-            font-weight: root.active ? 700 : 500;
-            color: root.active ? Theme.palette().accent : Theme.palette().ink;
-            vertical-alignment: center;
-        }
-    }
-
-    item-touch := TouchArea {
-        clicked => { root.clicked(); }
-    }
-}
-
 export component StartHubModal inherits Rectangle {
     in property <bool> focus-request: StartHubState.focus-request;
-    background: Theme.palette().scrim;
-    accessible-role: groupbox;
-    accessible-label: "Loom Sheets Start Hub";
-
-    init => {
-        hub-focus.focus();
-    }
 
     public function focus-start-hub() {
-        hub-focus.focus();
+        shell.focus-start-hub();
     }
 
-    changed focus-request => {
-        if (StartHubState.open) {
-            hub-focus.focus();
-        }
-    }
-
-    TouchArea {
-        clicked => { StartHubState.close-hub(); }
-    }
-
-    hub-focus := FocusScope {
-        key-pressed(event) => {
-            if (event.text == Key.Escape) {
-                StartHubState.close-hub();
-                return accept;
-            }
-            if (event.text == Key.DownArrow && StartHubState.recents.length > 0) {
-                StartHubState.selected-index = min(StartHubState.recents.length - 1, StartHubState.selected-index + 1);
-                return accept;
-            }
-            if (event.text == Key.UpArrow && StartHubState.recents.length > 0) {
-                StartHubState.selected-index = max(0, StartHubState.selected-index - 1);
-                return accept;
-            }
-            if (event.text == Key.Return) {
-                if (StartHubState.selected-index >= 0 && StartHubState.selected-index < StartHubState.recents.length) {
-                    StartHubState.open-recent(StartHubState.recents[StartHubState.selected-index].path);
-                } else {
-                    StartHubState.new-document();
-                }
-                return accept;
-            }
-            return reject;
-        }
-
-        Rectangle {
-            width: min(880px, max(480px, root.width - 64px));
-            height: min(560px, max(360px, root.height - 64px));
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
-            border-radius: Theme.tokens.metrics.radius-large;
-            background: Theme.palette().surface;
-            border-width: 1px;
-            border-color: Theme.palette().border;
-            clip: true;
-
-            TouchArea { }
-
-            HorizontalLayout {
-                // Loom Sheets left sidebar
-                Rectangle {
-                    width: 210px;
-                    background: Theme.palette().surface;
-                    border-width: 0px;
-
-                    Rectangle {
-                        x: parent.width - 1px;
-                        width: 1px;
-                        height: parent.height;
-                        background: Theme.palette().border;
-                    }
-
-                    VerticalLayout {
-                        padding: Theme.tokens.space.lg;
-                        spacing: Theme.tokens.space.sm;
-
-                        HorizontalLayout {
-                            spacing: Theme.tokens.space.sm;
-                            alignment: start;
-
-                            Image {
-                                source: @image-url("../../../../loom-core/crates/loom-ui/ui/app-icons/loom-sheets.512.png");
-                                width: 28px;
-                                height: 28px;
-                                image-fit: contain;
-                            }
-
-                            Text {
-                                text: "Loom Sheets";
-                                font-size: Theme.type.title;
-                                font-weight: 700;
-                                color: Theme.palette().ink;
-                                vertical-alignment: center;
-                                horizontal-stretch: 1;
-                                overflow: elide;
-                            }
-                        }
-                        Text {
-                            text: "Workbooks";
-                            font-size: Theme.type.caption;
-                            color: Theme.palette().ink-secondary;
-                        }
-
-                        Rectangle { height: Theme.tokens.space.md; }
-
-                        StartHubSidebarItem {
-                            label: "Recents";
-                            active: StartHubState.sidebar-tab == 0;
-                            clicked => {
-                                StartHubState.sidebar-tab = 0;
-                                StartHubState.tab-changed(0);
-                            }
-                        }
-                        StartHubSidebarItem {
-                            label: "Workbooks on Disk";
-                            active: StartHubState.sidebar-tab == 1;
-                            clicked => {
-                                StartHubState.sidebar-tab = 1;
-                                StartHubState.tab-changed(1);
-                            }
-                        }
-
-                        Rectangle { vertical-stretch: 1; }
-
-                        LoomButton {
-                            label: "Open File…";
-                            variant: "secondary";
-                            clicked => { StartHubState.open-file(); }
-                        }
-                    }
-                }
-
-                // Right browser + footer
-                VerticalLayout {
-                    horizontal-stretch: 1;
-                    padding: Theme.tokens.space.xl;
-                    spacing: Theme.tokens.space.md;
-
-                    HorizontalLayout {
-                        spacing: Theme.tokens.space.md;
-                        alignment: space-between;
-
-                        Text {
-                            text: StartHubState.sidebar-tab == 0 ? "Recent Workbooks" : "Workbooks on Disk";
-                            font-size: Theme.type.title;
-                            font-weight: 700;
-                            color: Theme.palette().ink;
-                            vertical-alignment: center;
-                        }
-
-                        HorizontalLayout {
-                            spacing: Theme.tokens.space.sm;
-                            LoomSearchField {
-                                width: 220px;
-                                placeholder: "Filter workbooks…";
-                                value <=> StartHubState.search-query;
-                                edited(text) => { StartHubState.search-edited(text); }
-                            }
-                            LoomButton {
-                                label: "Close";
-                                variant: "ghost";
-                                clicked => { StartHubState.close-hub(); }
-                            }
-                        }
-                    }
-
-                    Rectangle {
-                        vertical-stretch: 1;
-                        border-radius: Theme.tokens.metrics.radius-medium;
-                        background: Theme.palette().surface-sunken;
-                        border-width: 1px;
-                        border-color: Theme.palette().border;
-                        clip: true;
-
-                        if StartHubState.recents.length == 0 : VerticalLayout {
-                            alignment: center;
-                            padding: Theme.tokens.space.xl;
-                            spacing: Theme.tokens.space.sm;
-
-                            Text {
-                                text: StartHubState.search-query == ""
-                                    ? "No recent workbooks yet."
-                                    : "No workbooks match \"" + StartHubState.search-query + "\".";
-                                font-size: Theme.type.body;
-                                font-weight: 600;
-                                color: Theme.palette().ink;
-                                horizontal-alignment: center;
-                            }
-                            Text {
-                                text: "Choose New Document to browse templates, or Open File… to open an existing workbook.";
-                                font-size: Theme.type.caption;
-                                color: Theme.palette().ink-secondary;
-                                horizontal-alignment: center;
-                                wrap: word-wrap;
-                            }
-                        }
-
-                        if StartHubState.recents.length > 0 : Flickable {
-                            width: 100%;
-                            height: 100%;
-                            viewport-width: self.width;
-                            viewport-height: recents-list.preferred-height;
-
-                            recents-list := VerticalLayout {
-                                width: parent.width;
-                                padding: Theme.tokens.space.sm;
-                                spacing: 4px;
-
-                                for item[idx] in StartHubState.recents : Rectangle {
-                                    height: 54px;
-                                    border-radius: Theme.tokens.metrics.radius-medium;
-                                    background: idx == StartHubState.selected-index
-                                        ? Theme.palette().accent.with-alpha(0.12)
-                                        : (row-touch.has-hover ? Theme.palette().surface : transparent);
-                                    border-width: idx == StartHubState.selected-index ? 1px : 0px;
-                                    border-color: Theme.palette().accent;
-
-                                    row-touch := TouchArea {
-                                        clicked => { StartHubState.selected-index = idx; }
-                                        double-clicked => { StartHubState.open-recent(item.path); }
-                                    }
-
-                                    HorizontalLayout {
-                                        padding-left: Theme.tokens.space.md;
-                                        padding-right: Theme.tokens.space.md;
-                                        spacing: Theme.tokens.space.md;
-                                        alignment: space-between;
-                                        cross-axis-alignment: center;
-
-                                        HorizontalLayout {
-                                            spacing: Theme.tokens.space.md;
-                                            horizontal-stretch: 1;
-                                            cross-axis-alignment: center;
-
-                                            Rectangle {
-                                                width: 34px;
-                                                height: 34px;
-                                                border-radius: Theme.tokens.metrics.radius-small;
-                                                background: Theme.palette().accent.with-alpha(0.15);
-
-                                                Text {
-                                                    text: item.kind;
-                                                    font-size: Theme.type.caption;
-                                                    font-weight: 700;
-                                                    color: Theme.palette().accent;
-                                                    horizontal-alignment: center;
-                                                    vertical-alignment: center;
-                                                }
-                                            }
-
-                                            VerticalLayout {
-                                                alignment: center;
-                                                horizontal-stretch: 1;
-                                                spacing: 2px;
-
-                                                Text {
-                                                    text: item.name;
-                                                    font-size: Theme.type.body;
-                                                    font-weight: 600;
-                                                    color: Theme.palette().ink;
-                                                    overflow: elide;
-                                                }
-                                                Text {
-                                                    text: item.path;
-                                                    font-size: Theme.type.caption;
-                                                    color: Theme.palette().ink-secondary;
-                                                    overflow: elide;
-                                                }
-                                            }
-                                        }
-
-                                        HorizontalLayout {
-                                            spacing: Theme.tokens.space.md;
-                                            cross-axis-alignment: center;
-
-                                            // The subtitle elides first; the
-                                            // Open button keeps a stable size
-                                            // and center line on every row.
-                                            Text {
-                                                text: item.subtitle;
-                                                font-size: Theme.type.caption;
-                                                color: Theme.palette().ink-secondary;
-                                                vertical-alignment: center;
-                                                overflow: elide;
-                                                max-width: 168px;
-                                            }
-                                            LoomButton {
-                                                label: "Open";
-                                                variant: "secondary";
-                                                width: 92px;
-                                                height: Theme.tokens.metrics.control-height;
-                                                clicked => { StartHubState.open-recent(item.path); }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    HorizontalLayout {
-                        alignment: space-between;
-
-                        HorizontalLayout {
-                            spacing: Theme.tokens.space.sm;
-                            LoomButton {
-                                label: "Blank Workbook";
-                                variant: "ghost";
-                                clicked => { StartHubState.close-hub(); }
-                            }
-                        }
-
-                        LoomButton {
-                            label: "New Document";
-                            variant: "primary";
-                            clicked => { StartHubState.new-document(); }
-                        }
-                    }
-                }
-            }
-        }
+    shell := LoomStartHub {
+        width: 100%;
+        height: 100%;
+        open: true;
+        focus-request: root.focus-request;
+        sidebar-tab <=> StartHubState.sidebar-tab;
+        search-query <=> StartHubState.search-query;
+        recents: StartHubState.recents;
+        selected-index <=> StartHubState.selected-index;
+        hub-label: "Loom Sheets Start Hub";
+        app-name: "Loom Sheets";
+        has-brand-icon: true;
+        brand-icon: @image-url("../../../../loom-core/crates/loom-ui/ui/app-icons/loom-sheets.512.png");
+        brand-subtitle: "Workbooks";
+        tab-labels: ["Recents", "Workbooks on Disk"];
+        title-recents: "Recent Workbooks";
+        title-disk: "Workbooks on Disk";
+        search-placeholder: "Filter workbooks\u{2026}";
+        search-label: "Filter workbooks";
+        empty-title: StartHubState.search-query == ""
+            ? "No recent workbooks yet."
+            : "No workbooks match \"" + StartHubState.search-query + "\".";
+        empty-body: "Choose New Document to browse templates, or Open File\u{2026} to open an existing workbook.";
+        sidebar-open-label: "Open File\u{2026}";
+        blank-label: "Blank Workbook";
+        new-label: "New Document";
+        hints: ["\u{2191} \u{2193}  Select workbook", "Return  Open selected", "Esc  Close hub"];
+        open-recent(path) => { StartHubState.open-recent(path); }
+        open-file => { StartHubState.open-file(); }
+        blank-document => { StartHubState.close-hub(); }
+        new-document => { StartHubState.new-document(); }
+        close-hub => { StartHubState.close-hub(); }
+        search-edited(text) => { StartHubState.search-edited(text); }
+        tab-changed(tab) => { StartHubState.tab-changed(tab); }
     }
 }
