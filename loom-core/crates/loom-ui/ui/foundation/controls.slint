@@ -262,6 +262,10 @@ export component LoomTextField inherits VerticalLayout {
     out property <bool> focused: input.has-focus;
     /// Current caret position as a UTF-8 byte offset inside `value`.
     out property <int> cursor-position-byte-offset: input.cursor-position-byte-offset;
+    /// Horizontal caret position inside the text input, in logical pixels
+    /// from its left edge. Updated by the input's cursor-position-changed
+    /// callback, so hosts can mirror the caret in another surface.
+    out property <length> cursor-x: 0px;
     callback edited(string);
     callback accepted(string);
     callback cancelled;
@@ -338,6 +342,7 @@ export component LoomTextField inherits VerticalLayout {
             font-size: Theme.type.body;
             color: root.enabled ? Theme.palette().ink : Theme.palette().ink-disabled;
             edited => { root.value = input.text; root.edited(input.text); }
+            cursor-position-changed(pos) => { root.cursor-x = pos.x; }
             accepted => { root.accepted(input.text); }
             key-pressed(event) => {
                 if (event.text == Key.Escape) { root.cancelled(); return accept; }
