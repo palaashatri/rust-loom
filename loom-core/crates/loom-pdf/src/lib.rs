@@ -7,7 +7,10 @@
 //!   Text is set in the bundled Inter faces (regular, bold, italic, bold
 //!   italic), embedded as subset TrueType `CIDFontType2` programs with a
 //!   `ToUnicode` CMap. Measurement ([`text_width_pt`]) reads the same glyph
-//!   advances the page uses.
+//!   advances the page uses. A run whose [`TextStyle::font_family`] names a
+//!   family with a PDF standard-14 equivalent and whose text is entirely
+//!   WinAnsi-encodable is instead set in that built-in face (no embedding);
+//!   any other run keeps the embedded Inter path as a whole.
 //! * JPEG and raw RGB(A) images (see [`PdfImage`]); no interactive features.
 //! * Deterministic output: no timestamps are written unless the caller
 //!   provides one (`PdfDocument::set_creation_date`).
@@ -60,6 +63,7 @@ pub mod inspect;
 mod shaping;
 #[cfg(test)]
 mod shaping_tests;
+mod standard;
 #[cfg(test)]
 mod tests;
 mod text;
@@ -96,6 +100,13 @@ pub struct TextStyle {
     pub bold: bool,
     /// Italic (Inter Italic; bold and italic together use Inter Bold Italic).
     pub italic: bool,
+    /// Requested font family, if the caller has one. `None` (the default)
+    /// keeps the bundled Inter faces. A family with a standard-14 equivalent
+    /// (Helvetica/Arial, Times/Times New Roman, Courier/Courier New and the
+    /// generic serif/sans-serif/monospace names, case-insensitively) sets
+    /// WinAnsi-encodable runs in that built-in face instead; a run containing
+    /// any character WinAnsi cannot show, and any other family, keeps Inter.
+    pub font_family: Option<String>,
 }
 
 impl Default for TextStyle {
@@ -105,6 +116,7 @@ impl Default for TextStyle {
             fill_rgb: (0.0, 0.0, 0.0),
             bold: false,
             italic: false,
+            font_family: None,
         }
     }
 }
@@ -184,6 +196,8 @@ pub struct PdfDocument {
     /// Fonts used so far, in first-use order. Inter faces take `F1`..`F4`
     /// (regular, bold, italic, bold italic); fallback faces follow.
     faces: Vec<FaceSlot>,
+    /// Standard-14 faces used so far, in first-use order (`S1`, `S2`, ...).
+    standard_faces: Vec<standard::StandardSlot>,
     fallback: Option<Arc<dyn FontFallback>>,
     /// Spaces the clusters of each run as an editor's shaper does, when set.
     run_shaper: Option<Arc<dyn RunShaper>>,
@@ -309,6 +323,22 @@ impl PdfDocument {
         self.faces.len() - 1
     }
 
+    /// The slot of standard face `base_font`, creating it on first use.
+    fn standard_slot(&mut self, base_font: &'static str) -> usize {
+        if let Some(at) = self
+            .standard_faces
+            .iter()
+            .position(|s| s.base_font == base_font)
+        {
+            return at;
+        }
+        self.standard_faces.push(standard::StandardSlot {
+            resource: format!("S{}", self.standard_faces.len() + 1),
+            base_font,
+        });
+        self.standard_faces.len() - 1
+    }
+
     fn note_problem(&mut self, problem: String) {
         if !self.fallback_problems.contains(&problem) {
             self.fallback_problems.push(problem);
@@ -398,6 +428,25 @@ impl PdfDocument {
             TextStyle::default().size_pt
         };
         let size = format!("{size:.2}");
+        // A standard-14 run: no embedding and no shaper adjustments (the
+        // shaper measures Inter, by its trait's contract), just the WinAnsi
+        // literal string in the built-in face. A run WinAnsi cannot show
+        // whole falls through to the embedded Inter path below.
+        if let Some(family) = style
+            .font_family
+            .as_deref()
+            .and_then(standard::standard_family)
+        {
+            if let Some(bytes) = standard::winansi_bytes(&text) {
+                let base_font = standard::base_font(family, style.bold, style.italic);
+                let slot = self.standard_slot(base_font);
+                let resource = self.standard_faces[slot].resource.clone();
+                return Some((
+                    format!("/{resource} {size} Tf"),
+                    format!("{} Tj", standard::literal_string(&bytes)),
+                ));
+            }
+        }
         let inter = fonts::inter(fonts::inter_index(style.bold, style.italic));
         let mut shown: Vec<(usize, u16, Option<char>)> = Vec::new();
         // Per set character, for spacing by a shaper: what Inter would advance
@@ -658,7 +707,9 @@ impl PdfDocument {
         //   2+n             page tree
         //   3+n..3+2n       content streams (page i is 3+n+i)
         //   3+2n            info object
-        //   4+2n..          image XObjects, their soft masks, then font objects
+        //   4+2n..          image XObjects, their soft masks, then embedded
+        //                   font object groups, standard-14 fonts (one object
+        //                   each), then alpha states
         let pages_ref = 2 + n;
         let stream_ref = |i: usize| 3 + n + i;
         let info_ref = 3 + 2 * n;
@@ -684,6 +735,13 @@ impl PdfDocument {
             font_refs.push(next);
             next += 5 + usize::from(subset.is_none());
         }
+        // Standard-14 faces are one object each, numbered after the embedded
+        // faces' object groups (and before the alpha states, as written below).
+        let mut standard_refs = Vec::with_capacity(self.standard_faces.len());
+        for _ in &self.standard_faces {
+            standard_refs.push(next);
+            next += 1;
+        }
         let used_alpha: BTreeSet<u8> = pages
             .iter()
             .flat_map(|page| page.alpha_states.iter().copied())
@@ -693,16 +751,22 @@ impl PdfDocument {
             alpha_refs.insert(alpha, next);
             next += 1;
         }
-        let font_resources = if self.faces.is_empty() {
+        let mut font_entries: Vec<String> = self
+            .faces
+            .iter()
+            .zip(&font_refs)
+            .map(|(face, at)| format!("/{} {at} 0 R", face.resource))
+            .collect();
+        font_entries.extend(
+            self.standard_faces
+                .iter()
+                .zip(&standard_refs)
+                .map(|(slot, at)| format!("/{} {at} 0 R", slot.resource)),
+        );
+        let font_resources = if font_entries.is_empty() {
             String::new()
         } else {
-            let list: Vec<String> = self
-                .faces
-                .iter()
-                .zip(&font_refs)
-                .map(|(face, at)| format!("/{} {at} 0 R", face.resource))
-                .collect();
-            format!(" /Font << {} >>", list.join(" "))
+            format!(" /Font << {} >>", font_entries.join(" "))
         };
 
         let mut objects: Vec<Vec<u8>> = Vec::new();
@@ -778,6 +842,15 @@ impl PdfDocument {
         for ((face, first), subset) in self.faces.iter().zip(&font_refs).zip(subsets) {
             objects.extend(face.objects_with(*first, subset));
         }
+        for slot in &self.standard_faces {
+            objects.push(
+                format!(
+                    "<< /Type /Font /Subtype /Type1 /BaseFont /{} /Encoding /WinAnsiEncoding >>",
+                    slot.base_font
+                )
+                .into_bytes(),
+            );
+        }
         for alpha in alpha_refs.keys() {
             let value = f32::from(*alpha) / 255.0;
             objects.push(
@@ -845,7 +918,35 @@ fn fmt3(v: f32) -> String {
 /// Inter lacks measure as its `.notdef` box (the width they are drawn with
 /// unless a fallback font is installed), except the ligature code points and
 /// special spaces that are drawn as their plain letters and measure as them.
+///
+/// When `style` selects a standard-14 family (see
+/// [`TextStyle::font_family`]) and the prepared text is entirely
+/// WinAnsi-encodable, advances are the core font's own instead of Inter's,
+/// matching what a viewer
+/// draws for that run. A run WinAnsi cannot show measures with Inter, as it
+/// is drawn.
 pub fn text_width_pt(text: &str, style: &TextStyle) -> f32 {
+    if let Some(family) = style
+        .font_family
+        .as_deref()
+        .and_then(standard::standard_family)
+    {
+        if let Some(bytes) = standard::winansi_bytes(&text::prepare(text)) {
+            let units: u64 = bytes
+                .iter()
+                .map(|byte| {
+                    u64::from(standard::advance_1000(
+                        family,
+                        style.bold,
+                        style.italic,
+                        *byte,
+                    ))
+                })
+                .sum();
+            let width = units as f64 * f64::from(style.size_pt) / 1000.0;
+            return if width.is_finite() { width as f32 } else { 0.0 };
+        }
+    }
     let font = fonts::inter(fonts::inter_index(style.bold, style.italic));
     let units: u64 = text::prepare(text)
         .chars()
