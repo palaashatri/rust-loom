@@ -178,6 +178,56 @@ pub(crate) fn apply_wheel_zoom(app: &crate::VideoApp, delta_y: f64) {
     app.set_timeline_zoom(zoom as f32);
 }
 
+/// Lane fraction the playhead is re-anchored to when playback carries it
+/// past the right visible edge: near (not at) the edge, so it stays on
+/// screen with a small look-ahead instead of sitting under the edge.
+pub(crate) const FOLLOW_PLAYHEAD_FRACTION: f64 = 0.9;
+
+/// Scroll offset for follow-playhead during playback.
+///
+/// Semantics (deliberately the simplest coherent rule): follow only ever
+/// fires on the right-edge exit, and only while playing. When the
+/// playhead moves past the right visible edge the scroll re-anchors the
+/// playhead at [`FOLLOW_PLAYHEAD_FRACTION`] of the lane. Every other
+/// case returns the clamped current scroll unchanged, which means
+/// paused scrubbing/seeking never auto-scrolls, and a manual scroll
+/// during playback is respected while the playhead is visible or left
+/// of the viewport (follow is effectively paused until the playhead
+/// re-enters and exits the right edge again).
+pub(crate) fn follow_playhead_scroll(
+    playhead: f64,
+    scroll: f64,
+    duration: f64,
+    zoom: f64,
+    playing: bool,
+) -> f64 {
+    let scroll = clamp_scroll(scroll, duration, zoom);
+    if !playing {
+        return scroll;
+    }
+    let visible = visible_duration(duration, zoom);
+    let playhead = finite_or(playhead, 0.0);
+    if visible <= 0.0 || playhead <= scroll + visible {
+        return scroll;
+    }
+    scroll_for_time(playhead, FOLLOW_PLAYHEAD_FRACTION, duration, zoom)
+}
+
+/// Re-anchor the scroll on the playhead after a playback tick moved it
+/// (see [`follow_playhead_scroll`] for when this does and does not
+/// scroll). Called only from the playback tick path, so paused seeks
+/// routed through the seek callback never trigger it.
+pub(crate) fn apply_follow_playhead(app: &crate::VideoApp) {
+    let scroll = follow_playhead_scroll(
+        f64::from(app.get_playhead_seconds()),
+        f64::from(app.get_timeline_scroll()),
+        f64::from(app.get_timeline_duration()),
+        f64::from(app.get_timeline_zoom()),
+        app.get_is_playing(),
+    );
+    app.set_timeline_scroll(scroll as f32);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -285,5 +335,150 @@ mod tests {
         assert!(close(wheel_zoom(1.1, -120.0), 1.0));
         assert_eq!(wheel_zoom(16.0, 120.0), MAX_ZOOM);
         assert_eq!(wheel_zoom(1.0, 0.0), MIN_ZOOM);
+    }
+
+    #[test]
+    fn follow_playhead_scrolls_only_when_playing_past_the_right_edge() {
+        // 16.5 s at 16x: 1.03125 s visible. Playhead at 6 s from scroll 0
+        // is far past the right edge, so playback follow re-anchors it at
+        // 90% of the lane: 6 - 0.9 * 1.03125.
+        let followed = follow_playhead_scroll(6.0, 0.0, 16.5, 16.0, true);
+        assert!(close(followed, 6.0 - FOLLOW_PLAYHEAD_FRACTION * 1.03125));
+        assert!(close(time_fraction(6.0, followed, 16.5, 16.0), 0.9));
+        // Near the end the result clamps to the largest legal scroll.
+        assert!(close(
+            follow_playhead_scroll(16.5, 0.0, 16.5, 16.0, true),
+            max_scroll(16.5, 16.0)
+        ));
+    }
+
+    #[test]
+    fn follow_playhead_leaves_paused_scrub_and_manual_scroll_alone() {
+        // Paused: the same past-the-edge playhead never scrolls (seek and
+        // ruler scrubbing while paused must not move the viewport).
+        assert_eq!(follow_playhead_scroll(6.0, 0.0, 16.5, 16.0, false), 0.0);
+        // Playing but still visible: no scroll, so a manual scroll that
+        // keeps the playhead on screen is respected.
+        assert!(close(
+            follow_playhead_scroll(0.5, 0.0, 16.5, 16.0, true),
+            0.0
+        ));
+        assert!(close(
+            follow_playhead_scroll(6.5, 6.0, 16.5, 16.0, true),
+            6.0
+        ));
+        // Manual scroll-ahead during playback: the playhead is left of
+        // the viewport, so follow stays paused until it re-enters and
+        // exits the right edge again.
+        assert!(close(
+            follow_playhead_scroll(2.0, 8.0, 16.5, 16.0, true),
+            8.0
+        ));
+        // Exactly at the right edge is still visible: no scroll yet.
+        assert!(close(
+            follow_playhead_scroll(1.03125, 0.0, 16.5, 16.0, true),
+            0.0
+        ));
+        // At 1x everything is visible, so follow can never scroll.
+        assert_eq!(follow_playhead_scroll(16.5, 0.0, 16.5, 1.0, true), 0.0);
+        // Future playhead times clamp instead of scrolling past the end.
+        assert!(close(
+            follow_playhead_scroll(f64::INFINITY, 0.0, 16.5, 16.0, true),
+            max_scroll(16.5, 16.0)
+        ));
+    }
+
+    // UI-20 caption contrast mirror. The Slint timeline chooses caption
+    // ink with the writer_document_editor luminance/contrast pattern:
+    // paper-ink when its contrast against the clip fill is at least
+    // paper's, otherwise paper. The helpers below are the WCAG-exact
+    // form of that choice (the Slint squared estimate picks the same
+    // side on every representative fill below) and pin the decision
+    // and its ratios against theme-token fills.
+    fn wcag_luminance(rgb: [u8; 3]) -> f64 {
+        let channel = |value: u8| {
+            let c = f64::from(value) / 255.0;
+            if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * channel(rgb[0]) + 0.7152 * channel(rgb[1]) + 0.0722 * channel(rgb[2])
+    }
+
+    fn wcag_contrast(a: [u8; 3], b: [u8; 3]) -> f64 {
+        let (la, lb) = (wcag_luminance(a), wcag_luminance(b));
+        (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+    }
+
+    /// True when dark caption text (paper-ink) beats light text (paper)
+    /// on `fill`, mirroring `caption-ink` in video_timeline.slint.
+    fn caption_uses_dark_text(fill: [u8; 3], paper: [u8; 3], ink: [u8; 3]) -> bool {
+        wcag_contrast(ink, fill) >= wcag_contrast(paper, fill)
+    }
+
+    #[test]
+    fn caption_ink_choice_matches_the_token_pair_contrast_floor() {
+        // Representative clip fills from the Theme palettes
+        // (theme.slint light/dark/high-contrast and themes.slint):
+        // (fill, paper, paper-ink). Paper is #ffffff in every theme
+        // listed; paper-ink is #1d1d1f except high-contrast (#000000).
+        let white = [255, 255, 255];
+        let ink = [0x1d, 0x1d, 0x1f];
+        let black = [0, 0, 0];
+        let cases: &[([u8; 3], [u8; 3])] = &[
+            // light: content-accent, content-accent-soft, content-cool
+            ([0x00, 0x71, 0xe3], ink),
+            ([0xed, 0xf4, 0xfe], ink),
+            ([0x1a, 0x8f, 0x6e], ink),
+            // dark
+            ([0x4d, 0xa3, 0xff], ink),
+            ([0x14, 0x28, 0x3f], ink),
+            ([0x34, 0xd0, 0xa3], ink),
+            // high-contrast (ink is pure black there)
+            ([0x6c, 0xb6, 0xff], black),
+            ([0x16, 0x30, 0x4f], black),
+            ([0x4e, 0xe2, 0xb8], black),
+            // Additional themes.slint accent/cool fills.
+            ([0xa6, 0xe2, 0x2e], ink),
+            ([0x66, 0xd9, 0xef], ink),
+            ([0x26, 0x69, 0x00], ink),
+            ([0x00, 0x73, 0x8a], ink),
+            ([0x1b, 0x6c, 0xa8], ink),
+            ([0x0d, 0x70, 0x68], ink),
+            ([0x18, 0x59, 0xd9], ink),
+            ([0x04, 0x6e, 0x85], ink),
+            ([0x89, 0xb4, 0xfa], ink),
+            ([0x94, 0xe2, 0xd5], ink),
+        ];
+        for &(fill, ink) in cases {
+            let chosen = if caption_uses_dark_text(fill, white, ink) {
+                ink
+            } else {
+                white
+            };
+            let ratio = wcag_contrast(chosen, fill);
+            // Light-theme content-cool #1a8f6e is the one mid-luminance
+            // fill where neither paper nor paper-ink reaches 4.5:1
+            // (best token-pair ratio is ink at ~4.17:1); the choice
+            // still picks the higher-contrast side there.
+            let floor = if fill == [0x1a, 0x8f, 0x6e] { 4.0 } else { 4.5 };
+            assert!(
+                ratio >= floor,
+                "caption contrast {ratio:.2}:1 for fill {fill:02x?} is below {floor}:1"
+            );
+            let best = wcag_contrast(white, fill).max(wcag_contrast(ink, fill));
+            assert!(
+                (ratio - best).abs() < 1e-9,
+                "caption ink must be the higher-contrast token for fill {fill:02x?}"
+            );
+        }
+        // The choice flips across the luminance boundary: dark text on
+        // the pale soft fill, light text on the deep soft fill.
+        assert!(caption_uses_dark_text([0xed, 0xf4, 0xfe], white, ink));
+        assert!(!caption_uses_dark_text([0x14, 0x28, 0x3f], white, ink));
+        // Black on white is 21:1 by definition (helper sanity).
+        assert!((wcag_contrast(black, white) - 21.0).abs() < 0.01);
     }
 }

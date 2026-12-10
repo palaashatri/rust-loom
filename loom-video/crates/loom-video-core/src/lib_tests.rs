@@ -1334,4 +1334,87 @@ mod tests {
         assert!(!temporary_left, "temporary export output was not removed");
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn generated_lavfi_fixture_probes_decodes_and_reports_missing_media() {
+        // UI-25: real generated media (1 s lavfi testsrc + sine) through
+        // probe, preview decode, and waveform decode, then the
+        // missing-media error on the deleted fixture. Skips cleanly
+        // when ffmpeg/ffprobe are absent (e.g. macOS dev machines).
+        let Ok(tools) = discover_media_tools() else {
+            eprintln!("skipping generated-media fixture test: media tools unavailable");
+            return;
+        };
+        let dir =
+            std::env::temp_dir().join(format!("loom-video-core-generated-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("generated-fixture.mp4");
+        let generated = std::process::Command::new(&tools.ffmpeg)
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=size=160x90:rate=10",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:sample_rate=48000",
+                "-t",
+                "1",
+                "-c:v",
+                "mpeg4",
+                "-c:a",
+                "aac",
+                "-pix_fmt",
+                "yuv420p",
+                "-shortest",
+            ])
+            .arg(&source)
+            .output()
+            .expect("start lavfi fixture generator");
+        assert!(
+            generated.status.success(),
+            "lavfi fixture generation failed: {}",
+            String::from_utf8_lossy(&generated.stderr)
+        );
+
+        let probe = probe_media(&tools, &source).expect("probe generated fixture");
+        assert_eq!((probe.width, probe.height), (160, 90));
+        assert!(
+            probe.duration > 0.8 && probe.duration < 1.3,
+            "1 s fixture probed as {} s",
+            probe.duration
+        );
+        assert!(probe.has_audio);
+        assert_eq!(probe.audio_sample_rate, Some(48000));
+        assert!(
+            (probe.frame_rate - 10.0).abs() < 1.0,
+            "fixture frame rate probed as {}",
+            probe.frame_rate
+        );
+
+        let frame = decode_preview_frame(&tools, &source, 0.0, 160, 90)
+            .expect("decode generated preview frame");
+        assert_eq!((frame.width, frame.height), (160, 90));
+        assert_eq!(frame.pixels.len(), 160 * 90 * 4);
+
+        let peaks =
+            decode_audio_waveform_with_cancel(&tools, &source, 8, &PreviewCancellation::default())
+                .expect("decode generated waveform");
+        assert_eq!(peaks.len(), 8);
+        assert!(peaks.iter().any(|(min, max)| *min < 0.0 && *max > 0.0));
+
+        std::fs::remove_file(&source).unwrap();
+        let error = probe_media(&tools, &source).expect_err("deleted fixture must fail");
+        assert!(
+            error.contains("media does not exist"),
+            "unexpected missing-media error: {error}"
+        );
+        assert!(decode_preview_frame(&tools, &source, 0.0, 160, 90).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
