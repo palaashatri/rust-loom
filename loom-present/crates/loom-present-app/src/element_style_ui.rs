@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use loom_present_core::{ElementStyle, PresentationSession, TextAlign, PALETTE};
+use loom_present_core::{ElementStyle, PresentationSession, TextAlign, VerticalAnchor, PALETTE};
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 use crate::object_parts::{color, look};
@@ -104,6 +104,7 @@ pub(crate) fn publish(
     ink.set_underline(eff_underline);
     ink.set_strikethrough(eff_strikethrough);
     ink.set_align(active_look.align);
+    ink.set_vertical_anchor(active_look.vertical_anchor);
     ink.set_color_slot(slot_of(element.style.color.as_deref()));
     ink.set_fill_slot(slot_of(element.style.fill.as_deref()));
 
@@ -187,6 +188,10 @@ pub(crate) fn publish(
     let align_mixed = selected_looks
         .split_first()
         .is_some_and(|(f, rest)| rest.iter().any(|(_, l)| l.align != f.1.align));
+    let vertical_anchor_mixed = selected_looks.split_first().is_some_and(|(f, rest)| {
+        rest.iter()
+            .any(|(_, l)| l.vertical_anchor != f.1.vertical_anchor)
+    });
     let text_color_mixed = selected_looks
         .split_first()
         .is_some_and(|(f, rest)| rest.iter().any(|(e, _)| e.style.color != f.0.style.color));
@@ -200,6 +205,7 @@ pub(crate) fn publish(
     ink.set_underline_mixed(underline_mixed);
     ink.set_strikethrough_mixed(strikethrough_mixed);
     ink.set_align_mixed(align_mixed);
+    ink.set_vertical_anchor_mixed(vertical_anchor_mixed);
 
     let (t_hex, t_auto, t_mix, t_lbl, t_sw) = publish_color_well(
         element.style.color.as_deref(),
@@ -538,6 +544,17 @@ pub(crate) fn apply(state: &GuiState, kind: &str, value: i32) -> Option<String> 
             (
                 session.restyle_elements(&ids, |style| style.align = Some(align)),
                 format!("Aligned {align:?}").to_lowercase(),
+            )
+        }
+        "vertical-anchor" => {
+            let anchor = match value {
+                0 => VerticalAnchor::Top,
+                2 => VerticalAnchor::Bottom,
+                _ => VerticalAnchor::Middle,
+            };
+            (
+                session.restyle_elements(&ids, |style| style.vertical_anchor = anchor),
+                format!("Text anchored {anchor:?}").to_lowercase(),
             )
         }
         "color" => {

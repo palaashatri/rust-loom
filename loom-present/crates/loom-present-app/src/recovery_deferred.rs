@@ -665,6 +665,14 @@ fn schedule_retry_if_needed(app: &PresentApp) {
 
 fn retry_timer_fired(app: slint::Weak<PresentApp>) {
     RETRY_ARMED.with(|armed| armed.set(false));
+    // A callback queued before an import warning took ownership of the session
+    // (or armed during the taken-window of a failed Continue/Cancel) must stay
+    // deferred: spending the retry budget or reopening the recovery service
+    // here would race the pending import. Resuming after the choice re-arms
+    // the ordinary draft timer and resets the budget.
+    if import_warning_pending() {
+        return;
+    }
     let should_retry = with_state(|state| {
         if !state.stale {
             return false;

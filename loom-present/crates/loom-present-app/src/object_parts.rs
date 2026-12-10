@@ -91,6 +91,8 @@ pub(crate) struct TextLook {
     pub italic: bool,
     /// 0 left, 1 centre, 2 right.
     pub align: i32,
+    /// 0 top, 1 middle, 2 bottom.
+    pub vertical_anchor: i32,
 }
 
 /// The look of a text object or shape, its own style over its type's; `None`
@@ -108,6 +110,7 @@ pub(crate) fn look(element: &SlideElement) -> Option<TextLook> {
             Some(TextAlign::Right) => 2,
             None => i32::from(centred),
         },
+        vertical_anchor: vanchor_index(style.vertical_anchor),
     })
 }
 
