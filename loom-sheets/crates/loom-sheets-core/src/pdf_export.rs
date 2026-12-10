@@ -371,6 +371,7 @@ pub fn export_workbook_sheet_pdf_with_options(
             fill_rgb: (0.35, 0.37, 0.40),
             bold: false,
             italic: true,
+            font_family: None,
         };
         let y = plan.page_h - plan.margin - PAGE_HEADER_HEIGHT_PT - 18.0;
         doc.draw_text(page, plan.margin, y, "Empty worksheet", &empty_style);
@@ -525,6 +526,7 @@ fn build_preview_page(sheet: &Sheet, plan: &PageLayoutPlan, page_idx: usize) -> 
                                 .unwrap_or((0.10, 0.11, 0.12)),
                             bold: style.bold,
                             italic: style.italic,
+                            font_family: None,
                         };
                         let max_text_w =
                             (span.width_pt - 2.0 * CELL_PAD_X_PT * plan.scale_factor).max(4.0);
@@ -718,12 +720,14 @@ fn draw_page_header(
         fill_rgb: (0.10, 0.12, 0.15),
         bold: true,
         italic: false,
+        font_family: None,
     };
     let page_style = TextStyle {
         size_pt: 9.0,
         fill_rgb: (0.38, 0.40, 0.44),
         bold: false,
         italic: false,
+        font_family: None,
     };
     let page_label = format!("Page {page_num} of {total_pages}");
     let page_label_w = text_width_pt(&page_label, &page_style);
@@ -767,6 +771,7 @@ fn draw_table_band(
         fill_rgb: (0.28, 0.30, 0.34),
         bold: true,
         italic: false,
+        font_family: None,
     };
 
     let col_hdr_y = table_top - plan.col_header_h;
@@ -884,6 +889,7 @@ fn draw_table_band(
                             .unwrap_or((0.10, 0.11, 0.12)),
                         bold: style.bold,
                         italic: style.italic,
+                        font_family: None,
                     };
                     let pad_x = CELL_PAD_X_PT * plan.scale_factor;
                     let max_text_w = (span_w - 2.0 * pad_x).max(4.0);

@@ -57,7 +57,7 @@ enum LineContent {
     Text {
         marker: String,
         style: loom_pdf::TextStyle,
-        shaped: Option<WriterShapedVisualLine>,
+        shaped: Box<Option<WriterShapedVisualLine>>,
         page_break_after: bool,
     },
     TableRow {
@@ -266,7 +266,7 @@ fn pdf_lines(
                         String::new()
                     },
                     style: style.clone(),
-                    shaped,
+                    shaped: Box::new(shaped),
                     page_break_after,
                 },
                 gap: if line_index == 0 { gap } else { 0.0 },
@@ -464,7 +464,7 @@ pub fn export_pdf(doc: &WriterDocument) -> Result<Vec<u8>, WriterError> {
                     })?;
                     Some((marker_text, shaped_marker))
                 };
-                if let Some(shaped) = shaped {
+                if let Some(shaped) = &**shaped {
                     let context = format!("block {}", line.block);
                     if let Some((marker_text, marker_line)) = marker_shape.as_ref() {
                         shaped_export::draw_line_with_prefix(
@@ -525,7 +525,7 @@ pub fn export_pdf(doc: &WriterDocument) -> Result<Vec<u8>, WriterError> {
                             .footnote_reference_rect(doc, reference)
                             .map(|rect| rect.x)
                             .unwrap_or_else(|| {
-                                let offset_x = shaped.as_ref().map_or(0.0, |shaped| {
+                                let offset_x = shaped.as_ref().as_ref().map_or(0.0, |shaped| {
                                     footnote_export::caret_x(shaped, reference.offset)
                                 });
                                 page_style.margin_left_pt + text_start + offset_x

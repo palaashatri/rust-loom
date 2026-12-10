@@ -1,0 +1,70 @@
+// Test host for the shared Start Hub shell: records callback traffic so
+// Rust tests can drive open, selection, tab and action behavior headlessly.
+import { Theme } from "../theme.slint";
+export { Theme } from "../theme.slint";
+import { LoomStartHub } from "../foundation.slint";
+
+export component StartHubProbeWindow inherits Window {
+    width: 1280px;
+    height: 800px;
+    background: Theme.palette().canvas;
+
+    in-out property <bool> hub-open: true;
+    in-out property <int> hub-tab: 0;
+    in-out property <string> hub-search: "";
+    in-out property <int> hub-selected: 0;
+    in-out property <int> close-count: 0;
+    in-out property <int> new-count: 0;
+    in-out property <int> open-file-count: 0;
+    in-out property <int> blank-count: 0;
+    in-out property <string> last-open-path: "";
+    in-out property <int> last-tab: -1;
+    in-out property <string> last-search: "";
+
+    LoomStartHub {
+        open <=> root.hub-open;
+        sidebar-tab <=> root.hub-tab;
+        search-query <=> root.hub-search;
+        selected-index <=> root.hub-selected;
+        hub-label: "Probe Start Hub";
+        app-name: "ProbeApp";
+        brand-subtitle: "Probe files";
+        tab-labels: ["Recents", "Files on Disk"];
+        title-recents: "Recent Probe Files";
+        title-disk: "Probe Files on Disk";
+        search-placeholder: "Filter probe files\u{2026}";
+        search-label: "Filter probe files";
+        empty-title: "No probe files yet.";
+        empty-body: "Choose New Document to create a probe file.";
+        sidebar-open-label: "Open File\u{2026}";
+        blank-label: "Blank Probe";
+        new-label: "New Probe File";
+        hints: ["\u{2191} \u{2193}  Select file", "Return  Open selected", "Esc  Close hub"];
+        recents: [
+            { name: "Alpha Workbook", path: "/tmp/probe/alpha.loomtable", subtitle: "Modified 5m ago", kind: "LOOM" },
+            { name: "Beta Budget", path: "/tmp/probe/beta.xlsx", subtitle: "Modified 1d ago", kind: "XLSX" },
+            { name: "Gamma Data", path: "/tmp/probe/gamma.csv", subtitle: "Modified 2d ago", kind: "CSV" },
+        ];
+        open-recent(path) => {
+            root.last-open-path = path;
+        }
+        open-file => {
+            root.open-file-count += 1;
+        }
+        blank-document => {
+            root.blank-count += 1;
+        }
+        new-document => {
+            root.new-count += 1;
+        }
+        close-hub => {
+            root.close-count += 1;
+        }
+        search-edited(text) => {
+            root.last-search = text;
+        }
+        tab-changed(tab) => {
+            root.last-tab = tab;
+        }
+    }
+}

@@ -479,6 +479,7 @@ fn text_style(elem: &SlideElement) -> (TextStyle, u8) {
             .map_or(px * UNITS_PER_EDITOR_PX, |pt| pt / POINTS_PER_UNIT),
         bold: own.bold.unwrap_or(bold),
         italic: own.italic,
+        font_family: own.font_family.clone(),
         ..TextStyle::default()
     };
     if let Some(rgb) = own.color.as_deref().and_then(parse_rgb) {
@@ -620,6 +621,9 @@ fn draw_rich_runs_box(
             run_style.bold = b;
         }
         run_style.italic = run.italic.unwrap_or(base_style.italic);
+        if let Some(family) = &run.font_family {
+            run_style.font_family = Some(family.clone());
+        }
         if let Some(rgb) = run.color.as_deref().and_then(parse_rgb) {
             run_style.fill_rgb = rgb;
         }
@@ -1292,6 +1296,77 @@ mod tests {
         assert!(
             text[0].contains("Line1") && text[0].contains("Line2"),
             "{text:?}"
+        );
+    }
+
+    #[test]
+    fn pdf_export_threads_element_and_run_font_families_to_standard_faces() {
+        let mut doc = PresentationDocument::new("fam", "Families");
+        let plain = SlideElement {
+            id: "f1".into(),
+            element_type: ElementType::BodyText,
+            content: "plain helvetica".into(),
+            x: 80.0,
+            y: 120.0,
+            width: 400.0,
+            height: 60.0,
+            effects: None,
+            group_id: None,
+            locked: false,
+            flip_h: false,
+            flip_v: false,
+            paragraphs: Vec::new(),
+            style: crate::ElementStyle {
+                font_family: Some("Helvetica".into()),
+                bold: Some(true),
+                ..Default::default()
+            },
+            runs: Vec::new(),
+            rotation_deg: 0.0,
+            action: None,
+        };
+        let rich = SlideElement {
+            id: "f2".into(),
+            element_type: ElementType::BodyText,
+            content: "times run".into(),
+            x: 80.0,
+            y: 220.0,
+            width: 400.0,
+            height: 60.0,
+            effects: None,
+            group_id: None,
+            locked: false,
+            flip_h: false,
+            flip_v: false,
+            paragraphs: Vec::new(),
+            style: Default::default(),
+            runs: vec![crate::StyledTextRun {
+                text: "times run".into(),
+                font_family: Some("Times New Roman".into()),
+                italic: Some(true),
+                ..Default::default()
+            }],
+            rotation_deg: 0.0,
+            action: None,
+        };
+        doc.slides[0].elements.push(plain);
+        doc.slides[0].elements.push(rich);
+        let pdf_bytes = export_pdf(&doc);
+        let raw = String::from_utf8_lossy(&pdf_bytes);
+        assert!(
+            raw.contains("/BaseFont /Helvetica-Bold"),
+            "element font_family must reach the PDF, got:\n{raw}"
+        );
+        assert!(
+            raw.contains("/BaseFont /Times-Italic"),
+            "run font_family must reach the PDF, got:\n{raw}"
+        );
+        loom_pdf::inspect::verify(&pdf_bytes).expect("mixed-font PDF verifies");
+        let text = loom_pdf::inspect::page_text(&pdf_bytes).expect("page_text");
+        let joined = text.join("\n");
+        assert!(
+            joined.contains("plain helvetica") && joined.contains("times"),
+            "{joined}"
         );
     }
 

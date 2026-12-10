@@ -56,6 +56,11 @@ export component VideoTimeline inherits Rectangle {
 
     property <float> visible-duration: max(0.01, root.timeline-duration / max(1.0, root.zoom-level));
     property <float> max-scroll-offset: max(0.0, root.timeline-duration - root.visible-duration);
+    // Scrollbar thumb share of the header slider track: the visible window
+    // over the whole duration, clamped (mirrored by the thumb_fraction test
+    // helper in timeline_viewport.rs). At 1x it is 1.0 and the slider keeps
+    // its fixed disabled thumb, exactly as before.
+    property <float> scrollbar-thumb-fraction: root.timeline-duration > 0.0 ? clamp(root.visible-duration / root.timeline-duration, 0.0, 1.0) : 1.0;
     property <float> previous-zoom-level: 1.0;
 
     // Caption ink (UI-20), mirroring writer_document_editor: estimate
@@ -167,6 +172,7 @@ export component VideoTimeline inherits Rectangle {
                     horizontal-stretch: 1;
                     minimum: 0;
                     maximum: root.max-scroll-offset;
+                    thumb-fraction: root.scrollbar-thumb-fraction;
                     enabled: root.max-scroll-offset > 0.0;
                     value <=> root.scroll-offset;
                 }

@@ -59,6 +59,7 @@ export { LoomToolbarItem, LoomOverflowTrigger } from "foundation/toolbar_items.s
 
 export { LoomTitleBar, LoomWindowResizeEdges } from "foundation/window_chrome.slint";
 export { LocalMenu, LocalMenuBar, LocalMenuLabels, LocalMenuEntry, LocalMenuPopup } from "foundation/local_menu.slint";
+export { RangeSlider } from "foundation/range_slider.slint";
 
 export {
     LoomCanvasHandle,
@@ -80,6 +81,11 @@ export { LoomFontList, LoomFontLine } from "foundation/font_list.slint";
 // footer and Esc/arrow/Tab handling; apps supply content and the
 // @children illustration only.
 export { LoomWelcomeGuide } from "foundation/welcome_guide.slint";
+
+// Shared Start Hub shell (#96): one scrim/card/sidebar/search/recents-list
+// contract with app-supplied labels, item rows and callbacks; apps keep
+// their own recents store and startup routing.
+export { LoomStartHub, LoomStartHubItem } from "foundation/start_hub.slint";
 
 // Shared caret mark + 530 ms blink policy (#96): apps resolve the mark
 // colour and geometry, the component owns the blink phase and poke-to-solid.

@@ -338,6 +338,140 @@ fn mixed_styles_on_one_page_keep_their_own_fonts() {
     assert_eq!(names, ["Inter-Regular", "Inter-Bold", "Inter-Italic"]);
 }
 
+fn standard_style(family: &str, bold: bool, italic: bool) -> TextStyle {
+    TextStyle {
+        bold,
+        italic,
+        font_family: Some(family.to_string()),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn helvetica_bold_run_uses_the_standard_face_without_embedding() {
+    let sample = "Caf\u{e9} \u{201c}Hi\u{201d} (x) \\y";
+    let bytes = one_line(sample, &standard_style("Helvetica", true, false));
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(text.contains("/BaseFont /Helvetica-Bold"), "{text}");
+    assert!(text.contains("/Subtype /Type1"), "{text}");
+    assert!(text.contains("/Encoding /WinAnsiEncoding"), "{text}");
+    assert!(!text.contains("/FontFile2"), "nothing is embedded: {text}");
+    // Catalog + page + page tree + content + info + the one standard font.
+    let (_, entries) = parse_xref(&bytes);
+    assert_eq!(entries.len(), 6);
+    inspect::verify(&bytes).unwrap();
+    assert!(inspect::embedded_fonts(&bytes).unwrap().is_empty());
+    assert_eq!(inspect::page_text(&bytes).unwrap(), [sample]);
+    let content = inspect::readable_content(&bytes).unwrap();
+    assert!(content.contains("/S1 12.00 Tf"), "{content}");
+    assert!(content.contains("(Caf\u{e9}"), "{content}");
+}
+
+#[test]
+fn standard_and_embedded_fonts_mix_with_valid_numbering() {
+    let mut doc = PdfDocument::new();
+    let p = doc.add_page(300.0, 200.0);
+    doc.draw_text(p, 10.0, 150.0, "plain \u{3a9}", &TextStyle::default());
+    doc.draw_text(
+        p,
+        10.0,
+        120.0,
+        "std bold",
+        &standard_style("Arial", true, false),
+    );
+    doc.draw_text(
+        p,
+        10.0,
+        90.0,
+        "times",
+        &standard_style("Times New Roman", false, true),
+    );
+    let bytes = doc.serialize();
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(text.contains("+Inter-Regular"), "{text}");
+    assert!(text.contains("/BaseFont /Helvetica-Bold"), "{text}");
+    assert!(text.contains("/BaseFont /Times-Italic"), "{text}");
+    inspect::verify(&bytes).unwrap();
+    assert_eq!(
+        inspect::page_text(&bytes).unwrap(),
+        ["plain \u{3a9}\nstd bold\ntimes"]
+    );
+    let fonts = inspect::embedded_fonts(&bytes).unwrap();
+    assert_eq!(fonts.len(), 1, "only the Inter face is embedded");
+    assert_eq!(fonts[0].resource, "F1");
+}
+
+#[test]
+fn variant_names_follow_each_standard_family() {
+    let times = one_line("x", &standard_style("times roman", false, true));
+    let text = String::from_utf8_lossy(&times);
+    assert!(text.contains("/BaseFont /Times-Italic"), "{text}");
+    assert!(!text.contains("Times-Oblique"), "{text}");
+    let courier = one_line("x", &standard_style("Courier New", true, true));
+    let text = String::from_utf8_lossy(&courier);
+    assert!(text.contains("/BaseFont /Courier-BoldOblique"), "{text}");
+}
+
+#[test]
+fn a_run_winansi_cannot_show_falls_back_to_embedded_inter() {
+    let bytes = one_line("a\u{3a9}b", &standard_style("Helvetica", true, false));
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(text.contains("/FontFile2"), "Inter is embedded: {text}");
+    assert!(!text.contains("/Helvetica"), "{text}");
+    inspect::verify(&bytes).unwrap();
+    assert_eq!(inspect::page_text(&bytes).unwrap(), ["a\u{3a9}b"]);
+}
+
+#[test]
+fn an_unknown_family_keeps_embedded_inter() {
+    let bytes = one_line("hello", &standard_style("Georgia", false, false));
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(!text.contains("/Subtype /Type1"), "{text}");
+    assert_eq!(inspect::page_text(&bytes).unwrap(), ["hello"]);
+}
+
+#[test]
+fn standard_runs_measure_with_core_font_advances() {
+    let at = |family: &str, bold: bool, italic: bool, text: &str| {
+        text_width_pt(
+            text,
+            &TextStyle {
+                size_pt: 1000.0,
+                bold,
+                italic,
+                font_family: Some(family.to_string()),
+                ..Default::default()
+            },
+        )
+    };
+    // Helvetica AFM advances (1/1000 em).
+    assert_eq!(at("Helvetica", false, false, "W"), 944.0);
+    assert_eq!(at("Helvetica", false, false, "i"), 222.0);
+    assert_eq!(at("Helvetica", true, false, "i"), 278.0);
+    assert_eq!(at("Helvetica", false, false, " "), 278.0);
+    // Times-Roman AFM advances.
+    assert_eq!(
+        at("Times New Roman", false, false, "A A"),
+        722.0 + 250.0 + 722.0
+    );
+    assert_eq!(at("Times", false, false, "W"), 944.0);
+    // Courier is 600 for every glyph, in every variant.
+    assert_eq!(at("Courier", false, false, "iiii"), 2400.0);
+    assert_eq!(at("Courier New", true, true, "W W"), 1800.0);
+    // A run WinAnsi cannot show is drawn (and measured) in Inter.
+    assert_eq!(
+        at("Helvetica", false, false, "\u{3a9}"),
+        text_width_pt(
+            "\u{3a9}",
+            &TextStyle {
+                size_pt: 1000.0,
+                ..Default::default()
+            }
+        )
+    );
+    assert_eq!(at("Helvetica", false, false, ""), 0.0);
+}
+
 #[test]
 fn transformed_text_keeps_glyph_y_axis_upright() {
     let mut doc = PdfDocument::new();

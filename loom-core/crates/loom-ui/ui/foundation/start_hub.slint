@@ -1,0 +1,484 @@
+// Shared Start Hub shell for every Loom desktop application (#96).
+//
+// Before this component Sheets, Writer and Present each hand-drew their own
+// Start Hub / recents modal with different chrome and row rendering. The
+// shell now owns the common contract exactly once:
+//   * scrim + centered card + focus handling (Esc, arrow-key selection,
+//     Return to open), with the selected row scrolled into view,
+//   * brand sidebar with tab items and optional keyboard hints,
+//   * search field, recents list (select on click, open on double-click or
+//     the row Open button) and the empty-list copy,
+//   * footer actions (optional blank/open buttons plus the primary new
+//     button).
+// Only content differs per app: the app name/icon/subtitle, tab and title
+// labels, the recent-item rows, the empty copy, button labels, and the
+// callback targets. The accent comes from Theme.palette().accent, which
+// each app already brands, so no accent prop is needed. Recent rows are
+// `LoomStartHubItem` values; apps re-export that struct under their own
+// item name so their Rust-side model types stay as they are.
+import { LoomButton, LoomSearchField } from "controls.slint";
+import { Theme } from "../theme.slint";
+
+/// One recents-list row: display name, the path handed to the open
+/// callback, the path shown under the name, the right-aligned date/status
+/// subtitle, and the short kind badge text (e.g. "XLSX", "LOOM").
+export struct LoomStartHubItem {
+    name: string,
+    path: string,
+    subtitle: string,
+    kind: string,
+}
+
+component StartHubSidebarItem inherits Rectangle {
+    in property <string> label: "";
+    in property <bool> active: false;
+    callback clicked();
+
+    height: 34px;
+    border-radius: Theme.tokens.metrics.radius-medium;
+    background: root.active
+        ? Theme.palette().accent.with-alpha(0.14)
+        : (item-touch.has-hover ? Theme.palette().surface-sunken : transparent);
+    accessible-role: tab;
+    accessible-label: root.label;
+    accessible-checked: root.active;
+    accessible-action-default => { root.clicked(); }
+
+    HorizontalLayout {
+        padding-left: Theme.tokens.space.md;
+        padding-right: Theme.tokens.space.md;
+        alignment: start;
+
+        Text {
+            text: root.label;
+            font-family: Theme.ui-font-family;
+            font-size: Theme.type.body;
+            font-weight: root.active ? 700 : 500;
+            color: root.active ? Theme.palette().accent : Theme.palette().ink;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    item-touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+/// The shared Start Hub. Apps bind `open`/`sidebar-tab`/`search-query`/
+/// `recents`/`selected-index` to their own state, supply the label and
+/// title props, and forward the callbacks to their recents/startup logic.
+export component LoomStartHub inherits Rectangle {
+    in-out property <bool> open: false;
+    in-out property <int> sidebar-tab: 0;
+    in-out property <string> search-query: "";
+    in-out property <[LoomStartHubItem]> recents: [];
+    in-out property <int> selected-index: 0;
+    in property <bool> focus-request: false;
+    /// Spoken hub name, e.g. "Loom Sheets Start Hub".
+    in property <string> hub-label: "Start Hub";
+    in property <string> app-name: "Start Hub";
+    in property <bool> has-brand-icon: false;
+    in property <image> brand-icon;
+    in property <string> brand-subtitle: "";
+    /// Sidebar tab labels in order; index 0 is the recents tab.
+    in property <[string]> tab-labels: ["Recents"];
+    /// List heading for tab 0 and for the on-disk tab.
+    in property <string> title-recents: "Recent Files";
+    in property <string> title-disk: "Files on Disk";
+    in property <string> search-placeholder: "Filter files\u{2026}";
+    in property <string> search-label: "Filter files";
+    /// Empty-list copy; the app composes the search-dependent wording.
+    in property <string> empty-title: "No recent files yet.";
+    in property <string> empty-body: "Choose New Document to create a file, or Open File\u{2026} to open an existing one.";
+    /// Sidebar-bottom and footer action labels; "" hides that button.
+    in property <string> sidebar-open-label: "";
+    in property <string> footer-open-label: "";
+    in property <string> blank-label: "";
+    in property <string> new-label: "New Document";
+    in property <string> close-label: "Close";
+    /// Sidebar keyboard hints (e.g. arrow/Return/Esc lines); [] hides them.
+    in property <[string]> hints: [];
+    in property <length> card-max-width: 880px;
+    in property <length> card-max-height: 560px;
+    in property <length> sidebar-width: 210px;
+    callback open-recent(string);
+    callback open-file();
+    callback blank-document();
+    callback new-document();
+    callback close-hub();
+    callback search-edited(string);
+    callback tab-changed(int);
+
+    property <length> list-scroll-y: 0px;
+    property <length> row-height: max(54px, 24px + 20px * max(1.0, Theme.text-scale));
+    property <bool> hub-open: root.open;
+
+    width: 100%;
+    height: 100%;
+    visible: root.open;
+    background: Theme.palette().scrim;
+    accessible-role: groupbox;
+    accessible-label: root.hub-label;
+
+    public function focus-start-hub() {
+        hub-focus.focus();
+    }
+
+    function reveal-selected-row() {
+        let row-step = root.row-height + 4px;
+        let top = Theme.tokens.space.sm + max(0, root.selected-index) * row-step;
+        let bottom = top + row-step;
+        let min-scroll = min(0px, recents-flickable.height - recents-list.preferred-height);
+        if (top < -root.list-scroll-y) {
+            root.list-scroll-y = clamp(-max(0px, top - Theme.tokens.space.sm), min-scroll, 0px);
+        } else if (bottom > -root.list-scroll-y + recents-flickable.height) {
+            root.list-scroll-y = clamp(-(bottom + Theme.tokens.space.sm - recents-flickable.height), min-scroll, 0px);
+        }
+    }
+
+    changed hub-open => {
+        if root.hub-open {
+            hub-focus.focus();
+        }
+    }
+
+    changed focus-request => {
+        if root.hub-open {
+            hub-focus.focus();
+        }
+    }
+
+    init => {
+        hub-focus.focus();
+    }
+
+    TouchArea {
+        clicked => { root.close-hub(); }
+    }
+
+    hub-focus := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.close-hub();
+                return accept;
+            }
+            if (event.text == Key.DownArrow && root.recents.length > 0) {
+                root.selected-index = min(root.recents.length - 1, root.selected-index + 1);
+                root.reveal-selected-row();
+                return accept;
+            }
+            if (event.text == Key.UpArrow && root.recents.length > 0) {
+                root.selected-index = max(0, root.selected-index - 1);
+                root.reveal-selected-row();
+                return accept;
+            }
+            if (event.text == Key.Return) {
+                if (root.selected-index >= 0 && root.selected-index < root.recents.length) {
+                    root.open-recent(root.recents[root.selected-index].path);
+                } else {
+                    root.new-document();
+                }
+                return accept;
+            }
+            return reject;
+        }
+
+        modal-card := Rectangle {
+            width: min(root.card-max-width, max(480px, parent.width - 64px));
+            height: min(root.card-max-height, max(360px, parent.height - 64px));
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: Theme.tokens.metrics.radius-large;
+            background: Theme.palette().surface;
+            border-width: 1px;
+            border-color: Theme.palette().border;
+            clip: true;
+
+            TouchArea { }
+
+            HorizontalLayout {
+                // Brand sidebar: app identity, tab items, hints, Open button.
+                Rectangle {
+                    width: root.sidebar-width;
+                    background: Theme.palette().surface;
+
+                    Rectangle {
+                        x: parent.width - 1px;
+                        width: 1px;
+                        height: parent.height;
+                        background: Theme.palette().border;
+                    }
+
+                    VerticalLayout {
+                        padding: Theme.tokens.space.lg;
+                        spacing: Theme.tokens.space.sm;
+
+                        HorizontalLayout {
+                            spacing: Theme.tokens.space.sm;
+                            alignment: start;
+
+                            if root.has-brand-icon : Image {
+                                width: 28px;
+                                height: 28px;
+                                source: root.brand-icon;
+                                image-fit: contain;
+                            }
+
+                            Text {
+                                text: root.app-name;
+                                font-family: Theme.ui-font-family;
+                                font-size: Theme.type.title;
+                                font-weight: 700;
+                                color: Theme.palette().ink;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                                overflow: elide;
+                            }
+                        }
+                        if root.brand-subtitle != "" : Text {
+                            text: root.brand-subtitle;
+                            font-family: Theme.ui-font-family;
+                            font-size: Theme.type.caption;
+                            color: Theme.palette().ink-secondary;
+                        }
+
+                        Rectangle { height: Theme.tokens.space.md; }
+
+                        for tab-label[idx] in root.tab-labels : StartHubSidebarItem {
+                            label: tab-label;
+                            active: idx == root.sidebar-tab;
+                            clicked => {
+                                root.sidebar-tab = idx;
+                                root.tab-changed(idx);
+                            }
+                        }
+
+                        Rectangle { vertical-stretch: 1; }
+
+                        if root.hints.length > 0 && modal-card.height >= 420px : VerticalLayout {
+                            spacing: Theme.tokens.space.xs;
+                            for hint in root.hints : Text {
+                                text: hint;
+                                font-family: Theme.ui-font-family;
+                                font-size: Theme.type.caption;
+                                color: Theme.palette().ink-secondary;
+                                overflow: elide;
+                            }
+                        }
+
+                        if root.sidebar-open-label != "" : LoomButton {
+                            label: root.sidebar-open-label;
+                            variant: "secondary";
+                            clicked => { root.open-file(); }
+                        }
+                    }
+                }
+
+                // Right pane: heading + search, recents list, footer actions.
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    padding: Theme.tokens.space.xl;
+                    spacing: Theme.tokens.space.md;
+
+                    HorizontalLayout {
+                        spacing: Theme.tokens.space.md;
+                        alignment: space-between;
+
+                        Text {
+                            text: root.sidebar-tab == 0 ? root.title-recents : root.title-disk;
+                            font-family: Theme.ui-font-family;
+                            font-size: Theme.type.title;
+                            font-weight: 700;
+                            color: Theme.palette().ink;
+                            vertical-alignment: center;
+                        }
+
+                        HorizontalLayout {
+                            spacing: Theme.tokens.space.sm;
+                            LoomSearchField {
+                                width: 220px;
+                                label: root.search-label;
+                                placeholder: root.search-placeholder;
+                                value <=> root.search-query;
+                                edited(text) => { root.search-edited(text); }
+                            }
+                            LoomButton {
+                                label: root.close-label;
+                                variant: "ghost";
+                                accessible-name: root.close-label;
+                                clicked => { root.close-hub(); }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        vertical-stretch: 1;
+                        border-radius: Theme.tokens.metrics.radius-medium;
+                        background: Theme.palette().surface-sunken;
+                        border-width: 1px;
+                        border-color: Theme.palette().border;
+                        clip: true;
+
+                        VerticalLayout {
+                            visible: root.recents.length == 0;
+                            alignment: center;
+                            padding: Theme.tokens.space.xl;
+                            spacing: Theme.tokens.space.sm;
+
+                            Text {
+                                text: root.empty-title;
+                                font-family: Theme.ui-font-family;
+                                font-size: Theme.type.body;
+                                font-weight: 600;
+                                color: Theme.palette().ink;
+                                horizontal-alignment: center;
+                            }
+                            Text {
+                                text: root.empty-body;
+                                font-family: Theme.ui-font-family;
+                                font-size: Theme.type.caption;
+                                color: Theme.palette().ink-secondary;
+                                horizontal-alignment: center;
+                                wrap: word-wrap;
+                            }
+                        }
+
+                        recents-flickable := Flickable {
+                            visible: root.recents.length > 0;
+                            width: 100%;
+                            height: 100%;
+                            viewport-width: self.width;
+                            viewport-height: max(self.height, recents-list.preferred-height);
+                            viewport-y <=> root.list-scroll-y;
+
+                            recents-list := VerticalLayout {
+                                width: parent.width;
+                                padding: Theme.tokens.space.sm;
+                                spacing: 4px;
+
+                                for item[idx] in root.recents : Rectangle {
+                                    height: root.row-height;
+                                    border-radius: Theme.tokens.metrics.radius-medium;
+                                    background: idx == root.selected-index
+                                        ? Theme.palette().accent.with-alpha(0.12)
+                                        : (row-touch.has-hover ? Theme.palette().surface : transparent);
+                                    border-width: idx == root.selected-index ? 1px : 0px;
+                                    border-color: Theme.palette().accent;
+
+                                    row-touch := TouchArea {
+                                        clicked => { root.selected-index = idx; }
+                                        double-clicked => { root.open-recent(item.path); }
+                                    }
+
+                                    HorizontalLayout {
+                                        padding-left: Theme.tokens.space.md;
+                                        padding-right: Theme.tokens.space.md;
+                                        spacing: Theme.tokens.space.md;
+                                        alignment: space-between;
+                                        cross-axis-alignment: center;
+
+                                        HorizontalLayout {
+                                            spacing: Theme.tokens.space.md;
+                                            horizontal-stretch: 1;
+                                            cross-axis-alignment: center;
+
+                                            Rectangle {
+                                                width: 34px;
+                                                height: 34px;
+                                                border-radius: Theme.tokens.metrics.radius-small;
+                                                background: Theme.palette().accent.with-alpha(0.15);
+
+                                                Text {
+                                                    text: item.kind;
+                                                    font-family: Theme.ui-font-family;
+                                                    font-size: Theme.type.caption;
+                                                    font-weight: 700;
+                                                    color: Theme.palette().accent;
+                                                    horizontal-alignment: center;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
+
+                                            VerticalLayout {
+                                                alignment: center;
+                                                horizontal-stretch: 1;
+                                                spacing: 2px;
+
+                                                Text {
+                                                    text: item.name;
+                                                    font-family: Theme.ui-font-family;
+                                                    font-size: Theme.type.body;
+                                                    font-weight: 600;
+                                                    color: Theme.palette().ink;
+                                                    overflow: elide;
+                                                }
+                                                Text {
+                                                    text: item.path;
+                                                    font-family: Theme.ui-font-family;
+                                                    font-size: Theme.type.caption;
+                                                    color: Theme.palette().ink-secondary;
+                                                    overflow: elide;
+                                                }
+                                            }
+                                        }
+
+                                        HorizontalLayout {
+                                            spacing: Theme.tokens.space.md;
+                                            cross-axis-alignment: center;
+
+                                            // The subtitle elides first; the
+                                            // Open button keeps a stable size
+                                            // and center line on every row.
+                                            Text {
+                                                text: item.subtitle;
+                                                font-family: Theme.ui-font-family;
+                                                font-size: Theme.type.caption;
+                                                color: Theme.palette().ink-secondary;
+                                                vertical-alignment: center;
+                                                overflow: elide;
+                                                max-width: 168px;
+                                            }
+                                            LoomButton {
+                                                label: "Open";
+                                                variant: "secondary";
+                                                accessible-name: "Open " + item.name;
+                                                width: 92px;
+                                                height: Theme.tokens.metrics.control-height;
+                                                clicked => { root.open-recent(item.path); }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        alignment: space-between;
+
+                        HorizontalLayout {
+                            spacing: Theme.tokens.space.sm;
+                            if root.blank-label != "" : LoomButton {
+                                label: root.blank-label;
+                                variant: "ghost";
+                                clicked => { root.blank-document(); }
+                            }
+                            if root.footer-open-label != "" : LoomButton {
+                                label: root.footer-open-label;
+                                variant: "secondary";
+                                clicked => { root.open-file(); }
+                            }
+                        }
+
+                        LoomButton {
+                            label: root.new-label;
+                            variant: "primary";
+                            clicked => { root.new-document(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

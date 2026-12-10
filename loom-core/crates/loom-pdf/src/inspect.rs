@@ -4,7 +4,9 @@
 //! check) cannot look for the words in the raw bytes any more. These helpers
 //! read the cross-reference table, inflate content streams and use each font's
 //! `ToUnicode` CMap (and `/ActualText` spans) to turn glyph ids back into
-//! characters.
+//! characters. Standard-14 fonts have no program and no `ToUnicode`: their
+//! WinAnsi literal strings are decoded through WinAnsiEncoding instead, and
+//! [`embedded_fonts`] omits them.
 //!
 //! This is *not* a general PDF reader: it understands exactly the object
 //! shapes [`crate::PdfDocument::serialize`] produces (classic xref table, no
@@ -18,8 +20,10 @@
 //! Compiled for this crate's own tests and for crates that enable the
 //! `test-support` feature; it is not part of the production API.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Read as _;
+
+use crate::standard::winansi_char;
 
 /// One embedded font program, as found in a written PDF.
 #[derive(Debug, Clone, PartialEq)]
@@ -144,7 +148,8 @@ pub fn readable_content(pdf: &[u8]) -> Result<String, String> {
     Ok(out.join("\n"))
 }
 
-/// The embedded fonts, in resource-name order.
+/// The embedded fonts, in resource-name order. Standard-14 fonts are not
+/// embedded and are omitted.
 pub fn embedded_fonts(pdf: &[u8]) -> Result<Vec<EmbeddedFont>, String> {
     let document = Document::parse(pdf)?;
     let mut fonts: BTreeMap<String, EmbeddedFont> = BTreeMap::new();
@@ -153,10 +158,21 @@ pub fn embedded_fonts(pdf: &[u8]) -> Result<Vec<EmbeddedFont>, String> {
             if fonts.contains_key(resource) {
                 continue;
             }
+            if document.font_kind(*number)? == FontKind::Standard {
+                continue;
+            }
             fonts.insert(resource.clone(), document.font_info(resource, *number)?);
         }
     }
     Ok(fonts.into_values().collect())
+}
+
+/// Whether a page font object is an embedded `Type0` face or a standard-14
+/// `Type1` face; anything else is not a font this crate writes.
+#[derive(PartialEq)]
+enum FontKind {
+    Embedded,
+    Standard,
 }
 
 /// The spacing numbers of every `TJ` array in every page's content stream, in
@@ -403,6 +419,20 @@ impl<'a> Document<'a> {
         }
     }
 
+    /// Embedded `Type0` or standard-14 `Type1`, by the font object's subtype.
+    fn font_kind(&self, n: usize) -> Result<FontKind, String> {
+        let (dict, _) = self.object(n)?;
+        if dict.contains("/Subtype /Type0") {
+            Ok(FontKind::Embedded)
+        } else if dict.contains("/Subtype /Type1") && dict.contains("/WinAnsiEncoding") {
+            Ok(FontKind::Standard)
+        } else {
+            Err(format!(
+                "font object {n} is neither an embedded Type0 nor a standard Type1 font"
+            ))
+        }
+    }
+
     /// `ToUnicode`: glyph id to text, for the `Type0` font object `n`. Every
     /// `beginbfchar` block must hold exactly the number of entries it declares.
     fn cmap(&self, n: usize) -> Result<HashMap<u16, String>, String> {
@@ -549,8 +579,16 @@ impl<'a> Document<'a> {
     /// `(readable content, extracted text)` of one page.
     fn render(&self, page: &Page) -> Result<(String, String), String> {
         let mut cmaps: HashMap<&str, HashMap<u16, String>> = HashMap::new();
+        let mut standard: HashSet<&str> = HashSet::new();
         for (name, number) in &page.fonts {
-            cmaps.insert(name, self.cmap(*number)?);
+            match self.font_kind(*number)? {
+                FontKind::Embedded => {
+                    cmaps.insert(name, self.cmap(*number)?);
+                }
+                FontKind::Standard => {
+                    standard.insert(name.as_str());
+                }
+            }
         }
         let content = String::from_utf8_lossy(&self.stream(page.contents)?).into_owned();
         let mut readable = Vec::new();
@@ -569,7 +607,8 @@ impl<'a> Document<'a> {
         let mut array: Option<String> = None;
         for line in content.lines() {
             let mut tokens = Vec::new();
-            for token in line.split(' ') {
+            for token in split_content_tokens(line) {
+                let token = token.as_str();
                 if token == "[" {
                     array = Some(String::new());
                     continue;
@@ -580,12 +619,25 @@ impl<'a> Document<'a> {
                         tokens.push(format!("({})", escape_literal(&shown)));
                         continue;
                     }
+                    if token.starts_with('(') {
+                        let shown = decode_literal(token, &font, &standard)?;
+                        if let Some((actual, inserted)) = replacement.as_mut() {
+                            if !*inserted {
+                                run.push_str(actual);
+                                *inserted = true;
+                            }
+                        } else {
+                            run.push_str(&shown);
+                        }
+                        shown_in_array.push_str(&shown);
+                        continue;
+                    }
                     if let Some(hex) = token
                         .strip_prefix('<')
                         .and_then(|t| t.strip_suffix('>'))
                         .filter(|t| !t.starts_with('<'))
                     {
-                        let shown = decode_glyphs(hex, cmaps.get(font.as_str()), &font)?;
+                        let shown = decode_shown(hex, &font, &cmaps, &standard)?;
                         if let Some((actual, inserted)) = replacement.as_mut() {
                             if !*inserted {
                                 run.push_str(actual);
@@ -619,6 +671,19 @@ impl<'a> Document<'a> {
                         }
                     }
                 }
+                if token.starts_with('(') {
+                    let shown = decode_literal(token, &font, &standard)?;
+                    if let Some((actual, inserted)) = replacement.as_mut() {
+                        if !*inserted {
+                            run.push_str(actual);
+                            *inserted = true;
+                        }
+                    } else {
+                        run.push_str(&shown);
+                    }
+                    tokens.push(format!("({})", escape_literal(&shown)));
+                    continue;
+                }
                 let hex = token
                     .strip_prefix('<')
                     .and_then(|t| t.strip_suffix('>'))
@@ -631,7 +696,7 @@ impl<'a> Document<'a> {
                         announced = Some(actual);
                     }
                     Some(hex) => {
-                        let shown = decode_glyphs(hex, cmaps.get(font.as_str()), &font)?;
+                        let shown = decode_shown(hex, &font, &cmaps, &standard)?;
                         if let Some((actual, inserted)) = replacement.as_mut() {
                             if !*inserted {
                                 run.push_str(actual);
@@ -728,6 +793,141 @@ fn decode_glyphs(
         }
     }
     Ok(out)
+}
+
+/// Characters for a hex string shown by `font`: two-byte glyph ids through
+/// the embedded font's `ToUnicode`, or one-byte WinAnsi codes for a
+/// standard-14 font.
+fn decode_shown(
+    hex: &str,
+    font: &str,
+    cmaps: &HashMap<&str, HashMap<u16, String>>,
+    standard: &HashSet<&str>,
+) -> Result<String, String> {
+    if standard.contains(font) {
+        if hex.len() % 2 != 0 {
+            return Err(format!("font /{font}: odd-length WinAnsi hex string"));
+        }
+        let mut out = String::new();
+        for pair in hex.as_bytes().chunks(2) {
+            let byte = u8::from_str_radix(&text(pair), 16).map_err(|e| e.to_string())?;
+            out.push(
+                winansi_char(byte)
+                    .ok_or_else(|| format!("font /{font}: WinAnsi byte {byte} has no character"))?,
+            );
+        }
+        Ok(out)
+    } else {
+        decode_glyphs(hex, cmaps.get(font), font)
+    }
+}
+
+/// Characters for a literal string `(...)` shown by standard font `font`:
+/// the escapes are undone to WinAnsi bytes, then decoded as WinAnsi. A
+/// literal shown by an embedded font is an error: this crate's embedded
+/// faces are always shown as hex glyph ids.
+fn decode_literal(token: &str, font: &str, standard: &HashSet<&str>) -> Result<String, String> {
+    if !standard.contains(font) {
+        return Err(format!(
+            "font /{font}: literal string shown by an embedded font"
+        ));
+    }
+    let body = token
+        .strip_prefix('(')
+        .and_then(|t| t.strip_suffix(')'))
+        .ok_or("unterminated literal string")?;
+    let bytes = body.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        match bytes[at] {
+            b'\\' => {
+                at += 1;
+                let escaped = *bytes.get(at).ok_or("literal string ends mid-escape")?;
+                at += 1;
+                match escaped {
+                    b'n' => decoded.push(b'\n'),
+                    b'r' => decoded.push(b'\r'),
+                    b't' => decoded.push(b'\t'),
+                    b'b' => decoded.push(8),
+                    b'f' => decoded.push(12),
+                    b'(' => decoded.push(b'('),
+                    b')' => decoded.push(b')'),
+                    b'\\' => decoded.push(b'\\'),
+                    b'0'..=b'7' => {
+                        let mut value = u32::from(escaped - b'0');
+                        for _ in 0..2 {
+                            match bytes.get(at) {
+                                Some(digit @ b'0'..=b'7') => {
+                                    value = value * 8 + u32::from(digit - b'0');
+                                    at += 1;
+                                }
+                                _ => break,
+                            }
+                        }
+                        decoded.push(u8::try_from(value).map_err(|_| "octal escape too large")?);
+                    }
+                    other => decoded.push(other),
+                }
+            }
+            byte => {
+                decoded.push(byte);
+                at += 1;
+            }
+        }
+    }
+    let mut out = String::new();
+    for byte in decoded {
+        out.push(
+            winansi_char(byte)
+                .ok_or_else(|| format!("font /{font}: WinAnsi byte {byte} has no character"))?,
+        );
+    }
+    Ok(out)
+}
+
+/// Splits one content-stream line into space-separated tokens, keeping a
+/// literal string `(...)` (which may itself contain spaces) as one token.
+/// Parentheses inside a literal nest unless backslash-escaped, as in PDF.
+fn split_content_tokens(line: &str) -> Vec<String> {
+    let bytes = line.as_bytes();
+    let mut tokens = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        while at < bytes.len() && bytes[at] == b' ' {
+            at += 1;
+        }
+        if at >= bytes.len() {
+            break;
+        }
+        let start = at;
+        if bytes[at] == b'(' {
+            let mut depth = 0usize;
+            let mut escaped = false;
+            while at < bytes.len() {
+                let byte = bytes[at];
+                at += 1;
+                if escaped {
+                    escaped = false;
+                } else if byte == b'\\' {
+                    escaped = true;
+                } else if byte == b'(' {
+                    depth += 1;
+                } else if byte == b')' {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+            }
+        } else {
+            while at < bytes.len() && bytes[at] != b' ' {
+                at += 1;
+            }
+        }
+        tokens.push(line[start..at].to_string());
+    }
+    tokens
 }
 
 fn escape_literal(s: &str) -> String {

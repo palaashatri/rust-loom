@@ -7,6 +7,7 @@
 import { Theme, ResponsivePolicy } from "theme.slint";
 import { Icon } from "icons.slint";
 import { IconOverLabelToolbarItem } from "toolbar_item.slint";
+import { RangeSlider } from "foundation/range_slider.slint";
 
 /// Horizontal flow that follows the product's writing direction.
 ///
@@ -635,57 +636,9 @@ export component Toggle inherits Rectangle {
     }
 }
 
-export component RangeSlider inherits Rectangle {
-    in property <string> label: "Value";
-    in-out property <float> value: 0.0;
-    in property <float> minimum: 0.0;
-    in property <float> maximum: 100.0;
-    in property <bool> enabled: true;
-    callback changed(float);
-    height: Theme.tokens.metrics.control-height;
-    min-width: 120px;
-    background: transparent;
-    accessible-role: slider; accessible-label: root.label;
-    accessible-value: root.value; accessible-value-minimum: root.minimum; accessible-value-maximum: root.maximum;
-    focus := FocusScope {
-        enabled: root.enabled;
-        key-pressed(event) => {
-            if (!root.enabled) { return reject; }
-            if (event.text == Key.LeftArrow || event.text == Key.DownArrow) {
-                root.value = max(root.minimum, root.value - (root.maximum - root.minimum) / 20.0); root.changed(root.value); return accept;
-            }
-            if (event.text == Key.RightArrow || event.text == Key.UpArrow) {
-                root.value = min(root.maximum, root.value + (root.maximum - root.minimum) / 20.0); root.changed(root.value); return accept;
-            }
-            return reject;
-        }
-    }
-    Rectangle {
-        x: 0px; y: 12px; width: root.width; height: 4px; border-radius: 2px;
-        background: Theme.palette().surface-sunken; border-width: 1px; border-color: Theme.palette().border;
-        Rectangle {
-            width: root.maximum > root.minimum ? clamp((root.value - root.minimum) / (root.maximum - root.minimum) * parent.width, 0px, parent.width) : 0px;
-            height: parent.height; border-radius: 2px; background: root.enabled ? Theme.palette().accent : Theme.palette().ink-disabled;
-        }
-    }
-    Rectangle {
-        x: root.maximum > root.minimum ? clamp((root.value - root.minimum) / (root.maximum - root.minimum) * (root.width - 16px), 0px, root.width - 16px) : 0px;
-        y: 6px; width: 16px; height: 16px; border-radius: 8px;
-        background: Theme.palette().surface-raised; border-width: focus.has-focus ? 2px : 1px;
-        border-color: focus.has-focus ? Theme.palette().focus : Theme.palette().accent;
-    }
-    touch := TouchArea {
-        enabled: root.enabled;
-        moved => {
-            if (self.pressed) {
-                focus.focus(); root.value = root.minimum + max(0.0, min(1.0, self.mouse-x / root.width)) * (root.maximum - root.minimum); root.changed(root.value);
-            }
-        }
-        clicked => {
-            focus.focus(); root.value = root.minimum + max(0.0, min(1.0, self.mouse-x / root.width)) * (root.maximum - root.minimum); root.changed(root.value);
-        }
-    }
-}
+/// The canonical range slider lives in foundation/range_slider.slint and is
+/// re-exported here, so toolkit/components importers keep the same API.
+export { RangeSlider }
 
 /// Canonical inspector section. The header and body are one flow-owned object
 /// so sibling sections cannot overlap; hosts may collapse the body without

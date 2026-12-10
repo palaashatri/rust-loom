@@ -96,7 +96,7 @@ pub fn init_backend_if_needed() -> Result<(), String> {
 /// menus or move/size loops consume `VK_MENU` release events.
 #[cfg(target_os = "windows")]
 #[allow(unsafe_code)]
-pub fn install_alt_modifier_guard(window: &slint::window::Window) {
+pub fn install_alt_modifier_guard(window: &slint::Window) {
     use i_slint_backend_winit::winit::event::WindowEvent as WinitWindowEvent;
     use i_slint_backend_winit::{EventResult, WinitWindowAccessor};
 
@@ -203,6 +203,7 @@ mod windows_impl {
         c_alpha_shift: u8,
         c_accum_bits: u8,
         c_accum_red_bits: u8,
+        c_accum_green_bits: u8,
         c_accum_blue_bits: u8,
         c_accum_alpha_bits: u8,
         c_depth_bits: u8,

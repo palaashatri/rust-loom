@@ -32,6 +32,11 @@ mod caret_probe_window {
     include!(concat!(env!("OUT_DIR"), "/caret_probe.rs"));
 }
 
+#[cfg(test)]
+mod start_hub_probe_window {
+    include!(concat!(env!("OUT_DIR"), "/start_hub_probe.rs"));
+}
+
 /// Icon names available on the shared [`Icon`] component, kept sorted so
 /// tooling and command metadata can validate icon references deterministically.
 pub const ICON_NAMES: &[&str] = &[
@@ -940,5 +945,88 @@ mod visual_tests {
         assert_eq!(window.get_guide_step(), 1);
         button("Close Welcome Guide").invoke_accessible_default_action();
         assert_eq!(window.get_close_count(), 1);
+    }
+
+    #[test]
+    fn start_hub_shell_drives_selection_open_tabs_and_actions() {
+        use super::start_hub_probe_window::StartHubProbeWindow;
+        use i_slint_backend_testing::ElementHandle;
+        use slint::platform::{Key, WindowEvent};
+        use slint::ComponentHandle;
+
+        loom_test_support::capture::set_platform();
+        let window = StartHubProbeWindow::new().expect("create start hub probe");
+        window.set_hub_open(true);
+        window.set_hub_tab(0);
+        window.set_hub_selected(0);
+
+        let first = loom_test_support::capture::snapshot_component(&window, 1280.0, 800.0, 1.0)
+            .expect("capture start hub");
+        assert!(non_canvas_pixels(&first) > 5_000, "start hub looks blank");
+
+        let button = |label: &str| {
+            ElementHandle::find_by_accessible_label(&window, label)
+                .find(|element| element.accessible_role() == Some(AccessibleRole::Button))
+                .unwrap_or_else(|| panic!("start hub button {label:?}"))
+        };
+        let press = |key: Key| {
+            window
+                .window()
+                .dispatch_event(WindowEvent::KeyPressed { text: key.into() });
+            window
+                .window()
+                .dispatch_event(WindowEvent::KeyReleased { text: key.into() });
+        };
+
+        // The row Open button reports that row's path.
+        button("Open Beta Budget").invoke_accessible_default_action();
+        assert_eq!(
+            window.get_last_open_path(),
+            "/tmp/probe/beta.xlsx",
+            "row Open button must report the row path"
+        );
+
+        // Arrow keys move the shared selection; Return opens the new row.
+        press(Key::DownArrow);
+        assert_eq!(
+            window.get_hub_selected(),
+            1,
+            "DownArrow selects the next row"
+        );
+        press(Key::Return);
+        assert_eq!(
+            window.get_last_open_path(),
+            "/tmp/probe/beta.xlsx",
+            "Return must open the arrow-selected row"
+        );
+        press(Key::UpArrow);
+        assert_eq!(
+            window.get_hub_selected(),
+            0,
+            "UpArrow selects the previous row"
+        );
+
+        // Sidebar tabs switch through their accessible action and report
+        // the tab change to the host.
+        ElementHandle::find_by_accessible_label(&window, "Files on Disk")
+            .next()
+            .expect("on-disk sidebar tab")
+            .invoke_accessible_default_action();
+        assert_eq!(window.get_hub_tab(), 1);
+        assert_eq!(window.get_last_tab(), 1);
+
+        // Footer/sidebar actions and close round out the contract.
+        button("New Probe File").invoke_accessible_default_action();
+        assert_eq!(window.get_new_count(), 1);
+        button("Blank Probe").invoke_accessible_default_action();
+        assert_eq!(window.get_blank_count(), 1);
+        button("Open File\u{2026}").invoke_accessible_default_action();
+        assert_eq!(window.get_open_file_count(), 1);
+        button("Close").invoke_accessible_default_action();
+        assert_eq!(window.get_close_count(), 1);
+
+        // Esc asks the host to close as well.
+        press(Key::Escape);
+        assert_eq!(window.get_close_count(), 2, "Esc must request close");
     }
 }
