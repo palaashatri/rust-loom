@@ -98,6 +98,10 @@ pub struct MotionLayer {
     pub rotation_keys: Vec<Keyframe>,
     #[serde(default)]
     pub wiggle: LayerWiggleSettings,
+    #[serde(default)]
+    pub emitter: LayerEmitterSettings,
+    #[serde(default)]
+    pub time_remap: LayerTimeRemapSettings,
 }
 
 impl MotionLayer {
@@ -118,6 +122,8 @@ impl MotionLayer {
             scale_keys: Vec::new(),
             rotation_keys: Vec::new(),
             wiggle: LayerWiggleSettings::default(),
+            emitter: LayerEmitterSettings::default(),
+            time_remap: LayerTimeRemapSettings::default(),
         }
     }
 
@@ -289,6 +295,9 @@ pub struct LayerSample {
     pub rotation: f32,
     /// Whether the layer is active at this time.
     pub visible: bool,
+    /// Live emitter particles relative to this layer's sampled origin;
+    /// empty unless the layer's emitter is enabled and visible.
+    pub particles: Vec<SampledParticle>,
 }
 
 /// Deterministic scene state for one composition frame.
@@ -401,16 +410,30 @@ impl MotionLayer {
             0.0
         };
         let visible = duration > 0.0 && local_time >= 0.0 && local_time < duration;
-        let (wiggle_dx, wiggle_dy) = self.wiggle.offset_at(f64::from(time_secs));
+        // Disabled time remap is the identity: source_local == local_time
+        // and the wiggle clock stays at composition time, so samples are
+        // byte-identical to pre-remap documents.
+        let source_local = self.time_remap.source_time(local_time, duration);
+        let animation_time = if self.time_remap.enabled {
+            start_time + source_local
+        } else {
+            time_secs
+        };
+        let (wiggle_dx, wiggle_dy) = self.wiggle.offset_at(f64::from(animation_time));
         LayerSample {
             id: self.id.clone(),
             name: self.name.clone(),
-            x: sample_keys(&self.position_x_keys, local_time, 0.0) + wiggle_dx,
-            y: sample_keys(&self.position_y_keys, local_time, 0.0) + wiggle_dy,
-            opacity: sample_keys(&self.opacity_keys, local_time, 1.0).clamp(0.0, 1.0),
-            scale: sample_keys(&self.scale_keys, local_time, 1.0).max(0.0),
-            rotation: sample_keys(&self.rotation_keys, local_time, 0.0),
+            x: sample_keys(&self.position_x_keys, source_local, 0.0) + wiggle_dx,
+            y: sample_keys(&self.position_y_keys, source_local, 0.0) + wiggle_dy,
+            opacity: sample_keys(&self.opacity_keys, source_local, 1.0).clamp(0.0, 1.0),
+            scale: sample_keys(&self.scale_keys, source_local, 1.0).max(0.0),
+            rotation: sample_keys(&self.rotation_keys, source_local, 0.0),
             visible,
+            particles: if visible {
+                self.emitter.particles_at(source_local)
+            } else {
+                Vec::new()
+            },
         }
     }
 }
@@ -1539,18 +1562,20 @@ pub fn resolve_world_transform(chain: &[SampledTransform]) -> SampledTransform {
 /// Samples a [`MotionLayer`]'s own transform at `time_secs` using its keyframe channels with
 /// the same defaults as [`MotionLayer::sample`] (origin, unit scale, zero rotation).
 pub fn sample_layer_transform(layer: &MotionLayer, time_secs: f32) -> SampledTransform {
-    let local_time = time_secs - layer.start_time;
-    let (wiggle_dx, wiggle_dy) = layer.wiggle.offset_at(f64::from(time_secs));
+    // Delegating to `sample` keeps wiggle, time remap, and sanitized
+    // timing identical between this helper and frame sampling.
+    let sample = layer.sample(time_secs);
     SampledTransform {
-        x: sample_keys(&layer.position_x_keys, local_time, 0.0) + wiggle_dx,
-        y: sample_keys(&layer.position_y_keys, local_time, 0.0) + wiggle_dy,
-        scale: sample_keys(&layer.scale_keys, local_time, 1.0).max(0.0),
-        rotation_degrees: sample_keys(&layer.rotation_keys, local_time, 0.0),
+        x: sample.x,
+        y: sample.y,
+        scale: sample.scale,
+        rotation_degrees: sample.rotation,
     }
 }
 
 /// Time remapping modes for looping source content.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum TimeRemapMode {
     /// Play once then hold last frame past duration.
     #[default]

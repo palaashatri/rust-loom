@@ -120,6 +120,15 @@ export component MotionInspector inherits LoomPanel {
     in-out property <float> handheld-frequency: 0.8;
     in-out property <float> shutter-fraction: 0.0;
     in-out property <float> shutter-samples: 4.0;
+    in-out property <bool> emitter-enabled: false;
+    in-out property <float> emitter-birth-rate: 60.0;
+    in-out property <float> emitter-lifetime: 1.5;
+    in-out property <float> emitter-gravity: 200.0;
+    in-out property <float> emitter-size: 6.0;
+    in-out property <bool> time-remap-enabled: false;
+    in-out property <float> time-remap-speed: 1.0;
+    in-out property <float> time-remap-offset: 0.0;
+    in-out property <int> time-remap-mode: 0;
 
     callback toggle-expanded;
     callback transform-changed(string, float);
@@ -130,6 +139,11 @@ export component MotionInspector inherits LoomPanel {
     callback handheld-changed(string, float);
     callback handheld-toggled(bool);
     callback shutter-changed(string, float);
+    callback emitter-changed(string, float);
+    callback emitter-toggled(bool);
+    callback time-remap-changed(string, float);
+    callback time-remap-toggled(bool);
+    callback time-remap-mode-changed(int);
 
     width: root.expanded ? (root.compact-layout ? 240px : 304px) : 56px;
     title: root.expanded ? "Inspector" : "";
@@ -328,6 +342,82 @@ export component MotionInspector inherits LoomPanel {
                     changed(val) => { root.wiggle-amplitude = val; root.wiggle-changed("wiggle-amplitude", val); }
                 }
             }
+
+            LoomSectionHeader { title: "PARTICLE EMITTER"; }
+
+            LoomToggle {
+                label: "Particle Emitter";
+                checked: root.emitter-enabled;
+                toggled(val) => { root.emitter-enabled = val; root.emitter-toggled(val); }
+            }
+
+            VerticalLayout {
+                spacing: Theme.tokens.space.xs;
+                HorizontalLayout {
+                    Text { text: "Birth Rate"; font-size: Theme.tokens.typography.caption; color: Theme.palette().ink-secondary; }
+                    LoomToolbarSpacer { }
+                    Text { text: Math.round(root.emitter-birth-rate) + " /s"; font-size: Theme.tokens.typography.caption; font-weight: 600; color: Theme.palette().ink; }
+                }
+                MotionRangeSlider {
+                    label: "Emitter birth rate";
+                    value: root.emitter-birth-rate;
+                    minimum: 0.0;
+                    maximum: 600.0;
+                    enabled: root.emitter-enabled;
+                    changed(val) => { root.emitter-birth-rate = val; root.emitter-changed("emitter-birth-rate", val); }
+                }
+            }
+
+            VerticalLayout {
+                spacing: Theme.tokens.space.xs;
+                HorizontalLayout {
+                    Text { text: "Lifetime"; font-size: Theme.tokens.typography.caption; color: Theme.palette().ink-secondary; }
+                    LoomToolbarSpacer { }
+                    Text { text: (Math.round(root.emitter-lifetime * 10) / 10) + " s"; font-size: Theme.tokens.typography.caption; font-weight: 600; color: Theme.palette().ink; }
+                }
+                MotionRangeSlider {
+                    label: "Emitter lifetime";
+                    value: root.emitter-lifetime;
+                    minimum: 0.0;
+                    maximum: 5.0;
+                    enabled: root.emitter-enabled;
+                    changed(val) => { root.emitter-lifetime = val; root.emitter-changed("emitter-lifetime", val); }
+                }
+            }
+
+            VerticalLayout {
+                spacing: Theme.tokens.space.xs;
+                HorizontalLayout {
+                    Text { text: "Gravity"; font-size: Theme.tokens.typography.caption; color: Theme.palette().ink-secondary; }
+                    LoomToolbarSpacer { }
+                    Text { text: Math.round(root.emitter-gravity) + " px/s^2"; font-size: Theme.tokens.typography.caption; font-weight: 600; color: Theme.palette().ink; }
+                }
+                MotionRangeSlider {
+                    label: "Emitter gravity";
+                    value: root.emitter-gravity;
+                    minimum: 0.0;
+                    maximum: 600.0;
+                    enabled: root.emitter-enabled;
+                    changed(val) => { root.emitter-gravity = val; root.emitter-changed("emitter-gravity", val); }
+                }
+            }
+
+            VerticalLayout {
+                spacing: Theme.tokens.space.xs;
+                HorizontalLayout {
+                    Text { text: "Size"; font-size: Theme.tokens.typography.caption; color: Theme.palette().ink-secondary; }
+                    LoomToolbarSpacer { }
+                    Text { text: Math.round(root.emitter-size) + " px"; font-size: Theme.tokens.typography.caption; font-weight: 600; color: Theme.palette().ink; }
+                }
+                MotionRangeSlider {
+                    label: "Emitter size";
+                    value: root.emitter-size;
+                    minimum: 0.0;
+                    maximum: 40.0;
+                    enabled: root.emitter-enabled;
+                    changed(val) => { root.emitter-size = val; root.emitter-changed("emitter-size", val); }
+                }
+            }
         }
 
         // Tab 1: Timing
@@ -363,6 +453,62 @@ export component MotionInspector inherits LoomPanel {
                     Text { text: "Frame Rate"; font-size: Theme.tokens.typography.caption; color: Theme.palette().ink-secondary; vertical-alignment: center; }
                     LoomToolbarSpacer { }
                     Text { text: root.timecode-text; font-size: Theme.tokens.typography.caption; font-weight: 600; color: Theme.palette().ink; vertical-alignment: center; }
+                }
+            }
+
+            LoomSectionHeader { title: "TIME REMAP"; }
+
+            LoomToggle {
+                label: "Time Remap";
+                checked: root.time-remap-enabled;
+                toggled(val) => { root.time-remap-enabled = val; root.time-remap-toggled(val); }
+            }
+
+            VerticalLayout {
+                spacing: Theme.tokens.space.xs;
+                HorizontalLayout {
+                    Text { text: "Mode"; font-size: Theme.tokens.typography.caption; color: Theme.palette().ink-secondary; }
+                }
+                LoomSegmentedControl {
+                    items: ["Hold", "Loop", "PingPong"];
+                    label: "Time remap mode";
+                    current <=> root.time-remap-mode;
+                    enabled: root.time-remap-enabled;
+                    selected(idx) => { root.time-remap-mode-changed(idx); }
+                }
+            }
+
+            VerticalLayout {
+                spacing: Theme.tokens.space.xs;
+                HorizontalLayout {
+                    Text { text: "Speed"; font-size: Theme.tokens.typography.caption; color: Theme.palette().ink-secondary; }
+                    LoomToolbarSpacer { }
+                    Text { text: (Math.round(root.time-remap-speed * 10) / 10) + "x"; font-size: Theme.tokens.typography.caption; font-weight: 600; color: Theme.palette().ink; }
+                }
+                MotionRangeSlider {
+                    label: "Time remap speed";
+                    value: root.time-remap-speed;
+                    minimum: 0.1;
+                    maximum: 4.0;
+                    enabled: root.time-remap-enabled;
+                    changed(val) => { root.time-remap-speed = val; root.time-remap-changed("time-remap-speed", val); }
+                }
+            }
+
+            VerticalLayout {
+                spacing: Theme.tokens.space.xs;
+                HorizontalLayout {
+                    Text { text: "Offset"; font-size: Theme.tokens.typography.caption; color: Theme.palette().ink-secondary; }
+                    LoomToolbarSpacer { }
+                    Text { text: (Math.round(root.time-remap-offset * 10) / 10) + " s"; font-size: Theme.tokens.typography.caption; font-weight: 600; color: Theme.palette().ink; }
+                }
+                MotionRangeSlider {
+                    label: "Time remap offset";
+                    value: root.time-remap-offset;
+                    minimum: -2.0;
+                    maximum: 10.0;
+                    enabled: root.time-remap-enabled;
+                    changed(val) => { root.time-remap-offset = val; root.time-remap-changed("time-remap-offset", val); }
                 }
             }
 
