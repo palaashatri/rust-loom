@@ -258,6 +258,57 @@ mod tests {
         assert!(close(visible_duration(16.5, 1.0), 16.5));
     }
 
+    // Mirror of `scrollbar-thumb-fraction` in video_timeline.slint, which
+    // feeds the shared RangeSlider's `thumb-fraction`: the visible window
+    // over the whole duration, clamped to [0, 1], with the Slint guard
+    // falling back to 1.0 for a non-positive duration.
+    fn thumb_fraction(duration: f64, zoom: f64) -> f64 {
+        let duration = sanitized_duration(duration);
+        if duration <= 0.0 {
+            return 1.0;
+        }
+        (visible_duration(duration, zoom) / duration).clamp(0.0, 1.0)
+    }
+
+    #[test]
+    fn scrollbar_thumb_fraction_tracks_the_visible_window() {
+        // #84 residual: the header slider is the timeline scrollbar, so its
+        // thumb spans visible/duration of the track. At 1x everything is
+        // visible (fraction 1.0, the RangeSlider default); at 16x the thumb
+        // is 1/16 of the track.
+        assert!(close(thumb_fraction(16.5, 1.0), 1.0));
+        assert!(close(thumb_fraction(16.5, 2.0), 0.5));
+        assert!(close(thumb_fraction(16.5, 16.0), 1.0 / 16.0));
+        // Guards and clamps mirror the Slint expression.
+        assert!(close(thumb_fraction(0.0, 16.0), 1.0));
+        assert!(close(thumb_fraction(f64::NAN, 16.0), 1.0));
+        assert!(close(thumb_fraction(16.5, f64::NAN), 1.0));
+        assert!(close(thumb_fraction(16.5, 0.0), 1.0));
+        assert!(close(thumb_fraction(16.5, 100.0), 1.0 / 16.0));
+
+        // Drag/geometry identity: with thumb width = fraction * track and
+        // travel shrunk by the same width, the thumb's left edge at scroll
+        // s sits at s/duration of the track and its right edge at
+        // (s + visible)/duration, so the value<->scroll-offset mapping
+        // (slider range [0, max_scroll], unchanged) still places the thumb
+        // exactly on the visible window at every scroll position.
+        for zoom in [1.5, 2.0, 4.0, 16.0] {
+            let fraction = thumb_fraction(16.5, zoom);
+            let visible = visible_duration(16.5, zoom);
+            let max_scroll = max_scroll(16.5, zoom);
+            assert!(close(fraction * 16.5, visible));
+            for scroll in [0.0, 0.25 * max_scroll, 0.5 * max_scroll, max_scroll] {
+                let left = scroll / max_scroll * (1.0 - fraction);
+                assert!(
+                    close(left, scroll / 16.5),
+                    "zoom {zoom} scroll {scroll}: thumb left {left} != {}",
+                    scroll / 16.5
+                );
+                assert!(close(left + fraction, (scroll + visible) / 16.5));
+            }
+        }
+    }
+
     #[test]
     fn clamp_scroll_limits_both_extremes() {
         assert_eq!(clamp_scroll(-5.0, 16.5, 16.0), 0.0);
