@@ -795,8 +795,12 @@ fn parse_run_properties(properties: Node<'_, '_>) -> Result<CharacterStyle, Stri
             "i" if xml_property_is_enabled(property) => style.italic = true,
             "u" if xml_property_is_enabled(property) => style.underline = true,
             "strike" if xml_property_is_enabled(property) => style.strikethrough = true,
-            // The *Cs suffixes style complex scripts. Writer has one style per
-            // run, so applying them would wrongly restyle the run's Latin text.
+            // The *Cs suffixes style complex scripts. They are modeled on
+            // their own fields (never the Latin axes above, which would
+            // wrongly restyle Latin text) and dropped again for runs whose
+            // text is not complex-script; see `complex_script`.
+            "bCs" => style.cs_bold = Some(xml_property_is_enabled(property)),
+            "iCs" => style.cs_italic = Some(xml_property_is_enabled(property)),
             "sz" => {
                 if let Some(value) = property.attribute((W_NS, "val")) {
                     if let Ok(half_points) = value.parse::<f32>() {
@@ -805,6 +809,16 @@ fn parse_run_properties(properties: Node<'_, '_>) -> Result<CharacterStyle, Stri
                     }
                 }
             }
+            "szCs" => {
+                if let Some(value) = property.attribute((W_NS, "val")) {
+                    if let Ok(half_points) = value.parse::<f32>() {
+                        style.cs_font_size = Some(half_points / 2.0);
+                    }
+                }
+            }
+            // `w:kernCs` (the complex-script kerning threshold) has no
+            // modeled counterpart; the warning scanner reports it.
+            "kernCs" => {}
             "color" => {
                 if let Some(value) = property.attribute((W_NS, "val")) {
                     style.color = if value == "auto" {
@@ -820,6 +834,11 @@ fn parse_run_properties(properties: Node<'_, '_>) -> Result<CharacterStyle, Stri
                 if let Some(value) = property.attribute((W_NS, "ascii")) {
                     if !value.is_empty() {
                         style.font_family = value.to_owned();
+                    }
+                }
+                if let Some(value) = property.attribute((W_NS, "cs")) {
+                    if !value.is_empty() {
+                        style.cs_font_family = Some(value.to_owned());
                     }
                 }
             }
@@ -846,7 +865,9 @@ fn parse_run_style(run: Node<'_, '_>) -> Result<CharacterStyle, String> {
     let Some(properties) = run.children().find(|node| node.has_tag_name((W_NS, "rPr"))) else {
         return Ok(CharacterStyle::default());
     };
-    parse_run_properties(properties)
+    let mut style = parse_run_properties(properties)?;
+    complex_script::retain_complex_script_axes(&mut style, run);
+    Ok(style)
 }
 
 fn validate_tracked_run_properties(
@@ -870,6 +891,7 @@ fn validate_tracked_run_properties(
                 | "strike"
                 | "sz"
                 | "szCs"
+                | "kernCs"
                 | "color"
                 | "rFonts"
                 | "vertAlign"
@@ -887,8 +909,10 @@ fn validate_tracked_run_properties(
             return Err("DOCX tracked underline style is not supported".into());
         }
         if name == "rFonts" {
+            // The `w:cs` font is modeled now; `w:hAnsi`/`w:eastAsia`
+            // differences still have no representation.
             let ascii = property.attribute((W_NS, "ascii"));
-            if ["hAnsi", "eastAsia", "cs"].into_iter().any(|slot| {
+            if ["hAnsi", "eastAsia"].into_iter().any(|slot| {
                 property
                     .attribute((W_NS, slot))
                     .is_some_and(|value| Some(value) != ascii)
@@ -931,7 +955,9 @@ fn parse_run_format_revision(
     }
     validate_tracked_run_properties(old, false)?;
     let markup = revision_markup(change, RevisionKind::Formatting)?;
-    Ok(Some((markup, parse_run_properties(old)?)))
+    let mut old_style = parse_run_properties(old)?;
+    complex_script::retain_complex_script_axes(&mut old_style, run);
+    Ok(Some((markup, old_style)))
 }
 
 fn payload_piece(text: &str, style: &CharacterStyle) -> RevisionPayload {
@@ -1543,6 +1569,10 @@ fn paragraph_text_runs(block: &RichBlock) -> Vec<TextRun> {
             piece.font_size_pt = style.has_own_size().then_some(style.font_size);
             piece.font_family = (!style.font_family.is_empty()).then(|| style.font_family.clone());
             piece.color = style.color.clone();
+            piece.cs_font_family = style.cs_font_family.clone();
+            piece.cs_bold = style.cs_bold;
+            piece.cs_italic = style.cs_italic;
+            piece.cs_font_size = style.cs_font_size;
             out.push(piece);
             cursor = end;
         }

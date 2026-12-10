@@ -4500,6 +4500,7 @@ mod tests {
                     color: Some("#12345678".into()),
                     background: Some("#12345678".into()),
                     explicit_size: false,
+                    ..Default::default()
                 },
             },
             loom_text::StyleRun {
@@ -4517,6 +4518,7 @@ mod tests {
                     color: None,
                     background: None,
                     explicit_size: false,
+                    ..Default::default()
                 },
             },
         ];

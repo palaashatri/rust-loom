@@ -190,6 +190,74 @@ fn malformed_colors_in_later_and_covered_table_cells_are_rejected() {
 }
 
 #[test]
+fn complex_script_axes_round_trip_and_old_files_without_them_still_load() {
+    // A run style saved before the complex-script axes were modeled carries
+    // no cs keys; it loads with every axis `None`, and re-saving it does
+    // not invent the keys.
+    let old_run_style = r##""style":{"font_family":"","font_size":12,"weight":"regular","italic":false,"underline":false,"strikethrough":false,"superscript":false,"subscript":false,"color":null,"background":null}"##;
+    let old = format!(
+        r##"{{"format":1,"id":"old","title":"Old","blocks":[{{"id":1,"kind":"paragraph","text":"abc","runs":[{{"start":0,"end":3,{old_run_style}}}]}}]}}"##
+    );
+    let loaded = WriterDocument::from_content_json(&old).expect("old file without cs keys loads");
+    let style = &loaded.blocks[0].runs[0].style;
+    assert!(
+        style.cs_font_family.is_none()
+            && style.cs_bold.is_none()
+            && style.cs_italic.is_none()
+            && style.cs_font_size.is_none(),
+        "missing cs keys leave every axis unmodeled: {style:?}"
+    );
+    assert!(
+        !loaded.to_content_json().contains("\"cs_font_family\""),
+        "a run without modeled axes is saved exactly as before"
+    );
+
+    // Modeled axes survive a native save/load in body and table runs alike.
+    let mut document = WriterDocument::new("native-cs", "Native complex-script");
+    let mut block = RichBlock::new(1, "paragraph", "inline");
+    block.runs.push(StyleRun {
+        start: 0,
+        end: "inline".len(),
+        style: CharacterStyle {
+            cs_font_family: Some("Traditional Arabic".to_owned()),
+            cs_bold: Some(true),
+            cs_italic: Some(false),
+            cs_font_size: Some(20.0),
+            ..CharacterStyle::default()
+        },
+    });
+    document.push(block);
+    let mut table = Table::new(1, 1);
+    let mut cell_run = TextRun::plain("cell");
+    cell_run.cs_font_family = Some("Arial".to_owned());
+    cell_run.cs_bold = Some(true);
+    table.set_cell_rich_text(0, 0, vec![cell_run]);
+    document.push(RichBlock::table_block(2, table));
+
+    let package = save_document(&document).expect("save modeled complex-script axes");
+    let loaded = load_document(&package).expect("reload modeled complex-script axes");
+    assert_eq!(loaded, document);
+    let style = &loaded.blocks[0].runs[0].style;
+    assert_eq!(style.cs_font_family.as_deref(), Some("Traditional Arabic"));
+    assert_eq!(style.cs_bold, Some(true));
+    assert_eq!(style.cs_italic, Some(false));
+    assert_eq!(style.cs_font_size, Some(20.0));
+    let cell = &loaded.blocks[1]
+        .typed_table()
+        .unwrap()
+        .cell(0, 0)
+        .unwrap()
+        .content
+        .runs[0];
+    assert_eq!(cell.cs_font_family.as_deref(), Some("Arial"));
+    assert_eq!(cell.cs_bold, Some(true));
+    assert!(
+        document.to_content_json().contains("\"cs_bold\":true"),
+        "modeled axes are written to the native package"
+    );
+}
+
+#[test]
 fn pdf_export_refuses_malformed_inline_and_table_colors() {
     for (foreground, background, cell_foreground) in [
         (Some("#12ZZ56"), None, None),
