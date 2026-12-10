@@ -87,21 +87,29 @@ fn long_addition_chain_evaluates_or_errors_without_overflow() {
 #[test]
 fn deep_tree_evaluate_and_drop_do_not_overflow() {
     on_small_stack(|| {
-        // Function nesting is capped at 32 (measured: evaluating 48–64 nested
-        // IFs overflows a 1 MiB stack through the large dispatcher frame).
-        // 32 nested IFs evaluate and drop safely; 64 are a parse error.
-        let body32 = format!("{}1{}", "IF(1,".repeat(32), ",0)".repeat(32));
-        let formula = parse_formula(&body32).expect("32 nested IFs parse");
+        // Function nesting is capped at Excel's 64. Measured on this 1 MiB
+        // stack: 64 nested IFs and 64 nested SUMs (the generic dispatcher
+        // path) both evaluate; 65 nested IFs are a parse error.
+        let body64 = format!("{}1{}", "IF(1,".repeat(64), ",0)".repeat(64));
+        let formula = parse_formula(&body64).expect("64 nested IFs parse");
         drop(formula);
         let mut sheet = Sheet::new("S");
-        sheet.set_str("A1", &format!("={body32}"));
+        sheet.set_str("A1", &format!("={body64}"));
         let vals = evaluate(&sheet);
         assert_eq!(
             vals.get(&CellRef::parse("A1").unwrap()),
             Some(&Value::Number(1.0))
         );
-        let body64 = format!("{}1{}", "IF(1,".repeat(64), ",0)".repeat(64));
-        assert_eq!(parse_formula(&body64).unwrap_err(), CalcError::Parse);
+        let body65 = format!("{}1{}", "IF(1,".repeat(65), ",0)".repeat(65));
+        assert_eq!(parse_formula(&body65).unwrap_err(), CalcError::Parse);
+        let sum64 = format!("{}1{}", "SUM(".repeat(64), ")".repeat(64));
+        let mut sheet = Sheet::new("S");
+        sheet.set_str("A1", &format!("={sum64}"));
+        let vals = evaluate(&sheet);
+        assert_eq!(
+            vals.get(&CellRef::parse("A1").unwrap()),
+            Some(&Value::Number(1.0))
+        );
     });
 }
 
