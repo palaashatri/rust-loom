@@ -9,6 +9,7 @@ use std::rc::Rc;
 
 use crate::{apply_with_history, GuiState, HistoryKind, WriterApp};
 
+mod hyperlink_html;
 mod paste_policy;
 
 pub(crate) fn wire(app: &WriterApp, state: &Rc<GuiState>) {
@@ -60,7 +61,7 @@ fn copy_action_with<E>(
     if selection.anchor != selection.focus {
         let text = doc.selected_text();
         if !text.is_empty() {
-            let clip = text_clipboard_data(text);
+            let clip = text_clipboard_data(text, hyperlink_html::selection_html(&doc));
             write_copy_clipboard(app, &clip, "Copied text".into(), &mut write);
             return;
         }
@@ -85,7 +86,7 @@ fn copy_action_with<E>(
     // Regular text copy
     let text = doc.selected_text();
     if !text.is_empty() {
-        let clip = text_clipboard_data(text);
+        let clip = text_clipboard_data(text, hyperlink_html::selection_html(&doc));
         write_copy_clipboard(app, &clip, "Copied text".into(), &mut write);
     } else {
         app.set_status_left("Nothing selected".into());
@@ -106,9 +107,10 @@ fn write_copy_clipboard<E>(
     }
 }
 
-fn text_clipboard_data(text: String) -> ClipboardData {
+fn text_clipboard_data(text: String, html: Option<String>) -> ClipboardData {
     ClipboardData {
         plain_text: Some(text.clone()),
+        html,
         tsv: if text.contains('\t') {
             Some(text)
         } else {
@@ -281,8 +283,8 @@ pub(crate) fn cut_action(app: &WriterApp, state: &GuiState) {
     if text.is_empty() {
         return;
     }
+    let clipboard_data = text_clipboard_data(text, hyperlink_html::selection_html(&current));
     drop(current);
-    let clipboard_data = text_clipboard_data(text);
     if let Err(error) = write_clipboard(&clipboard_data) {
         app.set_status_left(format!("Cut failed: {error}").into());
         return;
@@ -379,6 +381,32 @@ pub(crate) fn paste_action(app: &WriterApp, state: &GuiState) {
             }
         }
         return;
+    }
+
+    // HTML carrying links pastes as its visible text with the hyperlink
+    // spans recreated. Table cells keep the plain-text path below (their
+    // one-line flattening has no span model here).
+    if let Some(parsed) = clip
+        .html
+        .as_deref()
+        .and_then(hyperlink_html::parse_html_links)
+    {
+        let selection = next.selection();
+        let caret_offset = selection.anchor.min(selection.focus);
+        if next.table_cell_at_offset(caret_offset).is_none() {
+            let editor_len = next.editor_text().len();
+            let insert_start = caret_offset.min(editor_len);
+            if replace_selection(&mut next, &hyperlink_html::insertion_text(&parsed.text)) {
+                hyperlink_html::attach_links(&mut next, insert_start, &parsed);
+                if !apply_with_history(app, state, next, HistoryKind::DocumentAction) {
+                    return;
+                }
+                app.set_status_left("Pasted text".into());
+            } else {
+                app.set_status_left("Paste failed: the text cannot be placed here".into());
+            }
+            return;
+        }
     }
 
     // Otherwise paste as plain text (HTML's readable text when there is no plain text)

@@ -13,3 +13,4 @@ path = "src/main.rs"
 [dependencies]
 loom-sheets-core = { path = "../loom-sheets-core" }
 loom-package = { workspace = true }
+loom-storage = { path = "../../../loom-core/crates/loom-storage" }

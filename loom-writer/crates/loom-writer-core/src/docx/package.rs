@@ -118,6 +118,7 @@ pub(super) fn document_rels(
     has_footnotes: bool,
     chart_count: usize,
     images: &[super::body::BodyImage],
+    hyperlinks: &[(String, String)],
     header_footer: &HeaderFooterParts,
 ) -> String {
     let mut out = String::from(XML_DECLARATION);
@@ -151,6 +152,12 @@ pub(super) fn document_rels(
             "<Relationship Id=\"rIdImg{i}\" Type=\"{REL}/image\" Target=\"media/image{i}.{ext}\"/>",
             i = image.index,
             ext = image.extension
+        ));
+    }
+    for (rid, url) in hyperlinks {
+        out.push_str(&format!(
+            "<Relationship Id=\"{rid}\" Type=\"{REL}/hyperlink\" Target=\"{}\" TargetMode=\"External\"/>",
+            xml::attr(url)
         ));
     }
     out.push_str(&header_footer.relationships_xml());

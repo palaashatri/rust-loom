@@ -11,6 +11,7 @@ mod comments;
 mod comments_import;
 mod footnotes;
 mod header_footer;
+mod hyperlink_export;
 pub mod import;
 mod inline_style;
 mod numbering;
@@ -85,6 +86,7 @@ pub fn export_docx(doc: &WriterDocument) -> Result<DocxExport, ArchiveError> {
             has_footnotes,
             chart_count,
             &body.images,
+            &body.hyperlinks,
             &header_footer,
         ),
     )?;
@@ -169,6 +171,8 @@ fn validate_inline_color(color: &str) -> Result<(), ArchiveError> {
 
 #[cfg(test)]
 mod footnotes_tests;
+#[cfg(test)]
+mod gate_fixes_tests;
 #[cfg(test)]
 mod inline_styles_tests;
 #[cfg(test)]

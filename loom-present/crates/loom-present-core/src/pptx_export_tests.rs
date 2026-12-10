@@ -864,3 +864,231 @@ fn rich_title_run_with_explicit_false_bold_round_trips() {
     assert_eq!(re_title.runs[0].bold, Some(true));
     assert_eq!(re_title.runs[1].bold, Some(false));
 }
+
+/// Gate regression (2026-12-11 Microsoft round-trip): slide 1 has no notes
+/// and carries its title text in plain text boxes, slide 2 carries the
+/// notes, slide 3 a named-series clustered column chart. Export must not
+/// invent a notes part for slide 1, must not duplicate the title text as a
+/// synthetic title placeholder, and must write a chart series name and
+/// grouping that PowerPoint/python-pptx read back.
+#[test]
+fn gate_fixture_export_keeps_slide1_clean_and_chart_readable() {
+    let mut document = PresentationDocument::new("gate-deck", "Loom Interop Deck");
+    document.slides.clear();
+
+    let mut one = Slide::new("s1", "Loom Interop Deck", "imported-pptx");
+    one.add_element(element(
+        "TextBox 1",
+        ElementType::BodyText,
+        "Loom Interop Deck",
+        (40.0, 40.0, 700.0, 80.0),
+        0.0,
+    ));
+    one.add_element(element(
+        "TextBox 2",
+        ElementType::BodyText,
+        "Subtitle: bidirectional interop acceptance",
+        (40.0, 140.0, 700.0, 80.0),
+        0.0,
+    ));
+
+    let mut two = Slide::new("s2", "Agenda Bullet Slide", "imported-pptx");
+    two.add_element(element(
+        "Title 1",
+        ElementType::Title,
+        "Agenda Bullet Slide",
+        (40.0, 20.0, 900.0, 70.0),
+        0.0,
+    ));
+    two.add_element(element(
+        "Content Placeholder 2",
+        ElementType::BodyText,
+        "First level bullet one",
+        (40.0, 120.0, 900.0, 300.0),
+        0.0,
+    ));
+    two.speaker_notes = "SPEAKERNOTES_MARKER slide2 notes here.".to_string();
+
+    let mut three = Slide::new("s3", "Data Slide", "imported-pptx");
+    three.add_element(element(
+        "Title 1",
+        ElementType::Title,
+        "Data Slide",
+        (40.0, 20.0, 900.0, 70.0),
+        0.0,
+    ));
+    let chart = loom_objects::chart::Chart::from_data(
+        "chart-1",
+        Some("Budget Totals by Item".to_string()),
+        loom_objects::chart::ChartType::Column,
+        vec!["Q1".to_string(), "Q2".to_string(), "Q3".to_string()],
+        vec![loom_objects::chart::ChartSeries {
+            name: "Revenue".to_string(),
+            values: vec![10.0, 20.0, 30.0],
+            color: None,
+        }],
+    );
+    three.add_element(SlideElement::new_chart(
+        "Chart 3", 40.0, 120.0, 400.0, 300.0, chart,
+    ));
+
+    document.slides = vec![one, two, three];
+    let session = PresentationSession::new(document);
+    let pptx = Pptx::new(&session);
+
+    // Slide 1: no notes part or relationship, and exactly its two shapes.
+    assert!(
+        !pptx
+            .text("ppt/slides/_rels/slide1.xml.rels")
+            .contains("notesSlide"),
+        "slide 1 must not link a notes slide"
+    );
+    assert!(
+        pptx.archive
+            .get("ppt/notesSlides/notesSlide1.xml")
+            .is_none(),
+        "slide 1 must not gain a notes part"
+    );
+    let slide1 = pptx.doc("ppt/slides/slide1.xml");
+    let shape_names: Vec<&str> = names(&slide1, "cNvPr")
+        .filter_map(|node| node.attribute("name"))
+        .filter(|name| !name.is_empty())
+        .collect();
+    assert_eq!(shape_names, vec!["TextBox 1", "TextBox 2"]);
+    assert_eq!(
+        names(&slide1, "ph").count(),
+        0,
+        "no duplicate title placeholder"
+    );
+    assert!(pptx
+        .text("ppt/notesSlides/notesSlide2.xml")
+        .contains("SPEAKERNOTES_MARKER slide2 notes here."));
+
+    // Chart: strRef/strCache series title and clustered grouping.
+    let chart_xml = pptx.text("ppt/charts/chart1.xml");
+    assert!(chart_xml.contains("<c:strRef>"), "{chart_xml}");
+    assert!(chart_xml.contains("<c:f>Sheet1!$B$1</c:f>"), "{chart_xml}");
+    assert!(
+        chart_xml.contains("<c:pt idx=\"0\"><c:v>Revenue</c:v></c:pt>"),
+        "{chart_xml}"
+    );
+    assert!(!chart_xml.contains("<c:tx><c:v>"), "{chart_xml}");
+    assert!(
+        chart_xml.contains("<c:grouping val=\"clustered\"/>"),
+        "{chart_xml}"
+    );
+    assert!(!chart_xml.contains("standard"), "{chart_xml}");
+
+    // Re-import preserves notes, shapes, and the chart series.
+    let bytes = export_pptx(&session).expect("export");
+    let reimported = crate::pptx_import::import_pptx(&bytes).expect("import");
+    assert_eq!(reimported.slides[0].speaker_notes, "");
+    assert_eq!(
+        reimported.slides[1].speaker_notes,
+        "SPEAKERNOTES_MARKER slide2 notes here."
+    );
+    let texts: Vec<&str> = reimported.slides[0]
+        .elements
+        .iter()
+        .map(|element| element.content.as_str())
+        .collect();
+    assert_eq!(
+        texts,
+        vec![
+            "Loom Interop Deck",
+            "Subtitle: bidirectional interop acceptance"
+        ]
+    );
+    let chart_element = reimported.slides[2]
+        .elements
+        .iter()
+        .find(|element| element.element_type == ElementType::Chart)
+        .expect("chart element");
+    let chart = chart_element.chart().expect("chart");
+    assert_eq!(chart.chart_type, loom_objects::chart::ChartType::Column);
+    assert_eq!(chart.categories, vec!["Q1", "Q2", "Q3"]);
+    assert_eq!(chart.series.len(), 1);
+    assert_eq!(chart.series[0].name, "Revenue");
+    assert_eq!(chart.series[0].values, vec![10.0, 20.0, 30.0]);
+}
+
+/// Import side of the same gate defect: notes parts are numbered by their
+/// own sequence, so slide 2's notes live in `notesSlide1.xml` when slide 1
+/// has none. Import must follow each slide's `notesSlide` relationship
+/// only, never guess `notesSlide<slide number>.xml`.
+#[test]
+fn gate_fixture_import_follows_notes_rels_not_part_numbering() {
+    let slide1 = concat!(
+        "<p:sld><p:cSld><p:spTree>",
+        "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"TextBox 1\"/><p:cNvSpPr txBox=\"1\"/><p:nvPr/></p:nvSpPr>",
+        "<p:spPr><a:xfrm><a:off x=\"457200\" y=\"457200\"/><a:ext cx=\"7315200\" cy=\"914400\"/></a:xfrm></p:spPr>",
+        "<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>Loom Interop Deck</a:t></a:r></a:p></p:txBody></p:sp>",
+        "</p:spTree></p:cSld></p:sld>"
+    );
+    let slide2 = concat!(
+        "<p:sld><p:cSld><p:spTree>",
+        "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Title 1\"/><p:nvPr><p:ph type=\"title\"/></p:nvPr></p:nvSpPr>",
+        "<p:spPr/><p:txBody><a:p><a:r><a:t>Agenda Bullet Slide</a:t></a:r></a:p></p:txBody></p:sp>",
+        "</p:spTree></p:cSld></p:sld>"
+    );
+    let slide1_rels = "<Relationships>\
+        <Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout\" Target=\"../slideLayouts/slideLayout7.xml\"/>\
+        </Relationships>";
+    let slide2_rels = "<Relationships>\
+        <Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout\" Target=\"../slideLayouts/slideLayout2.xml\"/>\
+        <Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide\" Target=\"../notesSlides/notesSlide1.xml\"/>\
+        </Relationships>";
+    let notes_slide = concat!(
+        "<p:notes><p:cSld><p:spTree>",
+        "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Slide Image Placeholder 1\"/><p:nvPr><p:ph type=\"sldImg\" idx=\"2\"/></p:nvPr></p:nvSpPr><p:spPr/></p:sp>",
+        "<p:sp><p:nvSpPr><p:cNvPr id=\"3\" name=\"Notes Placeholder 2\"/><p:nvPr><p:ph type=\"body\" idx=\"3\"/></p:nvPr></p:nvSpPr>",
+        "<p:spPr/><p:txBody><a:p><a:r><a:t>SPEAKERNOTES_MARKER slide2 notes here.</a:t></a:r></a:p></p:txBody></p:sp>",
+        "</p:spTree></p:cSld></p:notes>"
+    );
+
+    let mut archive = PackageArchive::new();
+    archive
+        .add(
+            "ppt/presentation.xml",
+            br#"<p:presentation><p:sldSz cx="12192000" cy="6858000"/></p:presentation>"#.to_vec(),
+        )
+        .expect("presentation part");
+    archive
+        .add("ppt/slides/slide1.xml", slide1.as_bytes().to_vec())
+        .expect("slide1 part");
+    archive
+        .add("ppt/slides/slide2.xml", slide2.as_bytes().to_vec())
+        .expect("slide2 part");
+    archive
+        .add(
+            "ppt/slides/_rels/slide1.xml.rels",
+            slide1_rels.as_bytes().to_vec(),
+        )
+        .expect("slide1 rels");
+    archive
+        .add(
+            "ppt/slides/_rels/slide2.xml.rels",
+            slide2_rels.as_bytes().to_vec(),
+        )
+        .expect("slide2 rels");
+    archive
+        .add(
+            "ppt/notesSlides/notesSlide1.xml",
+            notes_slide.as_bytes().to_vec(),
+        )
+        .expect("notes part");
+
+    let doc = crate::pptx_import::import_pptx(&archive.to_bytes().expect("archive"))
+        .expect("import gate fixture");
+    assert_eq!(doc.slides.len(), 2);
+    assert_eq!(
+        doc.slides[0].speaker_notes, "",
+        "slide 1 has no notesSlide rel and must not inherit slide 2's notes"
+    );
+    assert_eq!(
+        doc.slides[1].speaker_notes,
+        "SPEAKERNOTES_MARKER slide2 notes here."
+    );
+    assert_eq!(doc.slides[0].elements.len(), 1);
+    assert_eq!(doc.slides[0].elements[0].content, "Loom Interop Deck");
+}

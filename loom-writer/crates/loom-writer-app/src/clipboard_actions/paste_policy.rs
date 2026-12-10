@@ -71,7 +71,7 @@ pub(super) fn visible_text(html: &str) -> String {
     decode_entities(&out)
 }
 
-fn push_for_tag(tag: &str, out: &mut String) {
+pub(super) fn push_for_tag(tag: &str, out: &mut String) {
     let closing = tag.starts_with('/');
     let name: String = tag
         .trim_start_matches('/')
@@ -87,7 +87,7 @@ fn push_for_tag(tag: &str, out: &mut String) {
     }
 }
 
-fn strip_header_lines(html: &str) -> String {
+pub(super) fn strip_header_lines(html: &str) -> String {
     html.lines()
         .filter(|line| {
             let trimmed = line.trim();
@@ -112,7 +112,7 @@ fn strip_table_span(html: &str) -> String {
 
 /// Removes each `open ... close` span. ASCII lower-casing keeps byte offsets,
 /// so the spans are cut from the original text. An unclosed span runs to the end.
-fn remove_spans(html: &str, open: &str, close: &str) -> String {
+pub(super) fn remove_spans(html: &str, open: &str, close: &str) -> String {
     let lower = html.to_ascii_lowercase();
     let mut out = String::with_capacity(html.len());
     let mut at = 0;
@@ -132,7 +132,7 @@ fn remove_spans(html: &str, open: &str, close: &str) -> String {
     out
 }
 
-fn decode_entities(text: &str) -> String {
+pub(super) fn decode_entities(text: &str) -> String {
     text.replace("&nbsp;", " ")
         .replace("&lt;", "<")
         .replace("&gt;", ">")

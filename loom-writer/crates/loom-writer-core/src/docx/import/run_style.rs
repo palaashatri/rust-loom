@@ -2,6 +2,65 @@
 
 use loom_text::{CharacterStyle, FontWeight};
 
+/// Pages encodes bold/italic runs as font faces in DOCX (`Cambria Bold`,
+/// `Cambria Bold Italic`) instead of `w:b`/`w:i`. When a run's family name
+/// ends in such a suffix, strip it to the base family and model the cue:
+/// bold/italic are set only on axes with no explicit `w:b`/`w:i` element, so
+/// an explicit flag (including `w:val="0"`) always wins for its axis while
+/// the family name itself still strips. A suffix that would leave no base
+/// family is a family name, not a cue. The complex-script family strips the
+/// same suffix textually, but no `cs_bold`/`cs_italic` is inferred from a
+/// font name; CS gating is unchanged.
+pub(super) fn apply_font_name_style_cues(
+    style: &mut CharacterStyle,
+    has_bold_flag: bool,
+    has_italic_flag: bool,
+) {
+    if !style.font_family.is_empty() {
+        let (base, bold_cue, italic_cue) = strip_style_suffix(&style.font_family);
+        if bold_cue && !has_bold_flag {
+            style.weight = FontWeight::Bold;
+        }
+        if italic_cue && !has_italic_flag {
+            style.italic = true;
+        }
+        style.font_family = base;
+    }
+    if let Some(cs_family) = style.cs_font_family.clone() {
+        let (base, _, _) = strip_style_suffix(&cs_family);
+        style.cs_font_family = Some(base);
+    }
+}
+
+/// Splits a trailing ` Bold` / ` Italic` / ` Oblique` face cue (or a paired
+/// ` Bold Italic` / ` Bold Oblique` / ` Italic Bold`) off a family name,
+/// case-insensitively. Returns the name unchanged with no cues when there is
+/// no suffix or stripping would leave an empty base.
+fn strip_style_suffix(name: &str) -> (String, bool, bool) {
+    const SUFFIXES: [(&str, bool, bool); 6] = [
+        (" bold italic", true, true),
+        (" bold oblique", true, true),
+        (" italic bold", true, true),
+        (" bold", true, false),
+        (" italic", false, true),
+        (" oblique", false, true),
+    ];
+    let lower = name.to_ascii_lowercase();
+    for (suffix, bold, italic) in SUFFIXES {
+        if let Some(stripped) = lower.strip_suffix(suffix) {
+            if stripped.trim().is_empty() {
+                return (name.to_owned(), false, false);
+            }
+            let base = name[..name.len() - suffix.len()].trim_end();
+            if !base.is_empty() {
+                return (base.to_owned(), bold, italic);
+            }
+            return (name.to_owned(), false, false);
+        }
+    }
+    (name.to_owned(), false, false)
+}
+
 /// Drop an explicit size that only restates the block's inherited size, so a
 /// plain Word run stays an unstyled Writer run after import. Run fonts are
 /// never cleared: the exporter omits `w:rFonts` for inherited text, so any

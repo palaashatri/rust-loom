@@ -67,6 +67,9 @@ pub(super) fn parse_table(
                 let mut paragraph_revisions = Vec::new();
                 let mut paragraph_formats = Vec::new();
                 let mut paragraph_comments = Vec::new();
+                // Cell hyperlinks stay flattened: cells are parsed without
+                // the package archive, so rels cannot resolve here.
+                let mut paragraph_hyperlinks = Vec::new();
                 if let Some((block_opt, next_p)) = parse_paragraph(
                     tc_xml,
                     p_start,
@@ -78,6 +81,7 @@ pub(super) fn parse_table(
                         revisions: &mut paragraph_revisions,
                         paragraph_formats: &mut paragraph_formats,
                         comment_anchors: &mut paragraph_comments,
+                        hyperlinks: &mut paragraph_hyperlinks,
                     },
                 )? {
                     if !paragraph_comments.is_empty() {
