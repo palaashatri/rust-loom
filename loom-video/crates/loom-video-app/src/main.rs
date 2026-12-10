@@ -40,6 +40,7 @@ use slint::{
 
 mod media_setup;
 mod menus;
+mod timeline_viewport;
 
 slint::include_modules!();
 
@@ -1142,11 +1143,13 @@ fn refresh(app: &VideoApp, state: &AppState) {
     app.set_active_clip_index(selected as i32);
     let duration = timeline_duration(project);
     app.set_timeline_duration(duration as f32);
-    let zoom = f64::from(app.get_timeline_zoom()).clamp(1.0, 4.0);
+    // Zoom range is owned by timeline_viewport (1x..16x, matching the Slint
+    // slider and menus); clamping here to a narrower range snapped any
+    // deeper zoom back on the next refresh and shrank the scroll range.
+    let zoom = timeline_viewport::clamp_zoom(f64::from(app.get_timeline_zoom()));
     app.set_timeline_zoom(zoom as f32);
-    let visible_duration = (duration / zoom).min(duration);
-    let max_scroll = (duration - visible_duration).max(0.0);
-    let scroll = f64::from(app.get_timeline_scroll()).clamp(0.0, max_scroll);
+    let scroll =
+        timeline_viewport::clamp_scroll(f64::from(app.get_timeline_scroll()), duration, zoom);
     app.set_timeline_scroll(scroll as f32);
     app.set_can_undo(session.can_undo());
     app.set_can_redo(session.can_redo());
@@ -2939,6 +2942,42 @@ fn wire_application(app: &VideoApp, state: Arc<AppState>) {
                     )
                     .into(),
                 );
+            }
+        });
+    }
+    {
+        // Timeline viewport events from Slint: zoom anchoring (single path
+        // for slider/buttons/wheel/menus), plain-wheel horizontal scroll,
+        // and Ctrl+wheel zoom. Math lives in timeline_viewport.
+        let app_ref = app.as_weak();
+        app.on_timeline_zoom_changed(move |old_zoom, new_zoom| {
+            if let Some(app) = app_ref.upgrade() {
+                timeline_viewport::apply_zoom_anchor(
+                    &app,
+                    f64::from(old_zoom),
+                    f64::from(new_zoom),
+                );
+            }
+        });
+    }
+    {
+        let app_ref = app.as_weak();
+        app.on_timeline_wheel_scroll(move |delta_x, delta_y, lane_width| {
+            if let Some(app) = app_ref.upgrade() {
+                timeline_viewport::apply_wheel_scroll(
+                    &app,
+                    f64::from(delta_x),
+                    f64::from(delta_y),
+                    f64::from(lane_width),
+                );
+            }
+        });
+    }
+    {
+        let app_ref = app.as_weak();
+        app.on_timeline_wheel_zoom(move |delta_y| {
+            if let Some(app) = app_ref.upgrade() {
+                timeline_viewport::apply_wheel_zoom(&app, f64::from(delta_y));
             }
         });
     }

@@ -2,8 +2,9 @@ import { DocumentChrome, DirectionalLayout, ContextToolbar, LabeledToolbar } fro
 import { PrimaryButton, CommandPalette, CommandPaletteItem } from "../../../../loom-core/crates/loom-ui/ui/components.slint";
 import {
     VideoToolbarBody, VideoMediaBin, VideoPreviewStage, VideoTransport,
-    VideoTimeline, VideoInspector, VideoStatusBar
+    VideoInspector, VideoStatusBar
 } from "components.slint";
+import { VideoTimeline } from "video_timeline.slint";
 import { Theme, ResponsivePolicy } from "theme.slint";
 import { LoomButton, LocalMenu, LocalMenuBar, LocalMenuEntry, LocalMenuPopup } from "foundation.slint";
 
@@ -119,6 +120,9 @@ export component VideoApp inherits Window {
     callback play-pause;
     callback stop-playback;
     callback seek(float);
+    callback timeline-wheel-scroll(length, length, length);
+    callback timeline-wheel-zoom(length);
+    callback timeline-zoom-changed(float, float);
     callback add-marker;
     callback export-timeline(string);
     callback cancel-export;
@@ -366,6 +370,9 @@ export component VideoApp inherits Window {
                     cancel-clip-gesture => { root.cancel-clip-gesture(); }
                     split-clip => { root.split-clip(); }
                     seek(value) => { root.seek(value); }
+                    timeline-wheel-scroll(delta-x, delta-y, lane-width) => { root.timeline-wheel-scroll(delta-x, delta-y, lane-width); }
+                    timeline-wheel-zoom(delta-y) => { root.timeline-wheel-zoom(delta-y); }
+                    timeline-zoom-changed(old-zoom, new-zoom) => { root.timeline-zoom-changed(old-zoom, new-zoom); }
                 }
             }
 
