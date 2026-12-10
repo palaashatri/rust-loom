@@ -337,6 +337,53 @@ fn an_empty_placeholder_draws_nothing_in_its_thumbnail() {
     );
 }
 
+#[test]
+fn an_empty_elements_prompt_follows_its_vertical_anchor() {
+    let s = launched();
+    let place: Place = (60.0, 180.0, 880.0, 300.0);
+    {
+        let mut session = s.state.session.borrow_mut();
+        session.document.add_slide("", "content");
+        let slide = session.document.active_slide_mut().expect("the new slide");
+        slide.elements.clear();
+        let mut elem = text_element(
+            "blank-body",
+            ElementType::BodyText,
+            "",
+            place.0,
+            place.1,
+            place.2,
+            place.3,
+        );
+        elem.style.vertical_anchor = loom_present_core::VerticalAnchor::Top;
+        slide.add_element(elem);
+    }
+    deselect(&s);
+    render(&s.app);
+    let image = snapshot_component(&s.app, 1280.0, 800.0, SCALE).expect("render");
+    let slide_box_area = slide_box(&image, slide_area(&s.app));
+    let top_bands = drawn_bands(&image, object_area(slide_box_area, place));
+    assert!(
+        top_bands.first().is_some_and(|band| band.0 < 0.25),
+        "a top-anchored empty prompt should sit at the top, got {top_bands:?}"
+    );
+
+    {
+        let mut session = s.state.session.borrow_mut();
+        let slide = session.document.active_slide_mut().expect("the new slide");
+        slide.elements[0].style.vertical_anchor = loom_present_core::VerticalAnchor::Bottom;
+    }
+    deselect(&s);
+    render(&s.app);
+    let image = snapshot_component(&s.app, 1280.0, 800.0, SCALE).expect("render");
+    let slide_box_area = slide_box(&image, slide_area(&s.app));
+    let bottom_bands = drawn_bands(&image, object_area(slide_box_area, place));
+    assert!(
+        bottom_bands.last().is_some_and(|band| band.1 > 0.75),
+        "a bottom-anchored empty prompt should sit at the bottom, got {bottom_bands:?}"
+    );
+}
+
 /// At 2x text scale a thumbnail is one framed miniature: its frame sits on the
 /// slide's own top edge. A frame drawn around a taller row, with the slide
 /// inside it, is the double frame the thumbnails showed at this scale.

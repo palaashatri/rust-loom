@@ -681,6 +681,12 @@ struct RunProps {
     color: Option<RunColor>,
     family: Option<String>,
     half_points: u32,
+    /// Complex-script axes modeled on the run. `None` mirrors the Latin
+    /// axis, as every run did before the axes were modeled.
+    cs_family: Option<String>,
+    cs_bold: Option<bool>,
+    cs_italic: Option<bool>,
+    cs_half_points: Option<u32>,
 }
 
 #[derive(PartialEq)]
@@ -705,6 +711,10 @@ impl RunProps {
             color: None,
             family: (!requested_family.trim().is_empty()).then(|| family_name(requested_family)),
             half_points: half_points_of(kind_pt),
+            cs_family: None,
+            cs_bold: None,
+            cs_italic: None,
+            cs_half_points: None,
         };
         let Some(style) = style else { return props };
         props.bold |= style.weight.numeric() >= FontWeight::Bold.numeric();
@@ -729,17 +739,44 @@ impl RunProps {
         if size.is_finite() && style.has_own_size() && (1.0..=1638.0).contains(&size) {
             props.half_points = half_points_of(size);
         }
+        props.cs_family = style
+            .cs_font_family
+            .as_deref()
+            .filter(|name| !name.trim().is_empty())
+            .map(family_name);
+        props.cs_bold = style.cs_bold;
+        props.cs_italic = style.cs_italic;
+        if let Some(cs_size) = style.cs_font_size {
+            if cs_size.is_finite() && (1.0..=1638.0).contains(&cs_size) {
+                props.cs_half_points = Some(half_points_of(cs_size));
+            }
+        }
         props
     }
 
     fn xml(&self) -> String {
         let mut out = String::new();
-        if let Some(family) = &self.family {
-            let family = xml::attr(family);
-            out.push_str(&format!(
-                "<w:rFonts w:ascii=\"{family}\" w:hAnsi=\"{family}\" w:eastAsia=\"{family}\" \
-                 w:cs=\"{family}\"/>"
-            ));
+        match (&self.family, &self.cs_family) {
+            (Some(family), Some(cs_family)) => {
+                let family = xml::attr(family);
+                let cs_family = xml::attr(cs_family);
+                out.push_str(&format!(
+                    "<w:rFonts w:ascii=\"{family}\" w:hAnsi=\"{family}\" w:eastAsia=\"{family}\" \
+                     w:cs=\"{cs_family}\"/>"
+                ));
+            }
+            (Some(family), None) => {
+                let family = xml::attr(family);
+                out.push_str(&format!(
+                    "<w:rFonts w:ascii=\"{family}\" w:hAnsi=\"{family}\" w:eastAsia=\"{family}\" \
+                     w:cs=\"{family}\"/>"
+                ));
+            }
+            (None, Some(cs_family)) => {
+                let cs_family = xml::attr(cs_family);
+                out.push_str(&format!("<w:rFonts w:cs=\"{cs_family}\"/>"));
+            }
+            (None, None) => {}
         }
         match &self.color {
             Some(RunColor::Automatic) => out.push_str("<w:color w:val=\"auto\"/>"),
@@ -747,17 +784,30 @@ impl RunProps {
             None => {}
         }
         if self.bold {
-            out.push_str("<w:b/><w:bCs/>");
+            out.push_str("<w:b/>");
+        }
+        match self.cs_bold {
+            Some(true) => out.push_str("<w:bCs/>"),
+            Some(false) => out.push_str("<w:bCs w:val=\"0\"/>"),
+            None if self.bold => out.push_str("<w:bCs/>"),
+            None => {}
         }
         if self.italic {
-            out.push_str("<w:i/><w:iCs/>");
+            out.push_str("<w:i/>");
+        }
+        match self.cs_italic {
+            Some(true) => out.push_str("<w:iCs/>"),
+            Some(false) => out.push_str("<w:iCs w:val=\"0\"/>"),
+            None if self.italic => out.push_str("<w:iCs/>"),
+            None => {}
         }
         if self.strike {
             out.push_str("<w:strike/>");
         }
         let size = self.half_points;
+        let cs_size = self.cs_half_points.unwrap_or(size);
         out.push_str(&format!(
-            "<w:sz w:val=\"{size}\"/><w:szCs w:val=\"{size}\"/>"
+            "<w:sz w:val=\"{size}\"/><w:szCs w:val=\"{cs_size}\"/>"
         ));
         if self.underline {
             out.push_str("<w:u w:val=\"single\"/>");
@@ -825,12 +875,18 @@ fn revision_style_at(revision: &RevisionRecord, offset: usize) -> Option<&Charac
 
 fn revision_style_xml(style: Option<&CharacterStyle>, kind_size: f32) -> String {
     let mut properties = RunProps::of(style, false, kind_size).xml();
-    if style.map_or(true, |style| style.font_family.is_empty()) {
+    if style.map_or(true, |style| {
+        style.font_family.is_empty() && style.cs_font_family.is_none()
+    }) {
         remove_run_property(&mut properties, "w:rFonts");
     }
     if style.map_or(true, |style| !style.has_own_size()) {
         remove_run_property(&mut properties, "w:sz");
-        remove_run_property(&mut properties, "w:szCs");
+        // A modeled complex-script size stands on its own; only the size
+        // mirrored from the Latin axis is inherited with it.
+        if style.map_or(true, |style| style.cs_font_size.is_none()) {
+            remove_run_property(&mut properties, "w:szCs");
+        }
     }
     if style.is_some_and(|style| style.color.is_none()) {
         remove_run_property(&mut properties, "w:color");

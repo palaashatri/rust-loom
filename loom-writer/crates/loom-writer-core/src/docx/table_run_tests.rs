@@ -317,6 +317,58 @@ fn typed_cell_styles_survive_the_public_docx_export_import_round_trip() {
 }
 
 #[test]
+fn complex_script_axes_in_table_cells_import_export_and_round_trip() {
+    let arabic = "\u{627}\u{644}\u{639}\u{631}\u{628}\u{64a}\u{629}";
+    let xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+        <w:document xmlns:w="{W}"><w:body><w:tbl>
+          <w:tr><w:tc><w:p>
+            <w:r><w:rPr><w:bCs/><w:szCs w:val="28"/><w:rFonts w:cs="Traditional Arabic"/></w:rPr><w:t>{arabic}</w:t></w:r>
+          </w:p></w:tc></w:tr>
+        </w:tbl></w:body></w:document>"#
+    );
+    let imported = import_document_xml(&xml);
+    let table = imported.loom_table_from_block(1).expect("typed table");
+    let cell = table.cell(0, 0).expect("styled cell");
+    let run = cell
+        .content
+        .runs
+        .iter()
+        .find(|run| run.text == arabic)
+        .expect("the Arabic cell run imports");
+    assert!(!run.bold, "w:bCs does not invent Latin bold in cells");
+    assert_eq!(run.cs_bold, Some(true));
+    assert_eq!(run.cs_font_size, Some(14.0));
+    assert_eq!(run.cs_font_family.as_deref(), Some("Traditional Arabic"));
+    assert_eq!(run.font_family, None);
+
+    let export = export_docx(&imported).expect("export the table document");
+    let exported_xml = document_xml(&export.bytes);
+    assert!(
+        run_has_property(&exported_xml, arabic, "bCs", None),
+        "cell bCs round-trips: {exported_xml}"
+    );
+    assert!(run_has_property(
+        &exported_xml,
+        arabic,
+        "szCs",
+        Some(("val", "28"))
+    ));
+    let reopened = import_docx(&export.bytes).expect("reopen the exported table");
+    let table = reopened.loom_table_from_block(1).expect("typed table");
+    let cell = table.cell(0, 0).expect("styled cell");
+    let run = cell
+        .content
+        .runs
+        .iter()
+        .find(|run| run.text == arabic)
+        .expect("the Arabic cell run reopens");
+    assert_eq!(run.cs_bold, Some(true));
+    assert_eq!(run.cs_font_size, Some(14.0));
+    assert_eq!(run.cs_font_family.as_deref(), Some("Traditional Arabic"));
+}
+
+#[test]
 fn merged_table_cells_import_grid_span_and_v_merge() {
     // Issue #104: export writes `w:gridSpan`/`w:vMerge`; import must read
     // them back instead of splitting every merged cell into empty slots.

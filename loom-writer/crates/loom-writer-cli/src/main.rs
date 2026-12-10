@@ -432,12 +432,13 @@ mod tests {
         let out = dir.join("out.loomdoc");
 
         let mut archive = loom_package::zip::PackageArchive::new();
-        // Arabic runs for the genuine complex-script warning (issue #105):
-        // a Latin run with `w:bCs` alone no longer warns.
+        // An Arabic run carrying `w:kernCs`, the one complex-script axis
+        // still without a model, for the genuine warning (issue #105: a
+        // Latin run with `w:bCs` alone neither warns nor models fields).
         let doc_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
   <w:body>
-    <w:p><w:r><w:rPr><w:bCs/></w:rPr><w:t>مرحبا</w:t></w:r></w:p>
+    <w:p><w:r><w:rPr><w:kernCs w:val="20"/></w:rPr><w:t>مرحبا</w:t></w:r></w:p>
   </w:body>
 </w:document>"#;
         archive
@@ -461,7 +462,7 @@ mod tests {
             warning_text.contains("warning: Complex-script"),
             "{warning_text}"
         );
-        assert!(warning_text.contains("w:bCs"), "{warning_text}");
+        assert!(warning_text.contains("w:kernCs"), "{warning_text}");
         assert!(out.exists());
 
         let _ = std::fs::remove_dir_all(&dir);

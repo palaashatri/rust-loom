@@ -2074,6 +2074,9 @@ fn advance_playback_tick(app: &VideoApp, state: &Arc<AppState>) -> bool {
         app.set_timecode_display(
             timecode(position, lock(&state.session).project.frame_rate).into(),
         );
+        // Follow the playhead only here (playback tick): past the right
+        // edge it re-anchors at 90% of the lane; paused seeks never scroll.
+        timeline_viewport::apply_follow_playhead(app);
         request_playback_preview(state.clone(), app.as_weak(), position);
         true
     }

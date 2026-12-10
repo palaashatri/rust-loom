@@ -1,7 +1,7 @@
 //! Font fidelity regressions for documents authored outside Writer.
 //!
 //! These cover explicit `w:rFonts` declarations, save/reopen wrapping and PDF
-//! embedding, and the disclosed loss of complex-script-only run properties.
+//! embedding, and modeled complex-script run properties.
 
 use loom_text::FontWeight;
 
@@ -121,33 +121,20 @@ fn externally_authored_arial_survives_import_save_and_pdf_export() {
 }
 
 #[test]
-fn complex_script_only_formatting_is_disclosed_and_does_not_restyle_latin_text() {
-    let cases: [(&str, &str, &[&str]); 2] = [
-        (
-            "writer_complex_script_arabic.docx",
-            "\u{627}\u{644}\u{639}\u{631}\u{628}\u{64a}\u{629}",
-            &["w:bCs", "w:szCs", "w:cs"],
-        ),
-        (
-            "writer_complex_script_hebrew.docx",
-            "\u{5e2}\u{5d1}\u{5e8}\u{5d9}\u{5ea}",
-            &["w:iCs"],
-        ),
-    ];
-    for (fixture, script_text, properties) in cases {
+fn complex_script_formatting_is_modeled_without_restyling_latin_text() {
+    let arabic = "\u{627}\u{644}\u{639}\u{631}\u{628}\u{64a}\u{629}";
+    let hebrew = "\u{5e2}\u{5d1}\u{5e8}\u{5d9}\u{5ea}";
+    for (fixture, script_text) in [
+        ("writer_complex_script_arabic.docx", arabic),
+        ("writer_complex_script_hebrew.docx", hebrew),
+    ] {
         let bytes = committed_fixture(fixture);
+        // The body axes are modeled now, so neither fixture warns.
         let warnings = inspect_docx_unsupported(&bytes).expect("inspect the fixture");
-        let joined = warnings.join(" | ").to_lowercase();
         assert!(
-            joined.contains("complex-script"),
-            "{fixture} discloses that complex-script formatting cannot be imported: {warnings:?}"
+            !warnings.iter().any(|w| w.contains("Complex-script")),
+            "{fixture} models its complex-script axes silently: {warnings:?}"
         );
-        for property in properties {
-            assert!(
-                joined.contains(&property.to_lowercase()),
-                "{fixture} names the dropped {property}: {warnings:?}"
-            );
-        }
 
         let imported = import_docx(&bytes).expect("import the complex-script fixture");
         let all_text = imported
@@ -165,55 +152,128 @@ fn complex_script_only_formatting_is_disclosed_and_does_not_restyle_latin_text()
             .find(|block| block.text.as_str().starts_with("Latin neighbour"))
             .expect("the Latin neighbour imports");
         assert!(
-            latin.runs.iter().all(
-                |run| run.style.weight.numeric() < FontWeight::Bold.numeric() && !run.style.italic
-            ),
-            "{fixture} does not apply complex-script-only styling to its Latin run: {:?}",
+            latin.runs.iter().all(|run| {
+                run.style.weight.numeric() < FontWeight::Bold.numeric()
+                    && !run.style.italic
+                    && run.style.cs_bold.is_none()
+                    && run.style.cs_italic.is_none()
+                    && run.style.cs_font_family.is_none()
+                    && run.style.cs_font_size.is_none()
+            }),
+            "{fixture} does not apply or model complex-script styling on Latin text: {:?}",
             latin.runs
         );
 
-        // The affected script text itself is imported plainly rather than
-        // being given the Latin run's style or silently dropped.
-        let script_blocks = imported
+        // Complex-script axes land on their own fields, never the Latin
+        // axes that would restyle the run's Latin text.
+        let script_runs = imported
             .blocks
             .iter()
             .filter(|block| block.text.as_str().contains(script_text))
+            .flat_map(|block| block.runs.iter())
             .collect::<Vec<_>>();
         assert!(
-            !script_blocks.is_empty(),
-            "{fixture} keeps the script paragraphs"
+            !script_runs.is_empty(),
+            "{fixture} keeps styled script runs"
         );
-        for block in script_blocks {
-            for run in &block.runs {
-                assert!(
-                    run.style.weight.numeric() < FontWeight::Bold.numeric(),
-                    "{fixture} never invents complex-script bold: {:?}",
-                    run.style
-                );
-            }
+        for run in &script_runs {
+            assert!(
+                run.style.weight.numeric() < FontWeight::Bold.numeric() || run.style.italic,
+                "{fixture} never invents Latin bold from a complex-script axis: {:?}",
+                run.style
+            );
         }
     }
 
-    // An explicit Latin italic with complex-script italic switched off keeps
-    // the run's single italic style, which also covers the script text. The
-    // import is not silent about that difference: the fixture's warning names
-    // `w:iCs`, so the limitation is disclosed rather than accepted.
-    let bytes = committed_fixture("writer_complex_script_hebrew.docx");
-    let imported = import_docx(&bytes).expect("import the Hebrew fixture");
-    let latin_italic = imported
+    // Arabic fixture: `w:bCs` alone, `w:szCs` differing from `w:sz`, and a
+    // `w:cs` font differing from `w:ascii` each model on their own field.
+    let arabic_doc =
+        import_docx(&committed_fixture("writer_complex_script_arabic.docx")).expect("import");
+    let styles = arabic_doc
         .blocks
         .iter()
-        .find(|block| {
-            block.text.as_str().contains('\u{5e2}') && block.runs.iter().any(|run| run.style.italic)
-        })
-        .expect("the w:i run imports its italic style");
+        .flat_map(|block| block.runs.iter().map(|run| &run.style))
+        .collect::<Vec<_>>();
     assert!(
-        latin_italic
-            .runs
+        styles.iter().any(|style| {
+            style.cs_bold == Some(true) && style.weight.numeric() < FontWeight::Bold.numeric()
+        }),
+        "w:bCs models as cs_bold without Latin bold: {styles:?}"
+    );
+    assert!(
+        styles.iter().any(|style| {
+            style.cs_font_size == Some(20.0) && style.font_size == 10.0 && style.explicit_size
+        }),
+        "w:szCs models as cs_font_size beside the Latin size: {styles:?}"
+    );
+    assert!(
+        styles.iter().any(|style| {
+            style.cs_font_family.as_deref() == Some("Arial") && style.font_family == "Georgia"
+        }),
+        "w:cs models as cs_font_family beside the Latin family: {styles:?}"
+    );
+
+    // Hebrew fixture: `w:iCs` alone models without Latin italic, and
+    // `w:iCs w:val="0"` beside `w:i` keeps Latin italic with CS off.
+    let hebrew_doc =
+        import_docx(&committed_fixture("writer_complex_script_hebrew.docx")).expect("import");
+    let styles = hebrew_doc
+        .blocks
+        .iter()
+        .flat_map(|block| block.runs.iter().map(|run| &run.style))
+        .collect::<Vec<_>>();
+    assert!(
+        styles
             .iter()
-            .any(|run| run.style.italic && run.style.font_family.is_empty()),
-        "the run's w:i declaration still imports: {:?}",
-        latin_italic.runs
+            .any(|style| style.cs_italic == Some(true) && !style.italic),
+        "w:iCs models as cs_italic without Latin italic: {styles:?}"
+    );
+    assert!(
+        styles
+            .iter()
+            .any(|style| style.italic && style.cs_italic == Some(false)),
+        "w:iCs val=0 models as cs_italic off beside Latin italic: {styles:?}"
+    );
+}
+
+#[test]
+fn complex_script_axes_survive_docx_round_trip() {
+    let arabic = import_docx(&committed_fixture("writer_complex_script_arabic.docx"))
+        .expect("import the Arabic fixture");
+    let exported = export_docx(&arabic).expect("export the Arabic document");
+    let xml = parts(&exported)["word/document.xml"].clone();
+    assert!(xml.contains("<w:bCs/>"), "bCs round-trips: {xml}");
+    assert!(
+        xml.contains("<w:szCs w:val=\"40\"/>"),
+        "szCs round-trips: {xml}"
+    );
+    assert!(
+        xml.contains("w:cs=\"Arial\""),
+        "the w:cs font round-trips: {xml}"
+    );
+    assert!(
+        xml.contains("w:ascii=\"Georgia\""),
+        "the Latin font still round-trips beside it: {xml}"
+    );
+    let reopened = import_docx(&exported.bytes).expect("reopen the Arabic export");
+    assert_eq!(
+        reopened.blocks, arabic.blocks,
+        "the Arabic save/reopen round trip keeps the modeled axes exactly"
+    );
+
+    let hebrew = import_docx(&committed_fixture("writer_complex_script_hebrew.docx"))
+        .expect("import the Hebrew fixture");
+    let exported = export_docx(&hebrew).expect("export the Hebrew document");
+    let xml = parts(&exported)["word/document.xml"].clone();
+    assert!(xml.contains("<w:iCs/>"), "iCs round-trips: {xml}");
+    assert!(
+        xml.contains("<w:iCs w:val=\"0\"/>"),
+        "iCs switched off round-trips: {xml}"
+    );
+    let reopened = import_docx(&exported.bytes).expect("reopen the Hebrew export");
+    assert_eq!(
+        reopened.blocks, hebrew.blocks,
+        "the Hebrew save/reopen round trip keeps the modeled axes exactly"
     );
 }
 
@@ -397,12 +457,13 @@ fn complex_script_scanner_ignores_matching_axes_and_handles_invalid_or_oversized
 }
 
 #[test]
-fn libreoffice_cs_properties_on_latin_runs_do_not_warn_but_arabic_runs_do() {
+fn libreoffice_cs_properties_on_latin_runs_stay_unmodeled_but_arabic_runs_model_them() {
     // Issue #105: LibreOffice writes `w:cs` fonts (and the other *Cs axes)
-    // on ordinary Latin runs. The warning must fire only when the run
-    // actually carries complex-script text.
+    // on ordinary Latin runs. Those runs keep no complex-script fields and
+    // stay silent; a run carrying complex-script text models the axes.
     let properties = "<w:rPr><w:rFonts w:ascii=\"Calibri\" w:hAnsi=\"Calibri\" \
          w:cs=\"Traditional Arabic\"/><w:bCs/><w:szCs w:val=\"44\"/><w:rtl/></w:rPr>";
+    let arabic_text = "\u{627}\u{644}\u{639}\u{631}\u{628}\u{64a}\u{629}";
 
     let latin = build_archive_with_parts(
         &[],
@@ -413,16 +474,47 @@ fn libreoffice_cs_properties_on_latin_runs_do_not_warn_but_arabic_runs_do() {
         !warnings.iter().any(|w| w.contains("Complex-script")),
         "a w:cs font on Latin text is not a loss: {warnings:?}"
     );
+    let latin_imported = import_docx(&latin).expect("import the Latin fixture");
+    assert!(
+        latin_imported.blocks[0]
+            .runs
+            .iter()
+            .all(|run| run.style.cs_bold.is_none()
+                && run.style.cs_font_family.is_none()
+                && run.style.cs_font_size.is_none()),
+        "a Latin run gains no complex-script fields: {:?}",
+        latin_imported.blocks[0].runs
+    );
 
     let arabic = build_archive_with_parts(
         &[],
-        &format!(
-            "<w:p><w:r>{properties}<w:t>\u{627}\u{644}\u{639}\u{631}\u{628}\u{64a}\u{629}</w:t></w:r></w:p>"
-        ),
+        &format!("<w:p><w:r>{properties}<w:t>{arabic_text}</w:t></w:r></w:p>"),
     );
     let warnings = inspect_docx_unsupported(&arabic).expect("inspect Arabic fixture");
+    assert!(
+        !warnings.iter().any(|w| w.contains("Complex-script")),
+        "modeled axes do not warn: {warnings:?}"
+    );
+    let arabic_imported = import_docx(&arabic).expect("import the Arabic fixture");
+    let style = &arabic_imported.blocks[0].runs[0].style;
+    assert_eq!(style.font_family, "Calibri");
+    assert_eq!(style.cs_font_family.as_deref(), Some("Traditional Arabic"));
+    assert_eq!(style.cs_bold, Some(true));
+    assert_eq!(style.cs_font_size, Some(22.0));
+    assert!(
+        style.weight.numeric() < FontWeight::Bold.numeric(),
+        "w:bCs does not invent Latin bold: {style:?}"
+    );
+
+    // The one axis still without a model, `w:kernCs`, is still disclosed.
+    let kerned = build_archive_with_parts(
+        &[],
+        &format!(
+            "<w:p><w:r><w:rPr><w:kernCs w:val=\"20\"/></w:rPr><w:t>{arabic_text}</w:t></w:r></w:p>"
+        ),
+    );
+    let warnings = inspect_docx_unsupported(&kerned).expect("inspect the kernCs fixture");
     let joined = warnings.join(" | ").to_lowercase();
     assert!(joined.contains("complex-script"), "{warnings:?}");
-    assert!(joined.contains("w:cs"), "{warnings:?}");
-    assert!(joined.contains("w:bcs"), "{warnings:?}");
+    assert!(joined.contains("w:kerncs"), "{warnings:?}");
 }

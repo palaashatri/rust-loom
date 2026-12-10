@@ -316,7 +316,7 @@ export component PresentSlideCanvas inherits Rectangle {
                     color: DocumentInk.muted;
                     opacity: 0.6;
                     horizontal-alignment: root.element-types[idx] == 0 ? center : left;
-                    vertical-alignment: center;
+                    vertical-alignment: ObjectParts.element-meta.length > idx && ObjectParts.element-meta[idx].vanchor == 0 ? top : ObjectParts.element-meta.length > idx && ObjectParts.element-meta[idx].vanchor == 2 ? bottom : center;
                     overflow: elide;
                     accessible-role: none;
                 }

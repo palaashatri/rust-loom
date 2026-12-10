@@ -1,14 +1,21 @@
-//! Complex-script run properties that Writer's single run style cannot carry.
+//! Complex-script run properties (`w:bCs`, `w:iCs`, `w:szCs`, `w:rFonts
+//! w:cs`) and the axes that are still dropped.
 //!
-//! Import still reads the Latin axes (`w:b`, `w:i`, `w:sz`, `w:rFonts
-//! w:ascii`). A script-specific property that disagrees with them is
-//! unrepresentable, so the importer reports the exact dropped axes instead of
-//! applying them to Latin text or discarding them silently — but only for
-//! runs that actually carry complex-script text. Producers stamp `w:cs`
-//! fonts on plain Latin runs; warning there trained users to ignore the
-//! warning that matters.
+//! Body and table runs carry the complex-script axes on their character
+//! style ([`loom_text::CharacterStyle`]) when the run's own text is in a
+//! complex script, so they round-trip through DOCX export. Modeling is
+//! interop-only: rendering keeps using the Latin axes, so a complex-script
+//! axis never restyles Latin text. Producers stamp `w:cs` fonts on plain
+//! Latin runs; those runs keep no complex-script fields and stay silent.
+//!
+//! Still unmodeled, and therefore still warned about when they disagree
+//! with the Latin axes on a complex-script run: the `w:kernCs` kerning
+//! threshold everywhere, and every complex-script axis in headers,
+//! footers, and footnotes, whose models hold plain text only.
 
 use loom_package::zip::PackageArchive;
+use loom_text::CharacterStyle;
+use roxmltree::Node;
 
 use super::{xml_property_is_enabled, W_NS};
 
@@ -25,7 +32,9 @@ pub(super) struct ArchiveLosses {
 
 /// Scans `word/document.xml`, any `word/header*.xml` / `word/footer*.xml`, and
 /// the resolved footnotes part in `archive` for complex-script run properties
-/// that differ from Latin formatting.
+/// that cannot be represented: in the body only `w:kernCs` (the other axes
+/// are modeled on the run style), in headers/footers/footnotes every axis
+/// that differs from the Latin formatting.
 pub(super) fn archive_losses(
     archive: &PackageArchive,
     body_document: Option<&roxmltree::Document<'_>>,
@@ -33,8 +42,8 @@ pub(super) fn archive_losses(
     let mut losses = ArchiveLosses::default();
 
     let body_hit = match body_document {
-        Some(doc) => collect_losses(doc, &mut losses.axes),
-        None => scan_archive_part(archive, "word/document.xml", &mut losses.axes),
+        Some(doc) => collect_losses(doc, &mut losses.axes, true),
+        None => scan_archive_part(archive, "word/document.xml", &mut losses.axes, true),
     };
     if body_hit {
         losses.locations.push("body");
@@ -44,9 +53,9 @@ pub(super) fn archive_losses(
     let mut footer_hit = false;
     for path in archive.paths() {
         if is_word_part_matching(path, "header") {
-            header_hit |= scan_archive_part(archive, path, &mut losses.axes);
+            header_hit |= scan_archive_part(archive, path, &mut losses.axes, false);
         } else if is_word_part_matching(path, "footer") {
-            footer_hit |= scan_archive_part(archive, path, &mut losses.axes);
+            footer_hit |= scan_archive_part(archive, path, &mut losses.axes, false);
         }
     }
     if header_hit {
@@ -59,7 +68,7 @@ pub(super) fn archive_losses(
         .ok()
         .flatten()
         .unwrap_or_else(|| "word/footnotes.xml".to_string());
-    if scan_archive_part(archive, &footnotes_path, &mut losses.axes) {
+    if scan_archive_part(archive, &footnotes_path, &mut losses.axes, false) {
         losses.locations.push("footnotes");
     }
 
@@ -90,7 +99,12 @@ fn is_word_part_matching(path: &str, prefix: &str) -> bool {
     })
 }
 
-fn scan_archive_part(archive: &PackageArchive, path: &str, axes: &mut Vec<&'static str>) -> bool {
+fn scan_archive_part(
+    archive: &PackageArchive,
+    path: &str,
+    axes: &mut Vec<&'static str>,
+    modeled: bool,
+) -> bool {
     let Some(bytes) = archive.get(path) else {
         return false;
     };
@@ -103,16 +117,46 @@ fn scan_archive_part(archive: &PackageArchive, path: &str, axes: &mut Vec<&'stat
     let Ok(document) = roxmltree::Document::parse(xml) else {
         return false;
     };
-    collect_losses(&document, axes)
+    collect_losses(&document, axes, modeled)
 }
 
-/// Records complex-script run properties in `document` that differ from the
-/// run's Latin formatting. Returns `true` if at least one loss was observed.
-fn collect_losses(document: &roxmltree::Document<'_>, axes: &mut Vec<&'static str>) -> bool {
+/// Whether `run` carries any complex-script text in its `w:t`/`w:delText`
+/// children. Only such runs model the `w:*Cs` / `w:cs` axes.
+pub(super) fn run_has_complex_script_text(run: Node<'_, '_>) -> bool {
+    run.descendants()
+        .filter(|node| node.has_tag_name((W_NS, "t")) || node.has_tag_name((W_NS, "delText")))
+        .filter_map(|node| node.text())
+        .any(|text| text.chars().any(is_complex_script_char))
+}
+
+/// Drops the complex-script axes from `style` unless `run` carries
+/// complex-script text. LibreOffice (and Word) stamp complex-script
+/// properties on ordinary Latin runs — `w:cs` fonts above all — and a
+/// Latin run must neither gain the fields nor warn.
+pub(super) fn retain_complex_script_axes(style: &mut CharacterStyle, run: Node<'_, '_>) {
+    if !run_has_complex_script_text(run) {
+        style.cs_font_family = None;
+        style.cs_bold = None;
+        style.cs_italic = None;
+        style.cs_font_size = None;
+    }
+}
+
+/// Records complex-script run properties in `document` that cannot be
+/// represented. When `modeled` is set (body and table runs, whose character
+/// style carries the axes), only the unmodeled `w:kernCs` threshold is a
+/// loss; otherwise every axis that differs from the Latin formatting is.
+/// Returns `true` if at least one loss was observed.
+fn collect_losses(
+    document: &roxmltree::Document<'_>,
+    axes: &mut Vec<&'static str>,
+    modeled: bool,
+) -> bool {
     const BOLD: &str = "bold (w:bCs)";
     const ITALIC: &str = "italic (w:iCs)";
     const SIZE: &str = "size (w:szCs)";
     const FONT: &str = "font (w:rFonts w:cs)";
+    const KERN: &str = "kerning threshold (w:kernCs)";
     let mut found = false;
     let mut record = |loss: &'static str| {
         found = true;
@@ -129,15 +173,9 @@ fn collect_losses(document: &roxmltree::Document<'_>, axes: &mut Vec<&'static st
         };
         // LibreOffice (and Word) stamp complex-script properties on
         // ordinary Latin runs — `w:cs` fonts above all. A dropped axis
-        // only matters when the run's own glyphs are complex-script (or
-        // the run is marked RTL *and* carries such glyphs); Latin text is
-        // rendered from the Latin axes that import already reads.
-        let run_text: String = run
-            .descendants()
-            .filter(|node| node.has_tag_name((W_NS, "t")) || node.has_tag_name((W_NS, "delText")))
-            .filter_map(|node| node.text())
-            .collect();
-        if !run_text.chars().any(is_complex_script_char) {
+        // only matters when the run's own glyphs are complex-script;
+        // Latin text is rendered from the Latin axes import already reads.
+        if !run_has_complex_script_text(run) {
             continue;
         }
         let toggled = |name: &str| {
@@ -157,6 +195,16 @@ fn collect_losses(document: &roxmltree::Document<'_>, axes: &mut Vec<&'static st
             .children()
             .find(|node| node.has_tag_name((W_NS, "rFonts")));
 
+        // The kerning threshold has no modeled counterpart anywhere.
+        if properties
+            .children()
+            .any(|node| node.has_tag_name((W_NS, "kernCs")))
+        {
+            record(KERN);
+        }
+        if modeled {
+            continue;
+        }
         if toggled("bCs").is_some_and(|cs| cs != toggled("b").unwrap_or(false)) {
             record(BOLD);
         }

@@ -409,6 +409,7 @@ pub(crate) fn sync(app: &PresentApp, document: &PresentationDocument) {
                         anim_opacity: 1.0,
                         anim_dx: 0.0,
                         anim_dy: 0.0,
+                        vanchor: crate::object_parts::vanchor_index(e.style.vertical_anchor),
                     }
                 })
                 .collect::<Vec<_>>(),

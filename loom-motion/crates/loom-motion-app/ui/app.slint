@@ -65,6 +65,15 @@ export component MotionApp inherits Window {
     in-out property <float> scale-val: 100.0;
     in-out property <float> rotation-val: 0.0;
     in-out property <float> opacity-val: 100.0;
+    in-out property <bool> wiggle-enabled: false;
+    in-out property <float> wiggle-frequency: 2.0;
+    in-out property <float> wiggle-amplitude: 20.0;
+    in-out property <int> wiggle-dimensions: 1;
+    in-out property <bool> handheld-enabled: false;
+    in-out property <float> handheld-amplitude: 12.0;
+    in-out property <float> handheld-frequency: 0.8;
+    in-out property <float> shutter-fraction: 0.0;
+    in-out property <float> shutter-samples: 4.0;
 
     in property <string> status-left: "Ready";
     in property <string> status-right: "Offline";
@@ -97,6 +106,12 @@ export component MotionApp inherits Window {
     callback scrub-time(float);
     callback select-keyframe(float, string);
     callback edit-keyframe-time(string, float);
+    callback wiggle-changed(string, float);
+    callback wiggle-toggled(bool);
+    callback wiggle-dimensions-changed(int);
+    callback handheld-changed(string, float);
+    callback handheld-toggled(bool);
+    callback shutter-changed(string, float);
 
     in property <float> duration-secs: 10.0;
     in property <float> current-time-secs: 0.0;
@@ -229,9 +244,24 @@ export component MotionApp inherits Window {
                     duration-secs: root.duration-secs;
                     selected-keyframe-time: root.selected-keyframe-time;
                     selected-keyframe-property: root.selected-keyframe-property;
+                    wiggle-enabled <=> root.wiggle-enabled;
+                    wiggle-frequency <=> root.wiggle-frequency;
+                    wiggle-amplitude <=> root.wiggle-amplitude;
+                    wiggle-dimensions <=> root.wiggle-dimensions;
+                    handheld-enabled <=> root.handheld-enabled;
+                    handheld-amplitude <=> root.handheld-amplitude;
+                    handheld-frequency <=> root.handheld-frequency;
+                    shutter-fraction <=> root.shutter-fraction;
+                    shutter-samples <=> root.shutter-samples;
                     toggle-expanded => { root.inspector-expanded = !root.inspector-expanded; }
                     transform-changed(property, value) => { root.transform-changed(property, value); }
                     edit-keyframe-time(property, value) => { root.edit-keyframe-time(property, value); }
+                    wiggle-changed(property, value) => { root.wiggle-changed(property, value); }
+                    wiggle-toggled(value) => { root.wiggle-toggled(value); }
+                    wiggle-dimensions-changed(value) => { root.wiggle-dimensions-changed(value); }
+                    handheld-changed(property, value) => { root.handheld-changed(property, value); }
+                    handheld-toggled(value) => { root.handheld-toggled(value); }
+                    shutter-changed(property, value) => { root.shutter-changed(property, value); }
                 }
 
                 // Center Stage Canvas
@@ -281,9 +311,24 @@ export component MotionApp inherits Window {
                     duration-secs: root.duration-secs;
                     selected-keyframe-time: root.selected-keyframe-time;
                     selected-keyframe-property: root.selected-keyframe-property;
+                    wiggle-enabled <=> root.wiggle-enabled;
+                    wiggle-frequency <=> root.wiggle-frequency;
+                    wiggle-amplitude <=> root.wiggle-amplitude;
+                    wiggle-dimensions <=> root.wiggle-dimensions;
+                    handheld-enabled <=> root.handheld-enabled;
+                    handheld-amplitude <=> root.handheld-amplitude;
+                    handheld-frequency <=> root.handheld-frequency;
+                    shutter-fraction <=> root.shutter-fraction;
+                    shutter-samples <=> root.shutter-samples;
                     toggle-expanded => { root.inspector-expanded = !root.inspector-expanded; }
                     transform-changed(property, value) => { root.transform-changed(property, value); }
                     edit-keyframe-time(property, value) => { root.edit-keyframe-time(property, value); }
+                    wiggle-changed(property, value) => { root.wiggle-changed(property, value); }
+                    wiggle-toggled(value) => { root.wiggle-toggled(value); }
+                    wiggle-dimensions-changed(value) => { root.wiggle-dimensions-changed(value); }
+                    handheld-changed(property, value) => { root.handheld-changed(property, value); }
+                    handheld-toggled(value) => { root.handheld-toggled(value); }
+                    shutter-changed(property, value) => { root.shutter-changed(property, value); }
                 }
             }
 

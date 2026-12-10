@@ -429,6 +429,17 @@ pub struct TextRun {
     pub font_family: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    /// Complex-script counterparts (`w:cs`, `w:bCs`, `w:iCs`, `w:szCs`) for
+    /// runs carrying complex-script text, modeled for DOCX round-trip
+    /// fidelity only; rendering keeps using the Latin axes above.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cs_font_family: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cs_bold: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cs_italic: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cs_font_size: Option<f32>,
 }
 
 impl TextRun {
@@ -445,6 +456,10 @@ impl TextRun {
             font_size_pt: None,
             font_family: None,
             color: None,
+            cs_font_family: None,
+            cs_bold: None,
+            cs_italic: None,
+            cs_font_size: None,
         }
     }
 
@@ -461,6 +476,10 @@ impl TextRun {
             font_size_pt: None,
             font_family: None,
             color: None,
+            cs_font_family: None,
+            cs_bold: None,
+            cs_italic: None,
+            cs_font_size: None,
         }
     }
 }

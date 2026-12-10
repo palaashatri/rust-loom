@@ -162,6 +162,7 @@ fn apply_frame(
             flip_h: backing.map(|e| e.flip_h).unwrap_or(false),
             flip_v: backing.map(|e| e.flip_v).unwrap_or(false),
             anim_opacity: 1.0,
+            vanchor: backing.map_or(1, |e| object_parts::vanchor_index(e.style.vertical_anchor)),
             ..Default::default()
         });
     }

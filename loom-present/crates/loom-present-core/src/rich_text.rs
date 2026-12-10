@@ -317,7 +317,11 @@ pub fn replace_range_preserving_runs(
         }
     }
     if !inserted && !replacement.is_empty() {
-        out.push(StyledTextRun::plain(replacement));
+        // Appending at the end inherits the last run's style, like typing
+        // inside that run does.
+        let mut rep = out.last().cloned().unwrap_or_default();
+        rep.text = replacement.to_string();
+        out.push(rep);
     }
     elem.set_runs(out);
 }
@@ -407,6 +411,50 @@ mod tests {
         };
         replace_content_preserving_runs(&mut elem, "Hello world!");
         assert_eq!(elem.content, "Hello world!");
+        assert_eq!(elem.runs[1].color.as_deref(), Some("#FF0000"));
+    }
+
+    #[test]
+    fn appended_text_inherits_the_last_runs_style() {
+        let mut elem = crate::SlideElement {
+            id: "e1".to_string(),
+            element_type: crate::ElementType::BodyText,
+            content: "Hello world".to_string(),
+            x: 0.0,
+            y: 0.0,
+            width: 100.0,
+            height: 40.0,
+            rotation_deg: 0.0,
+            action: None,
+            effects: None,
+            group_id: None,
+            locked: false,
+            flip_h: false,
+            flip_v: false,
+            paragraphs: Vec::new(),
+            style: Default::default(),
+            runs: vec![
+                StyledTextRun {
+                    text: "Hello ".to_string(),
+                    bold: Some(true),
+                    ..Default::default()
+                },
+                StyledTextRun {
+                    text: "world".to_string(),
+                    color: Some("#FF0000".to_string()),
+                    ..Default::default()
+                },
+            ],
+        };
+        replace_content_preserving_runs(&mut elem, "Hello world!");
+        assert_eq!(elem.content, "Hello world!");
+        assert_eq!(
+            elem.runs.len(),
+            2,
+            "appended text merges into last run: {:?}",
+            elem.runs
+        );
+        assert_eq!(elem.runs[1].text, "world!");
         assert_eq!(elem.runs[1].color.as_deref(), Some("#FF0000"));
     }
 }

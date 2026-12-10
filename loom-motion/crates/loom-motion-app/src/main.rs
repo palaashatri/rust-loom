@@ -25,6 +25,7 @@ slint::include_modules!();
 mod audio_keyframes;
 mod journey;
 mod menus;
+mod procedural_controls;
 mod sequence_export;
 mod video_export;
 use journey::run_journey;
@@ -532,6 +533,7 @@ fn apply_motion_at(
         app.set_rotation_val(0.0);
         app.set_opacity_val(100.0);
     }
+    procedural_controls::sync_to_app(app, doc);
     let markers = selected_layer_keyframe_markers(doc);
     app.set_active_layer_keyframes(ModelRc::new(VecModel::from(
         markers.iter().map(|(time, _)| *time).collect::<Vec<_>>(),
@@ -1660,6 +1662,7 @@ fn main() -> Result<(), String> {
     menus::wire_close_guard(&app, &state);
 
     wire_palette(&app);
+    procedural_controls::wire_procedural_callbacks(&app, &state);
 
     let timer = slint::Timer::default();
     {

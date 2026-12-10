@@ -39,7 +39,44 @@ mod tests {
 
     // These tests exercise real FFmpeg decoding. Keep the rest of the app
     // suite useful on machines that do not have the optional media tools.
+    // The LOOM_FFMPEG seam mirrors loom-motion: a non-empty override names
+    // the ffmpeg executable; empty/unset falls back to PATH discovery.
+    fn ffmpeg_override_path(value: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+        value.filter(|value| !value.is_empty()).map(PathBuf::from)
+    }
+
+    fn media_tools_for_ffmpeg(path: &Path) -> Result<MediaTools, String> {
+        let version = media_setup::version(path, "ffmpeg")?;
+        let sibling = |name: &str| {
+            path.parent()
+                .unwrap_or_else(|| Path::new(""))
+                .join(if cfg!(windows) {
+                    format!("{name}.exe")
+                } else {
+                    name.to_string()
+                })
+        };
+        let ffprobe = sibling("ffprobe");
+        media_setup::version(&ffprobe, "ffprobe")?;
+        Ok(MediaTools {
+            ffmpeg: path.to_path_buf(),
+            ffprobe,
+            ffplay: sibling("ffplay"),
+            version,
+        })
+    }
+
     fn test_media_tools() -> Option<MediaTools> {
+        if let Some(path) = ffmpeg_override_path(std::env::var_os("LOOM_FFMPEG").as_deref()) {
+            match media_tools_for_ffmpeg(&path) {
+                Ok(tools) => return Some(tools),
+                Err(error) => {
+                    eprintln!(
+                        "LOOM_FFMPEG override unusable ({error}); falling back to PATH discovery"
+                    );
+                }
+            }
+        }
         match discover_media_tools() {
             Ok(tools) => Some(tools),
             Err(error) => {
@@ -47,6 +84,48 @@ mod tests {
                 None
             }
         }
+    }
+
+    // UI-25: generate a tiny real-media fixture with lavfi (1 s testsrc
+    // video plus a sine tone) in a temp dir. No committed binary fixtures.
+    // Callers only reach this with tools from test_media_tools(), so it
+    // runs against real ffmpeg where present and is skipped otherwise.
+    fn create_generated_media_fixture(tools: &MediaTools, dir: &Path) -> PathBuf {
+        let path = dir.join("generated-fixture.mp4");
+        let output = Command::new(&tools.ffmpeg)
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=size=160x90:rate=10",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:sample_rate=48000",
+                "-t",
+                "1",
+                "-c:v",
+                "mpeg4",
+                "-c:a",
+                "aac",
+                "-pix_fmt",
+                "yuv420p",
+                "-shortest",
+            ])
+            .arg(&path)
+            .output()
+            .expect("start generated-media fixture generator");
+        assert!(
+            output.status.success(),
+            "generated-media fixture failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(path.is_file(), "generated-media fixture was not written");
+        path
     }
 
     fn test_app_and_state_with_dialogs(
@@ -1278,5 +1357,188 @@ mod tests {
         assert!(state.is_dirty(), "renaming the project is an unsaved edit");
         state.mark_saved();
         assert!(!state.is_dirty(), "saving clears the dirty state");
+    }
+
+    #[test]
+    fn loom_ffmpeg_override_only_honors_nonempty_values() {
+        assert_eq!(
+            ffmpeg_override_path(Some(std::ffi::OsStr::new("/opt/ffmpeg/bin/ffmpeg"))),
+            Some(PathBuf::from("/opt/ffmpeg/bin/ffmpeg"))
+        );
+        assert_eq!(ffmpeg_override_path(None), None);
+        assert_eq!(ffmpeg_override_path(Some(std::ffi::OsStr::new(""))), None);
+    }
+
+    #[test]
+    fn generated_media_fixture_probes_imports_thumbnails_trims_and_recovers_missing() {
+        // UI-25: real generated media (lavfi) through probe, import,
+        // thumbnail decode, and trim, then missing-media recovery on the
+        // deleted fixture. Skips cleanly when ffmpeg is absent.
+        let Some(tools) = test_media_tools() else {
+            return;
+        };
+        let dir = std::env::temp_dir().join(format!("loom-video-generated-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = create_generated_media_fixture(&tools, &dir);
+
+        // Probe metadata matches the generated fixture. MediaProbe has
+        // no codec field, so codec names are asserted via ffprobe JSON.
+        let probe = probe_media(&tools, &source).expect("probe generated fixture");
+        assert_eq!((probe.width, probe.height), (160, 90));
+        assert!(
+            probe.duration > 0.8 && probe.duration < 1.3,
+            "1 s fixture probed as {} s",
+            probe.duration
+        );
+        assert!(probe.has_audio, "sine fixture must probe with audio");
+        assert_eq!(probe.audio_sample_rate, Some(48000));
+        assert!(
+            (probe.frame_rate - 10.0).abs() < 1.0,
+            "fixture frame rate probed as {}",
+            probe.frame_rate
+        );
+        let codec_output = Command::new(&tools.ffprobe)
+            .args([
+                "-v",
+                "error",
+                "-show_entries",
+                "stream=codec_name",
+                "-of",
+                "json",
+            ])
+            .arg(&source)
+            .output()
+            .expect("run ffprobe codec check");
+        let codec_text = String::from_utf8_lossy(&codec_output.stdout);
+        assert!(
+            codec_text.contains("\"mpeg4\"") && codec_text.contains("\"aac\""),
+            "expected mpeg4+aac fixture codecs, got: {codec_text}"
+        );
+
+        // Thumbnail/preview decode against the real fixture.
+        let frame = decode_preview_frame(&tools, &source, 0.0, 160, 90)
+            .expect("decode generated thumbnail");
+        assert_eq!((frame.width, frame.height), (160, 90));
+        assert_eq!(frame.pixels.len(), 160 * 90 * 4);
+        assert!(frame.pixels.iter().any(|byte| *byte != 0));
+
+        // Import path: probe-driven clip creation in the controller.
+        let (app, state) = test_app_and_state_with_project(sample_project(), tools.clone());
+        let clips_before_import = lock(&state.session).project.total_clips();
+        app.invoke_import_media(source.to_string_lossy().into_owned().into());
+        let imported = {
+            let session = lock(&state.session);
+            assert_eq!(
+                session.project.total_clips(),
+                clips_before_import + 1,
+                "import must append exactly one clip"
+            );
+            assert_eq!((session.project.width, session.project.height), (160, 90));
+            timeline_clips(&session.project)
+                .iter()
+                .find(|clip| clip.source_path == source.to_string_lossy())
+                .map(|clip| (*clip).clone())
+                .expect("imported clip must reference the generated fixture")
+        };
+        assert!(
+            (imported.duration - probe.duration).abs() < 0.05,
+            "imported duration {} must match probe {}",
+            imported.duration,
+            probe.duration
+        );
+
+        // Trim path against the imported real-media clip.
+        app.invoke_trim_selected(0.2, 0.0);
+        let trimmed_duration = {
+            let session = lock(&state.session);
+            timeline_clips(&session.project)
+                .iter()
+                .find(|clip| clip.source_path == source.to_string_lossy())
+                .map(|clip| clip.duration)
+                .expect("trimmed clip must remain on the timeline")
+        };
+        assert!(
+            trimmed_duration < imported.duration - 0.15
+                && trimmed_duration > imported.duration - 0.25,
+            "trim must shorten the imported clip: {imported} -> {trimmed_duration}",
+            imported = imported.duration
+        );
+
+        // Missing-media recovery: deleting the fixture makes probe,
+        // thumbnail decode, and a repeat import fail truthfully without
+        // adding a clip or claiming success.
+        std::fs::remove_file(&source).unwrap();
+        let probe_error =
+            probe_media(&tools, &source).expect_err("deleted fixture must fail to probe");
+        assert!(
+            probe_error.contains("media does not exist"),
+            "unexpected missing-media error: {probe_error}"
+        );
+        assert!(decode_preview_frame(&tools, &source, 0.0, 160, 90).is_err());
+        let clips_before_missing_import = lock(&state.session).project.total_clips();
+        app.invoke_import_media(source.to_string_lossy().into_owned().into());
+        assert_eq!(
+            lock(&state.session).project.total_clips(),
+            clips_before_missing_import,
+            "missing-media import must not add a clip"
+        );
+        assert!(
+            app.get_status_left().contains("Probe failed"),
+            "missing-media import must report the probe failure, got: {}",
+            app.get_status_left()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn playback_tick_follows_playhead_past_right_edge_but_seek_does_not_scroll() {
+        let (app, state) = test_app_and_state(ScriptedFileDialogs::default());
+        app.set_timeline_zoom(16.0);
+        app.set_timeline_scroll(0.0);
+
+        // Paused scrubbing: seeking past the right edge never scrolls.
+        app.invoke_seek(12.0);
+        assert_eq!(app.get_playhead_seconds(), 12.0);
+        assert!(
+            app.get_timeline_scroll().abs() < 1e-4,
+            "paused seek must not auto-scroll, got {}",
+            app.get_timeline_scroll()
+        );
+
+        // Playing: a tick with the playhead past the right edge (at 16x
+        // only ~1.03 s is visible) re-anchors it at 90% of the lane.
+        *lock(&state.playback_clock) = Some(PlaybackClock::start_for_clip_with_status(
+            5.0,
+            Some("clip-1".into()),
+            "No audio stream · monotonic fallback clock",
+        ));
+        app.set_is_playing(true);
+        app.set_timeline_scroll(0.0);
+        assert!(advance_playback_tick(&app, &state));
+        let playhead = f64::from(app.get_playhead_seconds());
+        let expected_scroll = playhead - 0.9 * (16.5 / 16.0);
+        assert!(
+            (f64::from(app.get_timeline_scroll()) - expected_scroll).abs() < 0.02,
+            "playing tick must follow the playhead: scroll {} expected ~{expected_scroll} (playhead {playhead})",
+            app.get_timeline_scroll()
+        );
+
+        // Manual scroll-ahead during playback is respected: with the
+        // playhead left of the viewport, the next tick leaves the
+        // manual scroll alone (follow resumes on right-edge exit).
+        *lock(&state.playback_clock) = Some(PlaybackClock::start_for_clip_with_status(
+            2.0,
+            Some("clip-1".into()),
+            "No audio stream · monotonic fallback clock",
+        ));
+        app.set_is_playing(true);
+        app.set_timeline_scroll(8.0);
+        assert!(advance_playback_tick(&app, &state));
+        assert!(
+            (f64::from(app.get_timeline_scroll()) - 8.0).abs() < 1e-3,
+            "manual scroll-ahead during playback must be respected, got {}",
+            app.get_timeline_scroll()
+        );
+        app.invoke_stop_playback();
     }
 }

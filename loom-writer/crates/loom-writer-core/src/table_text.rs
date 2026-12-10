@@ -65,6 +65,10 @@ pub fn text_runs_rich_block(
             || run.font_family.is_some()
             || run.font_size_pt.is_some()
             || run.color.is_some()
+            || run.cs_font_family.is_some()
+            || run.cs_bold.is_some()
+            || run.cs_italic.is_some()
+            || run.cs_font_size.is_some()
             || base_color.is_some();
         if !has_style || start == end {
             continue;
@@ -87,6 +91,10 @@ pub fn text_runs_rich_block(
                 font_size: run.font_size_pt.unwrap_or(base_size_pt),
                 explicit_size: run.font_size_pt.is_some(),
                 color: run.color.clone().or_else(|| base_color.map(str::to_owned)),
+                cs_font_family: run.cs_font_family.clone(),
+                cs_bold: run.cs_bold,
+                cs_italic: run.cs_italic,
+                cs_font_size: run.cs_font_size,
                 ..Default::default()
             },
         });

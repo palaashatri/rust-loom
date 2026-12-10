@@ -61,7 +61,20 @@ pub(crate) fn eval_expr(e: &Expr, lookup: &dyn Fn(CellRef) -> Value) -> Value {
                 eval_binary(&l, *op, &r)
             }
         }
-        Expr::Func { name, args } => eval_function(name, args, lookup),
+        Expr::Func { name, args } => {
+            // Short-circuit/lazy functions are dispatched here, before the
+            // large generic dispatcher frames below: nested IF/IFS/IFERROR
+            // chains recurse once per level through the taken branch, so
+            // keeping those frames out of the recursion keeps 64-deep
+            // nesting inside a 1 MiB stack (see MAX_FUNC_DEPTH).
+            if let Some(value) = crate::functions_logic::eval_logic_function(name, args, lookup) {
+                return value;
+            }
+            if name == "IFERROR" {
+                return eval_iferror(args, lookup);
+            }
+            eval_function(name, args, lookup)
+        }
         Expr::Name(_) => Value::Error(CalcError::Name),
         Expr::Constant(value) => value.clone(),
         Expr::ArrayConst { rows } => {
@@ -80,6 +93,19 @@ pub(crate) fn eval_expr(e: &Expr, lookup: &dyn Fn(CellRef) -> Value) -> Value {
             }
         }
         Expr::Missing => Value::Empty,
+    }
+}
+
+/// `IFERROR(value, fallback)`: the fallback is evaluated only when the
+/// value is an error. Kept beside the logic intercept in [`eval_expr`] so
+/// deeply nested `IFERROR` chains avoid the generic dispatcher frame.
+fn eval_iferror(args: &[Expr], lookup: &dyn Fn(CellRef) -> Value) -> Value {
+    if args.len() != 2 {
+        return Value::Error(CalcError::Value);
+    }
+    match eval_expr(&args[0], lookup) {
+        Value::Error(_) => eval_expr(&args[1], lookup),
+        other => other,
     }
 }
 

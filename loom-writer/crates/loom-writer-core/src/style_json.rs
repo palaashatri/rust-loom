@@ -205,6 +205,24 @@ fn parse_bool_value(value: &JsonValue, target: &mut bool) {
     }
 }
 
+fn parse_optional_bool_value(value: &JsonValue, target: &mut Option<bool>) {
+    if let JsonValue::Raw(value) = value {
+        match value.as_str() {
+            "true" => *target = Some(true),
+            "false" => *target = Some(false),
+            _ => {}
+        }
+    }
+}
+
+fn parse_optional_f32_value(value: &JsonValue, target: &mut Option<f32>) {
+    if let Ok(parsed) = json_value_text(value).parse::<f32>() {
+        if parsed.is_finite() {
+            *target = Some(parsed);
+        }
+    }
+}
+
 pub(crate) fn parse_character_style(
     raw: &str,
     mut style: loom_text::CharacterStyle,
@@ -227,6 +245,18 @@ pub(crate) fn parse_character_style(
             "color" => style.color = optional_color(value)?,
             "background" => style.background = optional_color(value)?,
             "explicit_size" => parse_bool_value(value, &mut style.explicit_size),
+            // Complex-script axes are absent from files written before they
+            // were modeled, so a missing key leaves the field `None`.
+            "cs_font_family" => {
+                style.cs_font_family = match value {
+                    JsonValue::String(value) => Some(value.clone()),
+                    JsonValue::Raw(value) if value == "null" => None,
+                    _ => style.cs_font_family.clone(),
+                };
+            }
+            "cs_bold" => parse_optional_bool_value(value, &mut style.cs_bold),
+            "cs_italic" => parse_optional_bool_value(value, &mut style.cs_italic),
+            "cs_font_size" => parse_optional_f32_value(value, &mut style.cs_font_size),
             _ => {}
         }
     }
@@ -245,6 +275,9 @@ pub(crate) fn validate_character_style(
     style: &loom_text::CharacterStyle,
 ) -> Result<(), &'static str> {
     if !style.font_size.is_finite() {
+        return Err("invalid character style");
+    }
+    if style.cs_font_size.is_some_and(|size| !size.is_finite()) {
         return Err("invalid character style");
     }
     validate_color(style.color.as_deref())?;
@@ -299,6 +332,24 @@ fn character_style_json(style: &loom_text::CharacterStyle) -> String {
     // Written only when set, so a run that inherits its size is saved as before.
     if style.explicit_size {
         out.push_str(",\"explicit_size\":true");
+    }
+    // Complex-script axes: written only when modeled on the run, so files
+    // without complex-script runs are byte-identical to earlier saves.
+    if let Some(cs_family) = &style.cs_font_family {
+        out.push_str(",\"cs_font_family\":");
+        out.push_str(&pkg_json::escape(cs_family));
+    }
+    if let Some(cs_bold) = style.cs_bold {
+        out.push_str(",\"cs_bold\":");
+        out.push_str(json_bool(cs_bold));
+    }
+    if let Some(cs_italic) = style.cs_italic {
+        out.push_str(",\"cs_italic\":");
+        out.push_str(json_bool(cs_italic));
+    }
+    if let Some(cs_size) = style.cs_font_size {
+        out.push_str(",\"cs_font_size\":");
+        out.push_str(&json_f32(cs_size));
     }
     out.push('}');
     out

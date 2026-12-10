@@ -2,6 +2,10 @@ name: Loom full native matrix
 
 on:
   workflow_dispatch:
+  # Weekly unattended run so Linux/Windows native-matrix evidence accumulates
+  # without a human remembering to dispatch (#54/#77 acceptance trail).
+  schedule:
+    - cron: "0 7 * * 1"
 
 permissions:
   contents: read

@@ -6,6 +6,14 @@
 //! so preview, SVG export, and PNG sequence cannot drift apart. Layer
 //! sampling stays in `loom-motion-core` (`CompositionDocument::frame_at`);
 //! the projection and SVG emission stay in the app root.
+//!
+//! Shutter (motion blur) accumulation applies only to this raster path
+//! (and therefore to MP4 video, which encodes PNG-sequence frames): when
+//! the document shutter is enabled, each output frame is the per-channel
+//! mean of the trailing sub-frame samples from
+//! `ShutterSettings::sample_times`. The single-frame SVG export stays
+//! single-sample at the requested frame time; wiggle and handheld offsets
+//! still apply there because they are baked into `frame_at`.
 
 use std::path::{Path, PathBuf};
 
@@ -31,7 +39,44 @@ pub fn sequence_frame_filename(frame_number: u64) -> String {
 /// The exported SVG paints an opaque full-frame background rect, so every
 /// output pixel is opaque and tiny-skia's premultiplied buffer is already
 /// straight RGBA.
+///
+/// When the document shutter is enabled, the result is the rounded
+/// per-channel mean of the trailing shutter samples around `time_secs`
+/// (see the module docs); otherwise it is the single sample at
+/// `time_secs`, exactly as before shutter settings existed.
 pub fn render_frame_rgba(
+    doc: &CompositionDocument,
+    time_secs: f32,
+) -> Result<image::RgbaImage, String> {
+    let times = doc
+        .shutter
+        .sample_times(f64::from(time_secs), f64::from(doc.frame_rate));
+    if times.len() <= 1 {
+        return render_single_frame_rgba(doc, time_secs);
+    }
+    let mut sums: Option<Vec<u16>> = None;
+    for time in &times {
+        let frame = render_single_frame_rgba(doc, *time as f32)?;
+        let raw = frame.as_raw();
+        let sums = sums.get_or_insert_with(|| vec![0u16; raw.len()]);
+        if sums.len() != raw.len() {
+            return Err("shutter samples disagree on frame size".to_string());
+        }
+        for (sum, channel) in sums.iter_mut().zip(raw) {
+            *sum += u16::from(*channel);
+        }
+    }
+    let sums = sums.ok_or_else(|| "no shutter samples to accumulate".to_string())?;
+    let count = times.len() as u32;
+    let raw: Vec<u8> = sums
+        .iter()
+        .map(|sum| ((u32::from(*sum) + count / 2) / count) as u8)
+        .collect();
+    image::RgbaImage::from_raw(doc.width.max(1), doc.height.max(1), raw)
+        .ok_or_else(|| "accumulated shutter frame has unexpected size".to_string())
+}
+
+fn render_single_frame_rgba(
     doc: &CompositionDocument,
     time_secs: f32,
 ) -> Result<image::RgbaImage, String> {
@@ -203,5 +248,54 @@ mod tests {
         let error = write_png_sequence(&doc, &temp_dir("empty"), &mut |_, _| {})
             .expect_err("zero-duration composition must fail");
         assert!(error.contains("no frames"), "unexpected error: {error}");
+    }
+
+    fn linear_moving_shape_document() -> CompositionDocument {
+        let mut doc = moving_shape_document(2.0, 1.0);
+        doc.layers[0]
+            .position_x_keys
+            .iter_mut()
+            .for_each(|key| key.easing = "linear".to_string());
+        doc
+    }
+
+    #[test]
+    fn shutter_disabled_raster_is_the_single_sample() {
+        let mut doc = linear_moving_shape_document();
+        let plain = render_frame_rgba(&doc, 1.0).expect("render plain frame");
+        doc.shutter.samples = 4;
+        assert_eq!(doc.shutter.fraction, 0.0);
+        let off = render_frame_rgba(&doc, 1.0).expect("render shutter-off frame");
+        assert_eq!(off.as_raw(), plain.as_raw());
+    }
+
+    #[test]
+    fn shutter_averaging_blends_trailing_samples_in_raster() {
+        let mut doc = linear_moving_shape_document();
+        doc.shutter.fraction = 1.0;
+        doc.shutter.samples = 2;
+
+        // At t=1s the samples are t=1.0 (shape center x=48, spanning
+        // 30..66) and t=0.75 (center x=40, spanning 22..58).
+        let blurred = render_frame_rgba(&doc, 1.0).expect("render shuttered frame");
+        assert_eq!(pixel(&blurred, 55, 24), ACCENT, "covered by both samples");
+        assert_eq!(
+            pixel(&blurred, 5, 24),
+            BACKGROUND,
+            "covered by neither sample"
+        );
+        let blend = [
+            (ACCENT[0] as u32 + BACKGROUND[0] as u32).div_ceil(2) as u8,
+            (ACCENT[1] as u32 + BACKGROUND[1] as u32).div_ceil(2) as u8,
+            (ACCENT[2] as u32 + BACKGROUND[2] as u32).div_ceil(2) as u8,
+            255,
+        ];
+        assert_eq!(pixel(&blurred, 25, 24), blend, "covered only by t=0.75");
+        assert_eq!(pixel(&blurred, 62, 24), blend, "covered only by t=1.0");
+
+        doc.shutter.fraction = 0.0;
+        let single = render_frame_rgba(&doc, 1.0).expect("render single frame");
+        assert_ne!(blurred.as_raw(), single.as_raw());
+        assert_eq!(pixel(&single, 25, 24), BACKGROUND);
     }
 }

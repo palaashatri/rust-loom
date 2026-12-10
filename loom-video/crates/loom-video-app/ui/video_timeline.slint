@@ -58,6 +58,24 @@ export component VideoTimeline inherits Rectangle {
     property <float> max-scroll-offset: max(0.0, root.timeline-duration - root.visible-duration);
     property <float> previous-zoom-level: 1.0;
 
+    // Caption ink (UI-20), mirroring writer_document_editor: estimate
+    // luminance, then pick paper-ink or paper, whichever contrasts more
+    // against the clip fill. The timeline_viewport tests pin the WCAG
+    // form of this choice against representative theme fills (>= 4.5:1
+    // except light content-cool, whose best token-pair ratio is ~4.2:1).
+    pure function luminance(c: color) -> float {
+        return (0.2126 * c.red * c.red + 0.7152 * c.green * c.green + 0.0722 * c.blue * c.blue) / 65025.0;
+    }
+    pure function contrast(a: float, b: float) -> float {
+        return (max(a, b) + 0.05) / (min(a, b) + 0.05);
+    }
+    pure function caption-ink(fill: color) -> color {
+        return root.contrast(root.luminance(Theme.palette().paper-ink), root.luminance(fill))
+            >= root.contrast(root.luminance(Theme.palette().paper), root.luminance(fill))
+            ? Theme.palette().paper-ink
+            : Theme.palette().paper;
+    }
+
     // Wheel and zoom decisions live in Rust (timeline_viewport): plain
     // wheel forwards here to scroll horizontally, Ctrl+wheel forwards to
     // zoom, and every zoom-level change (slider, +/- buttons, Ctrl+wheel,
@@ -292,7 +310,7 @@ export component VideoTimeline inherits Rectangle {
                             return reject;
                         }
                     }
-                    for clip[clip-index] in root.clip-labels : Rectangle {
+                    for clip[clip-index] in root.clip-labels : clip-card := Rectangle {
                         // True viewport intersection: clips wholly outside
                         // the (zoom, scroll) span are hidden instead of
                         // being pinned to a lane edge, and partially visible
@@ -303,12 +321,14 @@ export component VideoTimeline inherits Rectangle {
                         visible: index == 0 && self.clip-right-fraction > 0.0 && self.clip-left-fraction < 1.0;
                         property <length> clip-start-x: max(0px, parent.width * self.clip-left-fraction);
                         property <length> clip-render-width: max(0px, min(parent.width * self.clip-right-fraction, parent.width) - self.clip-start-x - 3px);
+                        property <color> fill-color: clip-index == root.active-clip-index ? Theme.palette().content-accent : clip-touch.has-hover ? Theme.palette().content-accent-soft : Theme.palette().content-cool;
+                        property <color> caption-ink: root.caption-ink(self.fill-color);
                         x: self.clip-start-x;
                         width: self.clip-render-width;
                         y: 6px;
                         height: 52px;
                         border-radius: Theme.tokens.metrics.radius-medium;
-                        background: clip-index == root.active-clip-index ? Theme.palette().content-accent : clip-touch.has-hover ? Theme.palette().content-accent-soft : Theme.palette().content-cool;
+                        background: self.fill-color;
                         border-width: clip-index == root.active-clip-index || clip-touch.has-hover ? 2px : 1px;
                         border-color: clip-index == root.active-clip-index ? Theme.palette().focus : clip-touch.has-hover ? Theme.palette().accent : Theme.palette().content-cool;
                         animate background, border-color { duration: Theme.tokens.reduced-motion ? 0ms : 120ms; }
@@ -322,20 +342,20 @@ export component VideoTimeline inherits Rectangle {
                         VerticalLayout {
                             padding: Theme.tokens.space.sm;
                             spacing: Theme.tokens.space.xs;
-                            Text { text: clip; color: Theme.palette().paper; font-size: 11px; font-weight: 650; overflow: elide; }
+                            Text { text: clip; color: clip-card.caption-ink; font-size: 11px; font-weight: 650; overflow: elide; }
                             HorizontalLayout {
                                 spacing: Theme.tokens.space.sm;
-                                Icon { icon: "waveform"; size: 16px; tint: Theme.palette().paper-line; }
+                                Icon { icon: "waveform"; size: 16px; tint: clip-card.caption-ink; }
                                 Text {
                                     text: Math.round(root.clip-durations[clip-index] * 100) / 100 + "s";
                                     font-size: Theme.tokens.typography.micro;
-                                    color: Theme.palette().paper-muted;
+                                    color: clip-card.caption-ink;
                                     vertical-alignment: center;
                                 }
                                 if root.clip-cache-status.length > clip-index : Text {
                                     text: root.clip-cache-status[clip-index];
                                     font-size: Theme.tokens.typography.micro;
-                                    color: Theme.palette().paper-muted;
+                                    color: clip-card.caption-ink;
                                     vertical-alignment: center;
                                     overflow: elide;
                                 }

@@ -76,7 +76,7 @@ fn type_defaults(kind: &ElementType) -> Option<(f32, bool, i32, bool)> {
 }
 
 /// A vertical anchor as the canvas draws it: 0 top, 1 middle, 2 bottom.
-fn vanchor_index(anchor: VerticalAnchor) -> i32 {
+pub(crate) fn vanchor_index(anchor: VerticalAnchor) -> i32 {
     match anchor {
         VerticalAnchor::Top => 0,
         VerticalAnchor::Middle => 1,

@@ -8,13 +8,16 @@ use crate::{CalcError, CellRef, Value};
 pub const MAX_FORMULA_CHARS: usize = 8_192;
 /// Maximum expression nesting depth to prevent stack overflow.
 pub const MAX_FORMULA_DEPTH: usize = 64;
-/// Maximum *function* nesting depth. Each function level adds several large
-/// evaluation frames (the extended-function dispatcher is a large function),
-/// and measured on a 1 MiB stack, evaluating nested IFs overflows between
-/// 48 and 64 levels while 32 leaves headroom — so function nesting (only)
-/// is capped lower than parenthesis/unary nesting (which the parser handles
-/// iteratively/shallowly and which stays at `MAX_FORMULA_DEPTH`).
-pub const MAX_FUNC_DEPTH: usize = 32;
+/// Maximum *function* nesting depth: Excel's 64. Measured on a 1 MiB thread
+/// stack (debug build, the binding profile; release frames are ~5x smaller):
+/// before the dispatcher slimming, nested `IF`/`SUM` evaluation cost
+/// ~18 KiB per level and overflowed at depth 56/55. The evaluator now routes
+/// the logic and `IFERROR` families around the generic dispatcher
+/// (`eval.rs`) and the extended dispatcher's large match arms live in
+/// `#[inline(never)]` helpers (`functions.rs`), dropping every measured
+/// family to the parser-bound ~7.4 KiB/level: depth 64 needs 463 KiB
+/// (44% of 1 MiB, max surviving depth 143), so 64 keeps >2x stack headroom.
+pub const MAX_FUNC_DEPTH: usize = 64;
 /// Maximum AST node count per formula.
 const MAX_EXPR_NODES: usize = 2_048;
 /// Maximum expression-tree height. Evaluation, dependency collection and
