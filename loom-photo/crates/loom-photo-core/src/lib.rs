@@ -6,6 +6,9 @@ pub mod filters;
 mod mask_ops;
 pub mod paint_tools;
 pub mod psd;
+pub(crate) mod psd_channels;
+#[cfg(test)]
+pub(crate) mod psd_fixture;
 pub mod selection_ops;
 pub mod vector_text;
 pub mod vision_ops;

@@ -678,24 +678,34 @@ pub(crate) fn sync_studio_state(
         }
         // Effects-panel read-back: mirror only the active filter kind's own
         // fields, so the presets a pixel layer would Apply with stay put.
+        // Display values are clamped to the panel slider ranges in
+        // `effects_panel.slint` (blur radius 1..=24, sharpen amount
+        // 0..=3, sharpen radius 1..=64, vignette/grain 0..=100%): a
+        // loaded spec can legitimately sit outside them (validate()
+        // allows sharpen up to 10 and blur radius 0), and the slider
+        // thumb already clamps visually while the backing property --
+        // and its numeric readout -- would otherwise keep the raw
+        // out-of-range value until the first drag. This sync only ever
+        // reads the session, so the stored spec stays untouched until
+        // the user actually edits it.
         match (&active.kind, active.filter_spec) {
             (LayerKind::Filter, Some(spec)) => {
                 studio.set_active_filter_kind(spec.label().into());
                 match spec.kind {
                     FilterKind::GaussianBlur => {
-                        studio.set_blur_radius(spec.radius as f32);
+                        studio.set_blur_radius((spec.radius as f32).clamp(1.0, 24.0));
                     }
                     FilterKind::Sharpen => {
-                        studio.set_sharpen_amount(spec.strength);
-                        studio.set_sharpen_radius(spec.radius as f32);
+                        studio.set_sharpen_amount(spec.strength.clamp(0.0, 3.0));
+                        studio.set_sharpen_radius((spec.radius as f32).clamp(1.0, 64.0));
                     }
                     FilterKind::Vignette => {
-                        studio.set_vignette_strength(spec.strength * 100.0);
-                        studio.set_vignette_midpoint(spec.midpoint * 100.0);
-                        studio.set_vignette_feather(spec.feather * 100.0);
+                        studio.set_vignette_strength(spec.strength.clamp(0.0, 1.0) * 100.0);
+                        studio.set_vignette_midpoint(spec.midpoint.clamp(0.0, 1.0) * 100.0);
+                        studio.set_vignette_feather(spec.feather.clamp(0.0, 1.0) * 100.0);
                     }
                     FilterKind::Noise => {
-                        studio.set_grain_amount(spec.strength * 100.0);
+                        studio.set_grain_amount(spec.strength.clamp(0.0, 1.0) * 100.0);
                         studio.set_grain_colored(spec.colored);
                         studio.set_grain_seed_text(spec.seed.to_string().as_str().into());
                     }

@@ -908,6 +908,117 @@ fn filter_panel_edit_covers_sharpen_vignette_and_noise() {
 }
 
 #[test]
+fn clamped_filter_display_sync_leaves_stored_spec_and_history_untouched() {
+    use slint::ComponentHandle as _;
+    let (app, state) = test_photo_app();
+    let studio = app.global::<crate::PhotoStudioState>();
+    let spec_at = |state: &Rc<GuiState>, idx: usize| {
+        state.session.borrow().canvas.document.layers[idx]
+            .filter_spec
+            .expect("filter entry")
+    };
+    let find_kind = |state: &Rc<GuiState>, kind: FilterKind| {
+        state
+            .session
+            .borrow()
+            .canvas
+            .document
+            .layers
+            .iter()
+            .position(|l| l.filter_spec.is_some_and(|s| s.kind == kind))
+            .expect("filter entry by kind")
+    };
+
+    // A loaded project can carry a sharpen amount above the panel
+    // slider maximum (spec validate() allows up to 10) and a sharpen
+    // radius of 0 (panel minimum 1). Simulate that stored state
+    // directly, bypassing the Apply path's own clamping.
+    app.invoke_apply_sharpen(0.8);
+    let loaded = FilterSpec {
+        radius: 0,
+        ..FilterSpec::sharpen(5.0)
+    };
+    let sharpen_idx = find_kind(&state, FilterKind::Sharpen);
+    {
+        let mut session = state.session.borrow_mut();
+        session.canvas.document.layers[sharpen_idx].filter_spec = Some(loaded);
+    }
+    let rev_before = state.session.borrow().current_revision();
+    let can_undo_before = state.session.borrow().can_undo();
+
+    app.invoke_select_layer(sharpen_idx as i32);
+    refresh_photo_with_state(&app, &state).expect("refresh clamped sharpen");
+    assert_eq!(studio.get_active_filter_kind(), "Sharpen");
+    assert_eq!(
+        studio.get_sharpen_amount(),
+        3.0,
+        "panel shows the clamped slider maximum, not the stored 5.0"
+    );
+    assert_eq!(
+        studio.get_sharpen_radius(),
+        1.0,
+        "panel shows the clamped slider minimum, not the stored 0"
+    );
+    assert_eq!(
+        spec_at(&state, sharpen_idx),
+        loaded,
+        "mere selection/sync must not rewrite the stored spec"
+    );
+    assert_eq!(
+        state.session.borrow().current_revision(),
+        rev_before,
+        "mere selection/sync must not checkpoint"
+    );
+    assert_eq!(state.session.borrow().can_undo(), can_undo_before);
+
+    // A drag edits from the clamped display value (first tick just
+    // below the slider maximum), and one undo restores the stored
+    // out-of-range spec rather than the clamped display.
+    studio.invoke_slider_drag_started();
+    let tick = studio.get_sharpen_amount() - 0.1;
+    studio.invoke_filter_sharpen_changed(tick);
+    studio.invoke_slider_drag_ended();
+    let edited = spec_at(&state, sharpen_idx);
+    assert!((edited.strength - 2.9).abs() < 1e-6, "{edited:?}");
+    assert_eq!(edited.radius, 0, "amount drag preserves the stored radius");
+    assert!(state.session.borrow_mut().undo());
+    assert_eq!(
+        spec_at(&state, sharpen_idx),
+        loaded,
+        "undo restores the pre-drag stored spec"
+    );
+
+    // Blur radius 0 is likewise valid stored state (validate caps at
+    // 64 with no minimum) but below the panel minimum of 1.
+    app.invoke_select_layer(0);
+    app.invoke_apply_blur(2);
+    let blur_idx = find_kind(&state, FilterKind::GaussianBlur);
+    {
+        let mut session = state.session.borrow_mut();
+        session.canvas.document.layers[blur_idx].filter_spec = Some(FilterSpec::gaussian_blur(0));
+    }
+    let rev_before = state.session.borrow().current_revision();
+    app.invoke_select_layer(blur_idx as i32);
+    refresh_photo_with_state(&app, &state).expect("refresh clamped blur");
+    assert_eq!(studio.get_active_filter_kind(), "Gaussian Blur");
+    assert_eq!(
+        studio.get_blur_radius(),
+        1.0,
+        "panel shows the clamped slider minimum, not the stored 0"
+    );
+    assert_eq!(
+        spec_at(&state, blur_idx),
+        FilterSpec::gaussian_blur(0),
+        "stored blur radius survives selection/sync"
+    );
+    assert_eq!(state.session.borrow().current_revision(), rev_before);
+    studio.invoke_filter_blur_changed(4.0);
+    assert_eq!(spec_at(&state, blur_idx), FilterSpec::gaussian_blur(4));
+    assert!(state.session.borrow_mut().undo());
+    assert_eq!(spec_at(&state, blur_idx), FilterSpec::gaussian_blur(0));
+}
+
+#[test]
 fn release_frame_bench_gate() {
     let enforce = std::env::var("LOOM_FRAME_BENCH").ok().as_deref() == Some("enforce");
     let (w, h) = if enforce { (3840, 2160) } else { (640, 360) };

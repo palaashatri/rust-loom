@@ -357,10 +357,8 @@ pub fn clone_stamp_from_snapshot(
                 canvas.pixels[idx..idx + 4].copy_from_slice(&[0, 0, 0, 0]);
             } else {
                 let inv = 1.0 - src_a;
-                for c in 0..3 {
-                    canvas.pixels[idx + c] = ((sample[c] as f64 * src_a
-                        + canvas.pixels[idx + c] as f64 * dst_a * inv)
-                        / out_a)
+                for (c, dst) in canvas.pixels[idx..idx + 3].iter_mut().enumerate() {
+                    *dst = ((sample[c] as f64 * src_a + *dst as f64 * dst_a * inv) / out_a)
                         .round()
                         .clamp(0.0, 255.0) as u8;
                 }
