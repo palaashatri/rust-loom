@@ -315,17 +315,19 @@ fn emu_to_units(emu: i64) -> f32 {
 fn slide_notes_text(
     archive: &PackageArchive,
     slide_rels: &BTreeMap<String, (String, String)>,
-    slide_num: u64,
+    _slide_num: u64,
 ) -> String {
-    let linked = slide_rels
+    // Only the slide's own notesSlide relationship names its notes part.
+    // Guessing `notesSlide{slide_num}.xml` assigns another slide's notes
+    // whenever numbering is off by one (a notes-less first slide shifts
+    // every later notes part), so an unlinked slide has no notes.
+    let Some((target, _)) = slide_rels
         .values()
         .find(|(_, kind)| kind.ends_with("/notesSlide"))
-        .map(|(target, _)| target.clone());
-    let conventional = format!("ppt/notesSlides/notesSlide{slide_num}.xml");
-    let path = linked
-        .filter(|target| archive.get(target).is_some())
-        .unwrap_or(conventional);
-    let Some(xml) = archive.get(&path) else {
+    else {
+        return String::new();
+    };
+    let Some(xml) = archive.get(target) else {
         return String::new();
     };
     let xml = String::from_utf8_lossy(xml);

@@ -692,6 +692,56 @@ fn fallback_title_shape(id: u32, slide: &Slide, background: &str, sx: f32, sy: f
     )
 }
 
+/// Spreadsheet column letter for a series title reference: categories take
+/// column A, so series 0 is column B, series 1 is C, and so on.
+fn series_title_column(series_index: usize) -> String {
+    let mut n = series_index + 2;
+    let mut letters = Vec::new();
+    while n > 0 {
+        letters.push((b'A' + ((n - 1) % 26) as u8) as char);
+        n = (n - 1) / 26;
+    }
+    letters.into_iter().rev().collect()
+}
+
+/// Chart part XML for a Present slide.
+///
+/// `loom-objects` writes a series title as a bare `<c:tx><c:v>name</c:v></c:tx>`
+/// and a clustered bar grouping as `val="standard"`. PowerPoint tolerates
+/// both (and normalizes the grouping to `clustered` on resave), but readers
+/// keyed on `<c:tx>//<c:pt>/<c:v>` (python-pptx) read the series name as
+/// empty and reject `standard` for a bar chart. Normalize at this boundary:
+/// series titles become the standard `strRef`/`strCache` form (the form
+/// python-pptx itself writes, cache included because no embedded workbook
+/// is written), and bar grouping becomes `clustered`.
+fn present_chart_xml(chart: &loom_objects::chart::Chart) -> String {
+    let xml = loom_objects::chart_ooxml::chart_to_c_chart_xml(chart).replace(
+        "<c:grouping val=\"standard\"/>",
+        "<c:grouping val=\"clustered\"/>",
+    );
+    const TX_OPEN: &str = "<c:tx><c:v>";
+    const TX_CLOSE: &str = "</c:v></c:tx>";
+    let mut out = String::with_capacity(xml.len());
+    let mut rest = xml.as_str();
+    let mut series_index = 0usize;
+    while let Some(pos) = rest.find(TX_OPEN) {
+        let after = &rest[pos + TX_OPEN.len()..];
+        let Some(end) = after.find(TX_CLOSE) else {
+            break;
+        };
+        out.push_str(&rest[..pos]);
+        out.push_str(&format!(
+            "<c:tx><c:strRef><c:f>Sheet1!${}$1</c:f><c:strCache><c:ptCount val=\"1\"/><c:pt idx=\"0\"><c:v>{}</c:v></c:pt></c:strCache></c:strRef></c:tx>",
+            series_title_column(series_index),
+            &after[..end]
+        ));
+        series_index += 1;
+        rest = &after[end + TX_CLOSE.len()..];
+    }
+    out.push_str(rest);
+    out
+}
+
 /// PowerPoint transition element for a Loom transition, if one exists.
 fn transition_xml(kind: &TransitionKind) -> &'static str {
     match kind {
@@ -724,7 +774,28 @@ fn slide_xml(
     };
     let mut shapes = String::new();
     let mut next_id = 2u32;
-    if !has_title && !slide.title.trim().is_empty() {
+    // The fallback title placeholder carries `slide.title` only when no
+    // element already carries that text. Import derives `slide.title` from
+    // the first paragraph when a slide has no title placeholder (e.g. a
+    // text box), so emitting both would duplicate that shape in PowerPoint.
+    let title_text = slide.title.trim();
+    let title_carried_by_element = !title_text.is_empty()
+        && slide.elements.iter().any(|element| {
+            element.content.trim() == title_text
+                || element
+                    .content
+                    .lines()
+                    .next()
+                    .is_some_and(|line| line.trim() == title_text)
+                || element
+                    .runs
+                    .iter()
+                    .map(|run| run.text.as_str())
+                    .collect::<String>()
+                    .trim()
+                    == title_text
+        });
+    if !has_title && !title_carried_by_element && !title_text.is_empty() {
         shapes.push_str(&fallback_title_shape(next_id, slide, &background, sx, sy));
         next_id += 1;
     }
@@ -1056,7 +1127,7 @@ pub fn export_pptx(session: &PresentationSession) -> Result<Vec<u8>, String> {
                             "application/vnd.openxmlformats-officedocument.drawingml.chart+xml"
                                 .to_string(),
                         ),
-                        loom_objects::chart_ooxml::chart_to_c_chart_xml(&chart),
+                        present_chart_xml(&chart),
                     );
                 }
             }
