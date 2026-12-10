@@ -1,7 +1,7 @@
 // Loom Motion - Format Inspector
 import {
     LoomPanel, LoomSectionHeader, LoomSegmentedControl,
-    LoomIconButton, LoomToolbarSpacer
+    LoomIconButton, LoomToolbarSpacer, LoomToggle
 } from "foundation.slint";
 import { Theme } from "theme.slint";
 
@@ -111,10 +111,25 @@ export component MotionInspector inherits LoomPanel {
     in property <float> duration-secs: 10.0;
     in property <float> selected-keyframe-time: 0.0;
     in property <string> selected-keyframe-property: "";
+    in-out property <bool> wiggle-enabled: false;
+    in-out property <float> wiggle-frequency: 2.0;
+    in-out property <float> wiggle-amplitude: 20.0;
+    in-out property <int> wiggle-dimensions: 1;
+    in-out property <bool> handheld-enabled: false;
+    in-out property <float> handheld-amplitude: 12.0;
+    in-out property <float> handheld-frequency: 0.8;
+    in-out property <float> shutter-fraction: 0.0;
+    in-out property <float> shutter-samples: 4.0;
 
     callback toggle-expanded;
     callback transform-changed(string, float);
     callback edit-keyframe-time(string, float);
+    callback wiggle-changed(string, float);
+    callback wiggle-toggled(bool);
+    callback wiggle-dimensions-changed(int);
+    callback handheld-changed(string, float);
+    callback handheld-toggled(bool);
+    callback shutter-changed(string, float);
 
     width: root.expanded ? (root.compact-layout ? 240px : 304px) : 56px;
     title: root.expanded ? "Inspector" : "";
@@ -149,6 +164,16 @@ export component MotionInspector inherits LoomPanel {
                 clicked => { root.toggle-expanded(); }
             }
         }
+
+        Flickable {
+            vertical-stretch: 1;
+            interactive: true;
+            viewport-width: self.width;
+            viewport-height: max(self.height, inspector-content.preferred-height);
+
+            inspector-content := VerticalLayout {
+                width: parent.width;
+                spacing: Theme.tokens.space.md;
 
         if root.layer-detail != "" : HorizontalLayout {
             padding-left: Theme.tokens.space.xs;
@@ -247,6 +272,62 @@ export component MotionInspector inherits LoomPanel {
                     changed(val) => { root.opacity-val = val; root.transform-changed("opacity", val); }
                 }
             }
+
+            LoomSectionHeader { title: "WIGGLE"; }
+
+            LoomToggle {
+                label: "Wiggle";
+                checked: root.wiggle-enabled;
+                toggled(val) => { root.wiggle-enabled = val; root.wiggle-toggled(val); }
+            }
+
+            VerticalLayout {
+                spacing: Theme.tokens.space.xs;
+                HorizontalLayout {
+                    Text { text: "Dimensions"; font-size: Theme.tokens.typography.caption; color: Theme.palette().ink-secondary; }
+                }
+                LoomSegmentedControl {
+                    items: ["1D", "2D"];
+                    label: "Wiggle dimensions";
+                    current <=> root.wiggle-dimensions;
+                    enabled: root.wiggle-enabled;
+                    selected(idx) => { root.wiggle-dimensions-changed(idx); }
+                }
+            }
+
+            VerticalLayout {
+                spacing: Theme.tokens.space.xs;
+                HorizontalLayout {
+                    Text { text: "Frequency"; font-size: Theme.tokens.typography.caption; color: Theme.palette().ink-secondary; }
+                    LoomToolbarSpacer { }
+                    Text { text: (Math.round(root.wiggle-frequency * 10) / 10) + " Hz"; font-size: Theme.tokens.typography.caption; font-weight: 600; color: Theme.palette().ink; }
+                }
+                MotionRangeSlider {
+                    label: "Wiggle frequency";
+                    value: root.wiggle-frequency;
+                    minimum: 0.0;
+                    maximum: 10.0;
+                    enabled: root.wiggle-enabled;
+                    changed(val) => { root.wiggle-frequency = val; root.wiggle-changed("wiggle-frequency", val); }
+                }
+            }
+
+            VerticalLayout {
+                spacing: Theme.tokens.space.xs;
+                HorizontalLayout {
+                    Text { text: "Amplitude"; font-size: Theme.tokens.typography.caption; color: Theme.palette().ink-secondary; }
+                    LoomToolbarSpacer { }
+                    Text { text: Math.round(root.wiggle-amplitude) + " px"; font-size: Theme.tokens.typography.caption; font-weight: 600; color: Theme.palette().ink; }
+                }
+                MotionRangeSlider {
+                    label: "Wiggle amplitude";
+                    value: root.wiggle-amplitude;
+                    minimum: 0.0;
+                    maximum: 200.0;
+                    enabled: root.wiggle-enabled;
+                    changed(val) => { root.wiggle-amplitude = val; root.wiggle-changed("wiggle-amplitude", val); }
+                }
+            }
         }
 
         // Tab 1: Timing
@@ -285,6 +366,89 @@ export component MotionInspector inherits LoomPanel {
                 }
             }
 
+            LoomSectionHeader { title: "HANDHELD CAMERA"; }
+
+            LoomToggle {
+                label: "Handheld";
+                checked: root.handheld-enabled;
+                toggled(val) => { root.handheld-enabled = val; root.handheld-toggled(val); }
+            }
+
+            VerticalLayout {
+                spacing: Theme.tokens.space.xs;
+                HorizontalLayout {
+                    Text { text: "Amplitude"; font-size: Theme.tokens.typography.caption; color: Theme.palette().ink-secondary; }
+                    LoomToolbarSpacer { }
+                    Text { text: Math.round(root.handheld-amplitude) + " px"; font-size: Theme.tokens.typography.caption; font-weight: 600; color: Theme.palette().ink; }
+                }
+                MotionRangeSlider {
+                    label: "Handheld amplitude";
+                    value: root.handheld-amplitude;
+                    minimum: 0.0;
+                    maximum: 50.0;
+                    enabled: root.handheld-enabled;
+                    changed(val) => { root.handheld-amplitude = val; root.handheld-changed("handheld-amplitude", val); }
+                }
+            }
+
+            VerticalLayout {
+                spacing: Theme.tokens.space.xs;
+                HorizontalLayout {
+                    Text { text: "Frequency"; font-size: Theme.tokens.typography.caption; color: Theme.palette().ink-secondary; }
+                    LoomToolbarSpacer { }
+                    Text { text: (Math.round(root.handheld-frequency * 10) / 10) + " Hz"; font-size: Theme.tokens.typography.caption; font-weight: 600; color: Theme.palette().ink; }
+                }
+                MotionRangeSlider {
+                    label: "Handheld frequency";
+                    value: root.handheld-frequency;
+                    minimum: 0.0;
+                    maximum: 3.0;
+                    enabled: root.handheld-enabled;
+                    changed(val) => { root.handheld-frequency = val; root.handheld-changed("handheld-frequency", val); }
+                }
+            }
+
+            LoomSectionHeader { title: "SHUTTER (MOTION BLUR)"; }
+
+            VerticalLayout {
+                spacing: Theme.tokens.space.xs;
+                HorizontalLayout {
+                    Text { text: "Shutter"; font-size: Theme.tokens.typography.caption; color: Theme.palette().ink-secondary; }
+                    LoomToolbarSpacer { }
+                    Text { text: Math.round(root.shutter-fraction) + "%"; font-size: Theme.tokens.typography.caption; font-weight: 600; color: Theme.palette().ink; }
+                }
+                MotionRangeSlider {
+                    label: "Shutter fraction";
+                    value: root.shutter-fraction;
+                    minimum: 0.0;
+                    maximum: 100.0;
+                    changed(val) => { root.shutter-fraction = val; root.shutter-changed("shutter-fraction", val); }
+                }
+            }
+
+            VerticalLayout {
+                spacing: Theme.tokens.space.xs;
+                HorizontalLayout {
+                    Text { text: "Samples"; font-size: Theme.tokens.typography.caption; color: Theme.palette().ink-secondary; }
+                    LoomToolbarSpacer { }
+                    Text { text: Math.round(root.shutter-samples); font-size: Theme.tokens.typography.caption; font-weight: 600; color: Theme.palette().ink; }
+                }
+                MotionRangeSlider {
+                    label: "Shutter samples";
+                    value: root.shutter-samples;
+                    minimum: 1.0;
+                    maximum: 16.0;
+                    changed(val) => { root.shutter-samples = val; root.shutter-changed("shutter-samples", val); }
+                }
+            }
+
+            Text {
+                text: "Shutter averaging applies to PNG sequence and MP4 export; SVG frame export stays single-sample.";
+                wrap: word-wrap;
+                font-size: Theme.tokens.typography.micro;
+                color: Theme.palette().ink-secondary;
+            }
+
             LoomSectionHeader { title: "KEYFRAME"; }
 
             if root.selected-keyframe-property != "" : VerticalLayout {
@@ -317,6 +481,7 @@ export component MotionInspector inherits LoomPanel {
             }
         }
 
-        Rectangle { vertical-stretch: 1; background: transparent; }
+            }
+        }
     }
 }

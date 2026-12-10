@@ -6,6 +6,9 @@ use loom_package::manifest::{
 use loom_package::zip::{self, PackageArchive};
 use serde::{Deserialize, Serialize};
 
+pub mod procedural;
+pub use procedural::*;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Keyframe {
     pub time_secs: f32,
@@ -93,6 +96,8 @@ pub struct MotionLayer {
     pub scale_keys: Vec<Keyframe>,
     #[serde(default)]
     pub rotation_keys: Vec<Keyframe>,
+    #[serde(default)]
+    pub wiggle: LayerWiggleSettings,
 }
 
 impl MotionLayer {
@@ -112,6 +117,7 @@ impl MotionLayer {
             opacity_keys: Vec::new(),
             scale_keys: Vec::new(),
             rotation_keys: Vec::new(),
+            wiggle: LayerWiggleSettings::default(),
         }
     }
 
@@ -163,6 +169,10 @@ pub struct CompositionDocument {
     pub layers: Vec<MotionLayer>,
     #[serde(default)]
     pub active_layer_index: usize,
+    #[serde(default)]
+    pub shutter: ShutterSettings,
+    #[serde(default)]
+    pub handheld: HandheldSettings,
 }
 
 impl CompositionDocument {
@@ -176,6 +186,8 @@ impl CompositionDocument {
             duration_secs: 10.0,
             layers: Vec::new(),
             active_layer_index: 0,
+            shutter: ShutterSettings::default(),
+            handheld: HandheldSettings::default(),
         }
     }
 
@@ -389,11 +401,12 @@ impl MotionLayer {
             0.0
         };
         let visible = duration > 0.0 && local_time >= 0.0 && local_time < duration;
+        let (wiggle_dx, wiggle_dy) = self.wiggle.offset_at(f64::from(time_secs));
         LayerSample {
             id: self.id.clone(),
             name: self.name.clone(),
-            x: sample_keys(&self.position_x_keys, local_time, 0.0),
-            y: sample_keys(&self.position_y_keys, local_time, 0.0),
+            x: sample_keys(&self.position_x_keys, local_time, 0.0) + wiggle_dx,
+            y: sample_keys(&self.position_y_keys, local_time, 0.0) + wiggle_dy,
             opacity: sample_keys(&self.opacity_keys, local_time, 1.0).clamp(0.0, 1.0),
             scale: sample_keys(&self.scale_keys, local_time, 1.0).max(0.0),
             rotation: sample_keys(&self.rotation_keys, local_time, 0.0),
@@ -442,14 +455,20 @@ impl CompositionDocument {
         } else {
             0
         };
+        let (handheld_dx, handheld_dy) = self.handheld.offset_at(f64::from(time_secs));
+        let mut layers: Vec<LayerSample> = self
+            .layers
+            .iter()
+            .map(|layer| layer.sample(time_secs))
+            .collect();
+        for layer in &mut layers {
+            layer.x += handheld_dx;
+            layer.y += handheld_dy;
+        }
         CompositionFrame {
             time_secs,
             frame_index,
-            layers: self
-                .layers
-                .iter()
-                .map(|layer| layer.sample(time_secs))
-                .collect(),
+            layers,
         }
     }
 
@@ -1331,61 +1350,6 @@ pub fn calculate_path_headings(path: &[[f32; 2]]) -> Vec<f32> {
     headings
 }
 
-/// Procedural motion turbulence and organic wiggle generator parameters.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct WiggleConfig {
-    /// Jitter oscillation rate in hertz (cycles per second).
-    pub frequency_hz: f32,
-    /// Maximum displacement magnitude.
-    pub amplitude: f32,
-    /// Detail harmonic octaves (1 to 4).
-    pub octaves: u32,
-    /// Seed phase offset.
-    pub seed: u64,
-}
-
-impl Default for WiggleConfig {
-    fn default() -> Self {
-        Self {
-            frequency_hz: 2.0,
-            amplitude: 50.0,
-            octaves: 2,
-            seed: 42,
-        }
-    }
-}
-
-/// Generates 1D procedural harmonic organic jitter displacement for keyframed parameters.
-pub fn wiggle_1d(time_seconds: f64, config: &WiggleConfig) -> f32 {
-    let mut total = 0.0f32;
-    let mut freq = config.frequency_hz;
-    let mut amp = config.amplitude;
-    let seed_phase = (config.seed as f32 * 1.6180339) % (2.0 * std::f32::consts::PI);
-
-    let octaves = config.octaves.clamp(1, 4);
-    for octave in 0..octaves {
-        let t = time_seconds as f32 * freq * 2.0 * std::f32::consts::PI
-            + seed_phase
-            + (octave as f32 * 1.7);
-        total += t.sin() * amp;
-        freq *= 2.0;
-        amp *= 0.5;
-    }
-    total
-}
-
-/// Generates 2D procedural organic position jitter displacement (dx, dy).
-pub fn wiggle_2d(
-    time_seconds: f64,
-    config_x: &WiggleConfig,
-    config_y: &WiggleConfig,
-) -> (f32, f32) {
-    (
-        wiggle_1d(time_seconds, config_x),
-        wiggle_1d(time_seconds, config_y),
-    )
-}
-
 /// Spring overshoot and inertial bounce damping parameters for keyframe arrivals.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InertialBounceConfig {
@@ -1525,133 +1489,6 @@ pub fn step_particles(
     particles.len()
 }
 
-/// Produces the sub-frame sample times (seconds relative to the current frame time, all < 0,
-/// i.e. trailing the frame) used to accumulate one motion-blurred frame, given shutter angle
-/// in degrees (360 = full frame exposure), fps, and samples-per-frame count (>=1).
-/// Sample i = -(i / samples) * (angle/360)/fps seconds for i in 0..samples.
-///
-/// Returns an empty vector when `fps <= 0` or non-finite, when `angle_degrees` is outside
-/// `(0, 360]` (including non-finite), or when `samples == 0`.
-pub fn shutter_sample_offsets(angle_degrees: f64, fps: f64, samples: usize) -> Vec<f64> {
-    let angle_ok = angle_degrees > 0.0 && angle_degrees <= 360.0;
-    let fps_ok = fps.is_finite() && fps > 0.0;
-    if !angle_ok || !fps_ok || samples == 0 {
-        return Vec::new();
-    }
-    (0..samples)
-        .map(|i| -(i as f64 / samples as f64) * (angle_degrees / 360.0) / fps)
-        .collect()
-}
-
-/// Averages N sampled transform positions into one accumulated blur position (simple mean).
-/// An empty input yields `(0.0, 0.0)`.
-pub fn accumulate_motion_samples(positions: &[(f32, f32)]) -> (f32, f32) {
-    if positions.is_empty() {
-        return (0.0, 0.0);
-    }
-    let count = positions.len() as f32;
-    let sum_x: f32 = positions.iter().map(|position| position.0).sum();
-    let sum_y: f32 = positions.iter().map(|position| position.1).sum();
-    (sum_x / count, sum_y / count)
-}
-
-/// Handheld camera simulation parameters.
-#[derive(Debug, Clone, PartialEq)]
-pub struct HandheldConfig {
-    /// Maximum positional offset magnitude in pixels at amplitude 1.
-    pub amplitude_px: f32,
-    /// Low-frequency sway rate Hz.
-    pub sway_hz: f32,
-    /// Higher-frequency jitter rate Hz.
-    pub jitter_hz: f32,
-    /// Fraction of jitter vs sway in [0, 1].
-    pub jitter_mix: f32,
-}
-
-impl Default for HandheldConfig {
-    fn default() -> Self {
-        Self {
-            amplitude_px: 12.0,
-            sway_hz: 0.8,
-            jitter_hz: 4.5,
-            jitter_mix: 0.35,
-        }
-    }
-}
-
-/// Per-seed phase offset in radians `[0, 2*pi)` for one handheld shake channel, derived by
-/// integer hashing (SplitMix64-style finalizer) so identical seeds always produce identical
-/// motion without an RNG crate.
-fn handheld_channel_phase(seed: u64, channel: u64) -> f32 {
-    let mut hash = seed ^ channel.wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    hash ^= hash >> 30;
-    hash = hash.wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    hash ^= hash >> 27;
-    hash = hash.wrapping_mul(0x94D0_49BB_1331_11EB);
-    hash ^= hash >> 31;
-    (hash >> 40) as f32 / (1u64 << 24) as f32 * 2.0 * std::f32::consts::PI
-}
-
-/// Computes the layered handheld offset at time `t` seconds for `seed`: two phase-shifted
-/// sines per axis (sway + jitter) with per-seed phase offsets derived from integer hashing;
-/// deterministic. Returns `(dx, dy)` each bounded by `+-amplitude_px`.
-///
-/// Non-finite times and non-positive amplitudes yield `(0.0, 0.0)`; negative rates are
-/// treated as zero and `jitter_mix` is clamped to `[0, 1]`.
-pub fn calculate_handheld_offset(t: f64, seed: u64, config: &HandheldConfig) -> (f32, f32) {
-    let amplitude = config.amplitude_px.max(0.0);
-    if !t.is_finite() || amplitude == 0.0 {
-        return (0.0, 0.0);
-    }
-    let sway_hz = config.sway_hz.max(0.0);
-    let jitter_hz = config.jitter_hz.max(0.0);
-    let jitter_mix = config.jitter_mix.clamp(0.0, 1.0);
-    let sway_weight = 1.0 - jitter_mix;
-
-    let time = t as f32;
-    let two_pi = 2.0 * std::f32::consts::PI;
-    let sway_angle = two_pi * sway_hz * time;
-    let jitter_angle = two_pi * jitter_hz * time;
-
-    let dx_raw = sway_weight * (sway_angle + handheld_channel_phase(seed, 0)).sin()
-        + jitter_mix * (jitter_angle + handheld_channel_phase(seed, 1)).sin();
-    let dy_raw = sway_weight * (sway_angle + handheld_channel_phase(seed, 2)).sin()
-        + jitter_mix * (jitter_angle + handheld_channel_phase(seed, 3)).sin();
-
-    (
-        (dx_raw * amplitude).clamp(-amplitude, amplitude),
-        (dy_raw * amplitude).clamp(-amplitude, amplitude),
-    )
-}
-
-/// Convenience: samples offsets across `[start, end]` at uniform `dt` producing a `Vec` of
-/// `(t, dx, dy)` with sample times `t_i = start + i * dt`. The end time is included only
-/// when `(end - start)` lands exactly on a `dt` multiple; otherwise sampling stops at the
-/// last interior sample. Returns an empty vector unless `dt > 0` and `end >= start`
-/// (both finite).
-pub fn handheld_offset_track(
-    start: f64,
-    end: f64,
-    dt: f64,
-    seed: u64,
-    config: &HandheldConfig,
-) -> Vec<(f64, f32, f32)> {
-    if !dt.is_finite() || dt <= 0.0 || !start.is_finite() || !end.is_finite() || end < start {
-        return Vec::new();
-    }
-    let steps = ((end - start) / dt).floor().max(0.0) as u64;
-    let mut track = Vec::new();
-    for i in 0..=steps {
-        let t = start + i as f64 * dt;
-        if t > end {
-            break;
-        }
-        let (dx, dy) = calculate_handheld_offset(t, seed, config);
-        track.push((t, dx, dy));
-    }
-    track
-}
-
 /// A sampled 2D layer transform used for hierarchy resolution.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct SampledTransform {
@@ -1703,9 +1540,10 @@ pub fn resolve_world_transform(chain: &[SampledTransform]) -> SampledTransform {
 /// the same defaults as [`MotionLayer::sample`] (origin, unit scale, zero rotation).
 pub fn sample_layer_transform(layer: &MotionLayer, time_secs: f32) -> SampledTransform {
     let local_time = time_secs - layer.start_time;
+    let (wiggle_dx, wiggle_dy) = layer.wiggle.offset_at(f64::from(time_secs));
     SampledTransform {
-        x: sample_keys(&layer.position_x_keys, local_time, 0.0),
-        y: sample_keys(&layer.position_y_keys, local_time, 0.0),
+        x: sample_keys(&layer.position_x_keys, local_time, 0.0) + wiggle_dx,
+        y: sample_keys(&layer.position_y_keys, local_time, 0.0) + wiggle_dy,
         scale: sample_keys(&layer.scale_keys, local_time, 1.0).max(0.0),
         rotation_degrees: sample_keys(&layer.rotation_keys, local_time, 0.0),
     }
