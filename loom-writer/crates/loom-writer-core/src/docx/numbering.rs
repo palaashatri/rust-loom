@@ -295,6 +295,31 @@ pub(super) fn resolve_num_id_list_style(
     }
 }
 
+/// The nesting level a builtin list style name carries: `ListBullet` and
+/// `ListNumber` are level 0, `ListBullet2`/`List Number 2` level 1, and so
+/// on. python-docx and Pages encode nesting this way (a distinct
+/// single-level `numId` per level, paragraph `w:ilvl` still 0), so the
+/// suffix is the level the style-linked numbering resolves to. `None` for
+/// styles that carry no level (`ListParagraph` and everything else).
+pub(super) fn list_level_from_style_id(style_id: &str) -> Option<u8> {
+    let normalized: String = style_id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .flat_map(|c| c.to_lowercase())
+        .collect();
+    let rest = normalized
+        .strip_prefix("listbullet")
+        .or_else(|| normalized.strip_prefix("listnumber"))?;
+    if rest.is_empty() {
+        return Some(0);
+    }
+    let level = rest.parse::<u32>().ok()?;
+    if level == 0 {
+        return None;
+    }
+    Some((level - 1).min(u32::from(crate::list_levels::MAX_LIST_LEVEL)) as u8)
+}
+
 /// Resolves `<w:numPr>` inherited from a paragraph style (`word/styles.xml`),
 /// following `<w:basedOn>` chains up to 16 hops.
 pub(super) fn resolve_style_num_pr(
@@ -344,6 +369,14 @@ pub(super) fn resolve_style_num_pr(
                             resolve_abstract_level_for_pstyle(archive, &num_id, &current_id)
                         })
                         .unwrap_or(0);
+                    // A single-level abstract resolves to ilvl 0 for every
+                    // builtin level (ListBullet2 included); the style
+                    // suffix carries the nesting in that encoding.
+                    let ilvl = if ilvl == 0 {
+                        list_level_from_style_id(&current_id).unwrap_or(0)
+                    } else {
+                        ilvl
+                    };
                     return Some((num_id, ilvl));
                 }
             }

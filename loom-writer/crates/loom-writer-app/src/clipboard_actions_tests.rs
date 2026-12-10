@@ -460,6 +460,97 @@ fn contrast_ratio(left: [u8; 3], right: [u8; 3]) -> f64 {
     (left.max(right) + 0.05) / (left.min(right) + 0.05)
 }
 
+#[test]
+fn copy_emits_html_link_for_a_selected_hyperlink() {
+    let mut document = loom_writer_core::WriterDocument::new("copy-link", "Copy link");
+    document.blocks = vec![loom_writer_core::RichBlock::new(
+        1,
+        "paragraph",
+        "See Example now",
+    )];
+    document
+        .set_hyperlink(1, 4..11, "https://example.com/path", Some("Tip".into()))
+        .expect("link applies");
+    let (app, state) = cut_test_app(document);
+    app.invoke_selection_changed(0, 15);
+
+    let mut captured = None;
+    super::copy_action_with(&app, &state, |data| {
+        captured = Some(data.clone());
+        Ok::<(), String>(())
+    });
+    let captured = captured.expect("copy writes the clipboard");
+    assert_eq!(captured.plain_text.as_deref(), Some("See Example now"));
+    assert_eq!(
+        captured.html.as_deref(),
+        Some("See <a href=\"https://example.com/path\" title=\"Tip\">Example</a> now")
+    );
+}
+
+#[test]
+fn copy_without_a_selected_hyperlink_stays_plain_only() {
+    let mut document = loom_writer_core::WriterDocument::new("copy-plain", "Copy plain");
+    document.blocks = vec![loom_writer_core::RichBlock::new(
+        1,
+        "paragraph",
+        "See Example now",
+    )];
+    document
+        .set_hyperlink(1, 4..11, "https://example.com/path", None)
+        .expect("link applies");
+    let (app, state) = cut_test_app(document);
+    app.invoke_selection_changed(12, 15);
+
+    let mut captured = None;
+    super::copy_action_with(&app, &state, |data| {
+        captured = Some(data.clone());
+        Ok::<(), String>(())
+    });
+    let captured = captured.expect("copy writes the clipboard");
+    assert_eq!(captured.plain_text.as_deref(), Some("now"));
+    assert_eq!(captured.html, None);
+}
+
+#[test]
+fn paste_html_with_a_link_recreates_the_hyperlink_span() {
+    let _clipboard = MockClipboardGuard::new();
+    let mut document = loom_writer_core::WriterDocument::new("paste-link", "Paste link");
+    document.blocks = vec![loom_writer_core::RichBlock::new(
+        1,
+        "paragraph",
+        "Start end",
+    )];
+    let (app, state) = cut_test_app(document);
+    app.invoke_selection_changed(6, 6);
+    write_clipboard(&ClipboardData {
+        plain_text: Some("See Example".into()),
+        html: Some(
+            "See <a href=\"https://example.com/path?a=1&amp;b=2\" title=\"Tip\">Example</a>".into(),
+        ),
+        ..Default::default()
+    })
+    .expect("seed the clipboard");
+
+    super::paste_action(&app, &state);
+
+    let pasted = state.current.borrow().clone();
+    assert_eq!(pasted.editor_text(), "Start See Exampleend");
+    let block_id = pasted.blocks[0].id;
+    let span = pasted
+        .hyperlinks
+        .at(block_id, 10)
+        .expect("the pasted link covers Example");
+    assert_eq!(
+        &pasted.blocks[0].text.as_str()[span.start..span.end],
+        "Example"
+    );
+    assert_eq!(
+        span.link.target,
+        loom_objects::HyperlinkTarget::Url("https://example.com/path?a=1&b=2".into())
+    );
+    assert_eq!(span.link.tooltip.as_deref(), Some("Tip"));
+}
+
 #[path = "clipboard_actions_cut_tests.rs"]
 mod cut_tests;
 #[path = "clipboard_table_interop_tests.rs"]

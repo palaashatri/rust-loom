@@ -8,6 +8,7 @@ use loom_text::{Alignment, CharacterStyle, FontWeight, ParagraphDirection, Parag
 
 use super::comments::{self, Anchor, CommentPlan};
 use super::footnotes::{ExportPlan as FootnoteExportPlan, InlineReference as FootnoteReference};
+use super::hyperlink_export::HyperlinkExport;
 use super::inline_style::docx_rgb;
 use super::package::{
     DEFAULT_LINE_TWIPS, DEFAULT_SPACE_AFTER_TWIPS, SANS_FAMILY, STYLE_LIST, STYLE_QUOTE,
@@ -29,6 +30,8 @@ pub(super) struct Body {
     pub charts: Vec<(usize, String)>,
     /// The pictures embedded in the body, in order.
     pub images: Vec<BodyImage>,
+    /// External hyperlink relationships `(rId, url)`, in first-use order.
+    pub hyperlinks: Vec<(String, String)>,
 }
 
 /// A picture part of the package.
@@ -141,6 +144,7 @@ pub(super) fn build(
     header_references: &str,
     header_settings: &str,
 ) -> Result<Body, String> {
+    let hyperlink_export = HyperlinkExport::plan(doc);
     let geometry = Geometry::of(doc);
     let tables: Vec<Option<Table>> = doc
         .blocks
@@ -372,8 +376,11 @@ pub(super) fn build(
             block,
             index,
             &doc.blocks,
-            plan.anchors_for(block.id),
-            footnotes.references_for(block.id),
+            ParagraphContentSources {
+                anchors: plan.anchors_for(block.id),
+                footnotes: footnotes.references_for(block.id),
+                hyperlinks: &hyperlink_export,
+            },
             doc.tracked_changes.revisions(),
             &paragraph_format_ids,
         ));
@@ -386,6 +393,7 @@ pub(super) fn build(
         numbered_lists,
         charts,
         images,
+        hyperlinks: hyperlink_export.rels,
     })
 }
 
@@ -1012,8 +1020,11 @@ fn deleted_paragraph_mark_xml(block: &RichBlock, revision: &RevisionRecord) -> S
         &first,
         0,
         std::slice::from_ref(&first),
-        &[],
-        &[],
+        ParagraphContentSources {
+            anchors: &[],
+            footnotes: &[],
+            hyperlinks: &HyperlinkExport::default(),
+        },
         &[],
         &[],
     ));
@@ -1032,8 +1043,11 @@ fn deleted_paragraph_mark_xml(block: &RichBlock, revision: &RevisionRecord) -> S
         &second,
         0,
         std::slice::from_ref(&second),
-        &[],
-        &[],
+        ParagraphContentSources {
+            anchors: &[],
+            footnotes: &[],
+            hyperlinks: &HyperlinkExport::default(),
+        },
         &[],
         &[],
     ));
@@ -1179,17 +1193,28 @@ fn paragraph_mark_revisions<'a>(
         .collect()
 }
 
+/// The per-paragraph sources `paragraph_content` cuts runs at.
+struct ParagraphContentSources<'a> {
+    anchors: &'a [Anchor],
+    footnotes: &'a [FootnoteReference],
+    hyperlinks: &'a HyperlinkExport,
+}
+
 /// The runs of a block. The text is cut at style, comment, footnote, and
 /// revision boundaries so each generated run has one stable set of properties.
 fn paragraph_content(
     block: &RichBlock,
     block_index: usize,
     blocks: &[RichBlock],
-    anchors: &[Anchor],
-    footnotes: &[FootnoteReference],
+    sources: ParagraphContentSources<'_>,
     all_revisions: &[RevisionRecord],
     paragraph_format_ids: &[u64],
 ) -> String {
+    let ParagraphContentSources {
+        anchors,
+        footnotes,
+        hyperlinks,
+    } = sources;
     let text = block.text.as_str();
     let revisions =
         paragraph_revision_segments(block_index, blocks, all_revisions, paragraph_format_ids);
@@ -1199,7 +1224,14 @@ fn paragraph_content(
         .iter()
         .flat_map(|run| [run.start, run.end])
         .chain(anchors.iter().flat_map(|anchor| [anchor.start, anchor.end]))
-        .chain(footnotes.iter().map(|reference| reference.offset));
+        .chain(footnotes.iter().map(|reference| reference.offset))
+        .chain(
+            hyperlinks
+                .segments
+                .iter()
+                .filter(|segment| segment.block_id == block.id)
+                .flat_map(|segment| [segment.start, segment.end]),
+        );
     cuts.extend(boundaries.filter(|&at| at <= text.len() && text.is_char_boundary(at)));
     for (revision, start, end, payload_offset) in revisions.iter().copied() {
         cuts.extend([start, end]);
@@ -1277,6 +1309,13 @@ fn paragraph_content(
             })
             .map(|(revision, start, _, payload_offset)| (revision, payload_offset + at - start));
         let tracked = insertion.is_some() || formatting.is_some();
+        // Each run piece inside a hyperlink span gets its own
+        // `<w:hyperlink>` wrapper; adjacent pieces of one span reimport as
+        // one coalesced span.
+        let hyperlink = hyperlinks.segment_at(block.id, at);
+        if let Some(segment) = hyperlink {
+            out.push_str(&segment.open_tag);
+        }
         push_revision_run(
             &mut out,
             &props,
@@ -1286,6 +1325,9 @@ fn paragraph_content(
             size,
             tracked,
         );
+        if hyperlink.is_some() {
+            out.push_str("</w:hyperlink>");
+        }
         if insertion.is_some_and(|(_, _, end, _)| end == next) {
             out.push_str("</w:ins>");
             open_insertion = None;
@@ -1433,8 +1475,12 @@ fn cell_content(
         &block,
         0,
         std::slice::from_ref(&block),
-        &[],
-        sources.footnotes,
+        ParagraphContentSources {
+            anchors: &[],
+            footnotes: sources.footnotes,
+            // Cell text offsets are cell-local; hyperlink spans are block-global.
+            hyperlinks: &HyperlinkExport::default(),
+        },
         &local_revisions,
         &[],
     )

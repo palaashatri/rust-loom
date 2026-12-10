@@ -20,8 +20,10 @@ use crate::{
 };
 
 mod complex_script;
+mod hyperlink;
 mod inspect_warnings;
 mod page_setup;
+mod run_content;
 mod run_style;
 mod table;
 use table::parse_table;
@@ -230,7 +232,7 @@ pub fn import_docx(docx_bytes: &[u8]) -> Result<WriterDocument, String> {
         .and_then(extract_core_title)
         .unwrap_or_else(|| "Untitled Document".to_string());
 
-    let (blocks, references, revisions, block_formats, comment_anchors) =
+    let (blocks, references, revisions, block_formats, comment_anchors, hyperlink_spans) =
         parse_document_body_and_references(xml, Some(&archive))?;
     let document = roxmltree::Document::parse(xml)
         .map_err(|error| format!("invalid DOCX document.xml: {error}"))?;
@@ -254,6 +256,9 @@ pub fn import_docx(docx_bytes: &[u8]) -> Result<WriterDocument, String> {
     doc.blocks = blocks;
     doc.footnotes = footnotes;
     doc.comments = comments;
+    for span in hyperlink_spans {
+        doc.hyperlinks.set(span);
+    }
     // A header/footer needs room from the page edge. Word and LibreOffice
     // happily author smaller margins; widening the margin to the model
     // minimum preserves the header text (and every body block) instead of
@@ -303,7 +308,7 @@ pub fn parse_document_body_with_archive(
     xml: &str,
     archive: Option<&PackageArchive>,
 ) -> Result<Vec<RichBlock>, String> {
-    parse_document_body_and_references(xml, archive).map(|(blocks, _, _, _, _)| blocks)
+    parse_document_body_and_references(xml, archive).map(|(blocks, _, _, _, _, _)| blocks)
 }
 
 type ParsedDocumentBody = (
@@ -312,6 +317,7 @@ type ParsedDocumentBody = (
     Vec<RevisionRecord>,
     std::collections::BTreeMap<u64, RevisionBlockFormatChange>,
     Vec<super::comments_import::CommentAnchor>,
+    Vec<crate::hyperlinks::HyperlinkSpan>,
 );
 
 fn parse_document_body_and_references(
@@ -343,6 +349,7 @@ fn parse_document_body_and_references(
     let mut revisions: Vec<RevisionRecord> = Vec::new();
     let mut block_formats = std::collections::BTreeMap::new();
     let mut comment_anchors = Vec::new();
+    let mut hyperlink_spans = Vec::new();
     let mut cursor = 0usize;
     let mut next_id = 1u64;
 
@@ -378,6 +385,7 @@ fn parse_document_body_and_references(
                 let mut local_references = Vec::new();
                 let mut local_revisions = Vec::new();
                 let mut local_paragraph_formats = Vec::new();
+                let mut local_hyperlinks = Vec::new();
                 if let Some((block_opt, next_cursor)) = parse_paragraph(
                     body_xml,
                     p_abs,
@@ -389,9 +397,11 @@ fn parse_document_body_and_references(
                         revisions: &mut local_revisions,
                         paragraph_formats: &mut local_paragraph_formats,
                         comment_anchors: &mut comment_anchors,
+                        hyperlinks: &mut local_hyperlinks,
                     },
                 )? {
                     if let Some(block) = block_opt {
+                        hyperlink_spans.extend(local_hyperlinks);
                         references.extend(local_references.into_iter().map(|reference| {
                             FootnoteReference {
                                 ooxml_id: reference.ooxml_id,
@@ -509,6 +519,7 @@ fn parse_document_body_and_references(
         revisions,
         block_formats,
         comment_anchors,
+        hyperlink_spans,
     ))
 }
 
@@ -721,12 +732,26 @@ fn revision_markup(node: Node<'_, '_>, kind: RevisionKind) -> Result<RevisionMar
 fn collect_revision_runs<'a, 'input>(
     node: Node<'a, 'input>,
     context: Option<RevisionMarkup>,
-    runs: &mut Vec<(Node<'a, 'input>, Option<RevisionMarkup>)>,
+    hyperlink_context: Option<hyperlink::LocalHyperlink>,
+    runs: &mut Vec<(
+        Node<'a, 'input>,
+        Option<RevisionMarkup>,
+        Option<hyperlink::LocalHyperlink>,
+    )>,
 ) -> Result<(), String> {
     if node.is_element() && node.tag_name().namespace() == Some(W_NS) {
         let name = node.tag_name().name();
         if name == "r" {
-            runs.push((node, context));
+            runs.push((node, context, hyperlink_context));
+            return Ok(());
+        }
+        if name == "hyperlink" {
+            let linked = hyperlink::LocalHyperlink::from_node(node);
+            for child in node.children() {
+                if child.is_element() {
+                    collect_revision_runs(child, context.clone(), Some(linked.clone()), runs)?;
+                }
+            }
             return Ok(());
         }
         if name == "ins" || name == "del" {
@@ -744,7 +769,12 @@ fn collect_revision_runs<'a, 'input>(
             let markup = revision_markup(node, kind)?;
             let count = runs.len();
             for child in node.children() {
-                collect_revision_runs(child, Some(markup.clone()), runs)?;
+                collect_revision_runs(
+                    child,
+                    Some(markup.clone()),
+                    hyperlink_context.clone(),
+                    runs,
+                )?;
             }
             if runs.len() == count {
                 return Err("DOCX tracked change has no supported text runs".into());
@@ -766,7 +796,7 @@ fn collect_revision_runs<'a, 'input>(
     }
     for child in node.children() {
         if child.is_element() {
-            collect_revision_runs(child, context.clone(), runs)?;
+            collect_revision_runs(child, context.clone(), hyperlink_context.clone(), runs)?;
         }
     }
     Ok(())
@@ -785,14 +815,28 @@ fn has_paragraph_properties_ancestor(node: Node<'_, '_>) -> bool {
 
 fn parse_run_properties(properties: Node<'_, '_>) -> Result<CharacterStyle, String> {
     let mut style = CharacterStyle::default();
+    // Explicit `w:b`/`w:i` presence (even `w:val="0"`) wins over a
+    // Pages-style font-name suffix such as "Cambria Bold"; see `run_style`.
+    let mut has_bold_flag = false;
+    let mut has_italic_flag = false;
     let elements = properties.children().filter(Node::is_element);
     for property in elements {
         if property.tag_name().namespace() != Some(W_NS) {
             continue;
         }
         match property.tag_name().name() {
-            "b" if xml_property_is_enabled(property) => style.weight = FontWeight::Bold,
-            "i" if xml_property_is_enabled(property) => style.italic = true,
+            "b" => {
+                has_bold_flag = true;
+                if xml_property_is_enabled(property) {
+                    style.weight = FontWeight::Bold;
+                }
+            }
+            "i" => {
+                has_italic_flag = true;
+                if xml_property_is_enabled(property) {
+                    style.italic = true;
+                }
+            }
             "u" if xml_property_is_enabled(property) => style.underline = true,
             "strike" if xml_property_is_enabled(property) => style.strikethrough = true,
             // The *Cs suffixes style complex scripts. They are modeled on
@@ -851,6 +895,7 @@ fn parse_run_properties(properties: Node<'_, '_>) -> Result<CharacterStyle, Stri
             _ => {}
         }
     }
+    run_style::apply_font_name_style_cues(&mut style, has_bold_flag, has_italic_flag);
     Ok(style)
 }
 
@@ -1061,15 +1106,30 @@ fn append_local_revision(
     Ok(())
 }
 
+/// The accumulated outputs of `parse_paragraph_runs`.
+struct ParagraphRunOutput<'a> {
+    text: &'a mut String,
+    runs: &'a mut Vec<StyleRun>,
+    footnotes: &'a mut Vec<LocalFootnoteReference>,
+    revisions: &'a mut Vec<LocalRevision>,
+    hyperlinks: &'a mut Vec<crate::hyperlinks::HyperlinkSpan>,
+}
+
 fn parse_paragraph_runs(
     paragraph_xml: &str,
     root_tag: &str,
     kind: &str,
-    text: &mut String,
-    runs: &mut Vec<StyleRun>,
-    footnotes: &mut Vec<LocalFootnoteReference>,
-    revisions: &mut Vec<LocalRevision>,
+    block_id: u64,
+    rels: &std::collections::BTreeMap<String, String>,
+    output: ParagraphRunOutput<'_>,
 ) -> Result<(), String> {
+    let ParagraphRunOutput {
+        text,
+        runs,
+        footnotes,
+        revisions,
+        hyperlinks,
+    } = output;
     let wrapped = format!("{root_tag}<w:body>{paragraph_xml}</w:body></w:document>");
     let document = roxmltree::Document::parse(&wrapped)
         .map_err(|error| format!("invalid DOCX paragraph XML: {error}"))?;
@@ -1079,9 +1139,9 @@ fn parse_paragraph_runs(
         .find(|node| node.has_tag_name((W_NS, "p")))
         .ok_or_else(|| "DOCX paragraph element is missing".to_string())?;
     let mut revision_runs = Vec::new();
-    collect_revision_runs(paragraph, None, &mut revision_runs)?;
+    collect_revision_runs(paragraph, None, None, &mut revision_runs)?;
     let prefix_len = root_tag.len() + "<w:body>".len();
-    for (run, context) in revision_runs {
+    for (run, context, hyperlink_context) in revision_runs {
         let range = run.range();
         let start = range
             .start
@@ -1104,7 +1164,7 @@ fn parse_paragraph_runs(
         {
             return Err("DOCX delText appears outside a deletion revision".into());
         }
-        let (run_text, references) = parse_run_content(run_xml)?;
+        let (run_text, references) = run_content::parse_run_content(run_xml)?;
         if !references.is_empty() && (context.is_some() || format_revision.is_some()) {
             return Err("tracked DOCX footnote references are not supported".into());
         }
@@ -1138,6 +1198,13 @@ fn parse_paragraph_runs(
         );
         text.push_str(&run_text);
         let end = text.len();
+        if end > start {
+            if let Some(local) = hyperlink_context.as_ref() {
+                if let Some(span) = local.resolve(block_id, start..end, rels) {
+                    hyperlink::push_span(hyperlinks, span);
+                }
+            }
+        }
         if end > start && current_style != CharacterStyle::default() {
             runs.push(StyleRun {
                 start,
@@ -1206,6 +1273,7 @@ struct ParagraphOutput<'a> {
     revisions: &'a mut Vec<RevisionRecord>,
     paragraph_formats: &'a mut Vec<LocalParagraphFormatChange>,
     comment_anchors: &'a mut Vec<super::comments_import::CommentAnchor>,
+    hyperlinks: &'a mut Vec<crate::hyperlinks::HyperlinkSpan>,
 }
 
 /// Parses a single `<w:p>...</w:p>` block.
@@ -1222,6 +1290,7 @@ fn parse_paragraph(
         revisions,
         paragraph_formats,
         comment_anchors,
+        hyperlinks,
     } = output;
     let Some(tag_open_end) = xml[start..].find('>') else {
         return Ok(None);
@@ -1337,6 +1406,19 @@ fn parse_paragraph(
             let num_id_pos = num_snippet.find("<w:numId")?;
             extract_attribute_value(&num_snippet[num_id_pos..], "w:val")
         });
+    let paragraph_style_id =
+        paragraph_properties
+            .current_xml
+            .find("<w:pStyle")
+            .and_then(|pstyle_pos| {
+                extract_attribute_value(&paragraph_properties.current_xml[pstyle_pos..], "w:val")
+            });
+    // Builtin level styles (ListBullet2, "List Bullet 2", ...) carry their
+    // nesting in the suffix; a direct ilvl of 0 against their single-level
+    // numId would flatten it, so a positive suffix level wins over 0.
+    let style_list_level = paragraph_style_id
+        .as_deref()
+        .and_then(super::numbering::list_level_from_style_id);
     let resolved_num_pr = match direct_num_id.as_deref() {
         Some("0") => {
             if crate::list_levels::is_list_kind(&kind) {
@@ -1346,15 +1428,17 @@ fn parse_paragraph(
             paragraph_style.list_level = 0;
             None
         }
-        Some(num_id) => Some((num_id.to_string(), direct_ilvl.unwrap_or(0))),
-        None => paragraph_properties
-            .current_xml
-            .find("<w:pStyle")
-            .and_then(|pstyle_pos| {
-                extract_attribute_value(&paragraph_properties.current_xml[pstyle_pos..], "w:val")
-            })
+        Some(num_id) => Some((
+            num_id.to_string(),
+            direct_ilvl
+                .filter(|ilvl| *ilvl > 0)
+                .or(style_list_level)
+                .unwrap_or(0),
+        )),
+        None => paragraph_style_id
+            .as_deref()
             .and_then(|style_id| {
-                archive.and_then(|arch| super::numbering::resolve_style_num_pr(arch, &style_id))
+                archive.and_then(|arch| super::numbering::resolve_style_num_pr(arch, style_id))
             })
             .map(|(num_id, style_ilvl)| (num_id, direct_ilvl.unwrap_or(style_ilvl))),
     };
@@ -1368,24 +1452,39 @@ fn parse_paragraph(
         }
     }
 
-    // A list item's nesting is the numbering level Word stores as `w:ilvl`.
+    // A list item's nesting is the numbering level Word stores as `w:ilvl`;
+    // a style-suffix level already resolved above is never flattened back
+    // to a direct ilvl of 0.
     if crate::list_levels::is_list_kind(&kind) {
-        if let Some(ilvl) = direct_ilvl {
+        if let Some(ilvl) = direct_ilvl.filter(|ilvl| *ilvl > 0) {
             paragraph_style.list_level = ilvl;
+        } else if paragraph_style.list_level == 0 {
+            if let Some(ilvl) = style_list_level {
+                paragraph_style.list_level = ilvl;
+            }
         }
     }
 
     let mut text = String::new();
     let mut runs = Vec::new();
     let mut local_revisions = Vec::new();
+    let hyperlink_rels = archive
+        .and_then(|archive| archive.get("word/_rels/document.xml.rels"))
+        .map(|bytes| parse_rels(&String::from_utf8_lossy(bytes)))
+        .unwrap_or_default();
     parse_paragraph_runs(
         p_xml,
         root_tag,
         &kind,
-        &mut text,
-        &mut runs,
-        footnotes,
-        &mut local_revisions,
+        id,
+        &hyperlink_rels,
+        ParagraphRunOutput {
+            text: &mut text,
+            runs: &mut runs,
+            footnotes,
+            revisions: &mut local_revisions,
+            hyperlinks,
+        },
     )?;
     table::append_paragraph_mark_revisions(root_tag, p_xml, &text, &mut local_revisions)?;
 
@@ -1429,122 +1528,6 @@ fn parse_paragraph(
         paragraph_formats.push(change);
     }
     Ok(Some((Some(block), next_cursor)))
-}
-
-/// Parses text and inline footnote references from one WordprocessingML run.
-fn parse_run_content(r_xml: &str) -> Result<(String, Vec<LocalFootnoteReference>), String> {
-    let mut out = String::new();
-    let mut footnotes = Vec::new();
-    let mut cursor = 0usize;
-    while cursor < r_xml.len() {
-        let rest = &r_xml[cursor..];
-        let t_pos = find_tag_start(rest, "w:t");
-        let del_text_pos = find_tag_start(rest, "w:delText");
-        let tab_pos = find_tag_start(rest, "w:tab");
-        let br_pos = find_tag_start(rest, "w:br");
-        let cr_pos = find_tag_start(rest, "w:cr");
-        let footnote_pos = find_tag_start(rest, "w:footnoteReference");
-
-        let mut next_action: Option<(&str, usize)> = None;
-        for (kind, position) in [
-            ("t", t_pos),
-            ("delText", del_text_pos),
-            ("tab", tab_pos),
-            ("br", br_pos),
-            ("cr", cr_pos),
-            ("footnote", footnote_pos),
-        ] {
-            if let Some(position) = position {
-                if next_action.map_or(true, |(_, current)| position < current) {
-                    next_action = Some((kind, position));
-                }
-            }
-        }
-
-        match next_action {
-            Some(("t", position)) | Some(("delText", position)) => {
-                let tag_name = if next_action.is_some_and(|(kind, _)| kind == "delText") {
-                    "w:delText"
-                } else {
-                    "w:t"
-                };
-                let tag_start = cursor + position;
-                let open_end = r_xml[tag_start..]
-                    .find('>')
-                    .ok_or_else(|| format!("malformed DOCX {tag_name} tag"))?
-                    + tag_start;
-                let content_start = open_end + 1;
-                let close_tag = format!("</{tag_name}>");
-                let close_relative = r_xml[content_start..]
-                    .find(&close_tag)
-                    .ok_or_else(|| format!("malformed DOCX {tag_name} element"))?;
-                let content = &r_xml[content_start..content_start + close_relative];
-                out.push_str(&xml_unescape(content));
-                cursor = content_start + close_relative + close_tag.len();
-            }
-            Some(("tab", position)) => {
-                out.push('\t');
-                let tag_start = cursor + position;
-                let open_end = r_xml[tag_start..]
-                    .find('>')
-                    .ok_or_else(|| "malformed DOCX w:tab tag".to_string())?;
-                cursor = tag_start + open_end + 1;
-            }
-            Some(("br", position)) => {
-                let tag_start = cursor + position;
-                let open_end = r_xml[tag_start..]
-                    .find('>')
-                    .ok_or_else(|| "malformed DOCX w:br tag".to_string())?
-                    + tag_start;
-                let page = r_xml[tag_start..open_end].contains("w:type=\"page\"");
-                out.push(if page { '\u{c}' } else { '\u{b}' });
-                cursor = open_end + 1;
-            }
-            Some(("cr", position)) => {
-                out.push('\u{b}');
-                let tag_start = cursor + position;
-                let open_end = r_xml[tag_start..]
-                    .find('>')
-                    .ok_or_else(|| "malformed DOCX w:cr tag".to_string())?;
-                cursor = tag_start + open_end + 1;
-            }
-            Some(("footnote", position)) => {
-                let tag_start = cursor + position;
-                let open_end = r_xml[tag_start..]
-                    .find('>')
-                    .ok_or_else(|| "malformed DOCX w:footnoteReference tag".to_string())?
-                    + tag_start;
-                let tag = &r_xml[tag_start..=open_end];
-                let raw_id = extract_attribute_value(tag, "w:id")
-                    .ok_or_else(|| "DOCX footnote reference is missing w:id".to_string())?;
-                let ooxml_id = raw_id
-                    .parse::<i32>()
-                    .map_err(|_| format!("DOCX footnote reference has invalid w:id {raw_id:?}"))?;
-                footnotes.push(LocalFootnoteReference {
-                    ooxml_id,
-                    offset: out.len(),
-                });
-                if tag.ends_with("/>") {
-                    cursor = open_end + 1;
-                } else {
-                    let close = "</w:footnoteReference>";
-                    let content_start = open_end + 1;
-                    let close_relative = r_xml[content_start..]
-                        .find(close)
-                        .ok_or_else(|| "malformed DOCX footnote reference element".to_string())?;
-                    if !r_xml[content_start..content_start + close_relative]
-                        .trim()
-                        .is_empty()
-                    {
-                        return Err("DOCX footnote reference must be empty".into());
-                    }
-                    cursor = content_start + close_relative + close.len();
-                }
-            }
-            _ => break,
-        }
-    }
-    Ok((out, footnotes))
 }
 
 fn paragraph_text_runs(block: &RichBlock) -> Vec<TextRun> {
