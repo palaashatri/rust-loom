@@ -96,6 +96,11 @@ export component LocalMenuLabels inherits HorizontalLayout {
 
 export component LocalMenuPopup inherits Rectangle {
     in property <bool> menu-enabled: true;
+    // Leading pad of the hosting menu row: the title bar lays its labels
+    // out at the md token (8px, the default here), while a standalone
+    // LocalMenuBar lays them out at the sm token, so standalone hosts pass
+    // `leading-pad: Theme.tokens.space.sm` to sit the popup under its label.
+    in property <length> leading-pad: 8px;
     in property <[string]> labels: [];
     in property <[LocalMenuEntry]> items: [];
     in-out property <int> selected-index: -1;
@@ -215,10 +220,10 @@ export component LocalMenuPopup inherits Rectangle {
     Rectangle {
         // Opens under its label, at the reading edge: left in LTR, right in RTL.
         x: Theme.rtl
-            ? root.width - 8px - root.open-prefix - self.width
-            : 8px + root.open-prefix;
+            ? root.width - root.leading-pad - root.open-prefix - self.width
+            : root.leading-pad + root.open-prefix;
         y: 0px;
-        width: min(288px * max(1.0, Theme.text-scale), root.width - 16px);
+        width: min(288px * max(1.0, Theme.text-scale), root.width - root.leading-pad - 8px);
         height: min(min(520px, root.height - 8px), popup-layout.preferred-height + 2px);
         border-radius: Theme.tokens.metrics.radius-small;
         border-width: 1px;

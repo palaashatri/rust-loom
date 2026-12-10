@@ -27,6 +27,8 @@ export component LocalMenuProbeWindow inherits Window {
         y: 36px;
         width: parent.width;
         height: parent.height - 36px;
+        // Standalone LocalMenuBar lays labels out at the sm token.
+        leading-pad: Theme.tokens.space.sm;
         labels: ["File", "Edit"];
         items: [
             { menu_index: 0, label: "Open", command_id: "file.open", shortcut: "", enabled: true, checked: false, checkable: false, separator: false },
@@ -66,6 +68,8 @@ export component LocalMenuAlignProbeWindow inherits Window {
         y: 36px;
         width: parent.width;
         height: parent.height - 36px;
+        // Standalone LocalMenuBar lays labels out at the sm token.
+        leading-pad: Theme.tokens.space.sm;
         labels: ["File", "Organize", "Help"];
         items: [
             { menu_index: 0, label: "Open", command_id: "file.open", shortcut: "", enabled: true, checked: false, checkable: false, separator: false },

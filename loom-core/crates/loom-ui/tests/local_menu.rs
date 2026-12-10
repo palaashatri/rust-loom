@@ -169,8 +169,14 @@ fn content_sized_menu_labels_align_the_popup_in_both_directions() {
             });
         }
         let first = diffs[0];
+        // The probe hosts the standalone LocalMenuBar (sm leading pad), and
+        // its popup passes that pad as leading-pad (#111): the item then
+        // sits just the popup's own inset (border + sm padding) inside its
+        // button edge, the same offset the title-bar (md) host produces.
+        // Before the fix the popup hardcoded the md pad, landing 4px further
+        // out (diff 9) under a standalone bar.
         assert!(
-            (5.0..15.0).contains(&first),
+            (4.0..6.0).contains(&first),
             "rtl={rtl}: popup item sits just inside its button edge, diff {first}"
         );
         for diff in &diffs {
