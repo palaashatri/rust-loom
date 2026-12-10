@@ -176,8 +176,8 @@ pub(crate) fn install_encode_menu(app: &EncodeApp, state: &Arc<AppState>) -> Arc
         });
         let _ = menu_service.register_action_sink(sink);
     }
-    wire_action(&app, menu_service.clone());
-    let _ = sync(&app, &menu_service);
-    wire_close_guard(&app, &state);
+    wire_action(app, menu_service.clone());
+    let _ = sync(app, &menu_service);
+    wire_close_guard(app, state);
     menu_service
 }

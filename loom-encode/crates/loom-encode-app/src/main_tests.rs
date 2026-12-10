@@ -309,6 +309,128 @@ mod tests {
         ));
     }
 
+    fn multi_job_queue() -> EncodeQueue {
+        let mut queue = EncodeQueue::new("multi-queue", "Multi Job Queue");
+        queue.jobs.clear();
+        for index in 1..=3 {
+            queue.add_job(EncodeJob::new(
+                format!("job-{index}"),
+                format!("src-{index}.mov"),
+                format!("out-{index}.mp4"),
+                EncodePreset::h264_1080p(),
+            ));
+        }
+        queue.selected_job_indices = vec![0, 2];
+        queue
+    }
+
+    #[test]
+    fn undo_redo_chain_restores_exact_queues_and_new_edit_clears_redo() {
+        let (app, state) = test_app_and_state(ScriptedFileDialogs::default());
+        let q0 = snapshot(&state);
+        app.invoke_add_job();
+        let q1 = snapshot(&state);
+        app.invoke_move_job(1, 0);
+        let q2 = snapshot(&state);
+        assert_ne!(q0, q1);
+        assert_ne!(q1, q2);
+
+        app.invoke_undo();
+        assert_eq!(snapshot(&state), q1);
+        app.invoke_undo();
+        assert_eq!(snapshot(&state), q0);
+        assert!(!app.get_can_undo());
+        assert!(app.get_can_redo());
+
+        app.invoke_redo();
+        assert_eq!(snapshot(&state), q1);
+        app.invoke_redo();
+        assert_eq!(snapshot(&state), q2);
+        assert!(!app.get_can_redo());
+
+        // A fresh edit after undo clears the redo stack.
+        app.invoke_undo();
+        assert_eq!(snapshot(&state), q1);
+        assert!(app.get_can_redo());
+        app.invoke_source_changed("changed-source.mov".into());
+        assert!(!app.get_can_redo());
+        let after_edit = snapshot(&state);
+        app.invoke_redo();
+        assert_eq!(snapshot(&state), after_edit);
+        app.invoke_undo();
+        assert_eq!(snapshot(&state), q1);
+    }
+
+    #[test]
+    fn undo_restores_pre_edit_meta_and_redo_restores_selection_drift() {
+        let (app, state) = test_app_and_state(ScriptedFileDialogs::default());
+        let custom = multi_job_queue();
+        *state.queue.lock().unwrap() = custom.clone();
+        *state.saved_queue.lock().unwrap() = custom.clone();
+        refresh(&app, &custom, None, false);
+
+        app.invoke_add_job();
+        // Selection is runtime state: moving it after the edit records no
+        // checkpoint, but undo/redo still swap the whole queue state.
+        app.invoke_select_job(1);
+        let drifted = snapshot(&state);
+        assert_eq!(drifted.active_job_index, 1);
+        assert_eq!(drifted.selected_job_indices, vec![1]);
+
+        app.invoke_undo();
+        assert_eq!(snapshot(&state), custom);
+        app.invoke_redo();
+        assert_eq!(snapshot(&state), drifted);
+    }
+
+    #[test]
+    fn undo_after_save_point_marks_dirty_and_redo_cleans() {
+        let (app, state) = test_app_and_state(ScriptedFileDialogs::default());
+        assert!(!state.is_dirty());
+        app.invoke_source_changed("edited.mov".into());
+        assert!(state.is_dirty());
+        state.mark_saved();
+        assert!(!state.is_dirty());
+
+        app.invoke_undo();
+        assert!(state.is_dirty(), "undo past the save point re-dirties");
+        assert_eq!(snapshot(&state).jobs[0].source_file, "sample-input.mov");
+        app.invoke_redo();
+        assert!(!state.is_dirty());
+        assert_eq!(snapshot(&state).jobs[0].source_file, "edited.mov");
+    }
+
+    #[test]
+    fn noop_edits_do_not_checkpoint() {
+        let (app, state) = test_app_and_state(ScriptedFileDialogs::default());
+        let q0 = snapshot(&state);
+        app.invoke_retry_job();
+        app.invoke_move_job(0, 0);
+        app.invoke_source_changed("sample-input.mov".into());
+        assert!(!app.get_can_undo());
+        assert_eq!(snapshot(&state), q0);
+    }
+
+    #[test]
+    fn history_cap_evicts_oldest_entries() {
+        // 128 mirrors the history limit: after 130 adds only the newest
+        // 128 checkpoints survive, so 128 undos land on the 3-job queue.
+        let (app, state) = test_app_and_state(ScriptedFileDialogs::default());
+        for _ in 0..130 {
+            app.invoke_add_job();
+        }
+        assert_eq!(snapshot(&state).jobs.len(), 131);
+        for _ in 0..128 {
+            app.invoke_undo();
+        }
+        assert_eq!(snapshot(&state).jobs.len(), 3);
+        assert!(!app.get_can_undo());
+        app.invoke_undo();
+        assert_eq!(snapshot(&state).jobs.len(), 3);
+        app.invoke_redo();
+        assert_eq!(snapshot(&state).jobs.len(), 4);
+    }
+
     #[test]
     fn queue_reorder_controls_have_a_non_clipping_hit_target() {
         let queue = include_str!("../ui/encode_queue.slint");
