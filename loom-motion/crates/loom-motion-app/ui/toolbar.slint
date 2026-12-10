@@ -20,6 +20,7 @@ export component MotionActionToolbar inherits LoomToolbar {
     in property <bool> inspector-action-labeled: false;
 
     callback add-layer;
+    callback add-particle-emitter;
     callback play-pause;
     callback step-back;
     callback step-forward;
@@ -39,6 +40,11 @@ export component MotionActionToolbar inherits LoomToolbar {
             icon: "plus";
             tooltip: "Add Motion Layer";
             clicked => { root.add-layer(); }
+        }
+        LoomIconButton {
+            icon: "wand";
+            tooltip: "Add Particle Emitter Layer";
+            clicked => { root.add-particle-emitter(); }
         }
         LoomIconButton {
             icon: "grid";

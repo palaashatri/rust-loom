@@ -437,6 +437,303 @@ impl HandheldSettings {
     }
 }
 
+/// Persisted per-layer time remap. The default is disabled, so projects
+/// saved before this field existed sample identically. When enabled,
+/// layer-local time is shifted by `offset_secs`, multiplied by `speed`,
+/// and resolved into `[0, layer duration]` by `mode` via
+/// [`crate::remap_source_time`]; every animated property (keyframed
+/// channels and wiggle) then samples at that source time. Layer
+/// visibility still follows composition-local time.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct LayerTimeRemapSettings {
+    /// Master switch; disabled settings are the identity mapping.
+    #[serde(default)]
+    pub enabled: bool,
+    /// Source-time multiplier forwarded to `remap_source_time`.
+    #[serde(default = "default_time_remap_speed")]
+    pub speed: f32,
+    /// Seconds added to composition-local time before speed and mode
+    /// resolution; negative results clamp to zero.
+    #[serde(default)]
+    pub offset_secs: f32,
+    /// How scaled source time resolves past the source duration.
+    #[serde(default)]
+    pub mode: crate::TimeRemapMode,
+}
+
+fn default_time_remap_speed() -> f32 {
+    1.0
+}
+
+impl Default for LayerTimeRemapSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            speed: default_time_remap_speed(),
+            offset_secs: 0.0,
+            mode: crate::TimeRemapMode::default(),
+        }
+    }
+}
+
+impl LayerTimeRemapSettings {
+    /// Source-local time for composition-local time
+    /// `comp_local_secs` within a source of `source_duration_secs`.
+    /// Disabled settings and unusable speed/offset/duration values
+    /// return `comp_local_secs` unchanged (identity fallback).
+    pub fn source_time(&self, comp_local_secs: f32, source_duration_secs: f32) -> f32 {
+        if !self.enabled {
+            return comp_local_secs;
+        }
+        if !comp_local_secs.is_finite()
+            || !source_duration_secs.is_finite()
+            || source_duration_secs <= 0.0
+            || !self.speed.is_finite()
+            || self.speed <= 0.0
+            || !self.offset_secs.is_finite()
+        {
+            return comp_local_secs;
+        }
+        let input = (comp_local_secs + self.offset_secs).max(0.0);
+        crate::remap_source_time(
+            f64::from(input),
+            f64::from(source_duration_secs),
+            f64::from(self.speed),
+            self.mode,
+        )
+        .map(|time| time as f32)
+        .unwrap_or(comp_local_secs)
+    }
+}
+
+/// Maximum live particles one emitter layer may emit per frame. Sampled
+/// particles and SVG export both stop at this count.
+pub const MAX_PARTICLE_COUNT: usize = 2000;
+
+/// Fixed simulation step for emitter sampling. Sampling always advances
+/// in whole steps of this size, so a given local time yields a given
+/// step count and identical particles on every call.
+pub const PARTICLE_STEP_SECS: f32 = 1.0 / 60.0;
+
+/// One live particle at a sampled time, positioned relative to its
+/// layer's sampled origin (the layer sample `x`/`y`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct SampledParticle {
+    /// X offset from the layer origin in composition pixels.
+    pub x: f32,
+    /// Y offset from the layer origin in composition pixels.
+    pub y: f32,
+    /// Render radius in pixels.
+    pub radius_px: f32,
+    /// Remaining-life fraction in `[0, 1]`; fresh particles are opaque.
+    pub opacity: f32,
+}
+
+/// Persisted per-layer particle-emitter behavior. The default is
+/// disabled, so projects saved before this field existed emit nothing.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LayerEmitterSettings {
+    /// Master switch; disabled settings emit no particles.
+    #[serde(default)]
+    pub enabled: bool,
+    /// Particles born per second.
+    #[serde(default = "default_emitter_birth_rate")]
+    pub birth_rate: f32,
+    /// Particle lifetime in seconds (clamped to 60s in simulation).
+    #[serde(default = "default_emitter_lifetime_secs")]
+    pub lifetime_secs: f32,
+    /// Half-angle emission cone spread in degrees.
+    #[serde(default = "default_emitter_velocity_spread_degrees")]
+    pub velocity_spread_degrees: f32,
+    /// Initial speed in px/s.
+    #[serde(default = "default_emitter_speed_px_per_sec")]
+    pub speed_px_per_sec: f32,
+    /// Emission direction in degrees (0 = +x, 90 = up).
+    #[serde(default = "default_emitter_direction_degrees")]
+    pub direction_degrees: f32,
+    /// Downward acceleration in px/s^2 (screen space, +y down).
+    #[serde(default = "default_emitter_gravity")]
+    pub gravity_px_per_sec2: f32,
+    /// Particle radius in pixels.
+    #[serde(default = "default_emitter_size_px")]
+    pub size_px: f32,
+    /// Fill color as `#RRGGBB`; invalid values render as the accent.
+    #[serde(default = "default_emitter_color")]
+    pub color: String,
+    /// Deterministic seed folded into each simulation step index.
+    #[serde(default = "default_emitter_seed")]
+    pub seed: u64,
+    /// Live-particle cap (additionally clamped to
+    /// [`MAX_PARTICLE_COUNT`]); excess newborn particles are dropped.
+    #[serde(default = "default_emitter_max_particles")]
+    pub max_particles: u32,
+}
+
+fn default_emitter_birth_rate() -> f32 {
+    60.0
+}
+
+fn default_emitter_lifetime_secs() -> f32 {
+    1.5
+}
+
+fn default_emitter_velocity_spread_degrees() -> f32 {
+    25.0
+}
+
+fn default_emitter_speed_px_per_sec() -> f32 {
+    120.0
+}
+
+fn default_emitter_direction_degrees() -> f32 {
+    90.0
+}
+
+fn default_emitter_gravity() -> f32 {
+    200.0
+}
+
+fn default_emitter_size_px() -> f32 {
+    6.0
+}
+
+fn default_emitter_color() -> String {
+    "#b86f4b".to_string()
+}
+
+fn default_emitter_seed() -> u64 {
+    42
+}
+
+fn default_emitter_max_particles() -> u32 {
+    500
+}
+
+impl Default for LayerEmitterSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            birth_rate: default_emitter_birth_rate(),
+            lifetime_secs: default_emitter_lifetime_secs(),
+            velocity_spread_degrees: default_emitter_velocity_spread_degrees(),
+            speed_px_per_sec: default_emitter_speed_px_per_sec(),
+            direction_degrees: default_emitter_direction_degrees(),
+            gravity_px_per_sec2: default_emitter_gravity(),
+            size_px: default_emitter_size_px(),
+            color: default_emitter_color(),
+            seed: default_emitter_seed(),
+            max_particles: default_emitter_max_particles(),
+        }
+    }
+}
+
+impl LayerEmitterSettings {
+    /// Validated `#RRGGBB` fill; malformed colors fall back to the
+    /// frame accent so hand-edited projects cannot inject SVG markup.
+    pub fn color_hex(&self) -> String {
+        let valid = self.color.len() == 7
+            && self.color.starts_with('#')
+            && self.color[1..].chars().all(|c| c.is_ascii_hexdigit());
+        if valid {
+            self.color.clone()
+        } else {
+            default_emitter_color()
+        }
+    }
+
+    /// Sanitized engine configuration forwarded to
+    /// [`crate::step_particles`]. Non-finite values fall back to neutral
+    /// ones, lifetime clamps to 60s, spread to `[0, 180]` degrees, and
+    /// the birth rate to at most [`MAX_PARTICLE_COUNT`] spawns per step
+    /// so a hand-edited project cannot force unbounded simulation.
+    pub fn engine_config(&self) -> crate::ParticleEmitterConfig {
+        crate::ParticleEmitterConfig {
+            emission_rate: finite_or(self.birth_rate, 0.0)
+                .clamp(0.0, MAX_PARTICLE_COUNT as f32 / PARTICLE_STEP_SECS),
+            direction_degrees: finite_or(self.direction_degrees, 90.0),
+            spread_degrees: finite_or(self.velocity_spread_degrees, 0.0).clamp(0.0, 180.0),
+            speed: finite_or(self.speed_px_per_sec, 0.0).max(0.0),
+            gravity: finite_or(self.gravity_px_per_sec2, 0.0),
+            life: finite_or(self.lifetime_secs, 0.0).clamp(0.0, 60.0),
+        }
+    }
+
+    /// Live particles at layer-local time `local_time_secs`, relative to
+    /// the layer origin. Deterministic: advances
+    /// [`crate::step_particles`] in fixed [`PARTICLE_STEP_SECS`] steps
+    /// from the start of the live window (particles older than one
+    /// lifetime are dead, so restarting there with absolute step
+    /// indices preserves every live particle exactly), folding `seed`
+    /// into each step index. Disabled settings, non-positive birth
+    /// rate/lifetime, and times before the first step yield no
+    /// particles. The result never exceeds `max_particles` (clamped to
+    /// [`MAX_PARTICLE_COUNT`]); newborn excess is dropped after each
+    /// step, keeping the earliest live particles.
+    pub fn particles_at(&self, local_time_secs: f32) -> Vec<SampledParticle> {
+        if !self.enabled
+            || !local_time_secs.is_finite()
+            || local_time_secs < 0.0
+            || !self.birth_rate.is_finite()
+            || self.birth_rate <= 0.0
+            || !self.lifetime_secs.is_finite()
+            || self.lifetime_secs <= 0.0
+        {
+            return Vec::new();
+        }
+        let max_particles = usize::try_from(self.max_particles)
+            .unwrap_or(0)
+            .min(MAX_PARTICLE_COUNT);
+        if max_particles == 0 {
+            return Vec::new();
+        }
+        let config = self.engine_config();
+        if config.life <= 0.0 || config.emission_rate <= 0.0 {
+            return Vec::new();
+        }
+        let steps_total = (f64::from(local_time_secs) / f64::from(PARTICLE_STEP_SECS) + 1e-9)
+            .floor()
+            .max(0.0) as u64;
+        if steps_total == 0 {
+            return Vec::new();
+        }
+        let live_steps = (f64::from(config.life) / f64::from(PARTICLE_STEP_SECS)).ceil() as u64 + 2;
+        let start_step = steps_total.saturating_sub(live_steps);
+        let mut particles: Vec<crate::Particle> = Vec::new();
+        for step in start_step..steps_total {
+            crate::step_particles(
+                &mut particles,
+                &config,
+                PARTICLE_STEP_SECS,
+                self.seed.wrapping_add(step),
+            );
+            if particles.len() > max_particles {
+                particles.truncate(max_particles);
+            }
+        }
+        let radius = finite_or(self.size_px, 0.0).clamp(0.0, 128.0);
+        particles
+            .into_iter()
+            .filter_map(|particle| {
+                if !particle.x.is_finite() || !particle.y.is_finite() {
+                    return None;
+                }
+                let opacity = if particle.max_life > 0.0 {
+                    (particle.life / particle.max_life).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                Some(SampledParticle {
+                    x: particle.x,
+                    y: particle.y,
+                    radius_px: radius,
+                    opacity,
+                })
+            })
+            .take(MAX_PARTICLE_COUNT)
+            .collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -693,6 +990,253 @@ mod tests {
             .iter()
             .all(|layer| layer.wiggle == LayerWiggleSettings::default()));
         // And legacy-default documents render like the plain keyframed doc.
+        assert_eq!(
+            loaded_legacy.frame_at(0.25).layers,
+            two_layer_document().frame_at(0.25).layers
+        );
+    }
+
+    fn emitter_layer(seed: u64) -> MotionLayer {
+        let mut layer = MotionLayer::new("emitter", "Emitter", "ParticleEmitter");
+        layer.start_time = 1.0;
+        layer.duration = 10.0;
+        layer.add_keyframe("x", 0.0, 960.0);
+        layer.add_keyframe("y", 0.0, 540.0);
+        layer.emitter = LayerEmitterSettings {
+            enabled: true,
+            birth_rate: 120.0,
+            lifetime_secs: 0.5,
+            velocity_spread_degrees: 40.0,
+            speed_px_per_sec: 120.0,
+            direction_degrees: 90.0,
+            gravity_px_per_sec2: 200.0,
+            size_px: 6.0,
+            color: "#b86f4b".to_string(),
+            seed,
+            max_particles: 500,
+        };
+        layer
+    }
+
+    #[test]
+    fn particle_emitter_deterministic_seed_and_birth_death_windows() {
+        let settings = emitter_layer(42).emitter;
+        // Before the first fixed step no particle has been born.
+        assert!(settings.particles_at(0.0).is_empty());
+        let early = settings.particles_at(0.25);
+        assert!(
+            !early.is_empty() && early.len() <= 30,
+            "count {}",
+            early.len()
+        );
+        // Same local time reproduces identical particles.
+        assert_eq!(early, settings.particles_at(0.25));
+        // Direction 90 launches upward, so some particles sit above origin.
+        assert!(early.iter().any(|particle| particle.y < 0.0));
+        assert!(early
+            .iter()
+            .all(|particle| particle.radius_px == 6.0 && (0.0..=1.0).contains(&particle.opacity)));
+        // A different seed keeps the count but changes trajectories.
+        let mut other_settings = settings.clone();
+        other_settings.seed = 43;
+        let other_seed = other_settings.particles_at(0.25);
+        assert_eq!(early.len(), other_seed.len());
+        assert_ne!(early, other_seed);
+
+        let layer = emitter_layer(42);
+        // Before the layer starts the sample is invisible with no particles.
+        let before = layer.sample(0.5);
+        assert!(!before.visible && before.particles.is_empty());
+        // Inside the window the sample embeds the simulated particles.
+        assert_eq!(layer.sample(1.25).particles, early);
+        // Emitter off means empty at every time.
+        let mut off = emitter_layer(42);
+        off.emitter.enabled = false;
+        assert!(off.sample(1.25).particles.is_empty());
+        assert!(!LayerEmitterSettings::default().enabled);
+        // Death caps the steady-state population near birth_rate*lifetime.
+        let steady = settings.particles_at(2.0);
+        assert!(
+            !steady.is_empty() && steady.len() <= 62,
+            "steady count {}",
+            steady.len()
+        );
+        // The per-layer cap and the global emitted cap both hold.
+        let mut capped = settings.clone();
+        capped.max_particles = 5;
+        assert!(capped.particles_at(1.0).len() <= 5);
+        let mut greedy = settings.clone();
+        greedy.birth_rate = 1.0e9;
+        greedy.max_particles = u32::MAX;
+        assert!(greedy.particles_at(1.0).len() <= MAX_PARTICLE_COUNT);
+        // Non-finite rates emit nothing.
+        let mut bad = settings.clone();
+        bad.birth_rate = f32::NAN;
+        assert!(bad.particles_at(1.0).is_empty());
+    }
+
+    fn remapped_layer() -> MotionLayer {
+        let mut layer = MotionLayer::new("layer", "Layer", "VectorShape");
+        layer.start_time = 1.0;
+        layer.duration = 2.0;
+        layer.add_keyframe("x", 0.0, 0.0);
+        layer.add_keyframe("x", 2.0, 200.0);
+        layer.add_keyframe("y", 0.0, 40.0);
+        layer.add_keyframe("y", 2.0, 80.0);
+        layer.add_keyframe("opacity", 0.0, 1.0);
+        layer.add_keyframe("opacity", 2.0, 0.5);
+        layer.add_keyframe("scale", 0.0, 1.0);
+        layer.add_keyframe("scale", 2.0, 2.0);
+        layer.add_keyframe("rotation", 0.0, 0.0);
+        layer.add_keyframe("rotation", 2.0, 90.0);
+        layer
+    }
+
+    #[test]
+    fn time_remap_disabled_identity_and_enabled_matches_direct_sampling() {
+        let plain = remapped_layer();
+        assert_eq!(plain.time_remap, LayerTimeRemapSettings::default());
+        // Disabled ignores speed/offset/mode entirely.
+        let mut junk = plain.clone();
+        junk.time_remap = LayerTimeRemapSettings {
+            enabled: false,
+            speed: 9.0,
+            offset_secs: 3.0,
+            mode: crate::TimeRemapMode::Loop,
+        };
+        for t in [1.0, 1.37, 2.5] {
+            assert_eq!(junk.sample(t), plain.sample(t));
+        }
+
+        // Hold at 2x: comp local 0.5 samples source local 1.0, exactly
+        // like the plain layer at comp time start+1.0 (both visible).
+        let mut held = plain.clone();
+        held.time_remap = LayerTimeRemapSettings {
+            enabled: true,
+            speed: 2.0,
+            offset_secs: 0.0,
+            mode: crate::TimeRemapMode::Hold,
+        };
+        assert_eq!(held.sample(1.5), plain.sample(2.0));
+        // Past the source the held layer shows the last keyframe values.
+        let held_end = held.sample(2.9);
+        assert_eq!(
+            (held_end.x, held_end.y, held_end.scale, held_end.rotation),
+            (200.0, 80.0, 2.0, 90.0)
+        );
+        let transform = crate::sample_layer_transform(&held, 2.0);
+        assert_eq!(
+            (
+                transform.x,
+                transform.y,
+                transform.scale,
+                transform.rotation_degrees
+            ),
+            (200.0, 80.0, 2.0, 90.0)
+        );
+
+        // Loop with a 0.5s offset: comp local 1.5 -> input 2.0 -> source 0.
+        let mut looped = plain.clone();
+        looped.time_remap = LayerTimeRemapSettings {
+            enabled: true,
+            speed: 1.0,
+            offset_secs: 0.5,
+            mode: crate::TimeRemapMode::Loop,
+        };
+        assert_eq!(looped.sample(2.5), plain.sample(1.0));
+
+        // PingPong mirrors through the settings mapping directly.
+        let ping = LayerTimeRemapSettings {
+            enabled: true,
+            speed: 1.0,
+            offset_secs: 0.0,
+            mode: crate::TimeRemapMode::PingPong,
+        };
+        assert_eq!(ping.source_time(2.5, 2.0), 1.5);
+        assert_eq!(ping.source_time(3.0, 2.0), 1.0);
+
+        // Wiggle follows the remapped clock too.
+        let wiggle = LayerWiggleSettings {
+            enabled: true,
+            amplitude_px: 30.0,
+            ..LayerWiggleSettings::default()
+        };
+        let mut held_wiggle = held.clone();
+        held_wiggle.wiggle = wiggle;
+        let mut plain_wiggle = plain.clone();
+        plain_wiggle.wiggle = wiggle;
+        assert_eq!(held_wiggle.sample(1.5), plain_wiggle.sample(2.0));
+
+        // Enabled but unusable speed falls back to identity sampling.
+        let mut bad = plain.clone();
+        bad.time_remap = LayerTimeRemapSettings {
+            enabled: true,
+            speed: 0.0,
+            offset_secs: 0.0,
+            mode: crate::TimeRemapMode::Hold,
+        };
+        assert_eq!(bad.sample(1.5), plain.sample(1.5));
+    }
+
+    #[test]
+    fn emitter_and_time_remap_persistence_roundtrip_and_legacy_defaults() {
+        let mut doc = two_layer_document();
+        doc.layers[0].emitter = LayerEmitterSettings {
+            enabled: true,
+            birth_rate: 180.0,
+            lifetime_secs: 0.75,
+            velocity_spread_degrees: 55.0,
+            speed_px_per_sec: 150.0,
+            direction_degrees: 45.0,
+            gravity_px_per_sec2: 320.0,
+            size_px: 9.0,
+            color: "#12abef".to_string(),
+            seed: 777,
+            max_particles: 250,
+        };
+        doc.layers[0].time_remap = LayerTimeRemapSettings {
+            enabled: true,
+            speed: 1.5,
+            offset_secs: 0.25,
+            mode: crate::TimeRemapMode::Loop,
+        };
+        doc.layers[1].emitter.color = "not-a-color".to_string();
+        let bytes = save_motion(&doc).expect("save motion");
+        let loaded = load_motion(&bytes).expect("load motion");
+        assert_eq!(loaded, doc);
+        assert_eq!(loaded.layers[0].emitter.color_hex(), "#12abef");
+        assert_eq!(loaded.layers[1].emitter.color_hex(), "#b86f4b");
+
+        // Empty settings objects decode to the documented defaults.
+        let emitter_default: LayerEmitterSettings =
+            serde_json::from_value(serde_json::json!({})).expect("decode emitter defaults");
+        assert_eq!(emitter_default, LayerEmitterSettings::default());
+        let remap_default: LayerTimeRemapSettings =
+            serde_json::from_value(serde_json::json!({})).expect("decode remap defaults");
+        assert_eq!(remap_default, LayerTimeRemapSettings::default());
+
+        // Legacy payloads without the fields load disabled and render
+        // exactly like the plain keyframed document.
+        let mut legacy = serde_json::to_value(&doc).expect("serialize doc");
+        legacy
+            .as_object_mut()
+            .expect("doc object")
+            .get_mut("layers")
+            .and_then(|layers| layers.as_array_mut())
+            .expect("layers array")
+            .iter_mut()
+            .for_each(|layer| {
+                let object = layer.as_object_mut().expect("layer object");
+                object.remove("emitter");
+                object.remove("time_remap");
+            });
+        let loaded_legacy: CompositionDocument =
+            serde_json::from_value(legacy).expect("decode legacy doc");
+        assert!(loaded_legacy
+            .layers
+            .iter()
+            .all(|layer| layer.emitter == LayerEmitterSettings::default()
+                && layer.time_remap == LayerTimeRemapSettings::default()));
         assert_eq!(
             loaded_legacy.frame_at(0.25).layers,
             two_layer_document().frame_at(0.25).layers

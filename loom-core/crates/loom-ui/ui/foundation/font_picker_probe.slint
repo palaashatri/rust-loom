@@ -1,6 +1,6 @@
 import { Theme } from "../theme.slint";
 export { Theme } from "../theme.slint";
-import { LoomFontPicker } from "../foundation.slint";
+import { LoomFontLine, LoomFontPicker } from "../foundation.slint";
 
 export component FontPickerProbeWindow inherits Window {
     width: 360px;
@@ -19,23 +19,58 @@ export component FontPickerProbeWindow inherits Window {
         "Avenir",
         "Futura",
     ];
+    in-out property <[LoomFontLine]> lines: [];
     in-out property <string> selected-font: "Inter";
     in-out property <string> last-search: "";
     in-out property <bool> open: false;
     in-out property <bool> enabled: true;
+    in-out property <bool> rich-lines: false;
+    in-out property <bool> external-control: false;
+    in-out property <bool> floating-popup: false;
+    in-out property <length> anchor-y: 0px;
+    in-out property <bool> type-ahead-enabled: false;
+    in-out property <string> display-text: "";
+    in-out property <string> display-font: "";
+    in-out property <string> selected-note: "";
+    in-out property <bool> selected-note-alert: false;
+    in-out property <bool> mixed: false;
+    in-out property <bool> loading: false;
+    in-out property <int> match-count: -1;
     in-out property <int> highlighted-index: 0;
+    in-out property <int> highlighted-line: -1;
     in-out property <int> cancel-count: 0;
     in-out property <int> select-count: 0;
+    in-out property <int> open-request-count: 0;
+    in-out property <int> move-count: 0;
+    in-out property <int> last-move: 0;
+    in-out property <int> choose-count: 0;
+    in-out property <int> last-choose: -1;
+    in-out property <int> type-ahead-count: 0;
+    in-out property <string> last-type-ahead: "";
 
     picker := LoomFontPicker {
         x: 20px;
         y: 20px;
         width: 240px;
         fonts: root.fonts;
+        lines: root.lines;
+        rich-lines: root.rich-lines;
+        external-control: root.external-control;
+        floating-popup: root.floating-popup;
+        anchor-y <=> root.anchor-y;
+        type-ahead-enabled: root.type-ahead-enabled;
+        display-text: root.display-text;
+        display-font: root.display-font;
+        selected-note: root.selected-note;
+        selected-note-alert: root.selected-note-alert;
+        mixed: root.mixed;
+        loading: root.loading;
+        match-count: root.match-count;
         selected-font <=> root.selected-font;
         open <=> root.open;
         enabled: root.enabled;
         highlighted-index <=> root.highlighted-index;
+        highlighted-line <=> root.highlighted-line;
         font-selected(font) => {
             root.selected-font = font;
             root.select-count += 1;
@@ -45,6 +80,21 @@ export component FontPickerProbeWindow inherits Window {
         }
         cancelled => {
             root.cancel-count += 1;
+        }
+        open-requested => {
+            root.open-request-count += 1;
+        }
+        move-requested(delta) => {
+            root.move-count += 1;
+            root.last-move = delta;
+        }
+        choose-requested(idx) => {
+            root.choose-count += 1;
+            root.last-choose = idx;
+        }
+        type-ahead(text) => {
+            root.type-ahead-count += 1;
+            root.last-type-ahead = text;
         }
     }
 }

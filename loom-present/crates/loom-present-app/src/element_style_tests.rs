@@ -16,6 +16,7 @@ use crate::{
 };
 
 pub(crate) fn fixture(elements: Vec<SlideElement>) -> (PresentApp, Rc<GuiState>) {
+    crate::element_style_ui::clear_active_text_range();
     loom_test_support::capture::set_platform();
     let app = PresentApp::new().expect("create app");
     let mut session = empty_session();
@@ -111,6 +112,77 @@ fn a_larger_size_is_one_undoable_step_and_draws_the_text_at_that_size() {
         parts_of(&app, 0).is_empty(),
         "one undo returns to the unstyled look"
     );
+}
+
+#[test]
+fn a_text_selection_styles_only_that_range_as_undoable_steps() {
+    crate::element_style_ui::clear_active_text_range();
+    let (app, state) = fixture(vec![text_element(
+        "t",
+        ElementType::BodyText,
+        "Hello world",
+        100.0,
+        100.0,
+        600.0,
+        120.0,
+    )]);
+    select(&app, &state, "t");
+    // The canvas editor reports the selected range ("world") by byte offsets.
+    app.invoke_element_text_selection_changed(0, 6, 11);
+    let ink = app.global::<ElementInk>();
+    ink.invoke_requested("bold".into(), 0);
+    ink.invoke_requested("color".into(), 0);
+    ink.invoke_font_requested("Georgia".into());
+
+    let style = style_of(&state, 0);
+    assert_eq!(style.bold, None, "the element itself is not restyled");
+    assert_eq!(style.color, None);
+    assert_eq!(style.font_family, None);
+    {
+        let session = state.session.borrow();
+        let elem = &session.document.active_slide().unwrap().elements[0];
+        assert_eq!(elem.content, "Hello world");
+        assert_eq!(elem.runs.len(), 2, "{:?}", elem.runs);
+        assert_eq!(elem.runs[0].text, "Hello ");
+        assert_ne!(elem.runs[0].bold, Some(true));
+        assert_eq!(elem.runs[0].color, None);
+        assert_eq!(elem.runs[0].font_family, None);
+        assert_eq!(elem.runs[1].text, "world");
+        assert_eq!(elem.runs[1].bold, Some(true));
+        assert_eq!(elem.runs[1].color.as_deref(), Some(PALETTE[0]));
+        assert_eq!(elem.runs[1].font_family.as_deref(), Some("Georgia"));
+    }
+
+    // The range styling survives a save/reopen round trip.
+    let bytes = loom_present_core::save_presentation_session(&state.session.borrow()).unwrap();
+    let back = loom_present_core::load_presentation_session(&bytes).unwrap();
+    let runs = &back.document.active_slide().unwrap().elements[0].runs;
+    assert_eq!(runs.len(), 2, "{runs:?}");
+    assert_eq!(runs[1].bold, Some(true));
+    assert_eq!(runs[1].color.as_deref(), Some(PALETTE[0]));
+    assert_eq!(runs[1].font_family.as_deref(), Some("Georgia"));
+
+    // One undo per action, last action first.
+    app.invoke_undo();
+    {
+        let session = state.session.borrow();
+        let runs = &session.document.active_slide().unwrap().elements[0].runs;
+        assert_eq!(runs[1].font_family, None, "font undo: {runs:?}");
+        assert_eq!(runs[1].bold, Some(true));
+    }
+    app.invoke_undo();
+    app.invoke_undo();
+    {
+        let session = state.session.borrow();
+        let elem = &session.document.active_slide().unwrap().elements[0];
+        assert!(
+            elem.runs.is_empty(),
+            "all range steps undone: {:?}",
+            elem.runs
+        );
+        assert!(elem.style.is_default());
+    }
+    crate::element_style_ui::clear_active_text_range();
 }
 
 #[test]

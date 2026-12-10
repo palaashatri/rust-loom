@@ -1587,6 +1587,7 @@ fn wire_app_callbacks(app: &PresentApp, state: &Rc<GuiState>) {
         let app_ref = app.as_weak();
         app.on_undo(move || {
             if let Some(app) = app_ref.upgrade() {
+                element_style_ui::clear_active_text_range();
                 let mut session = state.session.borrow_mut();
                 session.undo();
                 session.prune_selection();
@@ -1601,6 +1602,7 @@ fn wire_app_callbacks(app: &PresentApp, state: &Rc<GuiState>) {
         let app_ref = app.as_weak();
         app.on_redo(move || {
             if let Some(app) = app_ref.upgrade() {
+                element_style_ui::clear_active_text_range();
                 let mut session = state.session.borrow_mut();
                 session.redo();
                 session.prune_selection();
@@ -1619,6 +1621,7 @@ fn wire_app_callbacks(app: &PresentApp, state: &Rc<GuiState>) {
                 return;
             };
             {
+                element_style_ui::clear_active_text_range();
                 let mut s = state.session.borrow_mut();
                 if idx >= s.document.slides.len() {
                     return;
@@ -1642,6 +1645,7 @@ fn wire_app_callbacks(app: &PresentApp, state: &Rc<GuiState>) {
                 if index < 0 {
                     return;
                 }
+                element_style_ui::clear_active_text_range();
                 let mut session = state.session.borrow_mut();
                 session.end_table_text_edit();
                 let id = session

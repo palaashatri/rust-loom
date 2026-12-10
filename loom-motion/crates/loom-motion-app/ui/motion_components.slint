@@ -12,6 +12,7 @@ export component MotionLayersPanel inherits LoomPanel {
     in property <length> panel-width: 246px;
     callback select-layer(int);
     callback add-layer;
+    callback add-particle-emitter;
 
     width: root.panel-width;
     title: "Layers";
@@ -87,6 +88,12 @@ export component MotionLayersPanel inherits LoomPanel {
             label: "+ Add Layer";
             variant: "secondary";
             clicked => { root.add-layer(); }
+        }
+
+        LoomButton {
+            label: "+ Add Particle Emitter";
+            variant: "secondary";
+            clicked => { root.add-particle-emitter(); }
         }
     }
 }

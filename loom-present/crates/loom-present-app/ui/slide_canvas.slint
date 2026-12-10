@@ -87,6 +87,7 @@ export component PresentSlideCanvas inherits Rectangle {
     callback handle-released(int, string);
     callback handle-cancelled(int, string);
     callback content-edited(string);
+    callback text-selection-changed(int, int, int);
     callback table-text-edit-ended;
 
     background: root.fit-screen ? Theme.palette().media-stage : Theme.palette().canvas-alt;
@@ -266,11 +267,8 @@ export component PresentSlideCanvas inherits Rectangle {
                     accessible-action-default => { root.select-element(idx); root.element-pressed(idx, false); element-focus.focus(); }
                 }
 
-                // A fit-screen line under 4 px cannot be read; it is drawn as a bar.
-                // Miniatures (slide thumbnails) are the exception: a thumbnail is
-                // the slide drawn small, so it draws the real text at the same
-                // proportional size instead of grey bars — that keeps slides
-                // tellable apart ("one" vs "two" vs "three") in the navigator (#111).
+                // A fit-screen line under 4 px is drawn as a bar. Thumbnails are
+                // the exception: they draw real text so slides stay tellable apart (#111).
                 property <length> text-px: (root.element-types[idx] == 0 ? Theme.tokens.typography.display
                     : root.element-types[idx] == 5 ? Theme.tokens.typography.heading : Theme.tokens.typography.body-large) * slide.text-scale;
                 property <bool> too-small: root.fit-screen && !root.miniature && text-px < 4px;
@@ -447,6 +445,7 @@ export component PresentSlideCanvas inherits Rectangle {
                         }
                     }
                     edited => { root.content-edited(self.text); }
+                    cursor-position-changed(_) => { root.text-selection-changed(idx, self.anchor-position-byte-offset, self.cursor-position-byte-offset); }
                     key-pressed(event) => {
                         if (event.text == Key.Escape) {
                             if (self.in-cell) { root.table-text-edit-ended(); }

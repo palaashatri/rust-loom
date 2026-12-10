@@ -1,7 +1,7 @@
 //! Multi-format clipboard actions for Present (W2 interop).
 
 use loom_clipboard::{read_clipboard, tsv_to_table, write_clipboard, ClipboardData};
-use loom_present_core::ElementType;
+use loom_present_core::{ElementType, StyledTextRun, FONT_SIZE_RANGE};
 use slint::ComponentHandle;
 use std::rc::Rc;
 
@@ -73,6 +73,7 @@ pub(crate) fn copy_action(app: &PresentApp, state: &GuiState) {
                     if !elem.content.is_empty() {
                         let clip = ClipboardData {
                             plain_text: Some(elem.content.clone()),
+                            html: Some(runs_to_html(&elem.effective_runs())),
                             ..Default::default()
                         };
                         if write_clipboard(&clip).is_ok() {
@@ -131,17 +132,63 @@ pub(crate) fn paste_action(app: &PresentApp, state: &GuiState) {
         }
     }
 
-    // 2. Table payload
-    if let Some(table) = clip.to_table() {
-        let res = state.session.borrow_mut().insert_table(table);
-        match res {
+    // 2. Table payload: the private format or an HTML table. (A plain-text
+    // payload also resolves through `to_table`, so it must not win here;
+    // rich and plain text paste as text below.)
+    let html_is_table = clip
+        .html
+        .as_deref()
+        .is_some_and(|html| html.to_ascii_lowercase().contains("<table"));
+    let private_table = clip
+        .loom_objects_json
+        .as_deref()
+        .is_some_and(|json| loom_objects::Table::from_json(json).is_ok());
+    if private_table || html_is_table {
+        if let Some(table) = clip.to_table() {
+            let res = state.session.borrow_mut().insert_table(table);
+            match res {
+                Ok(_) => {
+                    crate::refresh(app, state);
+                    let status = match clip.truncation_note() {
+                        Some(note) => format!("Pasted table - {note}"),
+                        None => "Pasted table".to_string(),
+                    };
+                    crate::set_status(app, status);
+                    return;
+                }
+                Err(e) => {
+                    crate::set_status(app, format!("Paste table failed: {e}"));
+                    return;
+                }
+            }
+        }
+    }
+
+    // 3. Rich text: HTML runs become styled runs of a new text object.
+    if !html_is_table {
+        if let Some(html) = &clip.html {
+            let runs = html_to_styled_runs(html);
+            let text: String = runs.iter().map(|run| run.text.as_str()).collect();
+            if !text.is_empty() {
+                insert_pasted_text(state, runs);
+                crate::refresh(app, state);
+                crate::set_status(app, "Pasted text");
+                return;
+            }
+        }
+    }
+
+    // 4. TSV text with tabbed rows, or a TSV payload with any tab.
+    let tsv_text = clip.tsv.as_deref().filter(|text| {
+        text.lines().filter(|line| line.contains('\t')).count() >= 2
+            || (clip.html.is_none() && clip.plain_text.is_none() && text.contains('\t'))
+    });
+    if let Some(text) = tsv_text {
+        let table = tsv_to_table(text);
+        match state.session.borrow_mut().insert_table(table) {
             Ok(_) => {
                 crate::refresh(app, state);
-                let status = match clip.truncation_note() {
-                    Some(note) => format!("Pasted table - {note}"),
-                    None => "Pasted table".to_string(),
-                };
-                crate::set_status(app, status);
+                crate::set_status(app, "Pasted table");
                 return;
             }
             Err(e) => {
@@ -151,23 +198,470 @@ pub(crate) fn paste_action(app: &PresentApp, state: &GuiState) {
         }
     }
 
-    // 3. TSV or plain text with >= 2 tab rows
-    if let Some(text) = clip.tsv.or(clip.plain_text) {
-        let tab_rows = text.lines().filter(|l| l.contains('\t')).count();
-        if tab_rows >= 2 {
-            let table = tsv_to_table(&text);
-            let res = state.session.borrow_mut().insert_table(table);
-            match res {
-                Ok(_) => {
-                    crate::refresh(app, state);
-                    crate::set_status(app, "Pasted table");
+    // 5. Plain text fallback.
+    let plain = clip.plain_text.or(clip.tsv);
+    if let Some(text) = plain.filter(|text| !text.is_empty()) {
+        insert_pasted_text(state, vec![StyledTextRun::plain(text)]);
+        crate::refresh(app, state);
+        crate::set_status(app, "Pasted text");
+    }
+}
+
+/// Inserts pasted text as a new, selected text object on the active slide.
+fn insert_pasted_text(state: &GuiState, runs: Vec<StyledTextRun>) {
+    let text: String = runs.iter().map(|run| run.text.as_str()).collect();
+    if text.is_empty() {
+        return;
+    }
+    let lines = text.lines().count().max(1) as f32;
+    let height = (36.0 + lines * 26.0).min(320.0);
+    let mut session = state.session.borrow_mut();
+    let count = session
+        .document
+        .active_slide()
+        .map_or(1, |slide| slide.elements.len() + 1);
+    let (x, y) = crate::added_object_origin(&session, (120.0, 220.0), (520.0, height));
+    let mut element = crate::text_element(
+        &format!("pasted-text-{count}"),
+        ElementType::BodyText,
+        &text,
+        x,
+        y,
+        520.0,
+        height,
+    );
+    element.set_runs(runs);
+    if session.add_element(element) {
+        let (index, id) = session
+            .document
+            .active_slide()
+            .map(|slide| {
+                (
+                    slide.elements.len().saturating_sub(1),
+                    slide.elements.last().map(|element| element.id.clone()),
+                )
+            })
+            .unwrap_or((0, None));
+        state.selected_element.set(index);
+        if let Some(id) = id {
+            session.select_element(&id, false);
+        }
+    }
+}
+
+/// Writes styled runs as minimal HTML: `<b>`/`<i>`/`<u>`/`<s>` plus a
+/// `<span style="color:…; font-family:…; font-size:…pt">` when a run carries
+/// those. Line breaks become `<br>`.
+pub(crate) fn runs_to_html(runs: &[StyledTextRun]) -> String {
+    let mut out = String::new();
+    for run in runs {
+        if run.text.is_empty() {
+            continue;
+        }
+        let mut html = escape_html(&run.text).replace('\n', "<br>");
+        if run.strikethrough == Some(true) {
+            html = format!("<s>{html}</s>");
+        }
+        if run.underline == Some(true) {
+            html = format!("<u>{html}</u>");
+        }
+        if run.italic == Some(true) {
+            html = format!("<i>{html}</i>");
+        }
+        if run.bold == Some(true) {
+            html = format!("<b>{html}</b>");
+        }
+        let mut css = String::new();
+        if let Some(color) = run.color.as_deref().and_then(parse_color_value) {
+            css.push_str(&format!("color: {color}; "));
+        }
+        if let Some(family) = run.font_family.as_deref() {
+            let family: String = family
+                .chars()
+                .filter(|ch| !matches!(ch, '"' | '\'' | '<' | '>' | ';'))
+                .collect();
+            let family = family.trim();
+            if !family.is_empty() {
+                css.push_str(&format!("font-family: {family}; "));
+            }
+        }
+        if let Some(size) = run.font_size_pt {
+            if size.is_finite() && size > 0.0 {
+                let size = if (size - size.round()).abs() < 0.01 {
+                    format!("{:.0}", size)
+                } else {
+                    format!("{size}")
+                };
+                css.push_str(&format!("font-size: {size}pt; "));
+            }
+        }
+        if !css.is_empty() {
+            html = format!("<span style=\"{}\">{html}</span>", css.trim());
+        }
+        out.push_str(&html);
+    }
+    out
+}
+
+fn escape_html(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+#[derive(Debug, Clone, Default)]
+struct HtmlRunStyle {
+    bold: bool,
+    italic: bool,
+    underline: bool,
+    strikethrough: bool,
+    color: Option<String>,
+    font_family: Option<String>,
+    font_size_pt: Option<f32>,
+}
+
+impl HtmlRunStyle {
+    fn run(&self, text: String) -> StyledTextRun {
+        StyledTextRun {
+            text,
+            font_family: self.font_family.clone(),
+            font_size_pt: self.font_size_pt,
+            bold: self.bold.then_some(true),
+            italic: self.italic.then_some(true),
+            underline: self.underline.then_some(true),
+            strikethrough: self.strikethrough.then_some(true),
+            color: self.color.clone(),
+        }
+    }
+}
+
+/// Parses minimal HTML into styled runs: `<b>`/`<i>`/`<u>`/`<s>`, `<span>`
+/// and `<font>` inline styles (colour, family, size, weight, style,
+/// decoration), `<br>` and paragraph breaks. Links, super/subscripts and
+/// other tags flatten to their text, matching the Present row of the
+/// rich-text capability matrix (`loom-text` capabilities).
+pub(crate) fn html_to_styled_runs(html: &str) -> Vec<StyledTextRun> {
+    let mut runs: Vec<StyledTextRun> = Vec::new();
+    let mut style = HtmlRunStyle::default();
+    // (tag name, style saved before the tag applied)
+    let mut stack: Vec<(String, HtmlRunStyle)> = Vec::new();
+    let mut skip_tag: Option<String> = None;
+    let mut rest = html;
+    while let Some(lt) = rest.find('<') {
+        if skip_tag.is_none() {
+            push_html_text(&mut runs, &rest[..lt], &style);
+        }
+        let after_lt = &rest[lt + 1..];
+        let Some(gt) = after_lt.find('>') else {
+            if skip_tag.is_none() {
+                push_html_text(&mut runs, &rest[lt..], &style);
+            }
+            break;
+        };
+        let raw_tag = after_lt[..gt].trim();
+        rest = &after_lt[gt + 1..];
+        let closing = raw_tag.starts_with('/');
+        let self_closing = raw_tag.ends_with('/');
+        let name = raw_tag
+            .trim_start_matches('/')
+            .trim_end_matches('/')
+            .split_whitespace()
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        if name.is_empty() || name.starts_with('!') || name.starts_with('?') {
+            continue;
+        }
+        if let Some(skip) = &skip_tag {
+            if closing && &name == skip {
+                skip_tag = None;
+            }
+            continue;
+        }
+        if closing {
+            if matches!(name.as_str(), "p" | "div" | "li") {
+                // The break was emitted when the block opened.
+                pop_html_tag(&mut stack, &name, &mut style);
+                continue;
+            }
+            pop_html_tag(&mut stack, &name, &mut style);
+            continue;
+        }
+        match name.as_str() {
+            "script" | "style" => {
+                if !self_closing {
+                    skip_tag = Some(name);
                 }
-                Err(e) => {
-                    crate::set_status(app, format!("Paste table failed: {e}"));
+            }
+            "br" => push_html_text(&mut runs, "\n", &style),
+            "p" | "div" | "li" => {
+                let joined: String = runs.iter().map(|run| run.text.as_str()).collect();
+                if !joined.is_empty() && !joined.ends_with('\n') {
+                    push_html_text(&mut runs, "\n", &style);
+                }
+                stack.push((name, style.clone()));
+            }
+            "b" | "strong" => {
+                stack.push((name, style.clone()));
+                style.bold = true;
+            }
+            "i" | "em" => {
+                stack.push((name, style.clone()));
+                style.italic = true;
+            }
+            "u" => {
+                stack.push((name, style.clone()));
+                style.underline = true;
+            }
+            "s" | "del" | "strike" => {
+                stack.push((name, style.clone()));
+                style.strikethrough = true;
+            }
+            "span" => {
+                stack.push((name.clone(), style.clone()));
+                if let Some(css) = attr_value(raw_tag, "style") {
+                    apply_css(&mut style, css);
+                }
+            }
+            "font" => {
+                stack.push((name.clone(), style.clone()));
+                if let Some(color) = attr_value(raw_tag, "color").and_then(parse_color_value) {
+                    style.color = Some(color);
+                }
+                if let Some(face) = attr_value(raw_tag, "face") {
+                    if let Some(family) = parse_font_family(face) {
+                        style.font_family = Some(family);
+                    }
+                }
+                if let Some(size) = attr_value(raw_tag, "size").and_then(parse_font_size) {
+                    style.font_size_pt = Some(size);
+                }
+            }
+            "hr" | "img" | "meta" | "link" | "input" | "col" => {}
+            _ => {
+                if !self_closing {
+                    stack.push((name, style.clone()));
                 }
             }
         }
     }
+    if skip_tag.is_none() && !rest.is_empty() {
+        push_html_text(&mut runs, rest, &style);
+    }
+    loom_present_core::rich_text::normalize_runs(runs)
+}
+
+fn push_html_text(runs: &mut Vec<StyledTextRun>, raw: &str, style: &HtmlRunStyle) {
+    let text = unescape_html(raw);
+    if text.is_empty() {
+        return;
+    }
+    runs.push(style.run(text));
+}
+
+fn pop_html_tag(stack: &mut Vec<(String, HtmlRunStyle)>, name: &str, style: &mut HtmlRunStyle) {
+    if let Some(position) = stack.iter().rposition(|(tag, _)| tag == name) {
+        let (_, saved) = stack.drain(position..).next().expect("position checked");
+        *style = saved;
+    }
+}
+
+fn attr_value<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    // ASCII-lowercasing preserves byte indices, so the match position in the
+    // lowered copy is a valid slice position in the original.
+    let lower = tag.to_ascii_lowercase();
+    let needle = format!("{}=", name.to_ascii_lowercase());
+    let start = lower.find(&needle)? + needle.len();
+    let rest = &tag[start..];
+    match rest.as_bytes().first().copied() {
+        Some(b'"') | Some(b'\'') => {
+            let quote = rest.as_bytes()[0] as char;
+            rest[1..].find(quote).map(|end| &rest[1..1 + end])
+        }
+        _ => Some(rest.split_whitespace().next().unwrap_or_default()),
+    }
+}
+
+fn apply_css(style: &mut HtmlRunStyle, css: &str) {
+    for declaration in css.split(';') {
+        let Some((key, value)) = declaration.split_once(':') else {
+            continue;
+        };
+        let key = key.trim().to_ascii_lowercase();
+        let value = value.trim().trim_end_matches("!important").trim();
+        match key.as_str() {
+            "color" => {
+                if let Some(color) = parse_color_value(value) {
+                    style.color = Some(color);
+                }
+            }
+            "font-family" => {
+                if let Some(family) = parse_font_family(value) {
+                    style.font_family = Some(family);
+                }
+            }
+            "font-size" => {
+                if let Some(size) = parse_font_size(value) {
+                    style.font_size_pt = Some(size);
+                }
+            }
+            "font-weight" => {
+                let numeric = value.parse::<i32>().unwrap_or(0);
+                if value.eq_ignore_ascii_case("bold")
+                    || value.eq_ignore_ascii_case("bolder")
+                    || numeric >= 600
+                {
+                    style.bold = true;
+                }
+            }
+            "font-style" => {
+                if value.eq_ignore_ascii_case("italic") || value.eq_ignore_ascii_case("oblique") {
+                    style.italic = true;
+                }
+            }
+            "text-decoration" | "text-decoration-line" => {
+                let value = value.to_ascii_lowercase();
+                if value.contains("underline") {
+                    style.underline = true;
+                }
+                if value.contains("line-through") {
+                    style.strikethrough = true;
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A `#RRGGBB` colour from `#RGB`, `#RRGGBB`, `rgb(…)`, or a common name.
+fn parse_color_value(raw: &str) -> Option<String> {
+    let value = raw.trim().trim_end_matches("!important").trim();
+    if let Some(hex) = value.strip_prefix('#') {
+        if hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Some(format!("#{}", hex.to_ascii_uppercase()));
+        }
+        if hex.len() == 3 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            let expanded: String = hex.chars().flat_map(|ch| [ch, ch]).collect();
+            return Some(format!("#{}", expanded.to_ascii_uppercase()));
+        }
+        if hex.len() == 8 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Some(format!("#{}", hex[..6].to_ascii_uppercase()));
+        }
+        return None;
+    }
+    if let Some(list) = value
+        .strip_prefix("rgb(")
+        .and_then(|rest| rest.strip_suffix(')'))
+    {
+        let channels: Vec<u8> = list
+            .split(',')
+            .filter_map(|part| part.trim().parse().ok())
+            .collect();
+        if channels.len() == 3 {
+            return Some(format!(
+                "#{:02X}{:02X}{:02X}",
+                channels[0], channels[1], channels[2]
+            ));
+        }
+        return None;
+    }
+    let named = match value.to_ascii_lowercase().as_str() {
+        "black" => "#000000",
+        "white" => "#FFFFFF",
+        "red" => "#FF0000",
+        "green" => "#008000",
+        "blue" => "#0000FF",
+        "yellow" => "#FFFF00",
+        "orange" => "#FFA500",
+        "purple" | "violet" => "#800080",
+        "gray" | "grey" => "#808080",
+        "silver" => "#C0C0C0",
+        "maroon" => "#800000",
+        "navy" => "#000080",
+        "teal" => "#008080",
+        "lime" => "#00FF00",
+        "aqua" | "cyan" => "#00FFFF",
+        "magenta" | "fuchsia" => "#FF00FF",
+        "pink" => "#FFC0CB",
+        "brown" => "#A52A2A",
+        _ => return None,
+    };
+    Some(named.to_string())
+}
+
+fn parse_font_family(raw: &str) -> Option<String> {
+    let first = raw.split(',').next()?.trim();
+    let first = first.trim_matches(|ch| ch == '"' || ch == '\'').trim();
+    if first.is_empty() {
+        return None;
+    }
+    loom_present_core::normalize_font_family(first).ok()
+}
+
+fn parse_font_size(raw: &str) -> Option<f32> {
+    let value = raw.trim().to_ascii_lowercase();
+    let (number, factor) = if let Some(number) = value.strip_suffix("pt") {
+        (number, 1.0)
+    } else if let Some(number) = value.strip_suffix("px") {
+        (number, 0.75)
+    } else if let Some(number) = value.strip_suffix("rem") {
+        (number, 16.0)
+    } else if let Some(number) = value.strip_suffix("em") {
+        (number, 16.0)
+    } else {
+        (value.as_str(), 1.0)
+    };
+    let size: f32 = number.trim().parse().ok()?;
+    let size = size * factor;
+    if !size.is_finite() || size <= 0.0 {
+        return None;
+    }
+    Some(size.clamp(FONT_SIZE_RANGE.0, FONT_SIZE_RANGE.1))
+}
+
+fn unescape_html(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + 1..];
+        let Some(semi) = after.find(';') else {
+            out.push('&');
+            rest = after;
+            continue;
+        };
+        let entity = &after[..semi];
+        match entity {
+            "amp" => out.push('&'),
+            "lt" => out.push('<'),
+            "gt" => out.push('>'),
+            "quot" => out.push('"'),
+            "apos" => out.push('\''),
+            "nbsp" => out.push(' '),
+            _ => {
+                let codepoint = entity
+                    .strip_prefix("#x")
+                    .or_else(|| entity.strip_prefix("#X"))
+                    .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+                    .or_else(|| {
+                        entity
+                            .strip_prefix('#')
+                            .and_then(|dec| dec.parse::<u32>().ok())
+                    });
+                match codepoint.and_then(char::from_u32) {
+                    Some(ch) => out.push(ch),
+                    None => {
+                        out.push('&');
+                        out.push_str(entity);
+                        out.push(';');
+                    }
+                }
+            }
+        }
+        rest = &after[semi + 1..];
+    }
+    out.push_str(rest);
+    out
 }
 
 #[cfg(test)]
@@ -265,6 +759,144 @@ mod tests {
         let restored_chart = chart_elem.chart().expect("chart must parse");
         assert_eq!(restored_chart.title.as_deref(), Some("Revenue Growth"));
         assert_eq!(restored_chart.series.len(), 1);
+
+        set_mock_clipboard_enabled(false);
+    }
+
+    #[test]
+    fn rich_runs_round_trip_through_html() {
+        let runs = vec![
+            StyledTextRun::plain("Hello "),
+            StyledTextRun {
+                text: "bold red".into(),
+                bold: Some(true),
+                italic: Some(true),
+                color: Some("#FF0000".into()),
+                font_family: Some("Georgia".into()),
+                font_size_pt: Some(20.0),
+                ..Default::default()
+            },
+            StyledTextRun {
+                text: " again".into(),
+                underline: Some(true),
+                ..Default::default()
+            },
+        ];
+        let html = runs_to_html(&runs);
+        assert!(html.contains("<b>"), "{html}");
+        assert!(html.contains("color: #FF0000"), "{html}");
+        assert!(html.contains("font-family: Georgia"), "{html}");
+        assert!(html.contains("font-size: 20pt"), "{html}");
+
+        let parsed = html_to_styled_runs(&html);
+        let text: String = parsed.iter().map(|run| run.text.as_str()).collect();
+        assert_eq!(text, "Hello bold red again");
+        assert_eq!(parsed.len(), 3, "{parsed:?}");
+        assert_eq!(parsed[0].bold, None);
+        assert_eq!(parsed[1].text, "bold red");
+        assert_eq!(parsed[1].bold, Some(true));
+        assert_eq!(parsed[1].italic, Some(true));
+        assert_eq!(parsed[1].color.as_deref(), Some("#FF0000"));
+        assert_eq!(parsed[1].font_family.as_deref(), Some("Georgia"));
+        assert_eq!(parsed[1].font_size_pt, Some(20.0));
+        assert_eq!(parsed[2].underline, Some(true));
+    }
+
+    #[test]
+    fn external_span_html_parses_colour_family_and_size() {
+        let runs = html_to_styled_runs(
+            "<p>Hi <span style=\"color: #ff0000; font-family: Georgia; font-size: 20pt\">Red</span> <b>Bold</b></p>",
+        );
+        let text: String = runs.iter().map(|run| run.text.as_str()).collect();
+        assert_eq!(text, "Hi Red Bold", "{runs:?}");
+        let red = runs.iter().find(|run| run.text == "Red").expect("red run");
+        assert_eq!(red.color.as_deref(), Some("#FF0000"));
+        assert_eq!(red.font_family.as_deref(), Some("Georgia"));
+        assert_eq!(red.font_size_pt, Some(20.0));
+        let bold = runs
+            .iter()
+            .find(|run| run.text == "Bold")
+            .expect("bold run");
+        assert_eq!(bold.bold, Some(true));
+        assert_eq!(bold.color, None);
+    }
+
+    #[test]
+    fn test_present_copy_text_writes_rich_html_and_paste_restores_runs() {
+        set_mock_clipboard_enabled(true);
+        let (app, state) = make_test_app();
+        {
+            let mut session = state.session.borrow_mut();
+            let slide = session.document.active_slide_mut().expect("slide");
+            slide.elements[0].set_runs(vec![
+                StyledTextRun::plain("Hello "),
+                StyledTextRun {
+                    text: "bold red".into(),
+                    bold: Some(true),
+                    color: Some("#FF0000".into()),
+                    font_family: Some("Georgia".into()),
+                    font_size_pt: Some(20.0),
+                    ..Default::default()
+                },
+            ]);
+            let id = slide.elements[0].id.clone();
+            session.select_element(&id, false);
+        }
+
+        app.invoke_copy();
+        let clip = read_clipboard().expect("read clipboard");
+        assert_eq!(clip.plain_text.as_deref(), Some("Hello bold red"));
+        let html = clip.html.as_deref().expect("rich HTML written");
+        assert!(html.contains("<b>bold red</b>"), "{html}");
+        assert!(html.contains("color: #FF0000"), "{html}");
+
+        app.invoke_paste();
+        let session = state.session.borrow();
+        let slide = session.document.active_slide().expect("slide");
+        let pasted = slide
+            .elements
+            .iter()
+            .find(|element| element.id != "elem-1" && element.content == "Hello bold red")
+            .unwrap_or_else(|| {
+                panic!(
+                    "pasted text element missing: {:?}",
+                    slide.elements.iter().map(|e| &e.id).collect::<Vec<_>>()
+                )
+            });
+        assert_eq!(pasted.element_type, ElementType::BodyText);
+        assert_eq!(pasted.runs.len(), 2, "{:?}", pasted.runs);
+        assert_eq!(pasted.runs[1].text, "bold red");
+        assert_eq!(pasted.runs[1].bold, Some(true));
+        assert_eq!(pasted.runs[1].color.as_deref(), Some("#FF0000"));
+        assert_eq!(pasted.runs[1].font_family.as_deref(), Some("Georgia"));
+        assert_eq!(pasted.runs[1].font_size_pt, Some(20.0));
+
+        set_mock_clipboard_enabled(false);
+    }
+
+    #[test]
+    fn test_present_paste_plain_text_inserts_plain_text_element() {
+        set_mock_clipboard_enabled(true);
+        let (app, state) = make_test_app();
+        let clip = ClipboardData {
+            plain_text: Some("Plain pasted".into()),
+            ..Default::default()
+        };
+        write_clipboard(&clip).expect("write mock");
+
+        app.invoke_paste();
+
+        let session = state.session.borrow();
+        let slide = session.document.active_slide().expect("slide");
+        let pasted = slide
+            .elements
+            .iter()
+            .find(|element| element.content == "Plain pasted")
+            .expect("plain text element pasted");
+        assert_eq!(pasted.element_type, ElementType::BodyText);
+        assert_eq!(pasted.runs.len(), 1, "{:?}", pasted.runs);
+        assert_eq!(pasted.runs[0].bold, None);
+        assert_eq!(pasted.runs[0].color, None);
 
         set_mock_clipboard_enabled(false);
     }

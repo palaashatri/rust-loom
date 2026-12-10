@@ -605,3 +605,245 @@ fn dirty_state_tracks_session_edits_until_saved() {
     state.mark_saved();
     assert!(!state.is_dirty());
 }
+
+// UI-25 (#85): a real generated-media fixture built with a pure-Rust
+// 16-bit PCM WAV writer in the test (no ffmpeg dependency, no committed
+// binary). The bytes are independent of the product encoder, so decoding
+// them proves the import path against a known waveform: 0.5 s stereo
+// sine at 22_050 Hz, left amplitude 0.5, right amplitude 0.25.
+const GENERATED_WAV_SAMPLE_RATE: u32 = 22_050;
+const GENERATED_WAV_FRAMES: usize = 11_025; // exactly 0.5 s at 22_050 Hz
+
+fn write_generated_wav_fixture(path: &Path) -> Vec<u8> {
+    let channels: u16 = 2;
+    let frames = GENERATED_WAV_FRAMES;
+    let data_len = (frames * channels as usize * 2) as u32;
+    let mut bytes = Vec::with_capacity(44 + data_len as usize);
+    bytes.extend_from_slice(b"RIFF");
+    bytes.extend_from_slice(&(36 + data_len).to_le_bytes());
+    bytes.extend_from_slice(b"WAVEfmt ");
+    bytes.extend_from_slice(&16u32.to_le_bytes());
+    bytes.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    bytes.extend_from_slice(&channels.to_le_bytes());
+    bytes.extend_from_slice(&GENERATED_WAV_SAMPLE_RATE.to_le_bytes());
+    bytes.extend_from_slice(&(GENERATED_WAV_SAMPLE_RATE * channels as u32 * 2).to_le_bytes());
+    bytes.extend_from_slice(&(channels * 2).to_le_bytes());
+    bytes.extend_from_slice(&16u16.to_le_bytes());
+    bytes.extend_from_slice(b"data");
+    bytes.extend_from_slice(&data_len.to_le_bytes());
+    for frame in 0..frames {
+        let phase = std::f64::consts::TAU * 440.0 * frame as f64 / GENERATED_WAV_SAMPLE_RATE as f64;
+        let value = phase.sin();
+        for amplitude in [0.5, 0.25] {
+            let sample = (value * amplitude * i16::MAX as f64).round() as i16;
+            bytes.extend_from_slice(&sample.to_le_bytes());
+        }
+    }
+    std::fs::write(path, &bytes).expect("write generated WAV fixture");
+    bytes
+}
+
+#[test]
+fn generated_wav_fixture_imports_decodes_and_reports_missing_truthfully() {
+    let dir = std::env::temp_dir().join(format!(
+        "loom-studio-generated-media-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let source = dir.join("generated.wav");
+    let fixture_bytes = write_generated_wav_fixture(&source);
+
+    // The fixture itself decodes to the known waveform: sample rate,
+    // channels, frame count, duration and per-channel peaks.
+    let decoded = decode_wav(&fixture_bytes).expect("decode generated WAV fixture");
+    assert_eq!(decoded.sample_rate, GENERATED_WAV_SAMPLE_RATE);
+    assert_eq!(decoded.channels, 2);
+    assert_eq!(decoded.frames(), GENERATED_WAV_FRAMES as u64);
+    assert!((decoded.duration_secs() - 0.5).abs() < 1e-9);
+    let channel_peak = |channel: usize| {
+        decoded
+            .samples
+            .iter()
+            .skip(channel)
+            .step_by(2)
+            .map(|sample| sample.abs())
+            .fold(0.0f32, f32::max)
+    };
+    let left_peak = channel_peak(0);
+    let right_peak = channel_peak(1);
+    assert!(
+        (0.45..=0.51).contains(&left_peak),
+        "left peak {left_peak} must match the 0.5 fixture amplitude"
+    );
+    assert!(
+        (0.20..=0.26).contains(&right_peak),
+        "right peak {right_peak} must match the 0.25 fixture amplitude"
+    );
+
+    // Import through the live callback (worker -> poll_job -> session edit).
+    let (app, state) = test_app_and_state(ScriptedFileDialogs::default());
+    let regions_before = state.session.borrow().project.total_regions();
+    app.invoke_import_audio(source.to_string_lossy().into_owned().into());
+    wait_for_job(&app, &state, Duration::from_secs(5)).unwrap();
+    assert!(
+        matches!(state.job.borrow().state, StudioJobState::Completed { .. }),
+        "generated WAV import must complete, got {:?}",
+        state.job.borrow().state
+    );
+    let (region_length, region_start) = {
+        let session = state.session.borrow();
+        assert_eq!(session.project.total_regions(), regions_before + 1);
+        let region = session
+            .project
+            .tracks
+            .iter()
+            .flat_map(|track| track.regions.iter())
+            .find(|region| region.name == "generated.wav")
+            .expect("import must create a region for the generated fixture");
+        assert!(session.selection.is_region());
+        assert_eq!(
+            session.selection.region_id.as_deref(),
+            Some(region.id.as_str())
+        );
+        (region.length_samples, region.start_sample)
+    };
+    // Import resamples to the project rate (48_000): 0.5 s becomes
+    // 24_000 frames, and the region spans exactly the decoded fixture.
+    assert_eq!(region_start, 0);
+    assert_eq!(region_length, 24_000);
+
+    // Playback-prep metadata: the stored asset reports the project rate,
+    // preserved stereo channels and the fixture duration, and the mix
+    // rendered for playback carries the fixture amplitude (the vocal
+    // guide alone peaks near 0.08 after pan gain, so >0.30 in the
+    // imported span can only come from the generated signal).
+    let project_rate = state.session.borrow().project.sample_rate;
+    assert_eq!(project_rate, 48_000);
+    {
+        let assets = state.assets.borrow();
+        let asset = assets
+            .get("generated.wav")
+            .expect("import must store the decoded asset");
+        assert_eq!(asset.sample_rate, project_rate);
+        assert_eq!(asset.channels, 2);
+        assert_eq!(asset.frames(), 24_000);
+        assert!((asset.duration_secs() - 0.5).abs() < 0.01);
+        let asset_peak = asset.samples.iter().map(|s| s.abs()).fold(0.0f32, f32::max);
+        assert!(
+            (0.45..=0.51).contains(&asset_peak),
+            "resampled asset peak {asset_peak} must match the fixture"
+        );
+    }
+    let mix = mix_current(&state).expect("mix_current must prepare playback audio");
+    assert_eq!(mix.sample_rate, project_rate);
+    assert_eq!(mix.channels, 2);
+    assert_eq!(
+        mix.frames(),
+        state.session.borrow().project.duration_samples()
+    );
+    let imported_span_peak = mix.samples[..24_000 * 2]
+        .iter()
+        .map(|sample| sample.abs())
+        .fold(0.0f32, f32::max);
+    assert!(
+        imported_span_peak > 0.30,
+        "playback mix must carry the generated fixture, peak {imported_span_peak}"
+    );
+
+    // Region waveform peaks shown by the arrangement are computed from
+    // the decoded fixture samples: 40 buckets, each near the 0.5 peak
+    // because every bucket spans several 440 Hz cycles.
+    refresh(&app, &state);
+    let regions = app.get_regions();
+    let imported_row = (0..regions.row_count())
+        .filter_map(|index| regions.row_data(index))
+        .find(|row| row.name.as_str() == "generated.wav")
+        .expect("arrangement must show the imported region");
+    assert_eq!(imported_row.peaks.row_count(), 40);
+    let peaks: Vec<f32> = (0..imported_row.peaks.row_count())
+        .map(|index| imported_row.peaks.row_data(index).expect("peak bucket"))
+        .collect();
+    assert!(
+        peaks.iter().all(|peak| *peak > 0.35 && *peak <= 0.51),
+        "peaks must reflect the 0.5-amplitude fixture, got {peaks:?}"
+    );
+
+    // Missing-file path: Studio embeds decoded assets, so deleting the
+    // source file after import does not lose the stored asset — but
+    // re-importing the deleted path fails cleanly and adds no region.
+    std::fs::remove_file(&source).unwrap();
+    assert!(!source.exists());
+    assert!(
+        state.assets.borrow().get("generated.wav").is_some(),
+        "embedded asset must survive deletion of its source file"
+    );
+    let regions_before_missing = state.session.borrow().project.total_regions();
+    app.invoke_import_audio(source.to_string_lossy().into_owned().into());
+    wait_for_job(&app, &state, Duration::from_secs(5)).unwrap();
+    assert!(matches!(
+        state.job.borrow().state,
+        StudioJobState::Failed { .. }
+    ));
+    assert_eq!(
+        state.session.borrow().project.total_regions(),
+        regions_before_missing,
+        "missing-file import must not add a region"
+    );
+    assert!(
+        app.get_status_left().contains("Import failed"),
+        "missing-file import must report failure, got: {}",
+        app.get_status_left()
+    );
+
+    // Corrupted WAV (truncated header) is a clean error at both the
+    // decode seam and the live import callback, with no region added.
+    let corrupted = dir.join("corrupted.wav");
+    std::fs::write(&corrupted, b"RIFF\x24\x00").unwrap();
+    assert!(
+        decode_wav(&std::fs::read(&corrupted).unwrap()).is_err(),
+        "truncated WAV header must fail to decode"
+    );
+    app.invoke_import_audio(corrupted.to_string_lossy().into_owned().into());
+    wait_for_job(&app, &state, Duration::from_secs(5)).unwrap();
+    assert!(matches!(
+        state.job.borrow().state,
+        StudioJobState::Failed { .. }
+    ));
+    assert_eq!(
+        state.session.borrow().project.total_regions(),
+        regions_before_missing,
+        "corrupted import must not add a region"
+    );
+    assert!(app.get_status_left().contains("Import failed"));
+
+    // Missing asset truthfulness: with the stored asset removed, the
+    // region renders no peaks and the mix reports the missing asset by
+    // name instead of panicking or claiming silence is the fixture.
+    state.assets.borrow_mut().remove("generated.wav");
+    refresh(&app, &state);
+    let regions = app.get_regions();
+    let orphaned_row = (0..regions.row_count())
+        .filter_map(|index| regions.row_data(index))
+        .find(|row| row.name.as_str() == "generated.wav")
+        .expect("region must remain after its asset is removed");
+    assert_eq!(
+        orphaned_row.peaks.row_count(),
+        0,
+        "a region whose asset is missing must render no waveform peaks"
+    );
+    let session = state.session.borrow();
+    let mixed = session
+        .project
+        .mix(&state.assets.borrow())
+        .expect("mix with a missing asset must warn, not panic");
+    assert!(
+        mixed
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("missing audio asset generated.wav")),
+        "mix must report the missing asset, got {:?}",
+        mixed.warnings
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

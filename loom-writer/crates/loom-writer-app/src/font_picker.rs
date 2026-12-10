@@ -239,8 +239,10 @@ fn publish(app: &WriterApp) {
             .map(|line| match line {
                 Line::Heading(text) => FontPickerLine {
                     index: -1,
+                    value: SharedString::new(),
                     label: SharedString::from(*text),
                     tag: SharedString::new(),
+                    tag_alert: false,
                     family: SharedString::new(),
                     heading: true,
                 },
@@ -248,8 +250,10 @@ fn publish(app: &WriterApp) {
                     let row = &picker.rows[*index];
                     FontPickerLine {
                         index: *index as i32,
+                        value: SharedString::from(row.value.as_str()),
                         label: SharedString::from(row.label.as_str()),
                         tag: SharedString::from(row.tag),
+                        tag_alert: row.tag == TAG_MISSING,
                         family: SharedString::from(row.preview.as_str()),
                         heading: false,
                     }

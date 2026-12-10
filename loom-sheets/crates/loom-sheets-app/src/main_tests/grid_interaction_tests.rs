@@ -961,6 +961,122 @@ fn grid_edit_caret_sits_at_the_mirrored_formula_bar_cursor_position() {
 }
 
 #[test]
+fn grid_edit_caret_sits_in_the_merged_cell_mirror_at_the_scaled_cursor_position() {
+    set_platform();
+    let app = SheetsApp::new().expect("create SheetsApp");
+    app.window().set_size(PhysicalSize::new(1280, 800));
+    apply_layout_breakpoints(&app, 1280);
+    apply_headless_viewport_size(&app, 1280, 800);
+    let a1 = CellRef::parse("A1").unwrap();
+    let mut sheet = Sheet::new("Merged caret");
+    sheet.set_str("A1", "Merged");
+    assert!(sheet.merge_cells(loom_sheets_core::CellRange::parse("A1:B1").unwrap()));
+    project_sheet(&app, &sheet);
+    assert_eq!(
+        app.global::<CellRichFormat>()
+            .get_merged_views()
+            .row_count(),
+        1,
+        "setup must project the A1:B1 merged view"
+    );
+
+    // Same caret-column probe as the normal-cell caret test, widened to the
+    // merged area: A1:B1 spans x=36..196 (36px band + two 80px columns).
+    let caret_column = |image: &image::RgbaImage| -> (u32, u32) {
+        let mut best = (0u32, 0u32);
+        for x in 38..194u32 {
+            let mut run = 0u32;
+            for y in 178..198u32 {
+                let px = image.get_pixel(x, y).0;
+                if px[0] < 100 && px[1] < 100 && px[2] < 100 {
+                    run += 1;
+                    if run > best.1 {
+                        best = (x, run);
+                    }
+                } else {
+                    run = 0;
+                }
+            }
+        }
+        best
+    };
+    let editing_frame = |app: &SheetsApp, caret_x: f32| {
+        app.set_is_editing(true);
+        app.set_formula_edit_buffer("typed text".into());
+        app.global::<FormulaAssist>().set_caret_x(caret_x);
+        snapshot_component(app, 1280.0, 800.0, 1.0).expect("editing merged frame")
+    };
+
+    let idle = snapshot_component(&app, 1280.0, 800.0, 1.0).expect("idle frame");
+    let (idle_x, idle_run) = caret_column(&idle);
+    assert!(
+        idle_run < 14,
+        "idle merged cell must have no caret-like column, found run {idle_run} at x={idle_x}"
+    );
+
+    // Left-aligned (default for text): 13 formula px at 13px mirror to 14
+    // cell px from the +8px mirror inset, exactly as in the normal cell.
+    let (left_x, left_run) = caret_column(&editing_frame(&app, 13.0));
+    assert!(
+        left_run >= 14,
+        "editing merged cell must draw a caret column, longest run was {left_run} at x={left_x}"
+    );
+    assert!(
+        (56..=61).contains(&left_x),
+        "merged caret at 13 formula px must sit near x=58, found x={left_x}"
+    );
+
+    // The clamp is the merged text area, not one cell's: a cursor past the
+    // end pins at the merged area's right inset (36 + 8 + (160 - 18) = 186),
+    // well past where a single 80px cell would clamp (x=106).
+    let (clamp_x, clamp_run) = caret_column(&editing_frame(&app, 200.0));
+    assert!(
+        clamp_run >= 14,
+        "clamped merged caret must still draw, longest run was {clamp_run} at x={clamp_x}"
+    );
+    assert!(
+        (184..=189).contains(&clamp_x),
+        "merged caret must clamp near x=186, found x={clamp_x}"
+    );
+
+    // Centre alignment shifts the mirror text, so the caret shifts with it
+    // and still tracks caret-x by the scaled amount.
+    sheet.set_cell_alignment(a1, loom_sheets_core::CellAlignment::Center);
+    project_sheet(&app, &sheet);
+    let (centre_x, centre_run) = caret_column(&editing_frame(&app, 0.0));
+    assert!(
+        centre_run >= 14,
+        "centre-aligned merged caret must draw, longest run was {centre_run} at x={centre_x}"
+    );
+    assert!(
+        centre_x > left_x + 15,
+        "centre caret at 0 must sit right of the left caret at 13px, found x={centre_x}"
+    );
+    let (centre_moved_x, centre_moved_run) = caret_column(&editing_frame(&app, 13.0));
+    assert!(
+        centre_moved_run >= 14,
+        "moved centre caret must still draw, longest run was {centre_moved_run} at x={centre_moved_x}"
+    );
+    assert!(
+        (10..=18).contains(&(centre_moved_x as i32 - centre_x as i32)),
+        "centre caret must follow caret-x by ~14px: {centre_x} -> {centre_moved_x}"
+    );
+
+    // Right alignment shifts the mirror text to the area's right edge.
+    sheet.set_cell_alignment(a1, loom_sheets_core::CellAlignment::Right);
+    project_sheet(&app, &sheet);
+    let (right_x, right_run) = caret_column(&editing_frame(&app, 0.0));
+    assert!(
+        right_run >= 14,
+        "right-aligned merged caret must draw, longest run was {right_run} at x={right_x}"
+    );
+    assert!(
+        right_x > centre_moved_x + 20,
+        "right caret at 0 must sit right of the centre caret, found x={right_x}"
+    );
+}
+
+#[test]
 fn a_pointer_click_on_a_cell_reports_that_cell() {
     use slint::platform::{PointerEventButton, WindowEvent};
     set_platform();

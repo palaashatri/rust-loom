@@ -157,6 +157,8 @@ struct ProjectedMotionLayer {
     rotation: f32,
     opacity: f32,
     visible: bool,
+    particles: Vec<loom_motion_core::SampledParticle>,
+    particle_fill: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -197,6 +199,8 @@ fn project_motion_frame(doc: &CompositionDocument, time_secs: f32) -> MotionFram
                 1.0
             },
             visible: sample.visible,
+            particles: sample.particles.clone(),
+            particle_fill: layer.emitter.color_hex(),
         })
         .collect();
     MotionFrameProjection {
@@ -247,10 +251,28 @@ fn render_projected_frame_svg(frame: &MotionFrameProjection) -> String {
                 "  <rect transform=\"{transform}\" opacity=\"{:.5}\" x=\"-180\" y=\"-100\" width=\"360\" height=\"200\" rx=\"24\" fill=\"{FRAME_ACCENT}\"/>\n",
                 layer.opacity
             )),
+            "ParticleEmitter" => {}
             _ => svg.push_str(&format!(
                 "  <g transform=\"{transform}\" opacity=\"{:.5}\"><rect x=\"-160\" y=\"-90\" width=\"320\" height=\"180\" rx=\"16\" fill=\"{FRAME_SURFACE}\" stroke=\"{FRAME_ACCENT}\"/><text y=\"8\" text-anchor=\"middle\" fill=\"{FRAME_FOREGROUND}\" font-family=\"sans-serif\" font-size=\"28\">{name}</text></g>\n",
                 layer.opacity
             )),
+        }
+        if !layer.particles.is_empty() {
+            svg.push_str(&format!(
+                "  <g transform=\"{transform}\" opacity=\"{:.5}\">",
+                layer.opacity
+            ));
+            for particle in &layer.particles {
+                svg.push_str(&format!(
+                    "<circle cx=\"{:.3}\" cy=\"{:.3}\" r=\"{:.3}\" fill=\"{}\" opacity=\"{:.5}\"/>",
+                    particle.x,
+                    particle.y,
+                    particle.radius_px,
+                    layer.particle_fill,
+                    particle.opacity
+                ));
+            }
+            svg.push_str("</g>\n");
         }
     }
     svg.push_str("</svg>\n");
@@ -1622,6 +1644,7 @@ fn main() -> Result<(), String> {
                     "New Motion Layer",
                     MenuShortcut::primary_shift("N"),
                 ),
+                MenuItem::action("comp.new_particle_emitter", "New Particle Emitter Layer"),
                 MenuItem::action("comp.duplicate_layer", "Duplicate Layer"),
                 MenuItem::action("comp.delete_layer", "Delete Layer"),
                 MenuItem::action(

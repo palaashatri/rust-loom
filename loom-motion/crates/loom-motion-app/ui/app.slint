@@ -74,6 +74,15 @@ export component MotionApp inherits Window {
     in-out property <float> handheld-frequency: 0.8;
     in-out property <float> shutter-fraction: 0.0;
     in-out property <float> shutter-samples: 4.0;
+    in-out property <bool> emitter-enabled: false;
+    in-out property <float> emitter-birth-rate: 60.0;
+    in-out property <float> emitter-lifetime: 1.5;
+    in-out property <float> emitter-gravity: 200.0;
+    in-out property <float> emitter-size: 6.0;
+    in-out property <bool> time-remap-enabled: false;
+    in-out property <float> time-remap-speed: 1.0;
+    in-out property <float> time-remap-offset: 0.0;
+    in-out property <int> time-remap-mode: 0;
 
     in property <string> status-left: "Ready";
     in property <string> status-right: "Offline";
@@ -112,6 +121,12 @@ export component MotionApp inherits Window {
     callback handheld-changed(string, float);
     callback handheld-toggled(bool);
     callback shutter-changed(string, float);
+    callback add-particle-emitter;
+    callback emitter-changed(string, float);
+    callback emitter-toggled(bool);
+    callback time-remap-changed(string, float);
+    callback time-remap-toggled(bool);
+    callback time-remap-mode-changed(int);
 
     in property <float> duration-secs: 10.0;
     in property <float> current-time-secs: 0.0;
@@ -207,6 +222,7 @@ export component MotionApp inherits Window {
                 timecode-display: root.timecode-display;
                 inspector-visible: root.inspector-expanded;
                 add-layer => { root.add-layer(); }
+                add-particle-emitter => { root.add-particle-emitter(); }
                 play-pause => { root.play-pause(); }
                 step-back => { root.step-back(); }
                 step-forward => { root.step-forward(); }
@@ -227,6 +243,7 @@ export component MotionApp inherits Window {
                     active-layer-index: root.active-layer-index;
                     select-layer(index) => { root.select-layer(index); }
                     add-layer => { root.add-layer(); }
+                    add-particle-emitter => { root.add-particle-emitter(); }
                 }
 
                 if root.rtl && root.inspector-expanded : MotionInspector {
@@ -253,6 +270,15 @@ export component MotionApp inherits Window {
                     handheld-frequency <=> root.handheld-frequency;
                     shutter-fraction <=> root.shutter-fraction;
                     shutter-samples <=> root.shutter-samples;
+                    emitter-enabled <=> root.emitter-enabled;
+                    emitter-birth-rate <=> root.emitter-birth-rate;
+                    emitter-lifetime <=> root.emitter-lifetime;
+                    emitter-gravity <=> root.emitter-gravity;
+                    emitter-size <=> root.emitter-size;
+                    time-remap-enabled <=> root.time-remap-enabled;
+                    time-remap-speed <=> root.time-remap-speed;
+                    time-remap-offset <=> root.time-remap-offset;
+                    time-remap-mode <=> root.time-remap-mode;
                     toggle-expanded => { root.inspector-expanded = !root.inspector-expanded; }
                     transform-changed(property, value) => { root.transform-changed(property, value); }
                     edit-keyframe-time(property, value) => { root.edit-keyframe-time(property, value); }
@@ -262,6 +288,11 @@ export component MotionApp inherits Window {
                     handheld-changed(property, value) => { root.handheld-changed(property, value); }
                     handheld-toggled(value) => { root.handheld-toggled(value); }
                     shutter-changed(property, value) => { root.shutter-changed(property, value); }
+                    emitter-changed(property, value) => { root.emitter-changed(property, value); }
+                    emitter-toggled(value) => { root.emitter-toggled(value); }
+                    time-remap-changed(property, value) => { root.time-remap-changed(property, value); }
+                    time-remap-toggled(value) => { root.time-remap-toggled(value); }
+                    time-remap-mode-changed(value) => { root.time-remap-mode-changed(value); }
                 }
 
                 // Center Stage Canvas
@@ -294,6 +325,7 @@ export component MotionApp inherits Window {
                     active-layer-index: root.active-layer-index;
                     select-layer(index) => { root.select-layer(index); }
                     add-layer => { root.add-layer(); }
+                    add-particle-emitter => { root.add-particle-emitter(); }
                 }
 
                 if !root.rtl && root.inspector-expanded : MotionInspector {
@@ -320,6 +352,15 @@ export component MotionApp inherits Window {
                     handheld-frequency <=> root.handheld-frequency;
                     shutter-fraction <=> root.shutter-fraction;
                     shutter-samples <=> root.shutter-samples;
+                    emitter-enabled <=> root.emitter-enabled;
+                    emitter-birth-rate <=> root.emitter-birth-rate;
+                    emitter-lifetime <=> root.emitter-lifetime;
+                    emitter-gravity <=> root.emitter-gravity;
+                    emitter-size <=> root.emitter-size;
+                    time-remap-enabled <=> root.time-remap-enabled;
+                    time-remap-speed <=> root.time-remap-speed;
+                    time-remap-offset <=> root.time-remap-offset;
+                    time-remap-mode <=> root.time-remap-mode;
                     toggle-expanded => { root.inspector-expanded = !root.inspector-expanded; }
                     transform-changed(property, value) => { root.transform-changed(property, value); }
                     edit-keyframe-time(property, value) => { root.edit-keyframe-time(property, value); }
@@ -329,6 +370,11 @@ export component MotionApp inherits Window {
                     handheld-changed(property, value) => { root.handheld-changed(property, value); }
                     handheld-toggled(value) => { root.handheld-toggled(value); }
                     shutter-changed(property, value) => { root.shutter-changed(property, value); }
+                    emitter-changed(property, value) => { root.emitter-changed(property, value); }
+                    emitter-toggled(value) => { root.emitter-toggled(value); }
+                    time-remap-changed(property, value) => { root.time-remap-changed(property, value); }
+                    time-remap-toggled(value) => { root.time-remap-toggled(value); }
+                    time-remap-mode-changed(value) => { root.time-remap-mode-changed(value); }
                 }
             }
 
