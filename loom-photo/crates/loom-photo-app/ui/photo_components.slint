@@ -450,10 +450,10 @@ export component PhotoStatusBar inherits LoomStatusBar {
     if root.dimensions != "" : LoomStatusText { text: root.dimensions; }
     if root.cursor-readout != "" : LoomStatusText { text: root.cursor-readout; }
     LoomToolbarSpacer { }
-    LoomIconButton { icon: "zoom-out"; tooltip: "Zoom Out"; clicked => { root.zoom-value = max(25.0, root.zoom-value - 25.0); } }
+    LoomIconButton { icon: "zoom-out"; label: "Zoom Out"; tooltip: "Zoom Out"; clicked => { root.zoom-value = max(25.0, root.zoom-value - 25.0); } }
     LoomStatusText { text: Math.round(root.zoom-value) + "%"; }
-    LoomIconButton { icon: "zoom-in"; tooltip: "Zoom In"; clicked => { root.zoom-value = min(400.0, root.zoom-value + 25.0); } }
-    LoomIconButton { icon: "zoom-fit"; tooltip: "Fit to Window"; clicked => { root.zoom-fit(); } }
+    LoomIconButton { icon: "zoom-in"; label: "Zoom In"; tooltip: "Zoom In"; clicked => { root.zoom-value = min(400.0, root.zoom-value + 25.0); } }
+    LoomIconButton { icon: "zoom-fit"; label: "Fit to Window"; tooltip: "Fit to Window"; clicked => { root.zoom-fit(); } }
     if root.project-name != "" : LoomStatusText { text: root.project-name; }
     LoomStatusText { text: root.status-right; }
 }

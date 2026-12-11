@@ -173,13 +173,13 @@ export component PhotoLayersTab inherits VerticalLayout {
     LoomSectionHeader { title: "Layer Actions"; }
     HorizontalLayout {
         spacing: Theme.tokens.space.xs;
-        LoomIconButton { icon: "plus"; tooltip: "Add Pixel Layer"; clicked => { root.add-layer(); } }
-        LoomIconButton { icon: "wand"; tooltip: "Add Adjustment Layer"; clicked => { root.add-adjustment(); } }
-        LoomIconButton { icon: "layers"; tooltip: "Duplicate Layer"; clicked => { root.duplicate-layer(); } }
-        LoomIconButton { icon: "chevron-left"; tooltip: "Move Layer Down"; enabled: root.can-move-down; clicked => { root.move-layer(-1); } }
-        LoomIconButton { icon: "chevron-right"; tooltip: "Move Layer Up"; enabled: root.can-move-up; clicked => { root.move-layer(1); } }
+        LoomIconButton { icon: "plus"; label: "Add Pixel Layer"; tooltip: "Add Pixel Layer"; clicked => { root.add-layer(); } }
+        LoomIconButton { icon: "wand"; label: "Add Adjustment Layer"; tooltip: "Add Adjustment Layer"; clicked => { root.add-adjustment(); } }
+        LoomIconButton { icon: "layers"; label: "Duplicate Layer"; tooltip: "Duplicate Layer"; clicked => { root.duplicate-layer(); } }
+        LoomIconButton { icon: "chevron-left"; label: "Move Layer Down"; tooltip: "Move Layer Down"; enabled: root.can-move-down; clicked => { root.move-layer(-1); } }
+        LoomIconButton { icon: "chevron-right"; label: "Move Layer Up"; tooltip: "Move Layer Up"; enabled: root.can-move-up; clicked => { root.move-layer(1); } }
         LoomToolbarSpacer { }
-        LoomIconButton { icon: "trash"; tooltip: "Delete Layer"; enabled: root.layer-labels.length > 1; clicked => { root.remove-layer(); } }
+        LoomIconButton { icon: "trash"; label: "Delete Layer"; tooltip: "Delete Layer"; enabled: root.layer-labels.length > 1; clicked => { root.remove-layer(); } }
     }
     HorizontalLayout {
         vertical-stretch: 0;

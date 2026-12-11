@@ -339,13 +339,13 @@ fn assert_inspector_and_toolbar_fit(
     // into the More actions menu when the row is compact, so they are checked for
     // reachability after the menu opens below.
     for label in [
-        "View",
+        "View (toolbar)",
         "Zoom",
-        "Table",
+        "Table (toolbar)",
         "Text",
         "Export",
-        "Format",
-        "Organize",
+        "Format (toolbar)",
+        "Organize (toolbar)",
         "More actions",
     ] {
         assert_control_inside(&app, width, height, text_scale, theme, label);

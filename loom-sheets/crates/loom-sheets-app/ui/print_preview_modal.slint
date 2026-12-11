@@ -397,6 +397,7 @@ export component PrintPreviewModal inherits Rectangle {
                                 }
                                 LoomButton {
                                     label: "Close";
+                                    accessible-name: "Close Print Preview";
                                     variant: "ghost";
                                     clicked => { PrintPreviewState.close-preview(); }
                                 }

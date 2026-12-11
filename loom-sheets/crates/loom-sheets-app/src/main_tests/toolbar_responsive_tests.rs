@@ -5,17 +5,17 @@ use super::*;
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 
 const TOOLBAR_ITEMS: [&str; 11] = [
-    "View",
+    "View (toolbar)",
     "Zoom",
     "Add Sheet",
     "Chart",
-    "Table",
+    "Table (toolbar)",
     "Text",
     "Shape",
     "Image",
     "Export",
-    "Format",
-    "Organize",
+    "Format (toolbar)",
+    "Organize (toolbar)",
 ];
 
 fn sheets_window(text_scale: f32) -> SheetsApp {
@@ -94,7 +94,7 @@ fn toolbar_state_outlines_keep_a_vertical_inset_and_more_stays_centred() {
             (outline.absolute_position(), outline.size())
         };
 
-        for label in ["Image", "Format", "Organize"] {
+        for label in ["Image", "Format (toolbar)", "Organize (toolbar)"] {
             let item =
                 toolbar_button(&app, label).unwrap_or_else(|| panic!("{label} toolbar item"));
             let (item_pos, item_size) = (item.absolute_position(), item.size());

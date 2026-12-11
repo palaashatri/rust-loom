@@ -59,7 +59,7 @@ export component SheetActionToolbar inherits LoomLabeledToolbar {
         horizontal-stretch: 1;
         spacing: 4px;
         LoomToolbarItem {
-            icon: "view"; label: "View"; checked: root.menu-kind == 1; focus-request: root.request(1);
+            icon: "view"; label: "View"; accessible-name: "View (toolbar)"; checked: root.menu-kind == 1; focus-request: root.request(1);
             clicked => { root.toggle-menu(1, self.absolute-position.x); }
         }
         LoomToolbarItem {
@@ -78,7 +78,7 @@ export component SheetActionToolbar inherits LoomLabeledToolbar {
             clicked => { root.command("sheets.insert_chart"); }
         }
         LoomToolbarItem {
-            icon: "table"; label: "Table"; checked: root.menu-kind == 3; focus-request: root.request(3);
+            icon: "table"; label: "Table"; accessible-name: "Table (toolbar)"; checked: root.menu-kind == 3; focus-request: root.request(3);
             clicked => { root.toggle-menu(3, self.absolute-position.x); }
         }
         LoomToolbarItem {
@@ -101,13 +101,13 @@ export component SheetActionToolbar inherits LoomLabeledToolbar {
             clicked => { root.toggle-menu(5, self.absolute-position.x); }
         }
         LoomToolbarItem {
-            icon: "format"; label: "Format";
+            icon: "format"; label: "Format"; accessible-name: "Format (toolbar)";
             checked: root.inspector-visible && root.inspector-tab == 1;
             focus-request: root.request(11);
             clicked => { root.show-inspector-tab(1); }
         }
         LoomToolbarItem {
-            icon: "organize"; label: "Organize";
+            icon: "organize"; label: "Organize"; accessible-name: "Organize (toolbar)";
             checked: root.inspector-visible && root.inspector-tab == 0;
             clicked => { root.show-inspector-tab(0); }
         }
@@ -138,12 +138,12 @@ export component SheetActionToolbar inherits LoomLabeledToolbar {
             }
         }
         LoomToolbarItem {
-            icon: "organize"; label: "Organize";
+            icon: "organize"; label: "Organize"; accessible-name: "Organize (toolbar)";
             checked: root.inspector-visible && root.inspector-tab == 0;
             clicked => { root.show-inspector-tab(0); }
         }
         LoomToolbarItem {
-            icon: "format"; label: "Format";
+            icon: "format"; label: "Format"; accessible-name: "Format (toolbar)";
             checked: root.inspector-visible && root.inspector-tab == 1;
             focus-request: root.request(11);
             clicked => { root.show-inspector-tab(1); }
@@ -168,7 +168,7 @@ export component SheetActionToolbar inherits LoomLabeledToolbar {
             clicked => { root.toggle-menu(4, self.absolute-position.x + self.width); }
         }
         LoomToolbarItem {
-            icon: "table"; label: "Table"; checked: root.menu-kind == 3; focus-request: root.request(3);
+            icon: "table"; label: "Table"; accessible-name: "Table (toolbar)"; checked: root.menu-kind == 3; focus-request: root.request(3);
             clicked => { root.toggle-menu(3, self.absolute-position.x + self.width); }
         }
         if !SheetToolbarLayout.compact : LoomToolbarItem {
@@ -187,7 +187,7 @@ export component SheetActionToolbar inherits LoomLabeledToolbar {
             clicked => { root.toggle-menu(2, self.absolute-position.x + self.width); }
         }
         LoomToolbarItem {
-            icon: "view"; label: "View"; checked: root.menu-kind == 1; focus-request: root.request(1);
+            icon: "view"; label: "View"; accessible-name: "View (toolbar)"; checked: root.menu-kind == 1; focus-request: root.request(1);
             clicked => { root.toggle-menu(1, self.absolute-position.x + self.width); }
         }
     }

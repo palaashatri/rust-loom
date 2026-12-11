@@ -5,7 +5,7 @@ use std::collections::HashSet;
 // The toolbar is icon-over-label items and menu rows; its accessible names
 // are checked in `toolbar_tests.rs`. These are the remaining icon buttons.
 const SHARED_ACTIONS: &[(&str, &str)] = &[
-    ("Add sheet", "Add a worksheet to this workbook."),
+    ("Add sheet (tab bar)", "Add a worksheet to this workbook."),
     ("Delete sheet", "Delete the active worksheet."),
     (
         "Commit formula",

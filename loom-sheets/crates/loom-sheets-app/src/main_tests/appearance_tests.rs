@@ -399,7 +399,7 @@ fn local_menu_highlight_is_visible_on_hover_and_remains_when_open() {
 fn the_toolbar_view_menu_offers_the_same_choices() {
     let h = launched("toolbar", Some("light"));
     settle(h.app());
-    toolbar_button(h.app(), "View").invoke_accessible_default_action();
+    toolbar_button(h.app(), "View (toolbar)").invoke_accessible_default_action();
     settle(h.app());
     assert_eq!(h.app().get_toolbar_menu(), 1);
     let row = ElementHandle::find_by_accessible_label(h.app(), "Appearance: High Contrast")

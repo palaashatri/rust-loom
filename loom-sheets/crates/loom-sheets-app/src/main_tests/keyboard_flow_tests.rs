@@ -525,7 +525,12 @@ fn toolbar_menus_open_run_and_close_from_the_keyboard_returning_focus() {
     );
 
     // Escape closes the menu and returns focus to the trigger.
-    for (name, kind) in [("View", 1), ("Table", 3), ("Text", 4), ("Export", 5)] {
+    for (name, kind) in [
+        ("View (toolbar)", 1),
+        ("Table (toolbar)", 3),
+        ("Text", 4),
+        ("Export", 5),
+    ] {
         focus_toolbar_item(&s, name);
         press(&s.app, Key::Return);
         assert_eq!(s.app.get_toolbar_menu(), kind, "{name} opens menu {kind}");
@@ -981,17 +986,17 @@ fn tab_order_is_logical_named_visible_and_free_of_traps() {
         assert_eq!(
             names(Region::Toolbar),
             [
-                "View",
+                "View (toolbar)",
                 "Zoom",
                 "Add Sheet",
                 "Chart",
-                "Table",
+                "Table (toolbar)",
                 "Text",
                 "Shape",
                 "Image",
                 "Export",
-                "Format",
-                "Organize",
+                "Format (toolbar)",
+                "Organize (toolbar)",
                 "More actions"
             ]
         );
@@ -1059,7 +1064,7 @@ fn f6_leaves_the_grid_for_the_toolbar_and_the_inspector_and_comes_back() {
     press(&s.app, Key::F6);
     assert_eq!(
         focus_name(&s.app),
-        "View",
+        "View (toolbar)",
         "F6 goes to the first toolbar item"
     );
     press(&s.app, Key::F6);
@@ -1084,7 +1089,7 @@ fn f6_leaves_the_grid_for_the_toolbar_and_the_inspector_and_comes_back() {
     shift_key(&s.app, Key::F6);
     assert_eq!(
         focus_name(&s.app),
-        "View",
+        "View (toolbar)",
         "Shift+F6 goes on to the toolbar"
     );
     shift_key(&s.app, Key::F6);
@@ -1101,11 +1106,11 @@ fn f6_leaves_the_grid_for_the_toolbar_and_the_inspector_and_comes_back() {
     s.app.invoke_focus_grid();
     render(&s.app);
     press(&s.app, Key::F6);
-    assert_eq!(focus_name(&s.app), "View");
+    assert_eq!(focus_name(&s.app), "View (toolbar)");
     press(&s.app, Key::F6);
     assert!(same_focus(&focus_weak(&s.app), &grid));
     shift_key(&s.app, Key::F6);
-    assert_eq!(focus_name(&s.app), "View");
+    assert_eq!(focus_name(&s.app), "View (toolbar)");
     shift_key(&s.app, Key::F6);
     assert!(same_focus(&focus_weak(&s.app), &grid));
 }
@@ -1388,7 +1393,7 @@ fn toolbar_text_menu_formatting_and_chart_insertion_work_from_the_keyboard() {
     assert!(same_focus(&focus_weak(&s.app), &grid));
 
     // Table menu -> Add Row via keyboard.
-    focus_toolbar_item(&s, "Table");
+    focus_toolbar_item(&s, "Table (toolbar)");
     press(&s.app, Key::Return);
     assert_eq!(s.app.get_toolbar_menu(), 3);
     press(&s.app, Key::Return);

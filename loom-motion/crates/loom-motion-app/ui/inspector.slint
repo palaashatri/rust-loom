@@ -109,6 +109,7 @@ export component MotionInspector inherits LoomPanel {
         alignment: start;
         LoomIconButton {
             icon: "chevron-left";
+            label: "Expand Inspector";
             tooltip: "Expand Inspector";
             clicked => { root.toggle-expanded(); }
         }
@@ -128,6 +129,7 @@ export component MotionInspector inherits LoomPanel {
             }
             LoomIconButton {
                 icon: "chevron-right";
+                label: "Collapse Inspector";
                 tooltip: "Collapse Inspector";
                 clicked => { root.toggle-expanded(); }
             }
