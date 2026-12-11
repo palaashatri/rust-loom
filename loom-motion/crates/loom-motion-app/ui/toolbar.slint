@@ -33,27 +33,32 @@ export component MotionActionToolbar inherits LoomToolbar {
     LoomToolbarGroup {
         LoomIconButton {
             icon: "cursor";
+            label: "Transform Tool";
             tooltip: "Transform Tool";
             selected: true;
         }
         LoomIconButton {
             icon: "plus";
+            label: "Add Motion Layer";
             tooltip: "Add Motion Layer";
             clicked => { root.add-layer(); }
         }
         LoomIconButton {
             icon: "wand";
+            label: "Add Particle Emitter Layer";
             tooltip: "Add Particle Emitter Layer";
             clicked => { root.add-particle-emitter(); }
         }
         LoomIconButton {
             icon: "grid";
+            label: "Toggle Composition Guides";
             tooltip: "Toggle Composition Guides";
             selected: root.show-guides;
             clicked => { root.show-guides = !root.show-guides; }
         }
         LoomIconButton {
             icon: "eye";
+            label: "Toggle Action Safe Area";
             tooltip: "Toggle Action Safe Area";
             selected: root.show-safe-area;
             clicked => { root.show-safe-area = !root.show-safe-area; }
@@ -66,22 +71,26 @@ export component MotionActionToolbar inherits LoomToolbar {
     LoomToolbarGroup {
         LoomIconButton {
             icon: "chevron-left";
+            label: "Step Backward (Left Arrow)";
             tooltip: "Step Backward (Left Arrow)";
             clicked => { root.step-back(); }
         }
         LoomIconButton {
             icon: root.is-playing ? "pause" : "play";
+            label: root.is-playing ? "Pause Playback (Space)" : "Play Composition (Space)";
             tooltip: root.is-playing ? "Pause Playback (Space)" : "Play Composition (Space)";
             selected: root.is-playing;
             clicked => { root.play-pause(); }
         }
         LoomIconButton {
             icon: "chevron-right";
+            label: "Step Forward (Right Arrow)";
             tooltip: "Step Forward (Right Arrow)";
             clicked => { root.step-forward(); }
         }
         LoomIconButton {
             icon: "redo";
+            label: "Toggle Looped Playback";
             tooltip: "Toggle Looped Playback";
             selected: root.is-looping;
             clicked => { root.toggle-loop(); }
@@ -118,11 +127,13 @@ export component MotionActionToolbar inherits LoomToolbar {
     LoomToolbarGroup {
         LoomIconButton {
             icon: "export";
+            label: "Export SVG Frame (Cmd+E)";
             tooltip: "Export SVG Frame (Cmd+E)";
             clicked => { root.export-frame(); }
         }
         LoomIconButton {
             icon: "zoom-in";
+            label: "Zoom: " + Math.round(root.zoom-value) + "%";
             tooltip: "Zoom: " + Math.round(root.zoom-value) + "%";
             clicked => { root.zoom-value = root.zoom-value >= 150 ? 100 : root.zoom-value + 25; }
         }
