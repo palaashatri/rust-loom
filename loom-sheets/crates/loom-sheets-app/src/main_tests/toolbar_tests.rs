@@ -39,8 +39,9 @@ fn press(app: &SheetsApp, role: AccessibleRole, label: &str) {
     found.invoke_accessible_default_action();
 }
 
-/// Press the toolbar button with this name. The menu bar above the toolbar has
-/// its own "View" and "Table", so the toolbar item is picked by its height.
+/// Press the toolbar button with this name. Toolbar items that share a
+/// visible label with the menu bar carry a "(toolbar)" accessible-name
+/// suffix, so the name alone picks the item; its height still confirms it.
 fn button(app: &SheetsApp, label: &str) {
     render(app);
     toolbar_button(app, label).invoke_accessible_default_action();
@@ -71,9 +72,15 @@ fn every_toolbar_item_is_a_named_button_in_three_groups() {
         assert!(el.size().width > 0.0, "{label} has a size");
         el.absolute_position().x
     };
-    let left = ["View", "Zoom", "Add Sheet"].map(x_of);
-    let centre = ["Chart", "Table", "Text", "Shape", "Image"].map(x_of);
-    let right = ["Export", "Format", "Organize", "More actions"].map(x_of);
+    let left = ["View (toolbar)", "Zoom", "Add Sheet"].map(x_of);
+    let centre = ["Chart", "Table (toolbar)", "Text", "Shape", "Image"].map(x_of);
+    let right = [
+        "Export",
+        "Format (toolbar)",
+        "Organize (toolbar)",
+        "More actions",
+    ]
+    .map(x_of);
     assert!(left.windows(2).all(|w| w[0] < w[1]));
     assert!(centre.windows(2).all(|w| w[0] < w[1]));
     assert!(right.windows(2).all(|w| w[0] < w[1]));
@@ -83,8 +90,8 @@ fn every_toolbar_item_is_a_named_button_in_three_groups() {
 #[test]
 fn sheet_tabs_sit_directly_under_the_toolbar() {
     let app = launched();
-    let toolbar_y = toolbar_button(&app, "View").absolute_position().y;
-    let add_sheet = ElementHandle::find_by_accessible_label(&app, "Add sheet")
+    let toolbar_y = toolbar_button(&app, "View (toolbar)").absolute_position().y;
+    let add_sheet = ElementHandle::find_by_accessible_label(&app, "Add sheet (tab bar)")
         .next()
         .expect("the sheet tab strip's add button");
     let formula = ElementHandle::find_by_accessible_label(&app, "Name box")
@@ -108,21 +115,21 @@ fn inspector_is_open_by_default_and_tab_buttons_switch_or_close_it() {
     assert!(app.get_show_inspector());
     assert_eq!(app.get_inspector_tab(), 1, "opens on Format");
 
-    button(&app, "Organize");
+    button(&app, "Organize (toolbar)");
     assert!(app.get_show_inspector());
     assert_eq!(app.get_inspector_tab(), 0);
 
-    button(&app, "Format");
+    button(&app, "Format (toolbar)");
     assert!(app.get_show_inspector());
     assert_eq!(app.get_inspector_tab(), 1);
 
-    button(&app, "Format");
+    button(&app, "Format (toolbar)");
     assert!(
         !app.get_show_inspector(),
         "second press closes the inspector"
     );
 
-    button(&app, "Organize");
+    button(&app, "Organize (toolbar)");
     assert!(app.get_show_inspector());
     assert_eq!(app.get_inspector_tab(), 0);
 }
@@ -182,7 +189,7 @@ fn view_and_zoom_menus_run_their_commands_and_close() {
     item(&app, "100% Zoom");
     assert_eq!(*calls.borrow(), ["in", "out", "actual"]);
 
-    button(&app, "View");
+    button(&app, "View (toolbar)");
     assert_eq!(app.get_toolbar_menu(), 1);
     assert!(app.get_show_inspector());
     item(&app, "Format Inspector");
@@ -210,7 +217,7 @@ fn table_text_and_export_menus_run_their_commands() {
     app.on_set_cell_alignment(move |a| seen.borrow_mut().push(a));
 
     for (menu, rows) in [
-        ("Table", &["Add Row", "Add Column", "Sort"][..]),
+        ("Table (toolbar)", &["Add Row", "Add Column", "Sort"][..]),
         ("Text", &["Bold", "Italic", "Underline"][..]),
         ("Export", &["Export CSV", "Export Excel"][..]),
     ] {
@@ -246,10 +253,10 @@ fn menus_open_below_the_toolbar_and_keyboard_runs_a_row() {
     let calls = Rc::new(RefCell::new(Vec::new()));
     let seen = calls.clone();
     app.on_add_table_col(move || seen.borrow_mut().push("col"));
-    button(&app, "Table");
+    button(&app, "Table (toolbar)");
     render(&app);
     let toolbar_bottom = {
-        let el = toolbar_button(&app, "Table");
+        let el = toolbar_button(&app, "Table (toolbar)");
         el.absolute_position().y + el.size().height
     };
     let row = ElementHandle::find_by_accessible_label(&app, "Add Row")
@@ -349,7 +356,7 @@ fn toolbar_toggle_rows_remain_checkable_when_off() {
     });
     app.window()
         .dispatch_event(WindowEvent::KeyReleased { text: escape });
-    button(&app, "View");
+    button(&app, "View (toolbar)");
     let checked = [
         "Appearance: System",
         "Appearance: Light",
@@ -404,7 +411,7 @@ fn sheet_tabs_delete_button_and_expanded_table_menu_and_shortcuts_work() {
     assert_eq!(delete_calls.get(), 1);
 
     // View -> Command Palette exposes its keyboard shortcut.
-    button(&app, "View");
+    button(&app, "View (toolbar)");
     render(&app);
     let palette_row = ElementHandle::find_by_accessible_label(&app, "Command Palette")
         .find(|e| e.accessible_role() == Some(AccessibleRole::ListItem))
@@ -430,11 +437,11 @@ fn sheet_tabs_delete_button_and_expanded_table_menu_and_shortcuts_work() {
         ("Delete Column", "delete_col"),
         ("Freeze Header Row", "freeze"),
     ] {
-        button(&app, "Table");
+        button(&app, "Table (toolbar)");
         item(&app, row);
         assert_eq!(table_calls.borrow().last(), Some(&expected), "{row}");
     }
-    button(&app, "Table");
+    button(&app, "Table (toolbar)");
     item(&app, "Delete Sheet");
     assert_eq!(delete_calls.get(), 2);
 }

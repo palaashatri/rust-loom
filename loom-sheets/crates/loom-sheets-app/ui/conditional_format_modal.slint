@@ -120,6 +120,7 @@ export component ConditionalFormatModal inherits Rectangle {
                         }
                         cf-close := LoomButton {
                             label: "Close";
+                            accessible-name: "Close Conditional Formatting";
                             variant: "ghost";
                             clicked => { CellRichFormat.cf-close(); }
                         }

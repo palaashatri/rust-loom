@@ -123,6 +123,7 @@ export component DataToolsOverlay inherits Rectangle {
                     }
                     LoomButton {
                         label: "Close";
+                        accessible-name: DataToolsState.find-replace-mode ? "Close Find and Replace" : "Close Find";
                         clicked => { DataToolsState.close-find(); }
                     }
                 }
@@ -231,7 +232,7 @@ export component DataToolsOverlay inherits Rectangle {
                         horizontal-stretch: 1;
                         vertical-alignment: center;
                     }
-                    LoomButton { label: "Close"; clicked => { DataToolsState.close-column-filter(); } }
+                    LoomButton { label: "Close"; accessible-name: "Close column filter"; clicked => { DataToolsState.close-column-filter(); } }
                 }
 
                 LoomTextField {
@@ -339,7 +340,7 @@ export component DataToolsOverlay inherits Rectangle {
                         horizontal-stretch: 1;
                         vertical-alignment: center;
                     }
-                    LoomButton { label: "Close"; clicked => { DataToolsState.close-named-ranges(); } }
+                    LoomButton { label: "Close"; accessible-name: "Close Named Ranges"; clicked => { DataToolsState.close-named-ranges(); } }
                 }
 
                 HorizontalLayout {
