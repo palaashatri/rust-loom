@@ -1466,6 +1466,9 @@ fn main() -> Result<(), String> {
                 }
             }
             desktop_polish::clear_recovery_on_clean_exit();
+            if lifecycle::clean_close_quits_event_loop(cfg!(target_os = "macos")) {
+                let _ = slint::quit_event_loop();
+            }
             slint::CloseRequestResponse::HideWindow
         });
     }

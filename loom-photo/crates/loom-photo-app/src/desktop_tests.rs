@@ -1,4 +1,5 @@
 use super::*;
+use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use loom_desktop::{MenuItem, ScriptedFileDialogs};
 
 fn scripted_state() -> GuiState {
@@ -881,4 +882,116 @@ fn failed_backdrop_dependent_merge_pushes_no_undo_entry() {
         "a rejected merge must not create an undo entry"
     );
     assert_eq!(session.canvas.document.layers.len(), 3);
+}
+
+/// The element that holds the whole window tree.
+fn photo_window_root(app: &PhotoApp) -> ElementHandle {
+    [
+        "Rectangle",
+        "PhotoApp",
+        "Window",
+        "VerticalLayout",
+        "FocusScope",
+    ]
+    .iter()
+    .flat_map(|name| ElementHandle::find_by_element_type_name(app, name).collect::<Vec<_>>())
+    .max_by_key(|candidate| candidate.query_descendants().find_all().len())
+    .expect("root element")
+}
+
+fn photo_button_labels(app: &PhotoApp) -> Vec<String> {
+    photo_window_root(app)
+        .query_descendants()
+        .match_accessible_role(AccessibleRole::Button)
+        .find_all()
+        .into_iter()
+        .filter_map(|el| el.accessible_label().map(|label| label.to_string()))
+        .collect()
+}
+
+/// Regression for the 2026-12-11 AT-SPI walk: every icon-only toolbar and
+/// tool-rail button was announced as the shared component's default name
+/// "Action" because Photo set `tooltip:` without `label:` on its
+/// `LoomIconButton`s. No button in the live tree may carry that generic
+/// name, in the wide layout, on the Layers inspector tab, or in the
+/// compact toolbar that replaces the tool rail.
+#[test]
+fn no_photo_icon_button_is_named_action() {
+    set_platform();
+    let app = PhotoApp::new().expect("create PhotoApp");
+    configure_responsive_layout(&app, (1280, 800));
+    let state = Rc::new(scripted_state());
+    refresh_photo_with_state(&app, &state).expect("initial refresh");
+    snapshot_component(&app, 1280.0, 800.0, 1.0).expect("render wide window");
+
+    let assert_clean = |context: &str, expected: &[&str]| {
+        let labels = photo_button_labels(&app);
+        assert!(
+            labels.len() > 10,
+            "{context}: walk must reach the toolbar buttons, saw {labels:?}"
+        );
+        let generic = labels
+            .iter()
+            .filter(|label| label.as_str() == "Action")
+            .count();
+        assert_eq!(
+            generic, 0,
+            "{context}: no icon button may be named \"Action\", labels: {labels:?}"
+        );
+        for name in expected {
+            assert!(
+                labels.iter().any(|label| label == name),
+                "{context}: expected a button named {name:?}, labels: {labels:?}"
+            );
+        }
+    };
+
+    assert_clean(
+        "wide window, Color tab",
+        &[
+            "Select / Move (V)",
+            "Marquee / Crop (M)",
+            "Brush (B)",
+            "Magic Wand (W)",
+            "Text Tool (T)",
+            "Shape Tool (U)",
+            "Undo",
+            "Redo",
+            "Add Pixel Layer",
+            "Add Adjustment Layer",
+            "Duplicate Layer",
+            "Delete Layer",
+            "Zoom Out",
+            "Zoom In",
+            "Fit to Window",
+        ],
+    );
+    let labels = photo_button_labels(&app);
+    assert!(
+        labels
+            .iter()
+            .any(|label| label.starts_with("Hide ") || label.starts_with("Show ")),
+        "layer visibility buttons must name their layer, labels: {labels:?}"
+    );
+
+    app.set_inspector_tab(1);
+    app.set_inspector_scroll_y(-600.0);
+    snapshot_component(&app, 1280.0, 1000.0, 1.0).expect("render Layers tab");
+    assert_clean(
+        "wide window, Layers tab",
+        &[
+            "Duplicate Layer",
+            "Move Layer Up",
+            "Move Layer Down",
+            "Delete Layer",
+        ],
+    );
+
+    configure_responsive_width(&app, 1179);
+    app.set_inspector_tab(0);
+    snapshot_component(&app, 1024.0, 720.0, 1.0).expect("render compact window");
+    assert_clean(
+        "compact window",
+        &["Selection Tool", "Brush Tool", "Magic Wand Tool", "Pan"],
+    );
 }

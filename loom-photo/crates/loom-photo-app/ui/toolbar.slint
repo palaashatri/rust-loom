@@ -37,18 +37,21 @@ export component PhotoActionToolbar inherits LoomToolbar {
     if root.show-tools : LoomToolbarGroup {
         LoomIconButton {
             icon: "cursor";
+            label: "Selection Tool";
             tooltip: "Selection Tool";
             selected: root.active-tool == 0 && !root.pan-mode;
             clicked => { root.select-tool("select"); }
         }
         LoomIconButton {
             icon: "brush";
+            label: "Brush Tool";
             tooltip: "Brush Tool";
             selected: root.active-tool == 1 && !root.pan-mode;
             clicked => { root.select-tool("brush"); }
         }
         LoomIconButton {
             icon: "wand";
+            label: "Magic Wand Tool";
             tooltip: "Magic Wand Tool";
             selected: root.active-tool == 2 && !root.pan-mode;
             clicked => { root.select-tool("wand"); }
@@ -91,22 +94,26 @@ export component PhotoActionToolbar inherits LoomToolbar {
     LoomToolbarGroup {
         LoomIconButton {
             icon: "layers";
+            label: "Toggle Layers Sidebar";
             tooltip: "Toggle Layers Sidebar";
             selected: root.layers-visible;
             clicked => { root.toggle-layers(); }
         }
         LoomIconButton {
             icon: "plus";
+            label: "Add Pixel Layer";
             tooltip: "Add Pixel Layer";
             clicked => { root.add-layer(); }
         }
         LoomIconButton {
             icon: "slider";
+            label: "Add Adjustment Layer";
             tooltip: "Add Adjustment Layer";
             clicked => { root.add-adjustment(); }
         }
         if !root.overflow : LoomIconButton {
             icon: "import";
+            label: "Import Image";
             tooltip: "Import Image";
             clicked => { root.import-image(); }
         }
@@ -138,35 +145,41 @@ export component PhotoActionToolbar inherits LoomToolbar {
     LoomToolbarGroup {
         LoomIconButton {
             icon: "undo";
+            label: "Undo";
             tooltip: "Undo";
             enabled: root.can-undo;
             clicked => { root.undo(); }
         }
         LoomIconButton {
             icon: "redo";
+            label: "Redo";
             tooltip: "Redo";
             enabled: root.can-redo;
             clicked => { root.redo(); }
         }
         LoomIconButton {
             icon: "layers";
+            label: "Toggle Layers Sidebar";
             tooltip: "Toggle Layers Sidebar";
             selected: root.layers-visible;
             clicked => { root.toggle-layers(); }
         }
         LoomIconButton {
             icon: "eye";
+            label: "Before / After Compare (\\)";
             tooltip: "Before / After Compare (\\)";
             selected: root.compare-original;
             clicked => { root.toggle-compare(); }
         }
         if !root.overflow : LoomIconButton {
             icon: "export";
+            label: "Export PNG";
             tooltip: "Export PNG";
             clicked => { root.export-png(); }
         }
         LoomIconButton {
             icon: "zoom-in";
+            label: "Zoom (" + Math.round(root.zoom-value) + "%)";
             tooltip: "Zoom (" + Math.round(root.zoom-value) + "%)";
             clicked => {
                 root.zoom-value = root.zoom-value >= 150 ? 100 : root.zoom-value + 25;

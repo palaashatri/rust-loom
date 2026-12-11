@@ -52,6 +52,7 @@ component PhotoSidebarLayerRow inherits Rectangle {
 
         LoomIconButton {
             icon: root.item.visible ? "eye" : "eye-off";
+            label: (root.item.visible ? "Hide " : "Show ") + root.item.name;
             tooltip: "Toggle layer visibility";
             clicked => { root.toggle-visibility(); }
         }
@@ -144,13 +145,13 @@ export component PhotoLayersSidebar inherits LoomPanel {
 
         HorizontalLayout {
             spacing: 2px;
-            LoomIconButton { icon: "plus"; tooltip: "Add Pixel Layer"; clicked => { root.add-layer(); } }
-            LoomIconButton { icon: "slider"; tooltip: "Add Adjustment Layer"; clicked => { root.add-adjustment(); } }
-            LoomIconButton { icon: "layers"; tooltip: "Duplicate Layer"; clicked => { root.duplicate-layer(); } }
+            LoomIconButton { icon: "plus"; label: "Add Pixel Layer"; tooltip: "Add Pixel Layer"; clicked => { root.add-layer(); } }
+            LoomIconButton { icon: "slider"; label: "Add Adjustment Layer"; tooltip: "Add Adjustment Layer"; clicked => { root.add-adjustment(); } }
+            LoomIconButton { icon: "layers"; label: "Duplicate Layer"; tooltip: "Duplicate Layer"; clicked => { root.duplicate-layer(); } }
             LoomToolbarSpacer { }
-            LoomIconButton { icon: "chevron-up"; tooltip: "Move Layer Up"; enabled: root.can-move-up; clicked => { root.move-layer(1); } }
-            LoomIconButton { icon: "chevron-down"; tooltip: "Move Layer Down"; enabled: root.can-move-down; clicked => { root.move-layer(-1); } }
-            LoomIconButton { icon: "trash"; tooltip: "Delete Layer"; enabled: root.layers.length > 1; clicked => { root.remove-layer(); } }
+            LoomIconButton { icon: "chevron-up"; label: "Move Layer Up"; tooltip: "Move Layer Up"; enabled: root.can-move-up; clicked => { root.move-layer(1); } }
+            LoomIconButton { icon: "chevron-down"; label: "Move Layer Down"; tooltip: "Move Layer Down"; enabled: root.can-move-down; clicked => { root.move-layer(-1); } }
+            LoomIconButton { icon: "trash"; label: "Delete Layer"; tooltip: "Delete Layer"; enabled: root.layers.length > 1; clicked => { root.remove-layer(); } }
         }
 
         layer-scroll := Flickable {

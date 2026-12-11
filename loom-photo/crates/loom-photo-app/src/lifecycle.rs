@@ -11,6 +11,16 @@ use crate::{
     refresh_photo_with_state, set_status, ExportKind, GuiState, PhotoApp,
 };
 
+/// Whether a clean main-window close should also quit the event loop.
+///
+/// Photo is a single-window app: on Linux/Windows a WM close must exit the
+/// process, not hide the window and linger headless (where a queued redraw
+/// can present on the closing GL surface during teardown). On macOS the
+/// window hides and the app stays in the Dock, per platform convention.
+pub(crate) fn clean_close_quits_event_loop(is_macos: bool) -> bool {
+    !is_macos
+}
+
 pub(crate) fn wire_import_callback(app: &PhotoApp, state: &Rc<GuiState>) {
     let (state, app_ref) = (state.clone(), app.as_weak());
     app.on_import_image(move || {
@@ -63,5 +73,16 @@ pub(crate) fn wire_export_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
                 }
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clean_close_quits_event_loop;
+
+    #[test]
+    fn clean_close_quits_on_linux_and_windows_but_hides_only_on_macos() {
+        assert!(clean_close_quits_event_loop(false));
+        assert!(!clean_close_quits_event_loop(true));
     }
 }
