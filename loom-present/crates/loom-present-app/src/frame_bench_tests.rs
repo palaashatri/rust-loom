@@ -11,6 +11,20 @@ use std::time::Instant;
 const CALLBACK_BUDGET_MS: f64 = 16.7;
 const RENDER_BUDGET_MS: f64 = 45.0;
 const OPEN_BUDGET_300_MS: f64 = 2000.0;
+/// Peak-RSS budgets in MiB (printed as `peak_rss_mb`), asserted only under
+/// `LOOM_FRAME_BENCH=enforce` on macOS. Calibrated 2026-12-11 on macOS
+/// M2 Pro, release, `--test-threads=1`: measured 20=81, 100=74, 300=132 MiB,
+/// so budgets are ~2x measured. The macOS metric is cumulative process
+/// peak via getrusage `ru_maxrss` (see `peak_working_set_mb`) and scenarios
+/// share one test process (alphabetical in libtest: 100, 20, 20x10 table,
+/// 300, ...), so later readings inherit earlier peaks — hence 20 and 100
+/// share one budget. Linux (VmHWM) and Windows (PeakWorkingSet64)
+/// definitions/hosts are uncalibrated against these numbers, so off macOS
+/// RSS is printed but not asserted; the time budgets above remain asserted
+/// on every OS.
+const RSS_BUDGET_20_SLIDES_MB: f64 = 160.0;
+const RSS_BUDGET_100_SLIDES_MB: f64 = 160.0;
+const RSS_BUDGET_300_SLIDES_MB: f64 = 256.0;
 
 fn pct(sorted: &[f64], fraction: f64) -> f64 {
     sorted[((sorted.len() - 1) as f64 * fraction).round() as usize]
@@ -293,6 +307,13 @@ fn bench_size(slides: usize, mode: &str) {
     let _opened = setup(loaded);
     let open_apply_ms = ms(t);
     let rss = peak_working_set_mb();
+    let rss_budget_mb = if slides <= 20 {
+        RSS_BUDGET_20_SLIDES_MB
+    } else if slides <= 100 {
+        RSS_BUDGET_100_SLIDES_MB
+    } else {
+        RSS_BUDGET_300_SLIDES_MB
+    };
 
     eprintln!(
         "PRESENT_BENCH slides={slides} build_ms={build_ms:.0} first_refresh_ms={first_refresh_ms:.1} \
@@ -300,7 +321,7 @@ fn bench_size(slides: usize, mode: &str) {
          edit_ms={edit_ms:.2} thumbs_rewritten={thumbs_changed}; slide_switch_ms p50={s50:.2} p95={s95:.2} max={smax:.2}; \
          editor_render_ms p50={r50:.2} p95={r95:.2} max={rmax:.2}; transition_render_ms p50={t50:.2} p95={t95:.2} max={tmax:.2}; \
          save_ms={save_ms:.1} file_kb={} load_ms={load_ms:.1} open_apply_ms={open_apply_ms:.1}; \
-         pdf_ms={pdf_ms:.1} pdf_kb={}; pptx_ms={pptx_ms:.1} pptx_kb={}; peak_rss_mb={rss:.0}; render_panics={render_panics}/30",
+         pdf_ms={pdf_ms:.1} pdf_kb={}; pptx_ms={pptx_ms:.1} pptx_kb={}; peak_rss_mb={rss:.0} peak_rss_budget_mb={rss_budget_mb:.0}; render_panics={render_panics}/30",
         bytes.len() / 1024,
         pdf.len() / 1024,
         pptx.len() / 1024
@@ -318,6 +339,13 @@ fn bench_size(slides: usize, mode: &str) {
             let open = load_ms + open_apply_ms;
             assert!(open < OPEN_BUDGET_300_MS, "{slides}: open {open:.0} ms");
         }
+        // RSS budgets are macOS-calibrated (see constants); off macOS the
+        // value above is printed for future per-OS calibration only.
+        #[cfg(target_os = "macos")]
+        assert!(
+            rss <= rss_budget_mb,
+            "{slides}: peak RSS {rss:.0} MiB exceeds {rss_budget_mb:.0} MiB"
+        );
     }
 }
 

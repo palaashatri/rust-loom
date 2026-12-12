@@ -229,7 +229,7 @@ jobs:
         working-directory: loom-sheets
         env:
           LOOM_FRAME_BENCH: enforce
-        run: cargo test --release --locked -p loom-sheets-app --bin loom-sheets frame_bench_tests -- --nocapture
+        run: cargo test --release --locked -p loom-sheets-app --bin loom-sheets frame_bench_tests -- --nocapture --test-threads=1
 
   recovery:
     name: Recovery journal (${{ matrix.os }})

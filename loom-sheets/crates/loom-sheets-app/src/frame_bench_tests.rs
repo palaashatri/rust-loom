@@ -14,9 +14,98 @@ use std::time::Instant;
 const CALLBACK_BUDGET_MS: f64 = 16.7;
 /// Software rendering of a full 1280x800 window on a shared CI runner.
 const RENDER_BUDGET_MS: f64 = 45.0;
+/// Peak-RSS budgets in MiB (printed as `peak_rss_mb`), asserted only under
+/// `LOOM_FRAME_BENCH=enforce` on macOS. Calibrated 2026-12-12 on macOS
+/// M2 Pro, release, `--test-threads=1`, first unenforced (`=1`) run of both
+/// scenarios in one process (alphabetical: image-heavy first, then 300k):
+/// image-heavy cumulative peak 364 MiB (363 alone), 300k cumulative peak
+/// 465 MiB (167 alone, sequential delta 101). Budgets 640/768 MiB are
+/// ~1.8x/1.65x those cumulative peaks (the 300k figure is the ×1.6 target
+/// 744 rounded up), leaving headroom for allocator retention and for the
+/// shared-process variance when the CI scroll-budget job runs both tests
+/// without `--test-threads=1`. Off macOS RSS is printed but not asserted:
+/// Linux VmHWM and Windows PeakWorkingSet64 are different definitions on
+/// uncalibrated runners, and only the macOS leg of that 3-OS job asserts
+/// RSS; the time budgets above remain asserted on every OS. Smoke-test
+/// RSS (~54 MiB) is a different workload and is not conflated with these.
+const RSS_BUDGET_300K_MB: f64 = 768.0;
+const RSS_BUDGET_IMAGE_MB: f64 = 640.0;
 
 fn percentile(sorted: &[f64], fraction: f64) -> f64 {
     sorted[((sorted.len() - 1) as f64 * fraction).round() as usize]
+}
+
+/// Peak RSS of this process in MiB, mirroring Present's
+/// `peak_working_set_mb` definition-for-definition: Linux VmHWM (peak)
+/// from `/proc/self/status`, macOS cumulative `ru_maxrss` from
+/// `getrusage(RUSAGE_SELF)` (bytes), Windows `PeakWorkingSet64` via
+/// PowerShell (bytes). Returns NaN where unavailable. Writer's macOS
+/// branch instead reads current RSS via `ps`; Sheets adopts Present's
+/// true-peak form so readings are cumulative across scenarios sharing
+/// this test process, like the other harnesses' printed `peak_rss_mb`.
+fn peak_working_set_mb() -> f64 {
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
+            for line in status.lines() {
+                if let Some(rest) = line.strip_prefix("VmHWM:") {
+                    if let Some(kb_str) = rest.split_whitespace().next() {
+                        if let Ok(kb) = kb_str.parse::<f64>() {
+                            return kb / 1024.0;
+                        }
+                    }
+                }
+            }
+        }
+        f64::NAN
+    }
+    #[cfg(target_os = "macos")]
+    {
+        #[repr(C)]
+        struct Rusage {
+            _utime: [i64; 2],
+            _stime: [i64; 2],
+            ru_maxrss: i64,
+            _rest: [i64; 13],
+        }
+        unsafe extern "C" {
+            fn getrusage(who: i32, usage: *mut Rusage) -> i32;
+        }
+        const RUSAGE_SELF: i32 = 0;
+        let mut usage: Rusage = unsafe { std::mem::zeroed() };
+        if unsafe { getrusage(RUSAGE_SELF, &mut usage) } == 0 {
+            // macOS ru_maxrss is in bytes.
+            return usage.ru_maxrss as f64 / 1048576.0;
+        }
+        f64::NAN
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let pid = std::process::id();
+        std::process::Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-Command",
+                &format!("(Get-Process -Id {pid}).PeakWorkingSet64"),
+            ])
+            .output()
+            .ok()
+            .and_then(|o| String::from_utf8(o.stdout).ok())
+            .and_then(|s| s.trim().parse::<f64>().ok())
+            .map_or(f64::NAN, |b| b / 1048576.0)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    {
+        f64::NAN
+    }
+}
+
+fn peak_rss_delta_mb(before: f64, after: f64) -> f64 {
+    if before.is_finite() && after.is_finite() {
+        (after - before).max(0.0)
+    } else {
+        f64::NAN
+    }
 }
 
 #[test]
@@ -24,6 +113,7 @@ fn scrolling_a_large_sheet_stays_within_the_frame_budget() {
     let Ok(mode) = std::env::var("LOOM_FRAME_BENCH") else {
         return;
     };
+    let peak_rss_before_mb = peak_working_set_mb();
     set_platform();
     let app = SheetsApp::new().expect("create window");
     app.set_local_menu_visible(true);
@@ -74,9 +164,12 @@ fn scrolling_a_large_sheet_stays_within_the_frame_budget() {
     callback.sort_by(f64::total_cmp);
     render.sort_by(f64::total_cmp);
     let (callback_p95, render_p95) = (percentile(&callback, 0.95), percentile(&render, 0.95));
+    let peak_rss_mb = peak_working_set_mb();
+    let peak_rss_delta_mb = peak_rss_delta_mb(peak_rss_before_mb, peak_rss_mb);
     eprintln!(
         "FRAME_BENCH os={} cells=300000 scroll_callback_ms median={:.2} p95={:.2} max={:.2}; \
-         software_render_ms median={:.2} p95={:.2} max={:.2}",
+         software_render_ms median={:.2} p95={:.2} max={:.2}; \
+         peak_rss_mb={:.0} peak_rss_budget_mb={:.0} peak_rss_before_mb={:.0} peak_rss_delta_mb={:.0}",
         std::env::consts::OS,
         percentile(&callback, 0.5),
         callback_p95,
@@ -84,6 +177,10 @@ fn scrolling_a_large_sheet_stays_within_the_frame_budget() {
         percentile(&render, 0.5),
         render_p95,
         render[render.len() - 1],
+        peak_rss_mb,
+        RSS_BUDGET_300K_MB,
+        peak_rss_before_mb,
+        peak_rss_delta_mb,
     );
     if mode == "enforce" {
         assert!(
@@ -93,6 +190,13 @@ fn scrolling_a_large_sheet_stays_within_the_frame_budget() {
         assert!(
             render_p95 < RENDER_BUDGET_MS,
             "software render p95 {render_p95:.2} ms exceeds {RENDER_BUDGET_MS} ms"
+        );
+        // RSS budget is macOS-calibrated (see constants); off macOS the
+        // value above is printed for future per-OS calibration only.
+        #[cfg(target_os = "macos")]
+        assert!(
+            peak_rss_mb <= RSS_BUDGET_300K_MB,
+            "300k-cell peak RSS {peak_rss_mb:.0} MiB exceeds {RSS_BUDGET_300K_MB:.0} MiB"
         );
     }
 }
@@ -166,6 +270,7 @@ fn image_heavy_sheet_input_and_scroll_stay_within_the_frame_budget() {
     let Ok(mode) = std::env::var("LOOM_FRAME_BENCH") else {
         return;
     };
+    let peak_rss_before_mb = peak_working_set_mb();
     set_platform();
     object_images::reset_cache_for_tests(32 * 1024 * 1024);
     let app = SheetsApp::new().expect("create window");
@@ -225,12 +330,15 @@ fn image_heavy_sheet_input_and_scroll_stay_within_the_frame_budget() {
         percentile(&render, 0.95),
         percentile(&scroll, 0.95),
     );
+    let peak_rss_mb = peak_working_set_mb();
+    let peak_rss_delta_mb = peak_rss_delta_mb(peak_rss_before_mb, peak_rss_mb);
     eprintln!(
         "IMAGE_FRAME_BENCH os={} images={} encoded_image_bytes={} decoded_rgba_bytes={} \
          input_projection_ms median={:.2} p95={:.2} max={:.2}; \
          software_render_ms median={:.2} p95={:.2} max={:.2}; \
          scroll_callback_ms median={:.2} p95={:.2} max={:.2}; \
-         cache_entries={} cache_bytes={}",
+         cache_entries={} cache_bytes={}; \
+         peak_rss_mb={:.0} peak_rss_budget_mb={:.0} peak_rss_before_mb={:.0} peak_rss_delta_mb={:.0}",
         std::env::consts::OS,
         IMAGE_BENCH_IMAGES,
         encoded_image_bytes,
@@ -249,6 +357,10 @@ fn image_heavy_sheet_input_and_scroll_stay_within_the_frame_budget() {
         scroll[scroll.len() - 1],
         object_images::cached_entries_for_tests(),
         object_images::cached_bytes_for_tests(),
+        peak_rss_mb,
+        RSS_BUDGET_IMAGE_MB,
+        peak_rss_before_mb,
+        peak_rss_delta_mb,
     );
     if mode == "enforce" {
         assert!(
@@ -262,6 +374,13 @@ fn image_heavy_sheet_input_and_scroll_stay_within_the_frame_budget() {
         assert!(
             render_p95 < RENDER_BUDGET_MS,
             "image-heavy software render p95 {render_p95:.2} ms exceeds {RENDER_BUDGET_MS} ms"
+        );
+        // RSS budget is macOS-calibrated (see constants); off macOS the
+        // value above is printed for future per-OS calibration only.
+        #[cfg(target_os = "macos")]
+        assert!(
+            peak_rss_mb <= RSS_BUDGET_IMAGE_MB,
+            "image-heavy peak RSS {peak_rss_mb:.0} MiB exceeds {RSS_BUDGET_IMAGE_MB:.0} MiB"
         );
     }
 }
