@@ -61,7 +61,12 @@ fn parse_ifd(data: &[u8], offset: usize, little: bool) -> Result<Ifd, String> {
     Ok(ifd)
 }
 
-pub(super) fn tag_bytes(data: &[u8], little: bool, ifd: &Ifd, tag: u16) -> Result<Option<Vec<u8>>, String> {
+pub(super) fn tag_bytes(
+    data: &[u8],
+    little: bool,
+    ifd: &Ifd,
+    tag: u16,
+) -> Result<Option<Vec<u8>>, String> {
     let Some(&(ty, count, field)) = ifd.get(&tag) else {
         return Ok(None);
     };
@@ -83,7 +88,12 @@ pub(super) fn tag_bytes(data: &[u8], little: bool, ifd: &Ifd, tag: u16) -> Resul
     Ok(Some(slice.to_vec()))
 }
 
-pub(super) fn tag_values(data: &[u8], little: bool, ifd: &Ifd, tag: u16) -> Result<Option<Vec<f64>>, String> {
+pub(super) fn tag_values(
+    data: &[u8],
+    little: bool,
+    ifd: &Ifd,
+    tag: u16,
+) -> Result<Option<Vec<f64>>, String> {
     let Some(bytes) = tag_bytes(data, little, ifd, tag)? else {
         return Ok(None);
     };

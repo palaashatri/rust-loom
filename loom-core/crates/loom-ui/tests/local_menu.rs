@@ -221,7 +221,11 @@ fn popup_aligns_under_the_fourteenth_menu() {
         let _ = loom_test_support::capture::snapshot_component(&window, 1600.0, 300.0, 1.0)
             .expect("render many probe");
         let mut diffs = Vec::new();
-        for (index, label, item) in [(0, "File", "Item0"), (12, "Notes", "Item12"), (13, "Last", "LastItem")] {
+        for (index, label, item) in [
+            (0, "File", "Item0"),
+            (12, "Notes", "Item12"),
+            (13, "Last", "LastItem"),
+        ] {
             window.set_open_index(index);
             let _ = loom_test_support::capture::snapshot_component(&window, 1600.0, 300.0, 1.0)
                 .expect("render open many probe");

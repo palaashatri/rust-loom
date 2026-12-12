@@ -24,9 +24,9 @@
 
 use crate::{RgbaImage, MAX_REFERENCE_PIXELS};
 
+mod decode;
 mod inflate;
 mod ljpeg;
-mod decode;
 mod tiff;
 
 /// Metadata produced while developing a DNG.
@@ -134,7 +134,6 @@ fn compression_name(code: u32) -> &'static str {
         _ => "unknown",
     }
 }
-
 
 /// Develops a DNG to an 8-bit sRGB image with metadata.
 pub fn decode_dng_detailed(bytes: &[u8]) -> Result<DngImage, String> {
