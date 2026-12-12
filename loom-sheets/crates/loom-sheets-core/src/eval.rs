@@ -26,13 +26,40 @@ pub(crate) fn collect_dep_targets(
             collect_dep_targets(lhs, cells, ranges);
             collect_dep_targets(rhs, cells, ranges);
         }
-        Expr::Func { args, .. } => {
+        Expr::Func { name, args } => {
+            // #130 (surgical, parallel-owned file): ROW/COLUMN/FORMULATEXT/
+            // ISFORMULA inspect the reference itself and never read its
+            // value, and ROWS/COLUMNS of a direct reference read only its
+            // dimensions — none of them is a dependency (a formula naming
+            // its own cell here is not circular). Other ROWS/COLUMNS
+            // arguments (SEQUENCE(...), errors) keep their real deps.
+            if matches!(
+                name.as_str(),
+                "ROW" | "COLUMN" | "FORMULATEXT" | "ISFORMULA"
+            ) {
+                return;
+            }
+            if matches!(name.as_str(), "ROWS" | "COLUMNS")
+                && args.len() == 1
+                && is_direct_reference(&args[0])
+            {
+                return;
+            }
             for a in args {
                 collect_dep_targets(a, cells, ranges);
             }
         }
         _ => {}
     }
+}
+
+/// Whether an expression is a plain reference node (cell or range, local
+/// or sheet-qualified), whose position/dimensions need no value read.
+fn is_direct_reference(expr: &Expr) -> bool {
+    matches!(
+        expr,
+        Expr::Cell(_) | Expr::Range { .. } | Expr::SheetCell { .. } | Expr::SheetRange { .. }
+    )
 }
 
 /// Evaluate an expression against a resolved-cell lookup.
@@ -170,6 +197,14 @@ fn broadcast(left: &Value, op: BinOp, right: &Value) -> Value {
         }
     };
     let (rows, cols) = (extent(lrows, rrows), extent(lcols, rcols));
+    // The broadcast result materializes rows*cols values before any
+    // element is computed, so it shares the dense-range budget (#128):
+    // a column-times-row broadcast used to request terabytes and abort
+    // the worker. Checked (saturating) before any allocation.
+    let area = rows.saturating_mul(cols);
+    if area > eval_context::MAX_DENSE_RANGE_CELLS || eval_context::consume_ops(area).is_err() {
+        return Value::Error(CalcError::Num);
+    }
     let pick = |items: &[Value], r: usize, c: usize, nrows: usize, ncols: usize| {
         let (r, c) = (
             if nrows == 1 { 0 } else { r },
@@ -261,7 +296,22 @@ fn eval_binary(l: &Value, op: BinOp, r: &Value) -> Value {
     }
     if op == BinOp::Concat {
         return match (concat_text(l), concat_text(r)) {
-            (Some(a), Some(b)) => Value::Text(a + &b),
+            (Some(a), Some(b)) => {
+                // Cell-text cap (#128), checked before allocating the
+                // concatenation: byte length alone proves fitness only
+                // when it fits under the cap, multibyte text is counted.
+                let cap = eval_context::MAX_TEXT_CHARS;
+                let over = if a.len() + b.len() <= cap {
+                    false
+                } else {
+                    a.chars().take(cap + 1).count() + b.chars().take(cap + 1).count() > cap
+                };
+                if over {
+                    Value::Error(CalcError::Value)
+                } else {
+                    Value::Text(a + &b)
+                }
+            }
             _ => Value::Error(CalcError::Value),
         };
     }
@@ -383,6 +433,33 @@ fn eval_function(name: &str, args: &[Expr], lookup: &dyn Fn(CellRef) -> Value) -
                     None => unreachable!("is_indirect checked above"),
                 }
             }
+            // #130 (surgical): aggregations over a sheet-sized OFFSET
+            // range sparse-iterate its occupied cells, like INDIRECT.
+            Expr::Func { name, args } if name == "OFFSET" => {
+                match functions::offset_target_range(args, lookup) {
+                    Ok((start, end)) => {
+                        if let Some(occupied) = eval_context::occupied_in_range(start, end) {
+                            if eval_context::consume_ops(occupied.len()).is_err() {
+                                return Value::Error(CalcError::Num);
+                            }
+                            for cell in occupied {
+                                values.push(lookup(cell));
+                            }
+                        } else {
+                            let area = eval_context::range_area(start, end);
+                            if area > eval_context::MAX_DENSE_RANGE_CELLS {
+                                return Value::Error(CalcError::Num);
+                            }
+                            for row in start.row.min(end.row)..=start.row.max(end.row) {
+                                for col in start.col.min(end.col)..=start.col.max(end.col) {
+                                    values.push(lookup(CellRef { row, col }));
+                                }
+                            }
+                        }
+                    }
+                    Err(e) => return Value::Error(e),
+                }
+            }
             _ => push_flattened(eval_expr(a, lookup), &mut values),
         }
     }
@@ -397,15 +474,26 @@ fn eval_function(name: &str, args: &[Expr], lookup: &dyn Fn(CellRef) -> Value) -
             }
         }
         "CONCAT" | "CONCATENATE" => {
+            // Cumulative cell-text cap (#128): stop before the result
+            // grows past Excel's 32,767 characters.
+            let cap = eval_context::MAX_TEXT_CHARS;
             let mut s = String::new();
+            let mut chars = 0usize;
             for v in &values {
-                match v {
-                    Value::Text(t) => s.push_str(t),
-                    Value::Number(n) => s.push_str(&Value::Number(*n).display()),
-                    Value::Bool(_) => s.push_str(&v.display()),
-                    Value::Empty | Value::Sparkline(_, _) => {}
+                let piece: Option<String> = match v {
+                    Value::Text(t) => Some(t.clone()),
+                    Value::Number(n) => Some(Value::Number(*n).display()),
+                    Value::Bool(_) => Some(v.display()),
+                    Value::Empty | Value::Sparkline(_, _) => None,
                     Value::Array(_, _, _) => return Value::Error(CalcError::Value),
                     Value::Error(_) => return v.clone(),
+                };
+                if let Some(piece) = piece {
+                    chars += piece.chars().take(cap + 1).count();
+                    if chars > cap {
+                        return Value::Error(CalcError::Value);
+                    }
+                    s.push_str(&piece);
                 }
             }
             Value::Text(s)
@@ -530,6 +618,9 @@ impl CalculationCache {
     /// Recalculates changed cells and their transitive dependents.
     pub fn recalculate(&mut self, sheet: &Sheet, changed: &[CellRef]) -> HashSet<CellRef> {
         let _guard = eval_context::enter_session(std::slice::from_ref(sheet), 0);
+        // Incremental ordering is dependency-driven; a session-wide
+        // COUNTIF histogram could go stale between affected batches.
+        eval_context::set_criteria_cache_enabled(false);
         let (dependencies, dependents, range_dependents) = dependency_graph(sheet);
         self.dependencies = dependencies;
         self.dependents = dependents;
@@ -670,6 +761,9 @@ fn dependency_graph(sheet: &Sheet) -> DepGraph {
     let mut dependencies = HashMap::new();
     let mut dependents: HashMap<CellRef, HashSet<CellRef>> = HashMap::new();
     let mut range_dependents: Vec<(CellRange, CellRef)> = Vec::new();
+    // Occupied precedents per range, memoized: a COUNTIF column over one
+    // range (#131) otherwise re-walks the range for every formula.
+    let mut range_prec_cache: HashMap<(CellRef, CellRef), Vec<CellRef>> = HashMap::new();
     for (cell_ref, cell) in &sheet.cells {
         if !cell.is_formula() {
             dependencies.insert(*cell_ref, HashSet::new());
@@ -679,6 +773,11 @@ fn dependency_graph(sheet: &Sheet) -> DepGraph {
         let mut ranges = Vec::new();
         if let Ok(formula) = parse_formula(cell.raw[1..].trim()) {
             collect_dep_targets(&formula.root, &mut refs, &mut ranges);
+            // Literal same-sheet INDIRECT targets are real dependencies
+            // for the incremental cache too (#127); the workbook rewrite
+            // handles them in full evaluations, this keeps recalculate
+            // ordering and affected-set reachability correct.
+            collect_literal_indirect_targets(&formula.root, &sheet.name, &mut refs, &mut ranges);
         }
         for dependency in &refs {
             dependents.entry(*dependency).or_default().insert(*cell_ref);
@@ -690,11 +789,88 @@ fn dependency_graph(sheet: &Sheet) -> DepGraph {
             // cells in the range, never to its area. Omitting literal
             // precedents let a dependent evaluate in the same ready batch as
             // (and before) the changed literal it reads.
-            for (dep, _) in sheet.cells.iter_range(range.start, range.end) {
-                refs.insert(*dep);
+            let key = (range.start, range.end);
+            let precedents = range_prec_cache
+                .entry(key)
+                .or_insert_with(|| {
+                    sheet
+                        .cells
+                        .iter_range(range.start, range.end)
+                        .map(|(dep, _)| *dep)
+                        .collect()
+                })
+                .clone();
+            for dep in precedents {
+                refs.insert(dep);
             }
         }
         dependencies.insert(*cell_ref, refs);
     }
     (dependencies, dependents, range_dependents)
+}
+
+/// Literal same-sheet `INDIRECT` targets (unqualified or own-sheet
+/// qualified, A1-style flag not statically false) as dependencies.
+fn collect_literal_indirect_targets(
+    e: &Expr,
+    sheet_name: &str,
+    cells: &mut HashSet<CellRef>,
+    ranges: &mut Vec<CellRange>,
+) {
+    use workbook::indirect_rewrite::{literal_bool, literal_text};
+    match e {
+        Expr::Unary(inner) => collect_literal_indirect_targets(inner, sheet_name, cells, ranges),
+        Expr::Binary { lhs, rhs, .. } => {
+            collect_literal_indirect_targets(lhs, sheet_name, cells, ranges);
+            collect_literal_indirect_targets(rhs, sheet_name, cells, ranges);
+        }
+        Expr::ArrayConst { rows } => {
+            for row in rows {
+                for elem in row {
+                    collect_literal_indirect_targets(elem, sheet_name, cells, ranges);
+                }
+            }
+        }
+        Expr::Func { name, args } => {
+            if name == "INDIRECT"
+                && !args.is_empty()
+                && args.len() <= 2
+                && matches!(args.get(1), None | Some(Expr::Missing))
+                    .then_some(())
+                    .or_else(|| match literal_bool(&args[1]) {
+                        Some(true) => Some(()),
+                        _ => None,
+                    })
+                    .is_some()
+            {
+                if let Some(text) = literal_text(&args[0]) {
+                    if let Ok(parsed) = parse_formula(text.trim()) {
+                        match &parsed.root {
+                            Expr::Cell(cell) => {
+                                cells.insert(*cell);
+                            }
+                            Expr::Range { start, end } => {
+                                ranges.push(CellRange::new(*start, *end));
+                            }
+                            Expr::SheetCell { sheet, cell }
+                                if sheet.eq_ignore_ascii_case(sheet_name) =>
+                            {
+                                cells.insert(*cell);
+                            }
+                            Expr::SheetRange { sheet, start, end }
+                                if sheet.eq_ignore_ascii_case(sheet_name) =>
+                            {
+                                ranges.push(CellRange::new(*start, *end));
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            for arg in args {
+                collect_literal_indirect_targets(arg, sheet_name, cells, ranges);
+            }
+        }
+        _ => {}
+    }
 }

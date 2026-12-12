@@ -1,5 +1,6 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
@@ -11,7 +12,7 @@ use loom_sheets_core::persistence::workbook_states_match;
 use loom_sheets_core::workbook::evaluate_workbook;
 use loom_sheets_core::{CellRef, Sheet, Value};
 
-use crate::cell_edit_recovery::CellEditRecovery;
+use crate::cell_edit_recovery::{BatchAppend, CellEditRecovery};
 use crate::export_operations::{
     ExportCompletion, ExportFormat, ExportOperation, ExportOutputSummary,
 };
@@ -107,6 +108,10 @@ struct PendingBatch {
     replacement: Option<Vec<Sheet>>,
     replacement_source: Option<PathBuf>,
     cells: HashMap<(usize, CellRef), Option<String>>,
+    /// The revision that produced each cell's current value, so the worker
+    /// can tell edits already journaled at submit time from ones it must
+    /// journal itself.
+    cell_revisions: HashMap<(usize, CellRef), u64>,
 }
 
 impl PendingBatch {
@@ -125,6 +130,8 @@ impl PendingBatch {
         match update {
             PendingUpdate::Cell(update) => {
                 self.active_sheet = update.active_sheet;
+                self.cell_revisions
+                    .insert((update.sheet, update.cell), update.revision);
                 self.cells.insert((update.sheet, update.cell), update.raw);
             }
             PendingUpdate::Replace {
@@ -137,6 +144,7 @@ impl PendingBatch {
                 self.replacement = Some(sheets);
                 self.replacement_source = source;
                 self.cells.clear();
+                self.cell_revisions.clear();
             }
             PendingUpdate::Active { active_sheet, .. } => {
                 self.active_sheet = active_sheet;
@@ -172,16 +180,37 @@ struct Mailbox {
     stopping: bool,
 }
 
+/// Edits submitted while journaling was unavailable, queued for the worker
+/// (no later edit journals ahead of them) until it covers `through_revision`.
 #[derive(Default)]
-struct Shared {
+pub(super) struct JournalGap {
+    pub(super) open: bool,
+    pub(super) through_revision: u64,
+}
+
+#[derive(Default)]
+pub(super) struct Shared {
     mailbox: Mutex<Mailbox>,
+    /// The recovery writer, shared with the submit path, which journals an
+    /// edit before queueing it; the worker never holds this while evaluating.
+    pub(super) recovery: Mutex<Option<CellEditRecovery>>,
+    /// Set by `submit_replacement` until its checkpoint lands: submits queue
+    /// unjournaled rather than under the identity that checkpoint rotates.
+    pub(super) journal_gate: AtomicBool,
+    /// Whether the worker mirror is the workbook recovery protects.
+    pub(super) mirror_recoverable: AtomicBool,
+    /// Sheet count of the worker's last applied model, for submit validation.
+    pub(super) sheet_count: AtomicUsize,
+    pub(super) journal_gap: Mutex<JournalGap>,
+    /// Submit revision -> journal sequence, for edits journaled at submit.
+    pub(super) journaled_revisions: Mutex<HashMap<u64, u64>>,
     work_available: Condvar,
     latest_result: Mutex<Option<WorkbookResult>>,
     pending_input_failure: Mutex<Option<WorkerInputError>>,
     /// The latched recovery failure, mirrored from the recovery writer. While
     /// it is set the UI stops admitting edits; a successful complete
     /// checkpoint (Retry, Save, or Save As) clears it.
-    recovery_pause: Mutex<Option<String>>,
+    pub(super) recovery_pause: Mutex<Option<String>>,
     result_available: Condvar,
 }
 
@@ -195,7 +224,7 @@ enum RecoveryLocation {
 }
 
 pub(crate) struct WorkbookWorker {
-    shared: Arc<Shared>,
+    pub(super) shared: Arc<Shared>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -226,12 +255,14 @@ impl WorkbookWorker {
         let worker_thread = thread::Builder::new()
             .name("loom-sheets-workbook".into())
             .spawn(move || {
-                let (mut recovery, startup) = open_recovery(open_location(&location));
+                let (recovery, startup) = open_recovery(open_location(&location));
+                if let Ok(mut slot) = worker_shared.recovery.lock() {
+                    *slot = recovery;
+                }
                 let startup_error = startup.recovery_error.clone();
                 if startup_tx.send(startup).is_ok() {
                     run_worker(
                         worker_shared,
-                        &mut recovery,
                         &location,
                         &schema,
                         startup_error,
@@ -254,6 +285,13 @@ impl WorkbookWorker {
     }
 
     pub(crate) fn submit_cell(&self, update: CellUpdate) -> Result<(), String> {
+        // Journal before queueing: an Ok return shows the edit accepted, so
+        // it must be durable even if a long evaluation (or OOM) follows.
+        self.journal_at_submit(
+            update.revision,
+            update.active_sheet,
+            Some((update.sheet, update.cell, update.raw.clone())),
+        );
         self.queue(PendingUpdate::Cell(update))
     }
 
@@ -339,6 +377,9 @@ impl WorkbookWorker {
         sheets: Vec<Sheet>,
         source: Option<PathBuf>,
     ) -> Result<(), String> {
+        // Close the gate before queueing: submits until the replacement
+        // checkpoint lands queue unjournaled for the worker's fallback.
+        self.shared.journal_gate.store(true, Ordering::SeqCst);
         self.queue(PendingUpdate::Replace {
             revision,
             active_sheet,
@@ -348,6 +389,7 @@ impl WorkbookWorker {
     }
 
     pub(crate) fn submit_active(&self, revision: u64, active_sheet: usize) -> Result<(), String> {
+        self.journal_at_submit(revision, active_sheet, None);
         self.queue(PendingUpdate::Active {
             revision,
             active_sheet,
@@ -676,18 +718,52 @@ fn reopen_recovery(location: &RecoveryLocation) -> Result<CellEditRecovery, Stri
     Ok(recovery)
 }
 
-fn sync_recovery_pause(
+pub(super) fn lock_recovery(
     shared: &Shared,
-    recovery: &Option<CellEditRecovery>,
+) -> std::sync::MutexGuard<'_, Option<CellEditRecovery>> {
+    shared.recovery.lock().expect("Sheets recovery lock")
+}
+
+fn with_recovery<R>(shared: &Shared, f: impl FnOnce(&mut CellEditRecovery) -> R) -> Option<R> {
+    let mut slot = lock_recovery(shared);
+    slot.as_mut().map(f)
+}
+
+fn mark_recovery_failed(shared: &Shared, error: String) {
+    let _ = with_recovery(shared, |recovery| recovery.mark_failed(error));
+}
+
+/// Checkpoint `package` covering `covered` records (frontier when `None`).
+fn checkpoint_covered(
+    shared: &Shared,
     startup_error: &Option<String>,
-) {
+    package: Vec<u8>,
+    new_workbook: bool,
+    source: Option<&Path>,
+    covered: Option<u64>,
+) -> Result<u64, String> {
+    let mut slot = lock_recovery(shared);
+    let Some(recovery) = slot.as_mut() else {
+        return Err(startup_error
+            .clone()
+            .unwrap_or_else(|| "recovery writer is unavailable".to_string()));
+    };
+    let covered = covered.unwrap_or_else(|| recovery.last_sequence());
+    recovery.checkpoint_package_covered(package, new_workbook, source, covered)?;
+    Ok(covered)
+}
+
+fn sync_recovery_pause(shared: &Shared, startup_error: &Option<String>) {
     // A store that never opened has no writer to latch a failure, so its open
     // error is the pause: nothing can be journaled until it opens.
-    let failure = match recovery {
-        Some(recovery) => recovery.failure().map(str::to_owned),
-        None => startup_error
-            .as_deref()
-            .map(crate::recovery_pause::describe_open_failure),
+    let failure = {
+        let slot = lock_recovery(shared);
+        match slot.as_ref() {
+            Some(recovery) => recovery.failure().map(str::to_owned),
+            None => startup_error
+                .as_deref()
+                .map(crate::recovery_pause::describe_open_failure),
+        }
     };
     if let Ok(mut pause) = shared.recovery_pause.lock() {
         *pause = failure;
@@ -742,7 +818,6 @@ fn next_completion_sequence(sequence: &mut u64) -> u64 {
 
 fn run_worker(
     shared: Arc<Shared>,
-    recovery: &mut Option<CellEditRecovery>,
     location: &RecoveryLocation,
     _schema: &str,
     mut startup_error: Option<String>,
@@ -752,6 +827,8 @@ fn run_worker(
     let mut sheets = Vec::new();
     let mut active_sheet = 0;
     let mut last_revision = 0;
+    // Newest journal sequence reflected in `sheets` (checkpoint coverage).
+    let mut applied_through: u64 = 0;
     let mut baseline: Option<(Vec<Sheet>, usize)> = None;
     let mut completion_sequence = 0;
     // True once the worker's model is the workbook that recovery protects. A
@@ -760,29 +837,38 @@ fn run_worker(
     let mut mirror_is_recoverable = false;
     loop {
         let cadence_deadline = if mirror_is_recoverable {
-            recovery
-                .as_ref()
+            let slot = lock_recovery(&shared);
+            slot.as_ref()
                 .and_then(CellEditRecovery::checkpoint_deadline)
         } else {
             None
         };
         match next_action(&shared, cadence_deadline) {
             WorkerAction::CadenceTick => {
-                if let Some(recovery) = recovery.as_mut() {
-                    if recovery.checkpoint_due_at(Instant::now()) {
-                        match workbook_package_bytes(&sheets, active_sheet) {
-                            Ok(package) => {
-                                // A failure latches inside the recovery writer
-                                // and pauses edit admission below.
-                                let source = recovery.current_source();
-                                let _ =
-                                    recovery.checkpoint_package(package, false, source.as_deref());
-                            }
-                            Err(error) => recovery.mark_failed(error),
+                let due = with_recovery(&shared, |recovery| {
+                    recovery.checkpoint_due_at(Instant::now())
+                })
+                .unwrap_or(false);
+                if due {
+                    match workbook_package_bytes(&sheets, active_sheet) {
+                        Ok(package) => {
+                            // A failure latches and pauses admission below.
+                            let source =
+                                with_recovery(&shared, |recovery| recovery.current_source())
+                                    .flatten();
+                            let _ = checkpoint_covered(
+                                &shared,
+                                &startup_error,
+                                package,
+                                false,
+                                source.as_deref(),
+                                Some(applied_through),
+                            );
                         }
+                        Err(error) => mark_recovery_failed(&shared, error),
                     }
                 }
-                sync_recovery_pause(&shared, recovery, &startup_error);
+                sync_recovery_pause(&shared, &startup_error);
             }
             WorkerAction::Initialize(initialization) => {
                 if initialization.revision <= last_revision {
@@ -796,9 +882,13 @@ fn run_worker(
                     sheets.push(crate::workbook_io::blank_sheet());
                 }
                 mirror_is_recoverable = record_recovery;
+                shared
+                    .mirror_recoverable
+                    .store(record_recovery, Ordering::SeqCst);
                 active_sheet = initialization
                     .active_sheet
                     .min(sheets.len().saturating_sub(1));
+                shared.sheet_count.store(sheets.len(), Ordering::SeqCst);
                 baseline = Some((sheets.clone(), active_sheet));
                 clear_pending_input_failure(&shared);
                 let model = WorkerModel {
@@ -813,52 +903,62 @@ fn run_worker(
                 #[cfg(test)]
                 let mut recovery_journal_duration = Duration::ZERO;
                 if record_recovery {
-                    if let Some(recovery) = recovery.as_mut() {
-                        if replace_stored_checkpoint {
-                            // The stored checkpoint is an untouched starter, not a
-                            // draft: discard it so the fresh blank is the only base.
-                            if let Err(error) = recovery.discard_all() {
-                                recovery.mark_failed(error.clone());
-                                recovery_error = Some(error);
-                            }
+                    if replace_stored_checkpoint {
+                        // Stored checkpoint is an untouched starter: discard it.
+                        let discarded = with_recovery(&shared, |recovery| recovery.discard_all());
+                        if let Some(Err(error)) = discarded {
+                            mark_recovery_failed(&shared, error.clone());
+                            recovery_error = Some(error);
                         }
-                        if recovery.needs_initial_checkpoint() {
-                            #[cfg(test)]
-                            let package_started = Instant::now();
-                            let package = workbook_package_bytes(&sheets, active_sheet);
-                            #[cfg(test)]
-                            {
-                                recovery_package_duration = package_started.elapsed();
-                            }
-                            #[cfg(test)]
-                            let journal_started = Instant::now();
-                            match package {
-                                Ok(payload) => {
-                                    // A fresh store starts from the blank or example
-                                    // workbook, which has no file.
-                                    if let Err(error) =
-                                        recovery.checkpoint_package(payload, false, None)
-                                    {
-                                        recovery_error = Some(error);
-                                    }
-                                }
-                                Err(error) => {
-                                    recovery.mark_failed(error.clone());
+                    }
+                    let needs_initial =
+                        with_recovery(&shared, |recovery| recovery.needs_initial_checkpoint())
+                            .unwrap_or(false);
+                    if needs_initial {
+                        #[cfg(test)]
+                        let package_started = Instant::now();
+                        let package = workbook_package_bytes(&sheets, active_sheet);
+                        #[cfg(test)]
+                        {
+                            recovery_package_duration = package_started.elapsed();
+                        }
+                        #[cfg(test)]
+                        let journal_started = Instant::now();
+                        match package {
+                            // A fresh store starts from the blank or example
+                            // workbook, which has no file.
+                            Ok(payload) => {
+                                if let Err(error) = checkpoint_covered(
+                                    &shared,
+                                    &startup_error,
+                                    payload,
+                                    false,
+                                    None,
+                                    None,
+                                ) {
                                     recovery_error = Some(error);
                                 }
                             }
-                            #[cfg(test)]
-                            {
-                                recovery_journal_duration = journal_started.elapsed();
+                            Err(error) => {
+                                mark_recovery_failed(&shared, error.clone());
+                                recovery_error = Some(error);
                             }
+                        }
+                        #[cfg(test)]
+                        {
+                            recovery_journal_duration = journal_started.elapsed();
                         }
                     }
                 }
 
-                sync_recovery_pause(&shared, recovery, &startup_error);
-                let quarantined = recovery
-                    .as_ref()
-                    .is_some_and(CellEditRecovery::is_crash_loop_quarantined);
+                sync_recovery_pause(&shared, &startup_error);
+                if let Some(sequence) = with_recovery(&shared, |recovery| recovery.last_sequence())
+                {
+                    applied_through = sequence;
+                }
+                let quarantined =
+                    with_recovery(&shared, |recovery| recovery.is_crash_loop_quarantined())
+                        .unwrap_or(false);
                 if quarantined {
                     recovery_error = Some(
                         "Previous session crashed while calculating restored changes — auto-calculation paused. Edit or remove the formula to resume.".into(),
@@ -873,9 +973,7 @@ fn run_worker(
                         .into_iter()
                         .nth(active_sheet)
                         .unwrap_or_default();
-                    if let Some(rec) = recovery.as_mut() {
-                        rec.mark_recovery_eval_succeeded();
-                    }
+                    let _ = with_recovery(&shared, |rec| rec.mark_recovery_eval_succeeded());
                     v
                 };
                 #[cfg(test)]
@@ -905,133 +1003,304 @@ fn run_worker(
                     },
                 );
             }
-            WorkerAction::Batch(batch) => {
-                if batch.revision <= last_revision {
-                    continue;
-                }
-                last_revision = batch.revision;
-                #[cfg(test)]
-                let cell_updates = batch.cells.len();
-                #[cfg(test)]
-                let update_kind = match (batch.replacement.is_some(), cell_updates > 0) {
-                    (true, true) => WorkerUpdateKind::Mixed,
-                    (true, false) => WorkerUpdateKind::FullReplacement,
-                    (false, true) => WorkerUpdateKind::CellDelta,
-                    (false, false) => WorkerUpdateKind::ActiveTab,
-                };
-                let is_replacement = batch.replacement.is_some();
-                let replacement_source = batch.replacement_source;
-                if let Some(replacement) = batch.replacement {
-                    sheets = replacement;
-                    if sheets.is_empty() {
-                        sheets.push(crate::workbook_io::blank_sheet());
+            WorkerAction::Batch(first_batch) => {
+                // Coalesce queued batches, stopping at the first barrier.
+                let mut batches = vec![first_batch];
+                loop {
+                    let mut mailbox = shared.mailbox.lock().expect("mailbox");
+                    if !matches!(mailbox.queue.front(), Some(WorkerMessage::Batch(_))) {
+                        break;
+                    }
+                    if let Some(WorkerMessage::Batch(next)) = mailbox.queue.pop_front() {
+                        batches.push(next);
                     }
                 }
-                let mut input_error = None;
-                let mut accepted_cell_edits = Vec::new();
-                for ((sheet_index, cell), raw) in batch.cells {
-                    match sheets.get_mut(sheet_index) {
-                        Some(sheet) => match raw {
-                            Some(raw) => {
-                                // Typed literals get value recognition
-                                // (percent/currency/date/time/fraction,
-                                // leading-apostrophe text); formulas and
-                                // programmatic raws starting with '=' are
-                                // stored verbatim. The journal records the
-                                // stored form so recovery replays identically.
-                                if raw.starts_with('=') {
-                                    sheet.set_raw(cell, raw.clone());
-                                } else {
-                                    sheet.set_user_input(cell, &raw);
-                                }
-                                let stored = sheet
-                                    .raw(cell)
-                                    .map(|s| s.to_string())
-                                    .unwrap_or_else(|| raw.clone());
-                                accepted_cell_edits.push((sheet_index, cell, Some(stored)));
-                            }
-                            None => {
-                                sheet.clear_cell(cell);
-                                accepted_cell_edits.push((sheet_index, cell, None));
-                            }
-                        },
-                        None => {
-                            input_error.get_or_insert_with(|| {
-                                format!("cell edit targets missing sheet {sheet_index}")
-                            });
-                        }
-                    }
-                }
-                update_pending_input_failure(
-                    &shared,
-                    batch.revision,
-                    input_error.as_deref(),
-                    is_replacement && input_error.is_none(),
-                );
-                active_sheet = batch.active_sheet.min(sheets.len().saturating_sub(1));
-                // A full replacement is how Retry Recovery reaches the worker:
-                // try to open a store that never opened before checkpointing.
-                if is_replacement && recovery.is_none() && startup_error.is_some() {
-                    match reopen_recovery(location) {
-                        Ok(reopened) => {
-                            *recovery = Some(reopened);
-                            startup_error = None;
-                        }
-                        Err(error) => startup_error = Some(error),
-                    }
-                }
+                let mut final_revision = 0;
+                let mut final_input_error = None;
                 let mut recovery_error = startup_error.clone();
+                let mut user_edited = false;
+                #[cfg(test)]
+                let mut any_replacement = false;
+                #[cfg(test)]
+                let mut total_cell_updates = 0usize;
+                let mut processed_any = false;
                 #[cfg(test)]
                 let mut recovery_package_duration = Duration::ZERO;
                 #[cfg(test)]
                 let mut recovery_journal_duration = Duration::ZERO;
-                let user_edited = is_replacement || !accepted_cell_edits.is_empty();
-                if let Some(recovery) = recovery.as_mut() {
+                for batch in batches {
+                    if batch.revision <= last_revision {
+                        if batch.replacement.is_some() {
+                            shared.journal_gate.store(false, Ordering::SeqCst);
+                        }
+                        continue;
+                    }
+                    processed_any = true;
+                    last_revision = batch.revision;
+                    final_revision = batch.revision;
+                    #[cfg(test)]
+                    {
+                        total_cell_updates += batch.cells.len();
+                    }
+                    let is_replacement = batch.replacement.is_some();
+                    #[cfg(test)]
+                    {
+                        any_replacement |= is_replacement;
+                    }
+                    let replacement_source = batch.replacement_source;
+                    if let Some(replacement) = batch.replacement {
+                        sheets = replacement;
+                        if sheets.is_empty() {
+                            sheets.push(crate::workbook_io::blank_sheet());
+                        }
+                        shared.sheet_count.store(sheets.len(), Ordering::SeqCst);
+                    }
+                    let mut input_error = None;
+                    // (revision, sheet, cell, stored raw) for applied edits.
+                    let mut accepted: Vec<(u64, usize, CellRef, Option<String>)> = Vec::new();
+                    let cell_revisions = batch.cell_revisions;
+                    for ((sheet_index, cell), raw) in batch.cells {
+                        let revision = cell_revisions
+                            .get(&(sheet_index, cell))
+                            .copied()
+                            .unwrap_or(batch.revision);
+                        match sheets.get_mut(sheet_index) {
+                            Some(sheet) => match raw {
+                                Some(raw) => {
+                                    // Typed literals get value recognition
+                                    // (percent/currency/date/time/fraction,
+                                    // leading-apostrophe text); formulas and
+                                    // programmatic raws starting with '=' are
+                                    // stored verbatim. The journal records the
+                                    // stored form so recovery replays identically.
+                                    if raw.starts_with('=') {
+                                        sheet.set_raw(cell, raw.clone());
+                                    } else {
+                                        sheet.set_user_input(cell, &raw);
+                                    }
+                                    let stored = sheet
+                                        .raw(cell)
+                                        .map(|s| s.to_string())
+                                        .unwrap_or_else(|| raw.clone());
+                                    accepted.push((revision, sheet_index, cell, Some(stored)));
+                                }
+                                None => {
+                                    sheet.clear_cell(cell);
+                                    accepted.push((revision, sheet_index, cell, None));
+                                }
+                            },
+                            None => {
+                                input_error.get_or_insert_with(|| {
+                                    format!("cell edit targets missing sheet {sheet_index}")
+                                });
+                            }
+                        }
+                    }
+                    update_pending_input_failure(
+                        &shared,
+                        batch.revision,
+                        input_error.as_deref(),
+                        is_replacement && input_error.is_none(),
+                    );
+                    final_input_error = input_error;
+                    active_sheet = batch.active_sheet.min(sheets.len().saturating_sub(1));
+                    // Retry Recovery arrives as a replacement: reopen a store
+                    // that never opened before checkpointing it.
+                    if is_replacement && startup_error.is_some() {
+                        let needs_reopen = lock_recovery(&shared).is_none();
+                        if needs_reopen {
+                            match reopen_recovery(location) {
+                                Ok(reopened) => {
+                                    *lock_recovery(&shared) = Some(reopened);
+                                    startup_error = None;
+                                }
+                                Err(error) => startup_error = Some(error),
+                            }
+                        }
+                    }
+                    let mut batch_recovery_error = startup_error.clone();
+                    let mut journal_ok = true;
                     if is_replacement {
                         #[cfg(test)]
                         let package_started = Instant::now();
                         let package = workbook_package_bytes(&sheets, active_sheet);
                         #[cfg(test)]
-                        {
-                            recovery_package_duration = package_started.elapsed();
-                        }
-                        #[cfg(test)]
                         let journal_started = Instant::now();
-                        match package {
-                            Ok(payload) => match recovery.checkpoint_package(
-                                payload,
+                        let result = match package {
+                            Ok(package) => checkpoint_covered(
+                                &shared,
+                                &startup_error,
+                                package,
                                 true,
                                 replacement_source.as_deref(),
-                            ) {
-                                Ok(()) => mirror_is_recoverable = true,
-                                Err(error) => recovery_error = Some(error),
-                            },
+                                None,
+                            ),
                             Err(error) => {
-                                recovery.mark_failed(error.clone());
-                                recovery_error = Some(error);
+                                mark_recovery_failed(&shared, error.clone());
+                                Err(error)
+                            }
+                        };
+                        #[cfg(test)]
+                        {
+                            recovery_package_duration = package_started.elapsed();
+                            recovery_journal_duration = journal_started.elapsed();
+                        }
+                        match result {
+                            Ok(covered) => {
+                                mirror_is_recoverable = true;
+                                shared.mirror_recoverable.store(true, Ordering::SeqCst);
+                                // Payload supersedes pre-gate records.
+                                applied_through = applied_through.max(covered);
+                            }
+                            Err(error) => {
+                                batch_recovery_error = Some(error);
+                                journal_ok = false;
+                            }
+                        }
+                        shared.journal_gate.store(false, Ordering::SeqCst);
+                    } else {
+                        #[cfg(test)]
+                        let journal_started = Instant::now();
+                        // Only edits not journaled at submit need an append.
+                        let mut pending_edits: Vec<(usize, CellRef, Option<String>)> = Vec::new();
+                        let mut active_journaled = false;
+                        {
+                            let mut journaled = shared
+                                .journaled_revisions
+                                .lock()
+                                .expect("journaled revisions");
+                            for (revision, sheet_index, cell, raw) in &accepted {
+                                match journaled.remove(revision) {
+                                    Some(sequence) => {
+                                        applied_through = applied_through.max(sequence);
+                                    }
+                                    None => {
+                                        pending_edits.push((*sheet_index, *cell, raw.clone()));
+                                    }
+                                }
+                            }
+                            if let Some(sequence) = journaled.remove(&batch.revision) {
+                                applied_through = applied_through.max(sequence);
+                                active_journaled = true;
+                            }
+                        }
+                        if !pending_edits.is_empty() || (accepted.is_empty() && !active_journaled) {
+                            let outcome = {
+                                let mut slot = lock_recovery(&shared);
+                                slot.as_mut().map(|recovery| {
+                                    recovery.record_cells_journal_only(
+                                        active_sheet,
+                                        pending_edits.iter().cloned(),
+                                    )
+                                })
+                            };
+                            match outcome {
+                                Some(BatchAppend::Appended { sequence, .. }) => {
+                                    applied_through = applied_through.max(sequence);
+                                }
+                                Some(BatchAppend::NeedsCheckpoint) => {
+                                    // Oversized/full journal: checkpoint covers it.
+                                    match workbook_package_bytes(&sheets, active_sheet) {
+                                        Ok(package) => {
+                                            let source = with_recovery(&shared, |recovery| {
+                                                recovery.current_source()
+                                            })
+                                            .flatten();
+                                            let result = checkpoint_covered(
+                                                &shared,
+                                                &startup_error,
+                                                package,
+                                                false,
+                                                source.as_deref(),
+                                                Some(applied_through),
+                                            );
+                                            if let Err(error) = result {
+                                                batch_recovery_error = Some(error);
+                                                journal_ok = false;
+                                            }
+                                        }
+                                        Err(error) => {
+                                            mark_recovery_failed(&shared, error.clone());
+                                            batch_recovery_error = Some(error);
+                                            journal_ok = false;
+                                        }
+                                    }
+                                }
+                                Some(BatchAppend::NoBaseline) => {
+                                    batch_recovery_error = Some(
+                                        "Sheets recovery baseline has not been checkpointed"
+                                            .to_string(),
+                                    );
+                                    journal_ok = false;
+                                }
+                                Some(BatchAppend::Failed(error)) => {
+                                    batch_recovery_error = Some(error);
+                                    journal_ok = false;
+                                }
+                                None => {
+                                    journal_ok = false;
+                                }
                             }
                         }
                         #[cfg(test)]
                         {
                             recovery_journal_duration = journal_started.elapsed();
                         }
-                    } else {
-                        #[cfg(test)]
-                        let journal_started = Instant::now();
-                        if let Err(error) =
-                            recovery.record_cells(active_sheet, accepted_cell_edits, || {
-                                workbook_package_bytes(&sheets, active_sheet)
-                            })
-                        {
-                            recovery_error = Some(error);
-                        }
-                        #[cfg(test)]
-                        {
-                            recovery_journal_duration = journal_started.elapsed();
+                    }
+                    if is_replacement || !accepted.is_empty() {
+                        user_edited = true;
+                    }
+                    {
+                        let mut journaled = shared
+                            .journaled_revisions
+                            .lock()
+                            .expect("journaled revisions");
+                        journaled.retain(|revision, _| *revision > batch.revision);
+                    }
+                    if journal_ok {
+                        let mut gap = shared.journal_gap.lock().expect("journal gap");
+                        if gap.open && gap.through_revision <= batch.revision {
+                            gap.open = false;
                         }
                     }
+                    recovery_error = batch_recovery_error;
                 }
-                sync_recovery_pause(&shared, recovery, &startup_error);
+                if !processed_any {
+                    continue;
+                }
+                sync_recovery_pause(&shared, &startup_error);
+                // Cadence checkpoint deferred from submit-time journaling;
+                // covering only applied edits bounds the journal pre-eval.
+                {
+                    let due = with_recovery(&shared, |recovery| {
+                        recovery.checkpoint_due_at(Instant::now())
+                    })
+                    .unwrap_or(false);
+                    if due {
+                        match workbook_package_bytes(&sheets, active_sheet) {
+                            Ok(package) => {
+                                let source =
+                                    with_recovery(&shared, |recovery| recovery.current_source())
+                                        .flatten();
+                                if let Err(error) = checkpoint_covered(
+                                    &shared,
+                                    &startup_error,
+                                    package,
+                                    false,
+                                    source.as_deref(),
+                                    Some(applied_through),
+                                ) {
+                                    recovery_error = Some(error);
+                                }
+                            }
+                            Err(error) => {
+                                mark_recovery_failed(&shared, error.clone());
+                                recovery_error = Some(error);
+                            }
+                        }
+                        sync_recovery_pause(&shared, &startup_error);
+                    }
+                }
                 // A user edit after a crash-loop quarantine is the escape hatch
                 // the status message promises: clear the in-memory quarantine
                 // and evaluate the *edited* workbook — but re-arm the on-disk
@@ -1040,16 +1309,19 @@ fn run_worker(
                 // instead of alternating crash/clean launches. Successful
                 // evaluation below clears the guard again.
                 if user_edited {
-                    if let Some(rec) = recovery.as_mut() {
-                        match workbook_package_bytes(&sheets, active_sheet) {
-                            Ok(payload) => rec.rearm_recovery_eval(&payload),
-                            Err(_) => rec.mark_recovery_eval_succeeded(),
+                    match workbook_package_bytes(&sheets, active_sheet) {
+                        Ok(payload) => {
+                            let _ = with_recovery(&shared, |rec| rec.rearm_recovery_eval(&payload));
+                        }
+                        Err(_) => {
+                            let _ =
+                                with_recovery(&shared, |rec| rec.mark_recovery_eval_succeeded());
                         }
                     }
                 }
-                let quarantined = recovery
-                    .as_ref()
-                    .is_some_and(CellEditRecovery::is_crash_loop_quarantined);
+                let quarantined =
+                    with_recovery(&shared, |recovery| recovery.is_crash_loop_quarantined())
+                        .unwrap_or(false);
                 if quarantined {
                     recovery_error = Some(
                         "Previous session crashed while calculating restored changes — auto-calculation paused. Edit or remove the formula to resume.".into(),
@@ -1064,28 +1336,33 @@ fn run_worker(
                         .into_iter()
                         .nth(active_sheet)
                         .unwrap_or_default();
-                    if let Some(rec) = recovery.as_mut() {
-                        rec.mark_recovery_eval_succeeded();
-                    }
+                    let _ = with_recovery(&shared, |rec| rec.mark_recovery_eval_succeeded());
                     v
                 };
                 #[cfg(test)]
                 let evaluation_duration = evaluation_started.elapsed();
                 let dirty = workbook_differs_from_baseline(&baseline, &sheets, active_sheet);
+                #[cfg(test)]
+                let update_kind = match (any_replacement, total_cell_updates > 0) {
+                    (true, true) => WorkerUpdateKind::Mixed,
+                    (true, false) => WorkerUpdateKind::FullReplacement,
+                    (false, true) => WorkerUpdateKind::CellDelta,
+                    (false, false) => WorkerUpdateKind::ActiveTab,
+                };
 
                 publish_result(
                     &shared,
                     WorkbookResult {
-                        revision: batch.revision,
+                        revision: final_revision,
                         active_sheet,
                         values,
                         recovery_error,
-                        input_error,
+                        input_error: final_input_error,
                         dirty,
                         #[cfg(test)]
                         update_kind,
                         #[cfg(test)]
-                        cell_updates,
+                        cell_updates: total_cell_updates,
                         #[cfg(test)]
                         evaluation_duration,
                         #[cfg(test)]
@@ -1147,16 +1424,17 @@ fn run_worker(
                         if write_result.is_ok() {
                             let saved_baseline = (sheets.clone(), active_sheet);
                             baseline = Some(saved_baseline.clone());
-                            let checkpoint_result = Some(match recovery.as_mut() {
-                                Some(recovery) => recovery.checkpoint_package(
+                            let checkpoint_result = Some(
+                                checkpoint_covered(
+                                    &shared,
+                                    &startup_error,
                                     payload,
                                     false,
                                     Some(checkpoint.path.as_path()),
-                                ),
-                                None => Err(startup_error.clone().unwrap_or_else(|| {
-                                    "recovery writer is unavailable".to_string()
-                                })),
-                            });
+                                    Some(applied_through),
+                                )
+                                .map(|_| ()),
+                            );
                             (write_result, checkpoint_result, Some(saved_baseline))
                         } else {
                             (write_result, None, None)
@@ -1164,7 +1442,7 @@ fn run_worker(
                     }
                     Err(error) => (Err(error), None, None),
                 };
-                sync_recovery_pause(&shared, recovery, &startup_error);
+                sync_recovery_pause(&shared, &startup_error);
 
                 let _ = save_completions.send(crate::save_operations::SaveCompletion {
                     completion_sequence: next_completion_sequence(&mut completion_sequence),
@@ -1207,15 +1485,13 @@ fn run_worker(
                 let _ = release.recv();
             }
             WorkerAction::DiscardRecovery(reply) => {
-                let result = match recovery.as_mut() {
-                    Some(store) => store.discard_all(),
-                    None => Ok(()),
-                };
+                let result = with_recovery(&shared, |store| store.discard_all()).unwrap_or(Ok(()));
                 if result.is_ok() {
                     // The store is gone on purpose; nothing may recreate it.
-                    *recovery = None;
+                    *lock_recovery(&shared) = None;
+                    shared.mirror_recoverable.store(false, Ordering::SeqCst);
                 }
-                sync_recovery_pause(&shared, recovery, &startup_error);
+                sync_recovery_pause(&shared, &startup_error);
                 let _ = reply.send(result);
             }
             WorkerAction::Stop => return,

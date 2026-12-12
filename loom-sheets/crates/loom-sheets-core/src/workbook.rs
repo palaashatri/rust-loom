@@ -10,9 +10,11 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::{
-    collect_dep_targets, eval_context, eval_expr, parse_formula, parse_literal, BinOp, CalcError,
-    CellRef, Expr, Sheet, Value,
+    collect_dep_targets, eval_context, eval_expr, parse_formula, parse_literal, CalcError, CellRef,
+    Expr, Sheet, Value,
 };
+
+pub(crate) mod indirect_rewrite;
 
 /// A node in the combined workbook dependency graph.
 type Node = (usize, CellRef);
@@ -53,6 +55,7 @@ pub fn evaluate_workbook(sheets: &[Sheet]) -> Vec<HashMap<CellRef, Value>> {
     // Parse every formula cell; failures record immediately like single-sheet.
     let mut parsed: HashMap<Node, crate::Formula> = HashMap::new();
     let mut deps: HashMap<Node, HashSet<Node>> = HashMap::new();
+    let mut range_cache: RangeFormulaCache = HashMap::new();
     for &(index, cell) in &formula_cells {
         let raw_body = sheets[index].raw(cell).unwrap()[1..].trim();
         let body = if sheets[index].named_ranges.is_empty() {
@@ -62,11 +65,13 @@ pub fn evaluate_workbook(sheets: &[Sheet]) -> Vec<HashMap<CellRef, Value>> {
         };
         match parse_formula(&body) {
             Ok(mut formula) => {
-                // Literal cross-sheet INDIRECT targets become the static
-                // SheetCell/SheetRange nodes the foreign overlay below (and
-                // the dependency edges) already understand.
-                formula.root = rewrite_literal_cross_sheet_indirect(&formula.root, &names, index);
-                let edges = workbook_dep_edges(sheets, &names, index, &formula.root);
+                // Literal INDIRECT targets (same-sheet and cross-sheet)
+                // become static Cell/Range/SheetCell/SheetRange nodes the
+                // dependency edges and foreign overlay understand (#127).
+                formula.root =
+                    indirect_rewrite::rewrite_literal_indirect(&formula.root, &names, index);
+                let edges =
+                    workbook_dep_edges(sheets, &names, index, &formula.root, &mut range_cache);
                 deps.insert((index, cell), edges);
                 parsed.insert((index, cell), formula);
             }
@@ -89,6 +94,9 @@ pub fn evaluate_workbook(sheets: &[Sheet]) -> Vec<HashMap<CellRef, Value>> {
     let mut track_spill_dependencies = parsed
         .values()
         .any(|formula| expression_may_spill(&formula.root));
+    // The COUNTIF histogram cache (#131) must not hide reads from the
+    // spill-phase dirty detection below.
+    eval_context::set_criteria_cache_enabled(!track_spill_dependencies);
 
     // Dynamic cross-sheet INDIRECT targets are only known once their
     // argument cells have values, so evaluation repeats in passes: after
@@ -121,18 +129,18 @@ pub fn evaluate_workbook(sheets: &[Sheet]) -> Vec<HashMap<CellRef, Value>> {
     for pass in 0..=rewrite_pass_cap {
         if pass > 0 {
             results = pre_pass_results.clone();
-            deps = parsed
-                .iter()
-                .map(|(&(index, cell), formula)| {
-                    (
-                        (index, cell),
-                        workbook_dep_edges(sheets, &names, index, &formula.root),
-                    )
-                })
-                .collect();
+            let mut rebuilt: HashMap<Node, HashSet<Node>> = HashMap::with_capacity(parsed.len());
+            for (&(index, cell), formula) in &parsed {
+                rebuilt.insert(
+                    (index, cell),
+                    workbook_dep_edges(sheets, &names, index, &formula.root, &mut range_cache),
+                );
+            }
+            deps = rebuilt;
             track_spill_dependencies = parsed
                 .values()
                 .any(|formula| expression_may_spill(&formula.root));
+            eval_context::set_criteria_cache_enabled(!track_spill_dependencies);
             eval_context::clear_spilled_cells();
             eval_context::reset_ops();
         }
@@ -317,6 +325,41 @@ pub fn evaluate_workbook(sheets: &[Sheet]) -> Vec<HashMap<CellRef, Value>> {
     results
 }
 
+/// Memoized formula cells inside one rectangle: a column of `COUNTIF`s
+/// over the same range (#131) otherwise re-walks every band of the
+/// range for every formula while building the graph.
+type RangeFormulaCache = HashMap<(usize, CellRef, CellRef), Vec<Node>>;
+
+fn range_formula_nodes(
+    sheets: &[Sheet],
+    cache: &mut RangeFormulaCache,
+    sheet_idx: usize,
+    start: CellRef,
+    end: CellRef,
+) -> Vec<Node> {
+    let key = (
+        sheet_idx,
+        CellRef {
+            row: start.row.min(end.row),
+            col: start.col.min(end.col),
+        },
+        CellRef {
+            row: start.row.max(end.row),
+            col: start.col.max(end.col),
+        },
+    );
+    cache
+        .entry(key)
+        .or_insert_with(|| {
+            sheets[sheet_idx]
+                .cells
+                .iter_range_formulas(key.1, key.2)
+                .map(|(cell, _)| (sheet_idx, *cell))
+                .collect()
+        })
+        .clone()
+}
+
 /// Dependency edges of one formula: local formula cells/ranges on its own
 /// sheet plus formula cells behind every foreign single/range node.
 fn workbook_dep_edges(
@@ -324,6 +367,7 @@ fn workbook_dep_edges(
     names: &HashMap<String, usize>,
     index: usize,
     root: &Expr,
+    cache: &mut RangeFormulaCache,
 ) -> HashSet<Node> {
     let mut local = HashSet::new();
     let mut local_ranges = Vec::new();
@@ -340,11 +384,8 @@ fn workbook_dep_edges(
         }
     }
     for range in local_ranges {
-        for (dep, _) in sheets[index]
-            .cells
-            .iter_range_formulas(range.start, range.end)
-        {
-            edges.insert((index, *dep));
+        for node in range_formula_nodes(sheets, cache, index, range.start, range.end) {
+            edges.insert(node);
         }
     }
     let mut foreign_ranges: Vec<(String, CellRef, CellRef)> = Vec::new();
@@ -364,8 +405,8 @@ fn workbook_dep_edges(
     }
     for (name, start, end) in foreign_ranges {
         if let Some(&target) = names.get(&name.to_ascii_lowercase()) {
-            for (dep, _) in sheets[target].cells.iter_range_formulas(start, end) {
-                edges.insert((target, *dep));
+            for node in range_formula_nodes(sheets, cache, target, start, end) {
+                edges.insert(node);
             }
         }
     }
@@ -530,11 +571,26 @@ fn eval_workbook_node(
 
 /// What a formula cell shows: a formula that only points at a blank cell
 /// (`=C7`) is 0, as in Excel, not a blank that falls back to its own text.
+/// Text results over the cell-text cap become `#VALUE!` (#128), including
+/// text elements inside array results.
 pub(crate) fn formula_result(value: Value) -> Value {
-    if matches!(value, Value::Empty) {
-        Value::Number(0.0)
-    } else {
-        value
+    match value {
+        Value::Empty => Value::Number(0.0),
+        Value::Text(text) => eval_context::capped_text_value(text),
+        Value::Array(items, rows, cols) => Value::Array(
+            items
+                .into_iter()
+                .map(|item| match item {
+                    Value::Text(text) if eval_context::text_exceeds_cap(&text) => {
+                        Value::Error(CalcError::Value)
+                    }
+                    other => other,
+                })
+                .collect(),
+            rows,
+            cols,
+        ),
+        other => other,
     }
 }
 
@@ -711,7 +767,28 @@ fn collect_foreign_nodes(
             collect_foreign_nodes(lhs, ranges, singles);
             collect_foreign_nodes(rhs, ranges, singles);
         }
-        Expr::Func { args, .. } => {
+        Expr::Func { name, args } => {
+            // #130 (surgical, parallel-owned file): mirror
+            // `collect_dep_targets` — ROW/COLUMN/FORMULATEXT/ISFORMULA and
+            // ROWS/COLUMNS of a direct reference read positions, not
+            // values, so their foreign argument creates no edge and is
+            // not rewritten to a synthetic overlay cell (whose occupied
+            // bounding box would corrupt a ROWS/COLUMNS dimension).
+            if is_reference_aware(name) {
+                return;
+            }
+            if matches!(name.as_str(), "ROWS" | "COLUMNS")
+                && args.len() == 1
+                && matches!(
+                    &args[0],
+                    Expr::Cell(_)
+                        | Expr::Range { .. }
+                        | Expr::SheetCell { .. }
+                        | Expr::SheetRange { .. }
+                )
+            {
+                return;
+            }
             for arg in args {
                 collect_foreign_nodes(arg, ranges, singles);
             }
@@ -724,160 +801,6 @@ fn collect_foreign_nodes(
             }
         }
         _ => {}
-    }
-}
-
-/// Rewrite literal cross-sheet `INDIRECT("Sheet!Ref")` calls into the static
-/// `SheetCell`/`SheetRange` nodes the workbook overlay resolves, applying the
-/// same used-range intersection and dense budgets as a typed cross-sheet
-/// reference. Only a string literal (or a `&` concatenation of literals)
-/// qualifies, and a present second argument must be a literal true A1-style.
-/// Malformed sheet-qualified text and unknown sheet names become `#REF!`.
-///
-/// Dynamic (non-literal) arguments are left untouched here: same-sheet
-/// dynamic targets keep resolving through `functions_util::indirect_target`,
-/// while cross-sheet dynamic targets are rewritten by
-/// `rewrite_dynamic_indirect_targets` once a pass has produced their
-/// argument values. Own-sheet qualified literals are also left untouched
-/// so their sparse occupied-range aggregation path is preserved.
-fn rewrite_literal_cross_sheet_indirect(
-    root: &Expr,
-    names: &HashMap<String, usize>,
-    active: usize,
-) -> Expr {
-    match root {
-        Expr::Func { name, args } if name == "INDIRECT" => {
-            if let Some(rewritten) = literal_cross_sheet_indirect(root, names, active) {
-                return rewritten;
-            }
-            Expr::Func {
-                name: name.clone(),
-                args: args
-                    .iter()
-                    .map(|arg| rewrite_literal_cross_sheet_indirect(arg, names, active))
-                    .collect(),
-            }
-        }
-        Expr::Func { name, args } => Expr::Func {
-            name: name.clone(),
-            args: args
-                .iter()
-                .map(|arg| rewrite_literal_cross_sheet_indirect(arg, names, active))
-                .collect(),
-        },
-        Expr::Unary(inner) => Expr::Unary(Box::new(rewrite_literal_cross_sheet_indirect(
-            inner, names, active,
-        ))),
-        Expr::Binary { lhs, op, rhs } => Expr::Binary {
-            lhs: Box::new(rewrite_literal_cross_sheet_indirect(lhs, names, active)),
-            rhs: Box::new(rewrite_literal_cross_sheet_indirect(rhs, names, active)),
-            op: *op,
-        },
-        Expr::ArrayConst { rows } => Expr::ArrayConst {
-            rows: rows
-                .iter()
-                .map(|row| {
-                    row.iter()
-                        .map(|elem| rewrite_literal_cross_sheet_indirect(elem, names, active))
-                        .collect()
-                })
-                .collect(),
-        },
-        other => other.clone(),
-    }
-}
-
-/// Classify one whole `INDIRECT` call; see
-/// [`rewrite_literal_cross_sheet_indirect`] for the rules. `None` leaves the
-/// call on the existing local `INDIRECT` path.
-fn literal_cross_sheet_indirect(
-    call: &Expr,
-    names: &HashMap<String, usize>,
-    active: usize,
-) -> Option<Expr> {
-    let Expr::Func { name, args } = call else {
-        return None;
-    };
-    if name != "INDIRECT" {
-        return None;
-    }
-    if args.is_empty() || args.len() > 2 {
-        return None;
-    }
-    if let Some(second) = args.get(1) {
-        if !matches!(second, Expr::Missing) {
-            match literal_bool(second)? {
-                true => {}
-                false => {
-                    let text = literal_text(&args[0])?;
-                    return text
-                        .trim()
-                        .contains('!')
-                        .then_some(Expr::Error(CalcError::Ref));
-                }
-            }
-        }
-    }
-    let text = literal_text(&args[0])?;
-    let trimmed = text.trim();
-    if !trimmed.contains('!') {
-        return None;
-    }
-    match parse_formula(trimmed) {
-        Ok(parsed) => match &parsed.root {
-            Expr::SheetCell { sheet, cell } => match names.get(&sheet.to_ascii_lowercase()) {
-                Some(&target) if target != active => Some(Expr::SheetCell {
-                    sheet: sheet.clone(),
-                    cell: *cell,
-                }),
-                Some(_) => None,
-                None => Some(Expr::Error(CalcError::Ref)),
-            },
-            Expr::SheetRange { sheet, start, end } => {
-                match names.get(&sheet.to_ascii_lowercase()) {
-                    Some(&target) if target != active => Some(Expr::SheetRange {
-                        sheet: sheet.clone(),
-                        start: *start,
-                        end: *end,
-                    }),
-                    Some(_) => None,
-                    None => Some(Expr::Error(CalcError::Ref)),
-                }
-            }
-            _ => Some(Expr::Error(CalcError::Ref)),
-        },
-        Err(_) => Some(Expr::Error(CalcError::Ref)),
-    }
-}
-
-/// The constant text `expr` denotes when it is a literal or a `&`
-/// concatenation of literals, else `None` (a dynamic reference).
-fn literal_text(expr: &Expr) -> Option<String> {
-    match expr {
-        Expr::Text(text) => Some(text.clone()),
-        Expr::Number(n) => Some(Value::Number(*n).display()),
-        Expr::Bool(b) => Some(if *b { "TRUE" } else { "FALSE" }.to_string()),
-        Expr::Binary {
-            lhs,
-            op: BinOp::Concat,
-            rhs,
-        } => Some(format!("{}{}", literal_text(lhs)?, literal_text(rhs)?)),
-        _ => None,
-    }
-}
-
-/// The constant truth value of a literal second `INDIRECT` argument
-/// (A1-style flag), else `None` when dynamic or not coercible as a literal.
-fn literal_bool(expr: &Expr) -> Option<bool> {
-    match expr {
-        Expr::Bool(b) => Some(*b),
-        Expr::Number(n) => Some(*n != 0.0),
-        Expr::Text(text) => match text.trim().to_ascii_uppercase().as_str() {
-            "TRUE" => Some(true),
-            "FALSE" => Some(false),
-            _ => None,
-        },
-        _ => None,
     }
 }
 
@@ -1210,6 +1133,7 @@ fn depends_on_pending_indirect(
 ) -> bool {
     let mut visited: HashSet<Node> = HashSet::new();
     let mut stack = vec![target];
+    let mut cache: RangeFormulaCache = HashMap::new();
     while let Some(current) = stack.pop() {
         if !visited.insert(current) {
             continue;
@@ -1220,7 +1144,7 @@ fn depends_on_pending_indirect(
         if count_indirect_calls(&formula.root) > 0 {
             return true;
         }
-        for dep in workbook_dep_edges(sheets, names, current.0, &formula.root) {
+        for dep in workbook_dep_edges(sheets, names, current.0, &formula.root, &mut cache) {
             stack.push(dep);
         }
     }
@@ -1231,13 +1155,15 @@ fn depends_on_pending_indirect(
 /// leave it on the local path this pass. Cross-sheet targets become the
 /// same `SheetCell`/`SheetRange` nodes the literal rewrite produces, so
 /// budgets, sparse used-range intersection, ordering edges and cycle
-/// detection are identical. Own-sheet qualified targets are left alone
-/// (the local sparse `INDIRECT` path already serves them) except a target
-/// covering the formula's own cell, which becomes `#REF!`-displayed
-/// circular. Unknown sheets and malformed sheet-qualified text become
-/// `#REF!`. An argument that evaluates to an error is deferred (`None`)
-/// rather than locked, so chains of dynamic `INDIRECT`s resolve over
-/// successive passes instead of freezing on a placeholder error.
+/// detection are identical. Same-sheet targets (unqualified or
+/// own-sheet-qualified, #127) become local `Cell`/`Range` nodes for the
+/// same reason: without a real edge the reader is evaluated before a
+/// formula target and reads a stale blank. A target covering the
+/// formula's own cell becomes `#REF!`-displayed circular. Unknown
+/// sheets and malformed references become `#REF!`. An argument that
+/// evaluates to an error is deferred (`None`) rather than locked, so
+/// chains of dynamic `INDIRECT`s resolve over successive passes instead
+/// of freezing on a placeholder error.
 fn dynamic_indirect_replacement(
     call: &Expr,
     node: Node,
@@ -1282,18 +1208,38 @@ fn dynamic_indirect_replacement(
     if trimmed.is_empty() {
         return Some(Expr::Error(CalcError::Ref));
     }
-    if !trimmed.contains('!') {
-        return None;
-    }
+    let contains_node = |start: CellRef, end: CellRef| {
+        start.row.min(end.row) <= node.1.row
+            && node.1.row <= start.row.max(end.row)
+            && start.col.min(end.col) <= node.1.col
+            && node.1.col <= start.col.max(end.col)
+    };
     match parse_formula(trimmed) {
         Ok(parsed_ref) => match &parsed_ref.root {
+            Expr::Cell(cell) => {
+                if *cell == node.1 {
+                    Some(Expr::Error(CalcError::Circular))
+                } else {
+                    Some(Expr::Cell(*cell))
+                }
+            }
+            Expr::Range { start, end } => {
+                if contains_node(*start, *end) {
+                    Some(Expr::Error(CalcError::Circular))
+                } else {
+                    Some(Expr::Range {
+                        start: *start,
+                        end: *end,
+                    })
+                }
+            }
             Expr::SheetCell { sheet, cell } => match names.get(&sheet.to_ascii_lowercase()) {
                 Some(&target) if target != node.0 => Some(Expr::SheetCell {
                     sheet: sheet.clone(),
                     cell: *cell,
                 }),
                 Some(_) if *cell == node.1 => Some(Expr::Error(CalcError::Circular)),
-                Some(_) => None,
+                Some(_) => Some(Expr::Cell(*cell)),
                 None => Some(Expr::Error(CalcError::Ref)),
             },
             Expr::SheetRange { sheet, start, end } => {
@@ -1303,15 +1249,13 @@ fn dynamic_indirect_replacement(
                         start: *start,
                         end: *end,
                     }),
-                    Some(_)
-                        if start.row.min(end.row) <= node.1.row
-                            && node.1.row <= start.row.max(end.row)
-                            && start.col.min(end.col) <= node.1.col
-                            && node.1.col <= start.col.max(end.col) =>
-                    {
+                    Some(_) if contains_node(*start, *end) => {
                         Some(Expr::Error(CalcError::Circular))
                     }
-                    Some(_) => None,
+                    Some(_) => Some(Expr::Range {
+                        start: *start,
+                        end: *end,
+                    }),
                     None => Some(Expr::Error(CalcError::Ref)),
                 }
             }
@@ -1386,6 +1330,16 @@ fn substitute_foreign(root: &Expr, replace: &dyn Fn(&Expr) -> Option<Expr>) -> E
             op: *op,
         },
         Expr::Func { name, .. } if is_reference_aware(name) => root.clone(),
+        // #130 (surgical): ROWS/COLUMNS of a direct foreign reference
+        // keep the original coordinates (see `collect_foreign_nodes`);
+        // other arguments (SEQUENCE(foreign), ...) still substitute.
+        Expr::Func { name, args }
+            if matches!(name.as_str(), "ROWS" | "COLUMNS")
+                && args.len() == 1
+                && matches!(&args[0], Expr::SheetCell { .. } | Expr::SheetRange { .. }) =>
+        {
+            root.clone()
+        }
         Expr::Func { name, args } => Expr::Func {
             name: name.clone(),
             args: args

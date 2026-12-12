@@ -16,6 +16,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+use crate::workbook_worker::lock_recovery;
+
 const VERSIONED_DIRECTORY_SUFFIX: &str = ".sheets-recovery-v1";
 const VERSIONED_SCHEMA_PREFIX: &str = "loom.sheets.recovery/1";
 pub(super) const RECORD_VERSION: u32 = 1;
@@ -134,6 +136,26 @@ impl CheckpointIdentity {
             schema: self.schema.clone(),
         }
     }
+}
+
+/// Outcome of appending one cell-edit batch to the recovery journal without
+/// taking a checkpoint. Lets the submit path journal an edit while the
+/// calculation worker is busy evaluating; the worker takes any checkpoint a
+/// `NeedsCheckpoint` outcome (or a due cadence) calls for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum BatchAppend {
+    Appended {
+        sequence: u64,
+        cadence_due: bool,
+    },
+    /// The batch could not be appended (oversized payload or a journal or
+    /// capacity limit refusal); a complete checkpoint covering the edit is
+    /// required instead.
+    NeedsCheckpoint,
+    /// No baseline checkpoint exists yet; nothing may be journaled.
+    NoBaseline,
+    /// Recording is latched off by an earlier failure (or failed just now).
+    Failed(String),
 }
 
 /// The durable writer and the replayed startup payload for one Sheets session.
@@ -416,19 +438,58 @@ impl CellEditRecovery {
         crate::recovery_crash_guard::arm_replay_guard(self.journal.directory(), payload);
     }
 
+    // Exercised directly by the recovery tests; the worker itself journals
+    // through `record_cells_journal_only` and checkpoints explicitly, so a
+    // checkpoint never covers a submit-time record it has not applied.
+    #[cfg(test)]
     pub(crate) fn record_cells(
         &mut self,
         active_sheet: usize,
         edits: impl IntoIterator<Item = (usize, CellRef, Option<String>)>,
         checkpoint_package: impl FnOnce() -> Result<Vec<u8>, String>,
     ) -> Result<(), String> {
-        if let Some(error) = &self.failed {
-            return Err(error.clone());
+        match self.append_batch_record(active_sheet, edits) {
+            BatchAppend::Appended {
+                cadence_due: true, ..
+            } => {
+                // The edit is already durable. A complete checkpoint now
+                // bounds the journal, and compacts only covered records.
+                self.checkpoint_current_model(checkpoint_package)
+            }
+            BatchAppend::Appended { .. } => Ok(()),
+            BatchAppend::NeedsCheckpoint => self.checkpoint_current_model(checkpoint_package),
+            BatchAppend::NoBaseline => {
+                Err("Sheets recovery baseline has not been checkpointed".to_string())
+            }
+            BatchAppend::Failed(error) => Err(error),
         }
-        let identity = self
-            .identity
-            .as_ref()
-            .ok_or_else(|| "Sheets recovery baseline has not been checkpointed".to_string())?;
+    }
+
+    /// Append one batch durably without taking a checkpoint, even when the
+    /// cadence is due or the journal refuses the record. The submit path has
+    /// no workbook sheets to package, so it cannot checkpoint; the worker
+    /// takes any checkpoint that `NeedsCheckpoint` (or a due cadence) calls
+    /// for when it next processes the batch. The append itself is the same
+    /// fsynced journal write `record_cells` performs.
+    pub(crate) fn record_cells_journal_only(
+        &mut self,
+        active_sheet: usize,
+        edits: impl IntoIterator<Item = (usize, CellRef, Option<String>)>,
+    ) -> BatchAppend {
+        self.append_batch_record(active_sheet, edits)
+    }
+
+    fn append_batch_record(
+        &mut self,
+        active_sheet: usize,
+        edits: impl IntoIterator<Item = (usize, CellRef, Option<String>)>,
+    ) -> BatchAppend {
+        if let Some(error) = &self.failed {
+            return BatchAppend::Failed(error.clone());
+        }
+        let Some(identity) = self.identity.as_ref() else {
+            return BatchAppend::NoBaseline;
+        };
         let mut edits = edits
             .into_iter()
             .map(|(sheet, cell, raw)| CellAssignment {
@@ -444,7 +505,9 @@ impl CellEditRecovery {
             .iter()
             .any(|edit| !seen.insert((edit.sheet, edit.row, edit.col)))
         {
-            return self.fail("Sheets recovery batch contains duplicate cell assignments".into());
+            let message = "Sheets recovery batch contains duplicate cell assignments".to_string();
+            self.failed = Some(message.clone());
+            return BatchAppend::Failed(message);
         }
         let batch = CellEditBatch {
             format_version: RECORD_VERSION,
@@ -455,14 +518,22 @@ impl CellEditRecovery {
             active_sheet,
             edits,
         };
-        let payload = serde_json::to_vec(&batch)
-            .map_err(|error| format!("encode Sheets recovery edit batch: {error}"))?;
-        let expected_sequence = self
-            .last_sequence
-            .checked_add(1)
-            .ok_or_else(|| "Sheets recovery sequence is exhausted at u64::MAX".to_string())?;
+        let payload = match serde_json::to_vec(&batch) {
+            Ok(payload) => payload,
+            Err(error) => {
+                return BatchAppend::Failed(format!("encode Sheets recovery edit batch: {error}"));
+            }
+        };
+        let expected_sequence = match self.last_sequence.checked_add(1) {
+            Some(sequence) => sequence,
+            None => {
+                return BatchAppend::Failed(
+                    "Sheets recovery sequence is exhausted at u64::MAX".to_string(),
+                );
+            }
+        };
         if payload.len() > MAX_BATCH_PAYLOAD_BYTES {
-            return self.checkpoint_current_model(checkpoint_package);
+            return BatchAppend::NeedsCheckpoint;
         }
         let versioned_directory = self.journal.directory().to_path_buf();
         let legacy_directory = self.legacy_directory.clone();
@@ -507,27 +578,33 @@ impl CellEditRecovery {
                 let now = Instant::now();
                 self.cadence
                     .record_durable_batch(encoded_record_bytes(&record), now);
-                if self.cadence.is_due_at(now) {
-                    // The edit is already durable. A complete checkpoint now
-                    // bounds the journal, and compacts only covered records.
-                    self.checkpoint_current_model(checkpoint_package)
-                } else {
-                    Ok(())
+                BatchAppend::Appended {
+                    sequence: record.sequence,
+                    cadence_due: self.cadence.is_due_at(now),
                 }
             }
-            Ok(record) => self.fail(format!(
-                "Sheets recovery wrote unexpected sequence {}; expected {expected_sequence}",
-                record.sequence
-            )),
+            Ok(record) => {
+                let message = format!(
+                    "Sheets recovery wrote unexpected sequence {}; expected {expected_sequence}",
+                    record.sequence
+                );
+                self.failed = Some(message.clone());
+                BatchAppend::Failed(message)
+            }
             Err(error)
                 if is_journal_limit_refusal(&error) || is_recovery_capacity_refusal(&error) =>
             {
-                self.checkpoint_current_model(checkpoint_package)
+                BatchAppend::NeedsCheckpoint
             }
-            Err(error) => self.fail(error.to_string()),
+            Err(error) => {
+                let message = error.to_string();
+                self.failed = Some(message.clone());
+                BatchAppend::Failed(message)
+            }
         }
     }
 
+    #[cfg(test)]
     fn checkpoint_current_model(
         &mut self,
         build_package: impl FnOnce() -> Result<Vec<u8>, String>,
@@ -552,12 +629,32 @@ impl CellEditRecovery {
     }
 
     /// Write a complete checkpoint. `source` is the file the workbook saves to,
-    /// so a restart can return the draft to that file.
+    /// so a restart can return the draft to that file. The worker checkpoints
+    /// through `checkpoint_package_covered` with an explicit coverage bound.
+    #[cfg(test)]
     pub(crate) fn checkpoint_package(
         &mut self,
         package: Vec<u8>,
         new_workbook: bool,
         source: Option<&Path>,
+    ) -> Result<(), String> {
+        let covered_sequence = self.last_sequence;
+        self.checkpoint_package_covered(package, new_workbook, source, covered_sequence)
+    }
+
+    /// Write a complete checkpoint covering journal records through
+    /// `covered_sequence`. Records after it stay in the journal and replay on
+    /// top of this checkpoint, so a checkpoint built from a snapshot that does
+    /// not yet include the newest journaled edits cannot compact their
+    /// records away. The legacy-migration publication ignores the bound and
+    /// covers the durable frontier, as before: it only runs before any edit
+    /// can be journaled against the new baseline.
+    pub(crate) fn checkpoint_package_covered(
+        &mut self,
+        package: Vec<u8>,
+        new_workbook: bool,
+        source: Option<&Path>,
+        covered_sequence: u64,
     ) -> Result<(), String> {
         let limits = self.recovery_limits();
         if package.len() as u64 > limits.package_bytes {
@@ -576,7 +673,15 @@ impl CellEditRecovery {
                 } else {
                     current.workbook_id.clone()
                 },
-                baseline_id: new_identity_id(),
+                // The baseline identifies the workbook lineage, and coverage
+                // is bounded by sequence: records after `covered_sequence`
+                // retain this baseline and validate against the checkpoint
+                // that leaves them in place. Only a new workbook rotates it.
+                baseline_id: if new_workbook {
+                    new_identity_id()
+                } else {
+                    current.baseline_id.clone()
+                },
                 source,
             },
             None => RecoveryIdentity {
@@ -618,7 +723,7 @@ impl CellEditRecovery {
             let legacy_directory = self.legacy_directory.clone();
             let outcome = match self.journal.checkpoint_and_compact_with_preflight(
                 schema,
-                self.last_sequence,
+                covered_sequence,
                 &package,
                 |projection| {
                     let storage = super::recovery_policy::scan_recovery_storage(
@@ -654,8 +759,15 @@ impl CellEditRecovery {
                 Err(error) => return self.fail(error.to_string()),
             };
             self.identity = Some(identity);
-            self.last_sequence = outcome.last_sequence;
-            self.cadence.reset_after_checkpoint();
+            if outcome.last_sequence > self.last_sequence {
+                self.last_sequence = outcome.last_sequence;
+            }
+            // Records after the covered sequence are still uncovered, so the
+            // cadence that counts them must not reset until a checkpoint
+            // covers the whole journal frontier.
+            if covered_sequence >= self.last_sequence {
+                self.cadence.reset_after_checkpoint();
+            }
             if let Some(error) = outcome.compaction_error {
                 return self.fail(error);
             }
@@ -749,6 +861,11 @@ impl CellEditRecovery {
     /// only a successful complete checkpoint clears it.
     pub(crate) fn failure(&self) -> Option<&str> {
         self.failed.as_deref()
+    }
+
+    /// The newest journaled sequence, whether or not a checkpoint covers it.
+    pub(crate) fn last_sequence(&self) -> u64 {
+        self.last_sequence
     }
 
     /// Whether the approved 16 MiB, 2,000-record, or five-minute checkpoint
@@ -1363,4 +1480,79 @@ fn verify_legacy_checkpoint_digest(bytes: &[u8], expected: &str) -> Result<(), S
         return Err("legacy Sheets checkpoint digest mismatch".into());
     }
     Ok(())
+}
+
+/// Submit-time journaling for the workbook worker, defined here beside
+/// the recovery writer it drives: an edit is appended durably before it is
+/// queued, so acceptance never depends on the calculation worker reaching it.
+impl crate::workbook_worker::WorkbookWorker {
+    /// Journal one accepted edit (or an active-tab move, with `edit: None`)
+    /// on the calling thread. Any reason not to journal — the gate, a
+    /// non-recoverable mirror, an out-of-range sheet, an open gap, no
+    /// baseline yet, or a latched failure — opens (or extends) the journal
+    /// gap instead; the worker journals queued gap edits when it applies
+    /// them, in submit order.
+    pub(super) fn journal_at_submit(
+        &self,
+        revision: u64,
+        active_sheet: usize,
+        edit: Option<(usize, CellRef, Option<String>)>,
+    ) {
+        let sheet_count = self.shared.sheet_count.load(Ordering::SeqCst);
+        let out_of_range = sheet_count == 0
+            || active_sheet >= sheet_count
+            || edit
+                .as_ref()
+                .is_some_and(|(sheet, _, _)| *sheet >= sheet_count);
+        if out_of_range
+            || self.shared.journal_gate.load(Ordering::SeqCst)
+            || !self.shared.mirror_recoverable.load(Ordering::SeqCst)
+        {
+            self.mark_journal_gap(revision);
+            return;
+        }
+        let mut gap = self
+            .shared
+            .journal_gap
+            .lock()
+            .expect("Sheets journal gap lock");
+        if gap.open {
+            gap.through_revision = gap.through_revision.max(revision);
+            return;
+        }
+        let mut slot = lock_recovery(&self.shared);
+        let Some(recovery) = slot.as_mut() else {
+            gap.open = true;
+            gap.through_revision = gap.through_revision.max(revision);
+            return;
+        };
+        let edits: Vec<(usize, CellRef, Option<String>)> = edit.into_iter().collect();
+        match recovery.record_cells_journal_only(active_sheet, edits) {
+            BatchAppend::Appended { sequence, .. } => {
+                drop(slot);
+                drop(gap);
+                if let Ok(mut journaled) = self.shared.journaled_revisions.lock() {
+                    journaled.insert(revision, sequence);
+                }
+            }
+            BatchAppend::Failed(_) => {
+                // The latch stays in the writer; the worker mirrors it into
+                // the shared pause when it applies this batch, preserving
+                // the admission timing edits already in flight rely on.
+                gap.open = true;
+                gap.through_revision = gap.through_revision.max(revision);
+            }
+            BatchAppend::NeedsCheckpoint | BatchAppend::NoBaseline => {
+                gap.open = true;
+                gap.through_revision = gap.through_revision.max(revision);
+            }
+        }
+    }
+
+    fn mark_journal_gap(&self, revision: u64) {
+        if let Ok(mut gap) = self.shared.journal_gap.lock() {
+            gap.open = true;
+            gap.through_revision = gap.through_revision.max(revision);
+        }
+    }
 }

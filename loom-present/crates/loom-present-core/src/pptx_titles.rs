@@ -167,7 +167,8 @@ pub fn slides_from_pptx(pptx_bytes: &[u8]) -> Result<Vec<Slide>, String> {
         let data = archive
             .get(path)
             .ok_or_else(|| format!("missing slide part {path}"))?;
-        let xml_str = String::from_utf8_lossy(data);
+        let raw = String::from_utf8_lossy(data);
+        let xml_str = crate::pptx_layout::normalize_pptx_prefixes(&raw);
         let title = pptx_slide_title(&xml_str);
         let mut slide = Slide::new(format!("pptx-slide-{}", index + 1), title, "imported-pptx");
         let tables = crate::tables::extract_pptx_slide_tables(&xml_str);
@@ -182,9 +183,12 @@ pub fn slides_from_pptx(pptx_bytes: &[u8]) -> Result<Vec<Slide>, String> {
 /// The slide's title: the first paragraph of its title placeholder when it has one,
 /// otherwise the first paragraph on the slide.
 pub(crate) fn pptx_slide_title(slide_xml: &str) -> String {
-    match title_placeholder_span(slide_xml) {
+    // A producer may rename its namespace prefixes; the scanners below match
+    // the conventional spelling, so normalize first (#136).
+    let slide_xml = crate::pptx_layout::normalize_pptx_prefixes(slide_xml);
+    match title_placeholder_span(&slide_xml) {
         Some((open, close)) => pptx_first_paragraph_title(&slide_xml[open..close]),
-        None => pptx_first_paragraph_title(slide_xml),
+        None => pptx_first_paragraph_title(&slide_xml),
     }
 }
 
@@ -261,39 +265,12 @@ fn next_xml_element_inner(xml: &str, from: usize, tag: &str) -> Option<(usize, u
     None
 }
 
-/// Unescapes the five predefined XML entities (`&amp;`, `&lt;`, `&gt;`, `&quot;`,
-/// `&apos;`) in a single left-to-right pass, so escaped text such as `&amp;lt;` decodes to
-/// `&lt;` rather than being double-decoded to `<`. Unknown or malformed entities pass
-/// through unchanged.
+/// Unescapes XML entities in run text via the shared decoder: the five
+/// predefined entities plus decimal and hexadecimal character references
+/// (`&#49;`, `&#x2019;`), in a single pass so `&amp;#49;` stays literal.
+/// Unknown or malformed entities pass through unchanged (#136).
 fn unescape_xml_entities(text: &str) -> String {
-    const ENTITIES: [(&str, char); 5] = [
-        ("&amp;", '&'),
-        ("&lt;", '<'),
-        ("&gt;", '>'),
-        ("&quot;", '"'),
-        ("&apos;", '\''),
-    ];
-    if !text.contains('&') {
-        return text.to_string();
-    }
-    let mut out = String::with_capacity(text.len());
-    let mut chars = text.char_indices();
-    while let Some((index, ch)) = chars.next() {
-        if ch == '&' {
-            let rest = &text[index..];
-            if let Some((entity, decoded)) =
-                ENTITIES.iter().find(|(name, _)| rest.starts_with(*name))
-            {
-                out.push(*decoded);
-                for _ in 1..entity.chars().count() {
-                    chars.next();
-                }
-                continue;
-            }
-        }
-        out.push(ch);
-    }
-    out
+    crate::pptx_layout::xml_unescape(text)
 }
 
 #[cfg(test)]
@@ -370,5 +347,151 @@ mod tests {
 
         let none = export_pptx_from_titles(&[]).unwrap();
         assert!(extract_pptx_titles(&none).is_err());
+    }
+
+    #[test]
+    fn pptx_titles_decode_numeric_character_references() {
+        fn one_slide_archive(slide_body: &str) -> Vec<u8> {
+            let mut pptx = PackageArchive::new();
+            pptx.add(
+                "ppt/slides/slide1.xml",
+                format!("<p:sld><p:cSld><p:spTree>{slide_body}</p:spTree></p:cSld></p:sld>")
+                    .into_bytes(),
+            )
+            .unwrap();
+            pptx.to_bytes().unwrap()
+        }
+        // Decimal and hex character references decode in titles, as in body
+        // text (#136); a double-escaped reference stays literal.
+        let refs = one_slide_archive(
+            "<a:txBody><a:p><a:r><a:t>&#49;&#54;&#58;&#57; &#8212; it&#x2019;s</a:t></a:r></a:p></a:txBody>",
+        );
+        assert_eq!(
+            extract_pptx_titles(&refs).unwrap(),
+            vec!["16:9 \u{2014} it\u{2019}s"]
+        );
+        let escaped = one_slide_archive(
+            "<a:txBody><a:p><a:r><a:t>&amp;#49; stays</a:t></a:r></a:p></a:txBody>",
+        );
+        assert_eq!(extract_pptx_titles(&escaped).unwrap(), vec!["&#49; stays"]);
+    }
+
+    #[test]
+    fn renamed_prefix_import_matches_canonical_and_keeps_subtitle_centring() {
+        // #136/#137: an equivalent-XML package whose producers renamed the
+        // p:/a:/r: prefixes imports identically; a subtitle centred only by
+        // its layout's list style stays centred, and the centring survives
+        // an export/import round trip.
+        const SLIDE: &str = "<p:sld xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><p:cSld><p:spTree>\
+            <p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Title 1\"/><p:cNvSpPr/><p:nvPr><p:ph type=\"ctrTitle\"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:p><a:r><a:t>&#49;&#54;&#58;&#57; &#8212; it&#x2019;s</a:t></a:r></a:p></p:txBody></p:sp>\
+            <p:sp><p:nvSpPr><p:cNvPr id=\"3\" name=\"Subtitle 2\"/><p:cNvSpPr/><p:nvPr><p:ph type=\"subTitle\" idx=\"1\"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:p><a:r><a:t>Prepared by the team</a:t></a:r></a:p></p:txBody></p:sp>\
+            <p:sp><p:nvSpPr><p:cNvPr id=\"4\" name=\"Shape 3\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm rot=\"1800000\"><a:off x=\"1219200\" y=\"2743200\"/><a:ext cx=\"3657600\" cy=\"1828800\"/></a:xfrm><a:prstGeom prst=\"roundRect\"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill></p:spPr><p:txBody><a:p><a:r><a:t>Shape</a:t></a:r></a:p></p:txBody></p:sp>\
+            </p:spTree></p:cSld></p:sld>";
+        const LAYOUT: &str = "<p:sldLayout xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\"><p:cSld><p:spTree>\
+            <p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Title 1\"/><p:nvPr><p:ph type=\"ctrTitle\"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"457200\" y=\"274320\"/><a:ext cx=\"8229600\" cy=\"1143000\"/></a:xfrm></p:spPr><p:txBody><a:p><a:pPr algn=\"ctr\"/></a:p></p:txBody></p:sp>\
+            <p:sp><p:nvSpPr><p:cNvPr id=\"3\" name=\"Subtitle 2\"/><p:nvPr><p:ph type=\"subTitle\" idx=\"1\"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"1219200\" y=\"1828800\"/><a:ext cx=\"7315200\" cy=\"914400\"/></a:xfrm></p:spPr><p:txBody><a:lstStyle><a:lvl1pPr algn=\"ctr\"><a:defRPr sz=\"2400\"/></a:lvl1pPr></a:lstStyle><a:p><a:r><a:t>Subtitle</a:t></a:r></a:p></p:txBody></p:sp>\
+            </p:spTree></p:cSld></p:sldLayout>";
+        const PRESENTATION: &str = "<p:presentation xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\"><p:sldSz cx=\"12192000\" cy=\"6858000\"/></p:presentation>";
+        const RELS: &str = "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout\" Target=\"../slideLayouts/slideLayout1.xml\"/></Relationships>";
+
+        fn rename(xml: &str) -> String {
+            xml.replace("xmlns:p=", "xmlns:pml=")
+                .replace("xmlns:a=", "xmlns:dml=")
+                .replace("xmlns:r=", "xmlns:rel=")
+                .replace("<p:", "<pml:")
+                .replace("</p:", "</pml:")
+                .replace("<a:", "<dml:")
+                .replace("</a:", "</dml:")
+                .replace(" r:id=", " rel:id=")
+        }
+        fn archive(slide: &str, layout: &str, presentation: &str) -> Vec<u8> {
+            let mut pptx = PackageArchive::new();
+            pptx.add("ppt/presentation.xml", presentation.as_bytes().to_vec())
+                .unwrap();
+            pptx.add("ppt/slides/slide1.xml", slide.as_bytes().to_vec())
+                .unwrap();
+            pptx.add("ppt/slides/_rels/slide1.xml.rels", RELS.as_bytes().to_vec())
+                .unwrap();
+            pptx.add(
+                "ppt/slideLayouts/slideLayout1.xml",
+                layout.as_bytes().to_vec(),
+            )
+            .unwrap();
+            pptx.to_bytes().unwrap()
+        }
+        type ElementSummary = (
+            String,
+            String,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            Option<crate::TextAlign>,
+        );
+        fn summary(doc: &crate::PresentationDocument) -> Vec<ElementSummary> {
+            doc.slides[0]
+                .elements
+                .iter()
+                .map(|e| {
+                    (
+                        format!("{:?}", e.element_type),
+                        e.content.clone(),
+                        e.x,
+                        e.y,
+                        e.width,
+                        e.height,
+                        e.rotation_deg,
+                        e.style.align,
+                    )
+                })
+                .collect()
+        }
+
+        let canonical_bytes = archive(SLIDE, LAYOUT, PRESENTATION);
+        let renamed_bytes = archive(&rename(SLIDE), &rename(LAYOUT), &rename(PRESENTATION));
+
+        assert_eq!(
+            extract_pptx_titles(&canonical_bytes).unwrap(),
+            extract_pptx_titles(&renamed_bytes).unwrap()
+        );
+        assert_eq!(
+            extract_pptx_titles(&renamed_bytes).unwrap(),
+            vec!["16:9 \u{2014} it\u{2019}s"]
+        );
+
+        let canonical = crate::import_pptx(&canonical_bytes).unwrap();
+        let renamed = crate::import_pptx(&renamed_bytes).unwrap();
+        assert_eq!(canonical.slides[0].title, renamed.slides[0].title);
+        assert_eq!(summary(&canonical), summary(&renamed));
+        assert_eq!(canonical.slides[0].elements.len(), 3);
+
+        let subtitle = canonical.slides[0]
+            .elements
+            .iter()
+            .find(|e| e.content == "Prepared by the team")
+            .expect("subtitle element");
+        assert_eq!(
+            subtitle.style.align,
+            Some(crate::TextAlign::Center),
+            "layout-centred subtitle keeps its centring on import"
+        );
+        let shape = canonical.slides[0]
+            .elements
+            .iter()
+            .find(|e| e.content == "Shape")
+            .expect("rounded rect element");
+        assert_eq!(shape.element_type, crate::ElementType::ShapeRoundedRect);
+        assert_eq!(shape.rotation_deg, 30.0);
+
+        // The imported centring is explicit style now, so it round-trips.
+        let exported = crate::export_pptx(&crate::PresentationSession::new(canonical)).unwrap();
+        let round_tripped = crate::import_pptx(&exported).unwrap();
+        let centred_again = round_tripped.slides[0]
+            .elements
+            .iter()
+            .find(|e| e.content == "Prepared by the team")
+            .expect("subtitle after round trip");
+        assert_eq!(centred_again.style.align, Some(crate::TextAlign::Center));
     }
 }

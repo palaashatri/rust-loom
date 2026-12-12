@@ -185,8 +185,8 @@ mod tests {
 mod visual_tests {
     use super::foundation_gallery::{FoundationGallery, Theme as FoundationTheme};
     use super::smoke_window::{
-        DirectionalPropertyProbeWindow, SmokeWindow, Theme, ToolbarCaptionProbeWindow,
-        ToolbarStateInsetProbeWindow,
+        DirectionalPropertyProbeWindow, SmokeWindow, Theme, ToolbarButtonTextProbeWindow,
+        ToolbarCaptionProbeWindow, ToolbarStateInsetProbeWindow,
     };
     use crate::{CommandPalette, CommandPaletteItem};
     use i_slint_backend_testing::{AccessibleRole, ElementHandle};
@@ -615,6 +615,108 @@ mod visual_tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn toolbar_button_paints_text_not_accessible_label() {
+        // #140: ToolbarButton painted its resolved accessible label, so
+        // "Solo track"/"Zoom out timeline" rendered as visible captions.
+        // Visible text must come from `text` alone (empty = icon-only),
+        // while `label` feeds only the accessible name.
+        loom_test_support::capture::set_platform();
+        let window = ToolbarButtonTextProbeWindow::new().expect("create toolbar-button text probe");
+
+        for label in [
+            "Solo track",
+            "Zoom out timeline",
+            "Settings action",
+            "Export",
+            "S",
+            "−",
+        ] {
+            let found = ElementHandle::find_by_accessible_label(&window, label)
+                .any(|item| item.accessible_role() == Some(AccessibleRole::Button));
+            assert!(found, "button with accessible name {label:?} must exist");
+        }
+
+        let near = |a: f32, b: f32| (a - b).abs() < 0.1;
+        assert!(
+            near(window.get_solo_width(), window.get_solo_ref_width()),
+            "solo width {} must match its label-free reference {}",
+            window.get_solo_width(),
+            window.get_solo_ref_width()
+        );
+        assert!(
+            near(window.get_zoom_out_width(), window.get_zoom_out_ref_width()),
+            "zoom-out width {} must match its label-free reference {}",
+            window.get_zoom_out_width(),
+            window.get_zoom_out_ref_width()
+        );
+        assert!(
+            window.get_solo_width() < 60.0,
+            "solo button width {} must fit \"S\", not \"Solo track\"",
+            window.get_solo_width()
+        );
+        assert!(
+            window.get_zoom_out_width() < 60.0,
+            "zoom-out width {} must fit \"−\", not \"Zoom out timeline\"",
+            window.get_zoom_out_width()
+        );
+        assert!(
+            window.get_icon_only_width() >= 28.0 && window.get_icon_only_width() < 60.0,
+            "icon-only button width {} must carry no caption width",
+            window.get_icon_only_width()
+        );
+        assert!(
+            window.get_text_only_width() > window.get_solo_width(),
+            "text-only \"Export\" button must be wider than the \"S\" button"
+        );
+
+        let caption_width_inside = |label: &str| {
+            let button = ElementHandle::find_by_accessible_label(&window, label)
+                .find(|item| item.accessible_role() == Some(AccessibleRole::Button))
+                .unwrap_or_else(|| panic!("button {label:?}"));
+            let origin = button.absolute_position();
+            let size = button.size();
+            let captions: Vec<_> =
+                ElementHandle::find_by_element_id(&window, "ToolbarButton::label-content")
+                    .filter(|caption| {
+                        let pos = caption.absolute_position();
+                        pos.x >= origin.x
+                            && pos.x < origin.x + size.width
+                            && pos.y >= origin.y
+                            && pos.y < origin.y + size.height
+                    })
+                    .collect();
+            assert_eq!(
+                captions.len(),
+                1,
+                "{label:?} must contain exactly one painted caption"
+            );
+            captions[0].size().width
+        };
+        let solo_caption = caption_width_inside("Solo track");
+        assert!(
+            solo_caption > 0.0 && solo_caption < 20.0,
+            "painted solo caption width {solo_caption} must be \"S\", not \"Solo track\""
+        );
+        let zoom_caption = caption_width_inside("Zoom out timeline");
+        assert!(
+            zoom_caption > 0.0 && zoom_caption < 20.0,
+            "painted zoom caption width {zoom_caption} must be \"−\", not \"Zoom out timeline\""
+        );
+        let icon_caption = caption_width_inside("Settings action");
+        assert!(
+            icon_caption < 20.0,
+            "icon-only caption width {icon_caption} must be empty, not \"Settings action\""
+        );
+
+        let image = loom_test_support::capture::snapshot_component(&window, 640.0, 96.0, 1.0)
+            .expect("render toolbar-button text probe");
+        assert!(
+            non_canvas_pixels(&image) > 100,
+            "toolbar-button text probe must render"
+        );
     }
 
     #[test]

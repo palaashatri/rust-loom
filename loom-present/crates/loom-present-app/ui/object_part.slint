@@ -92,6 +92,11 @@ export global DocumentInk {
     out property <color> shape-fill: #e6f0fc;
     out property <color> circle-fill: #e3f6ef;
     out property <color> stat-fill: #0071e3;
+    // Default fills of the custom shapes (rounded rect, arrow, callout) and
+    // lines, used by the rotated-path layer; mirror `styled_parts` in
+    // object_parts.rs, which draws the same shapes unrotated.
+    out property <color> shape-alt-fill: #d6e0f5;
+    out property <color> shape-line-fill: #1f2328;
 }
 
 /// The selected object's text style, shown by the inspector, and the one callback

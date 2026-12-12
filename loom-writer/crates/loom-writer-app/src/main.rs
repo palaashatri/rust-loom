@@ -162,6 +162,7 @@ fn open_quick_start_sample(app: &WriterApp, state: &GuiState) {
     *state.save_path.borrow_mut() = None;
     state.compatibility_save.set(false);
     *state.history.borrow_mut() = EditorHistory::new();
+    set_startup_open_error(None);
     apply_state(app, state);
     app.set_status_left("Opened the Quick Start sample".into());
     recovery::end_replaced_session(app);
@@ -1143,6 +1144,7 @@ pub(crate) fn replace_opened_document(
     state.compatibility_save.set(false);
     *state.history.borrow_mut() = EditorHistory::new();
     set_recovery_notice(None);
+    set_startup_open_error(None);
     apply_state(app, state);
     recovery::end_replaced_session(app);
 }
@@ -1212,9 +1214,21 @@ fn apply_document_with_viewport(app: &WriterApp, doc: &WriterDocument, viewport:
         app.set_comment_entries(m)
     });
     let counts = status_left_text(word_count, char_count, block_count);
-    let status_text = match get_recovery_notice() {
-        Some(notice) => format!("{notice} · {counts}"),
-        None => counts,
+    // Persistent notices prefix the counts so a later state projection
+    // (the async font catalogue, the first settle, …) cannot overwrite
+    // the explanation away: a launch file that failed to open stays
+    // explained until a document is actually replaced (issue #135).
+    let mut notices: Vec<String> = Vec::new();
+    if let Some(notice) = get_recovery_notice() {
+        notices.push(notice);
+    }
+    if let Some(error) = get_startup_open_error() {
+        notices.push(error);
+    }
+    let status_text = if notices.is_empty() {
+        counts
+    } else {
+        format!("{} · {counts}", notices.join(" · "))
     };
     app.set_status_left(SharedString::from(status_text));
     app.set_status_right(SharedString::from(announcement));
@@ -1908,6 +1922,18 @@ fn apply_typing_transaction(
 std::thread_local! {
     static RECOVERY_TIMER: slint::Timer = slint::Timer::default();
     static RECOVERY_NOTICE: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// Why the launch-requested file is not the document on screen
+    /// (issue #135). Set once at startup; cleared when a document is
+    /// opened or created in its place.
+    static STARTUP_OPEN_ERROR: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+pub(crate) fn set_startup_open_error(error: Option<String>) {
+    STARTUP_OPEN_ERROR.with(|cell| *cell.borrow_mut() = error);
+}
+
+pub(crate) fn get_startup_open_error() -> Option<String> {
+    STARTUP_OPEN_ERROR.with(|cell| cell.borrow().clone())
 }
 
 pub(crate) fn set_recovery_notice(notice: Option<String>) {
@@ -3882,7 +3908,7 @@ fn run_gui_with_dialogs(args: &Args, dialogs: Rc<dyn FileDialogService>) -> Resu
         recovered.is_some() || args.open.is_some() || args.template.is_some(),
     );
     if let Some(message) = &startup_open_error {
-        app.set_status_left(SharedString::from(message.as_str()));
+        docx_actions::note_startup_open_error(&app, message);
     }
     if args.template_chooser {
         app.set_template_chooser_open(true);

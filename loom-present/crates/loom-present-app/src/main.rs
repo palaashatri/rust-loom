@@ -708,6 +708,13 @@ fn wire_responsive_layout_with_state(app: &PresentApp, state: Rc<GuiState>) {
 }
 
 fn set_status(app: &PresentApp, value: impl Into<SharedString>) {
+    let value = value.into();
+    // A long failure message can exceed even the two-line status bar; mirror
+    // it into a toast (which wraps in full) so the whole text stays readable
+    // (#137). Export-failure callers rely on this instead of toasting twice.
+    if value.as_str().len() > 80 && value.as_str().contains("failed") {
+        element_style_ui::parity_ui::push_toast(app, value.as_str().to_string(), "danger");
+    }
     recovery_deferred::project_status(app, value);
 }
 
@@ -2318,7 +2325,6 @@ fn wire_app_callbacks(app: &PresentApp, state: &Rc<GuiState>) {
                             Err(error) => {
                                 let msg = format!("Export failed: {error}");
                                 set_status(&app, msg.as_str());
-                                element_style_ui::parity_ui::push_toast(&app, msg, "danger");
                             }
                         }
                     }

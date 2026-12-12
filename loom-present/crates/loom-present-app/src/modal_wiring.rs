@@ -233,7 +233,6 @@ pub(crate) fn wire(app: &PresentApp, state: &Rc<GuiState>) {
                         Err(err) => {
                             let msg = format!("Export failed: {err}");
                             set_status(app, msg.as_str());
-                            crate::element_style_ui::parity_ui::push_toast(app, msg, "danger");
                         }
                     }
                 }

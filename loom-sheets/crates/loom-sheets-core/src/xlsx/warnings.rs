@@ -11,7 +11,7 @@ use super::import::workbook_sheet_parts;
 use super::package_parts::{
     parent_path, parse_relationships, relationship_part_path, resolve_target, OoxmlRelationship,
 };
-use super::xml::{attr, elements, parse_xml_nodes, xml_unescape};
+use super::xml::{attr, elements, parse_xml_nodes, parse_xml_nodes_filtered, xml_unescape};
 use super::{CHART_NS, DRAWINGML_NS, DRAWING_NS, REL_NS};
 
 const STRICT_CHART_NS: &str = "http://purl.oclc.org/ooxml/drawingml/chart";
@@ -213,7 +213,16 @@ pub(super) fn detect_import_warnings(
     if let Some(workbook) = archive.get("xl/workbook.xml") {
         let workbook_xml = std::str::from_utf8(workbook)
             .map_err(|_| "xl/workbook.xml is not valid UTF-8".to_string())?;
-        let nodes = parse_xml_nodes("xl/workbook.xml", workbook_xml)?;
+        let nodes = parse_xml_nodes_filtered(
+            "xl/workbook.xml",
+            workbook_xml,
+            Some(&[
+                "definedName",
+                "workbookPr",
+                "pivotTableParts",
+                "pivotSource",
+            ]),
+        )?;
         if nodes
             .iter()
             .any(|node| is_spreadsheet_namespace(&node.namespace) && node.name == "definedName")
@@ -273,7 +282,19 @@ pub(super) fn detect_import_warnings(
     }
 
     for sheet in workbook_sheet_parts(archive)? {
-        let nodes = parse_xml_nodes(&sheet.path, &sheet.xml)?;
+        // Streaming-filtered (#131): a million-row sheet contributes
+        // only these feature elements, not a node per row/cell.
+        let nodes = parse_xml_nodes_filtered(
+            &sheet.path,
+            &sheet.xml,
+            Some(&[
+                "conditionalFormatting",
+                "dataValidation",
+                "hyperlink",
+                "autoFilter",
+                "drawing",
+            ]),
+        )?;
         for node in &nodes {
             let is_main = is_spreadsheet_namespace(&node.namespace);
             let is_x14 = node.namespace == X14_SPREADSHEET_NS;
@@ -301,7 +322,7 @@ pub(super) fn detect_import_warnings(
         };
         let Some(drawing_id) = drawing
             .attribute("id")
-            .or_else(|| drawing.attributes.get("r:id").map(String::as_str))
+            .or_else(|| drawing.attribute("r:id"))
         else {
             warnings.insert(XlsxImportWarning::MissingDrawingParts);
             continue;
@@ -900,11 +921,21 @@ fn drawing_target_path(
     expected_kind: &str,
     drawing_path: &str,
 ) -> Option<String> {
+    // Exact spellings first (historical priority), then any prefixed
+    // spelling by local name (#136).
+    let by_local = |local: &str| {
+        attributes
+            .iter()
+            .find(|(key, _)| key.rsplit(':').next().unwrap_or(key.as_str()) == local)
+            .map(|(_, value)| value)
+    };
     let relationship_id = attributes
         .get("r:id")
         .or_else(|| attributes.get("r:embed"))
         .or_else(|| attributes.get("id"))
-        .or_else(|| attributes.get("embed"));
+        .or_else(|| attributes.get("embed"))
+        .or_else(|| by_local("id"))
+        .or_else(|| by_local("embed"));
     let relationship_id = relationship_id?;
     relationships
         .iter()

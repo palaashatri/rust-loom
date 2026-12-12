@@ -10,8 +10,10 @@ use std::collections::BTreeMap;
 use crate::list_text::{format_list_paragraphs, ListParagraph, ListStyle};
 use crate::pictures::ImageAsset;
 use crate::pptx_layout::{
-    layout_box_for, layout_placeholder_geometry, normalize_package_path, placeholder_box,
-    placeholder_key, LayoutGeometryCache, PlaceholderBox, PlaceholderKey,
+    inherited_alignment, layout_box_for, layout_placeholder_alignments,
+    layout_placeholder_geometry, normalize_package_path, normalize_pptx_prefixes, placeholder_box,
+    placeholder_key, xml_unescape, LayoutAlignmentCache, LayoutGeometryCache, PlaceholderBox,
+    PlaceholderKey,
 };
 use crate::{
     ElementStyle, ElementType, PresentationDocument, Slide, SlideElement, TextAlign, VerticalAnchor,
@@ -83,7 +85,8 @@ pub fn import_pptx(pptx_bytes: &[u8]) -> Result<PresentationDocument, String> {
     let mut inv_sx = 1.0_f32;
     let mut inv_sy = 1.0_f32;
     if let Some(pres_bytes) = archive.get("ppt/presentation.xml") {
-        let pres_xml = String::from_utf8_lossy(pres_bytes);
+        let pres_raw = String::from_utf8_lossy(pres_bytes);
+        let pres_xml = normalize_pptx_prefixes(&pres_raw);
         if let Some(pos) = find_tag_start(&pres_xml, "p:sldSz") {
             let tag_end = pres_xml[pos..]
                 .find('>')
@@ -111,12 +114,14 @@ pub fn import_pptx(pptx_bytes: &[u8]) -> Result<PresentationDocument, String> {
     let mut fallback_boxes: std::collections::BTreeSet<(usize, String)> =
         std::collections::BTreeSet::new();
     let mut layout_geometry_cache: LayoutGeometryCache = BTreeMap::new();
+    let mut layout_alignment_cache: LayoutAlignmentCache = BTreeMap::new();
 
     for (index, (slide_num, path)) in slide_parts.iter().enumerate() {
         let data = archive
             .get(path)
             .ok_or_else(|| format!("missing slide part {path}"))?;
-        let slide_xml = String::from_utf8_lossy(data);
+        let slide_raw = String::from_utf8_lossy(data);
+        let slide_xml = normalize_pptx_prefixes(&slide_raw);
 
         // Slide title
         let title = crate::pptx_titles::pptx_slide_title(&slide_xml);
@@ -140,9 +145,12 @@ pub fn import_pptx(pptx_bytes: &[u8]) -> Result<PresentationDocument, String> {
         // Placeholder geometry comes from the slide layout, then the master.
         let layout_geometry =
             layout_placeholder_geometry(&archive, &typed_rels, &mut layout_geometry_cache);
+        let layout_alignments =
+            layout_placeholder_alignments(&archive, &typed_rels, &mut layout_alignment_cache);
 
         // Extract shapes (title, subtitle, body text, rect, circle, stat card)
-        let (shapes, emu_derived) = parse_slide_shapes(&slide_xml, &layout_geometry);
+        let (shapes, emu_derived) =
+            parse_slide_shapes(&slide_xml, &layout_geometry, &layout_alignments);
         for (element, derived) in shapes.iter().zip(&emu_derived) {
             if !derived {
                 fallback_boxes.insert((index, element.id.clone()));
@@ -233,7 +241,7 @@ pub fn inspect_pptx_unsupported(pptx_bytes: &[u8]) -> Result<Vec<String>, String
             let has_transition = archive
                 .get(path)
                 .and_then(|bytes| std::str::from_utf8(bytes).ok())
-                .is_some_and(|xml| xml.contains("<p:transition"));
+                .is_some_and(|xml| normalize_pptx_prefixes(xml).contains("<p:transition"));
             if has_transition
                 && !warnings
                     .iter()
@@ -251,52 +259,6 @@ pub fn inspect_pptx_unsupported(pptx_bytes: &[u8]) -> Result<Vec<String>, String
     }
 
     Ok(warnings)
-}
-
-/// Unescapes XML entities, including decimal and hexadecimal character
-/// references (`&#71;` and `&#x47;`), which are legal in typeface names and
-/// slide text.
-fn xml_unescape(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    let mut rest = value;
-    while let Some(amp) = rest.find('&') {
-        out.push_str(&rest[..amp]);
-        let tail = &rest[amp..];
-        let Some(end) = tail.find(';') else {
-            out.push('&');
-            rest = &tail[1..];
-            continue;
-        };
-        let entity = &tail[1..end];
-        let decoded = match entity {
-            "lt" => Some('<'),
-            "gt" => Some('>'),
-            "quot" => Some('"'),
-            "apos" => Some('\''),
-            "amp" => Some('&'),
-            _ if entity.starts_with("#x") || entity.starts_with("#X") => {
-                u32::from_str_radix(&entity[2..], 16)
-                    .ok()
-                    .and_then(char::from_u32)
-            }
-            _ if entity.starts_with('#') => {
-                entity[1..].parse::<u32>().ok().and_then(char::from_u32)
-            }
-            _ => None,
-        };
-        match decoded {
-            Some(ch) => {
-                out.push(ch);
-                rest = &tail[end + 1..];
-            }
-            None => {
-                out.push('&');
-                rest = &tail[1..];
-            }
-        }
-    }
-    out.push_str(rest);
-    out
 }
 
 pub(crate) fn extract_attr(tag_snippet: &str, attr_name: &str) -> Option<String> {
@@ -330,7 +292,8 @@ fn slide_notes_text(
     let Some(xml) = archive.get(target) else {
         return String::new();
     };
-    let xml = String::from_utf8_lossy(xml);
+    let raw = String::from_utf8_lossy(xml);
+    let xml = normalize_pptx_prefixes(&raw);
     // The notes placeholder is the body placeholder; the slide-image
     // placeholder beside it carries no notes text.
     let mut fallback = String::new();
@@ -551,6 +514,7 @@ pub(crate) fn find_tag_start(xml: &str, tag_name: &str) -> Option<usize> {
 fn parse_slide_shapes(
     slide_xml: &str,
     layout_geometry: &BTreeMap<PlaceholderKey, PlaceholderBox>,
+    layout_alignments: &BTreeMap<PlaceholderKey, TextAlign>,
 ) -> (Vec<SlideElement>, Vec<bool>) {
     let mut elements = Vec::new();
     let mut emu_derived = Vec::new();
@@ -612,7 +576,11 @@ fn parse_slide_shapes(
         };
         let id = extract_attr(sp_xml, "name").unwrap_or_else(|| format!("shape-{elem_counter}"));
         elem_counter += 1;
-        let mut style = parse_shape_style(sp_xml, &element_type);
+        // A placeholder with no alignment of its own inherits its layout's
+        // (a title slide's subtitle is centred there, #137).
+        let inherited_align =
+            placeholder_key(sp_xml).and_then(|key| inherited_alignment(layout_alignments, &key));
+        let mut style = parse_shape_style(sp_xml, &element_type, inherited_align);
         let mut runs = parse_shape_runs(sp_xml);
         if runs.len() > 1 {
             style.font_size_pt = None;
@@ -729,8 +697,13 @@ fn first_run_family(sp_xml: &str) -> Option<String> {
 }
 
 /// Size, weight, italics, colours and alignment a shape sets itself, beyond
-/// what its type already draws.
-fn parse_shape_style(sp_xml: &str, kind: &ElementType) -> ElementStyle {
+/// what its type already draws. `inherited_align` is the layout placeholder's
+/// alignment, used only when the shape sets none of its own.
+fn parse_shape_style(
+    sp_xml: &str,
+    kind: &ElementType,
+    inherited_align: Option<TextAlign>,
+) -> ElementStyle {
     let (default_pt, default_bold, default_centred, default_fill, default_inks) =
         type_defaults(kind);
     let mut style = ElementStyle::default();
@@ -778,21 +751,18 @@ fn parse_shape_style(sp_xml: &str, kind: &ElementType) -> ElementStyle {
             _ => {}
         }
     }
-    if let Some(pos) = find_tag_start(sp_xml, "a:pPr") {
+    let explicit_align = find_tag_start(sp_xml, "a:pPr").and_then(|pos| {
         let tag_end = sp_xml[pos..].find('>').map_or(sp_xml.len(), |e| pos + e);
-        let align = match extract_attr(&sp_xml[pos..tag_end], "algn").as_deref() {
+        match extract_attr(&sp_xml[pos..tag_end], "algn").as_deref() {
             Some("l") => Some(TextAlign::Left),
             Some("ctr") => Some(TextAlign::Center),
             Some("r") => Some(TextAlign::Right),
             _ => None,
-        };
-        if let Some(align) = align {
-            if (align == TextAlign::Center) != default_centred
-                || (default_centred && align == TextAlign::Right)
-                || (!default_centred && align == TextAlign::Right)
-            {
-                style.align = Some(align);
-            }
+        }
+    });
+    if let Some(align) = explicit_align.or(inherited_align) {
+        if (align == TextAlign::Center) != default_centred || align == TextAlign::Right {
+            style.align = Some(align);
         }
     }
     // The shape's own fill is the solid fill in its shape properties, before any outline.
@@ -938,7 +908,7 @@ fn parse_shape_runs(sp_xml: &str) -> Vec<crate::StyledTextRun> {
 
 #[cfg(test)]
 pub(crate) fn parse_shape_style_for_tests(sp_xml: &str, kind: &ElementType) -> ElementStyle {
-    parse_shape_style(sp_xml, kind)
+    parse_shape_style(sp_xml, kind, None)
 }
 
 /// Parses `.rels` XML mapping Relationship ID (`rId...`) to target archive path.
@@ -1301,7 +1271,7 @@ mod tests {
             "<p:spPr/><p:txBody><a:p><a:r><a:t>Prepared by the team</a:t></a:r></a:p></p:txBody></p:sp>",
             "</p:spTree></p:cSld></p:sld>"
         );
-        let (elements, emu_derived) = parse_slide_shapes(slide, &BTreeMap::new());
+        let (elements, emu_derived) = parse_slide_shapes(slide, &BTreeMap::new(), &BTreeMap::new());
         assert_eq!(emu_derived, vec![false, false]);
         assert_eq!(elements.len(), 2);
         let (title, subtitle) = (&elements[0], &elements[1]);

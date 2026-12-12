@@ -192,7 +192,9 @@ pub(super) fn extract_paragraph_properties(
             revision_author: None,
         });
     };
-    validate_property_attributes(change, "pPrChange", &["id", "author"])?;
+    // Word/LibreOffice write `w:date` on every revision; it is revision
+    // metadata the model drops, not a reason to reject the document.
+    validate_property_attributes(change, "pPrChange", &["id", "author", "date"])?;
     if change
         .children()
         .filter(Node::is_text)
@@ -268,8 +270,23 @@ pub(super) fn validate_tracked_paragraph_properties(
         let (name, allowed_attributes): (&str, &[&str]) = match property.tag_name().name() {
             "pStyle" => ("pStyle", &["val"]),
             "bidi" => ("bidi", &["val"]),
-            "spacing" => ("spacing", &["before", "after", "line", "lineRule"]),
-            "ind" => ("ind", &["left", "right", "firstLine", "hanging"]),
+            "spacing" => (
+                "spacing",
+                &[
+                    "before",
+                    "after",
+                    "line",
+                    "lineRule",
+                    "beforeLines",
+                    "afterLines",
+                    "beforeAutospacing",
+                    "afterAutospacing",
+                ],
+            ),
+            "ind" => (
+                "ind",
+                &["left", "right", "start", "end", "firstLine", "hanging"],
+            ),
             "jc" => ("jc", &["val"]),
             "rPr" if allow_paragraph_mark_revisions => {
                 validate_paragraph_mark_properties(property)?;
@@ -336,7 +353,11 @@ fn validate_paragraph_mark_properties(node: Node<'_, '_>) -> Result<(), String> 
         {
             return Err("tracked DOCX paragraph-mark formatting is unsupported".into());
         }
-        validate_property_attributes(revision, revision.tag_name().name(), &["id", "author"])?;
+        validate_property_attributes(
+            revision,
+            revision.tag_name().name(),
+            &["id", "author", "date"],
+        )?;
     }
     Ok(())
 }

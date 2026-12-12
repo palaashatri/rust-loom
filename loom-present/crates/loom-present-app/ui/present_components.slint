@@ -63,17 +63,29 @@ export component PresentStatusBar inherits LoomStatusBar {
     in property <string> leading-text: "";
     in property <string> trailing-text: "";
 
-    // Right-to-left puts the leading status at the right edge.
+    // A long status message (a save failure naming a missing dialog backend,
+    // say) wraps onto a second line instead of being cut off mid-sentence;
+    // past two lines it elides (#137). The bar is capped at two caption
+    // lines: long enough for the wrapped pair, no taller.
+    min-height: Theme.tokens.metrics.status-height;
+    max-height: Theme.leading.caption * 2;
+
+    // Right-to-left puts the leading status at the right edge. The leading
+    // text stretches and wraps; the trailing state keeps its natural width.
     if LoomPerfHudState.enabled : LoomPerfHud { }
     if !Theme.rtl : LoomStatusText {
         text: root.leading-text;
         strong: true;
         live: true;
+        wrap: word-wrap;
+        overflow: elide;
+        horizontal-stretch: 1;
+        accessible-label: root.leading-text;
     }
     if Theme.rtl : LoomStatusText {
         text: root.trailing-text;
     }
-    Rectangle { horizontal-stretch: 1; }
+    Rectangle { }
     if !Theme.rtl : LoomStatusText {
         text: root.trailing-text;
     }
@@ -81,6 +93,10 @@ export component PresentStatusBar inherits LoomStatusBar {
         text: root.leading-text;
         strong: true;
         live: true;
+        wrap: word-wrap;
+        overflow: elide;
+        horizontal-stretch: 1;
+        accessible-label: root.leading-text;
     }
 }
 

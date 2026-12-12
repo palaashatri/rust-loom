@@ -71,6 +71,7 @@ pub(crate) fn apply_template_document(
     *state.save_path.borrow_mut() = None;
     state.compatibility_save.set(false);
     *state.history.borrow_mut() = super::EditorHistory::new();
+    super::set_startup_open_error(None);
     app.set_template_chooser_open(false);
     super::apply_state(app, state);
     if let Some(menu_service) = menu_service {

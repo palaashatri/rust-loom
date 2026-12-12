@@ -98,7 +98,9 @@ fn count(args: &[Expr], lookup: Lookup) -> Calc {
     }
     let mut total = 0usize;
     for arg in args {
-        if matches!(arg, Expr::Range { .. } | Expr::Cell(_)) {
+        if matches!(arg, Expr::Range { .. } | Expr::Cell(_))
+            || matches!(arg, Expr::Func { name, .. } if name == "OFFSET")
+        {
             total += flatten(arg, lookup)
                 .iter()
                 .filter(|v| matches!(v, Value::Number(_)))

@@ -16,17 +16,27 @@ use super::xml::W_NS;
 use crate::revisions::RevisionBlockFormatChange;
 use crate::{
     RevisionAnchor, RevisionBoundaryKind, RevisionKind, RevisionPayload, RevisionRecord, RichBlock,
-    TrackedChanges, WriterDocument,
+    WriterDocument,
 };
 
 mod complex_script;
 mod hyperlink;
 mod inspect_warnings;
+mod namespace;
 mod page_setup;
+mod revision_markup;
 mod run_content;
 mod run_style;
 mod table;
+use revision_markup::{
+    collect_revision_runs, revision_markup, validate_revision_markup_scope, RevisionMarkup,
+};
 use table::parse_table;
+
+/// The per-entry inflated-size cap for DOCX import, re-exported for the
+/// hostile-import regression tests.
+#[cfg(test)]
+pub(super) const MAX_DOCX_ENTRY_BYTES: u64 = namespace::MAX_DOCX_ENTRY_BYTES;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct FootnoteReference {
@@ -39,13 +49,6 @@ pub(super) struct FootnoteReference {
 struct LocalFootnoteReference {
     ooxml_id: i32,
     offset: usize,
-}
-
-#[derive(Clone)]
-struct RevisionMarkup {
-    id: u64,
-    author: String,
-    kind: RevisionKind,
 }
 
 struct LocalRevision {
@@ -111,8 +114,7 @@ fn num_pr_level(p_xml: &str) -> Option<String> {
 
 /// Inspects a `.docx` package archive for unsupported constructs.
 pub fn inspect_docx_unsupported(docx_bytes: &[u8]) -> Result<Vec<String>, String> {
-    let archive = PackageArchive::from_bytes(docx_bytes)
-        .map_err(|err| format!("unreadable docx archive: {err}"))?;
+    let archive = namespace::open_normalized_docx_archive(docx_bytes)?;
     let mut warnings = Vec::new();
 
     for path in archive.paths() {
@@ -217,8 +219,7 @@ pub fn inspect_docx_unsupported(docx_bytes: &[u8]) -> Result<Vec<String>, String
 }
 
 pub fn import_docx(docx_bytes: &[u8]) -> Result<WriterDocument, String> {
-    let archive = PackageArchive::from_bytes(docx_bytes)
-        .map_err(|e| format!("unreadable docx archive: {e}"))?;
+    let archive = namespace::open_normalized_docx_archive(docx_bytes)?;
     let document_xml = archive
         .get("word/document.xml")
         .ok_or_else(|| "docx archive missing word/document.xml".to_string())?;
@@ -328,6 +329,14 @@ fn parse_document_body_and_references(
     xml: &str,
     archive: Option<&PackageArchive>,
 ) -> Result<ParsedDocumentBody, String> {
+    // Bound nesting before any tree parse, then canonicalize namespace
+    // prefixes so the literal searches below work for equivalent XML
+    // written with other prefixes (issue #136). Archives opened through
+    // `import_docx` are already normalized; this keeps direct callers
+    // of `parse_document_body` equally safe.
+    namespace::validate_nesting_depth(xml, "word/document.xml")?;
+    let normalized = namespace::normalize_xml_prefixes(xml);
+    let xml = normalized.as_str();
     validate_revision_markup_scope(xml)?;
     let root_tag = document_root_tag(xml)?;
     let body_start_tag = "<w:body";
@@ -580,6 +589,55 @@ fn find_tag_start(xml: &str, tag_name: &str) -> Option<usize> {
     None
 }
 
+/// Index just past the `</w:p>` matching the `<w:p…>` opening at `start`,
+/// counting nested paragraphs. A VML text box (`w:pict/v:textbox/
+/// w:txbxContent/w:p`) nests a paragraph inside the outer one; slicing
+/// at the first close truncated the outer paragraph mid-shape and the
+/// wrapped reparse rejected the whole document (issue #136). Comments
+/// are skipped so markup inside them cannot skew the count.
+fn matching_paragraph_end(xml: &str, start: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut cursor = start;
+    loop {
+        let rest = &xml[cursor..];
+        let comment_at = rest.find("<!--");
+        let open_at = find_tag_start(rest, "w:p").map(|at| cursor + at);
+        let close_at = rest.find("</w:p>").map(|at| cursor + at);
+        let next = match (open_at, close_at) {
+            (Some(open), Some(close)) => open.min(close),
+            (Some(open), None) => open,
+            (None, Some(close)) => close,
+            (None, None) => return None,
+        };
+        if let Some(comment) = comment_at.map(|at| cursor + at) {
+            if comment < next {
+                cursor = xml[comment..]
+                    .find("-->")
+                    .map(|at| comment + at + 3)
+                    .unwrap_or(xml.len());
+                continue;
+            }
+        }
+        if Some(next) == close_at {
+            let end = next + "</w:p>".len();
+            // `depth` counts opens seen beyond the paragraph itself: the
+            // outer open made it 1, so a close at depth 1 (or a stray
+            // close at depth 0) is the matching one.
+            if depth <= 1 {
+                return Some(end);
+            }
+            depth -= 1;
+            cursor = end;
+        } else {
+            let tag_end = xml[next..].find('>').map(|at| next + at)?;
+            if !xml[next..=tag_end].ends_with("/>") {
+                depth += 1;
+            }
+            cursor = tag_end + 1;
+        }
+    }
+}
+
 /// A paragraph holding one inline picture as a picture block. `None` when
 /// the paragraph has no picture, or its picture is not a PNG or JPEG the
 /// package carries (the paragraph then imports as text, as before).
@@ -624,92 +682,6 @@ fn parse_picture(p_xml: &str, id: u64, archive: &PackageArchive) -> Option<RichB
     Some(block)
 }
 
-fn validate_revision_markup_scope(xml: &str) -> Result<(), String> {
-    let document = roxmltree::Document::parse(xml)
-        .map_err(|error| format!("invalid DOCX document.xml: {error}"))?;
-    let body = document
-        .root_element()
-        .descendants()
-        .find(|node| node.has_tag_name((W_NS, "body")))
-        .ok_or_else(|| "docx missing <w:body>".to_string())?;
-
-    for node in body
-        .descendants()
-        .filter(|node| node.is_element() && node.tag_name().namespace() == Some(W_NS))
-    {
-        let name = node.tag_name().name();
-        let has_ancestor = |tag| {
-            node.ancestors()
-                .any(|ancestor| ancestor.has_tag_name((W_NS, tag)))
-        };
-        if name.starts_with("move") || name.starts_with("customXmlMove") {
-            return Err(format!(
-                "DOCX move revision element w:{name} is not supported"
-            ));
-        }
-        if name.starts_with("customXmlIns")
-            || name.starts_with("customXmlDel")
-            || matches!(name, "cellIns" | "cellDel")
-        {
-            return Err(format!("DOCX revision element w:{name} is not supported"));
-        }
-        if name == "ins" || name == "del" {
-            if has_ancestor("pPr") {
-                let in_paragraph_mark_properties =
-                    has_ancestor("p") && has_ancestor("rPr") && !has_ancestor("r");
-                if !in_paragraph_mark_properties {
-                    return Err(format!(
-                        "DOCX paragraph-mark revision w:{name} is outside w:pPr/w:rPr"
-                    ));
-                }
-                continue;
-            }
-            if !has_ancestor("p") || has_ancestor("r") {
-                return Err(format!(
-                    "block-level DOCX revision wrapper w:{name} is not supported"
-                ));
-            }
-            continue;
-        }
-        if name == "pPrChange" {
-            let is_paragraph_property_change = node.parent().is_some_and(|ppr| {
-                ppr.has_tag_name((W_NS, "pPr"))
-                    && ppr
-                        .parent()
-                        .is_some_and(|paragraph| paragraph.has_tag_name((W_NS, "p")))
-            });
-            if !is_paragraph_property_change {
-                return Err("DOCX pPrChange is outside a paragraph's direct w:pPr".into());
-            }
-            if has_ancestor("tbl") {
-                return Err(
-                    "tracked paragraph formatting inside DOCX tables is unsupported".into(),
-                );
-            }
-            continue;
-        }
-        if name == "rPrChange" {
-            if !has_ancestor("r") || has_ancestor("pPr") {
-                return Err("DOCX run-property revision is outside a supported run".into());
-            }
-            continue;
-        }
-        if matches!(
-            name,
-            "sectPrChange"
-                | "tblPrChange"
-                | "tblGridChange"
-                | "trPrChange"
-                | "tcPrChange"
-                | "numberingChange"
-                | "cellMerge"
-        ) {
-            return Err(format!("DOCX revision element w:{name} is not supported"));
-        }
-    }
-    Ok(())
-}
-
 fn document_root_tag(xml: &str) -> Result<&str, String> {
     let start = xml
         .find("<w:document")
@@ -743,108 +715,6 @@ fn import_track_revisions(archive: &PackageArchive) -> Result<bool, String> {
         Some("0" | "false" | "off") => Ok(false),
         Some(value) => Err(format!("DOCX trackRevisions has invalid value {value:?}")),
     }
-}
-
-fn revision_markup(node: Node<'_, '_>, kind: RevisionKind) -> Result<RevisionMarkup, String> {
-    let raw_id = node
-        .attribute((W_NS, "id"))
-        .ok_or_else(|| "DOCX tracked change is missing w:id".to_string())?;
-    let id = raw_id
-        .parse::<u64>()
-        .map_err(|_| format!("DOCX tracked change has invalid w:id {raw_id:?}"))?;
-    let author = node
-        .attribute((W_NS, "author"))
-        .ok_or_else(|| "DOCX tracked change is missing w:author".to_string())?
-        .to_owned();
-    let mut settings = TrackedChanges::default();
-    settings
-        .set_author(author.clone())
-        .map_err(|error| format!("invalid DOCX tracked-change author: {error}"))?;
-    Ok(RevisionMarkup { id, author, kind })
-}
-
-fn collect_revision_runs<'a, 'input>(
-    node: Node<'a, 'input>,
-    context: Option<RevisionMarkup>,
-    hyperlink_context: Option<hyperlink::LocalHyperlink>,
-    runs: &mut Vec<(
-        Node<'a, 'input>,
-        Option<RevisionMarkup>,
-        Option<hyperlink::LocalHyperlink>,
-    )>,
-) -> Result<(), String> {
-    if node.is_element() && node.tag_name().namespace() == Some(W_NS) {
-        let name = node.tag_name().name();
-        if name == "r" {
-            runs.push((node, context, hyperlink_context));
-            return Ok(());
-        }
-        if name == "hyperlink" {
-            let linked = hyperlink::LocalHyperlink::from_node(node);
-            for child in node.children() {
-                if child.is_element() {
-                    collect_revision_runs(child, context.clone(), Some(linked.clone()), runs)?;
-                }
-            }
-            return Ok(());
-        }
-        if name == "ins" || name == "del" {
-            if has_paragraph_properties_ancestor(node) {
-                return Ok(());
-            }
-            if context.is_some() {
-                return Err("nested DOCX insertion/deletion revisions are unsupported".into());
-            }
-            let kind = if name == "ins" {
-                RevisionKind::Insertion
-            } else {
-                RevisionKind::Deletion
-            };
-            let markup = revision_markup(node, kind)?;
-            let count = runs.len();
-            for child in node.children() {
-                collect_revision_runs(
-                    child,
-                    Some(markup.clone()),
-                    hyperlink_context.clone(),
-                    runs,
-                )?;
-            }
-            if runs.len() == count {
-                return Err("DOCX tracked change has no supported text runs".into());
-            }
-            return Ok(());
-        }
-        if name == "pPrChange" {
-            return Ok(());
-        }
-        if name == "rPrChange" && has_paragraph_properties_ancestor(node) {
-            return Err("paragraph-mark formatting revisions are not supported".into());
-        }
-        if (name.ends_with("Change") && name != "rPrChange")
-            || name.starts_with("move")
-            || name.starts_with("customXmlMove")
-        {
-            return Err(format!("DOCX revision element w:{name} is not supported"));
-        }
-    }
-    for child in node.children() {
-        if child.is_element() {
-            collect_revision_runs(child, context.clone(), hyperlink_context.clone(), runs)?;
-        }
-    }
-    Ok(())
-}
-
-fn has_paragraph_properties_ancestor(node: Node<'_, '_>) -> bool {
-    let mut parent = node.parent();
-    while let Some(ancestor) = parent {
-        if ancestor.has_tag_name((W_NS, "pPr")) {
-            return true;
-        }
-        parent = ancestor.parent();
-    }
-    false
 }
 
 fn parse_run_properties(properties: Node<'_, '_>) -> Result<CharacterStyle, String> {
@@ -1022,8 +892,15 @@ fn parse_run_format_revision(
     let mut old_properties = change
         .children()
         .filter(|node| node.has_tag_name((W_NS, "rPr")));
+    let markup = revision_markup(change, RevisionKind::Formatting)?;
+    // LibreOffice omits the previous `w:rPr` when the pre-change run had
+    // no properties at all; that is an empty previous style, not a
+    // malformed revision. A change carrying other elements still fails.
     let Some(old) = old_properties.next() else {
-        return Err("DOCX rPrChange is missing its previous w:rPr".into());
+        if change.children().any(|child| child.is_element()) {
+            return Err("DOCX nested or duplicate formatting revisions are unsupported".into());
+        }
+        return Ok(Some((markup, CharacterStyle::default())));
     };
     if old_properties.next().is_some()
         || old
@@ -1033,7 +910,6 @@ fn parse_run_format_revision(
         return Err("DOCX nested or duplicate formatting revisions are unsupported".into());
     }
     validate_tracked_run_properties(old, false)?;
-    let markup = revision_markup(change, RevisionKind::Formatting)?;
     let mut old_style = parse_run_properties(old)?;
     complex_script::retain_complex_script_axes(&mut old_style, run);
     Ok(Some((markup, old_style)))
@@ -1336,12 +1212,11 @@ fn parse_paragraph(
         return Ok(Some((None, tag_open_end)));
     }
 
-    let close_tag = "</w:p>";
-    let Some(end_rel) = xml[start..].find(close_tag) else {
+    let Some(paragraph_end) = matching_paragraph_end(xml, start) else {
         return Ok(None);
     };
-    let p_xml = &xml[start..start + end_rel + close_tag.len()];
-    let next_cursor = start + end_rel + close_tag.len();
+    let p_xml = &xml[start..paragraph_end];
+    let next_cursor = paragraph_end;
     let has_revision_markup = [
         "<w:ins",
         "<w:del",

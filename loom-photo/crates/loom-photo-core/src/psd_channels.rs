@@ -10,6 +10,8 @@
 //! (`65535 == 255 * 257`, so `round(v / 257)` is exact scaling to
 //! `[0, 255]`): `0 -> 0`, `32768 -> 128`, `65535 -> 255`.
 
+use crate::MAX_REFERENCE_PIXELS;
+
 /// Geometry and sample width of one channel plane.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct PlaneSpec {
@@ -23,9 +25,18 @@ pub(crate) struct PlaneSpec {
 
 impl PlaneSpec {
     pub(crate) fn pixels(&self) -> Result<usize, String> {
-        self.width
+        let pixels = self
+            .width
             .checked_mul(self.height)
-            .ok_or_else(|| "PSD channel size overflow".to_string())
+            .ok_or_else(|| "PSD channel size overflow".to_string())?;
+        // Backstop for every plane caller (merged, layer, mask, extra):
+        // no single plane may exceed the reference pixel limit.
+        if pixels > MAX_REFERENCE_PIXELS {
+            return Err(format!(
+                "PSD channel has {pixels} pixels; limit is {MAX_REFERENCE_PIXELS}"
+            ));
+        }
+        Ok(pixels)
     }
 }
 
@@ -125,10 +136,14 @@ fn decode_rle_plane(
 ) -> Result<(Vec<u8>, usize), String> {
     let pixels = spec.pixels()?;
     let mut plane = vec![0u8; pixels];
-    if spec.width == 0 {
+    if spec.width == 0 || spec.height == 0 {
         return Ok((plane, 0));
     }
-    let mut row_buf = vec![0u8; spec.width * spec.bytes_per_sample];
+    let row_bytes = spec
+        .width
+        .checked_mul(spec.bytes_per_sample)
+        .ok_or_else(|| "PSD channel size overflow".to_string())?;
+    let mut row_buf = vec![0u8; row_bytes];
     let mut offset = 0usize;
     for (dst_row, &row_len) in plane.chunks_mut(spec.width).zip(counts.iter()) {
         if row_len == 0 {
@@ -137,7 +152,10 @@ fn decode_rle_plane(
             }
             continue;
         }
-        let Some(seg) = src.get(offset..offset + row_len) else {
+        let end = offset
+            .checked_add(row_len)
+            .ok_or_else(|| format!("PackBits row of {ctx} overruns channel data"))?;
+        let Some(seg) = src.get(offset..end) else {
             return Err(format!("PackBits row of {ctx} overruns channel data"));
         };
         packbits_row(seg, &mut row_buf, ctx)?;

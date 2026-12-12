@@ -174,6 +174,8 @@ mod footnotes_tests;
 #[cfg(test)]
 mod gate_fixes_tests;
 #[cfg(test)]
+mod hostile_import_tests;
+#[cfg(test)]
 mod inline_styles_tests;
 #[cfg(test)]
 mod list_marker_tests;

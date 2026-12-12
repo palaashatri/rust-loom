@@ -3,7 +3,9 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use loom_sheets_core::{CellAlignment, CellRef, Sheet, SheetDimensions, SheetViewport, Value};
+use loom_sheets_core::{
+    CellAlignment, CellRef, NumberFormat, Sheet, SheetDimensions, SheetViewport, Value,
+};
 
 use crate::{cell_value, formatting, GRID_COL_WIDTH, GRID_ROW_HEIGHT};
 
@@ -182,14 +184,22 @@ pub(crate) fn project_sheet_grid_with_visuals(
                 } else {
                     style.format_value_fit(
                         &raw_val,
-                        sheet.col_width(col),
+                        style.fitted_min_width(
+                            &raw_val,
+                            sheet.col_width(col),
+                            formatting::effective_font_size(&style) as f32,
+                        ),
                         formatting::effective_font_size(&style) as f32,
                     )
                 }
             } else {
                 style.format_value_fit(
                     &raw_val,
-                    sheet.col_width(col),
+                    style.fitted_min_width(
+                        &raw_val,
+                        sheet.col_width(col),
+                        formatting::effective_font_size(&style) as f32,
+                    ),
                     formatting::effective_font_size(&style) as f32,
                 )
             };
@@ -580,6 +590,31 @@ pub(crate) fn grid_geometry_fit(
     let scaled_rows = scaled_row_heights(sheet, zoom);
     let mat_cols = materialized_cols(sheet, viewport);
     let mat_rows = materialized_rows(sheet, viewport);
+    // #132: a visible ISO-date cell renders at a width that fits the
+    // formatted date (the persisted width is untouched; only this
+    // projection's scaled map widens, so offsets/content stay coherent
+    // for the materialized window).
+    for &col in &mat_cols {
+        if sheet.hidden_cols.contains(&col) {
+            continue;
+        }
+        let mut needed = dimension_size(col, default_col_width, &scaled_cols);
+        for &row in &mat_rows {
+            let cell = CellRef { row, col };
+            let style = sheet.cell_style(cell);
+            if style.number_format != NumberFormat::DateIso {
+                continue;
+            }
+            let Some(raw) = sheet.raw(cell).filter(|raw| !raw.is_empty()) else {
+                continue;
+            };
+            let font = formatting::effective_font_size(&style) as f32;
+            needed = needed.max(style.fitted_min_width(raw, sheet.col_width(col), font) * zoom);
+        }
+        if needed > dimension_size(col, default_col_width, &scaled_cols) {
+            scaled_cols.insert(col, needed);
+        }
+    }
     let column_widths: Vec<f32> = mat_cols
         .iter()
         .map(|&col| dimension_size(col, default_col_width, &scaled_cols))
@@ -612,6 +647,30 @@ pub(crate) fn grid_geometry_fit(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typed_date_shows_the_date_at_default_width() {
+        // #132: a typed ISO date at the default column width shows the
+        // date (rendering widens the column), never `####`.
+        let mut sheet = Sheet::new("Test");
+        sheet.set_user_input(CellRef { row: 0, col: 0 }, "2026-01-02");
+        let viewport = SheetViewport {
+            first_row: 0,
+            first_col: 0,
+            visible_rows: 1,
+            visible_cols: 3,
+        };
+        let projected = project_sheet_grid(&sheet, viewport);
+        assert_eq!(projected.cells[0], "2026-01-02");
+        let dimensions = SheetDimensions::new(15, 8);
+        let geometry = grid_geometry(&sheet, dimensions, viewport, 1.0);
+        assert!(
+            geometry.column_widths[0] > GRID_COL_WIDTH,
+            "date column must widen past the default: {:?}",
+            geometry.column_widths
+        );
+        assert_eq!(geometry.column_widths[1], GRID_COL_WIDTH);
+    }
 
     #[test]
     fn formula_boolean_cells_do_not_emit_checkbox_state() {

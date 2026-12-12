@@ -111,5 +111,45 @@ pub(super) fn degradation_warnings(
                 warnings,
             );
         }
+        // Revision kinds the importer accepts without a revision record
+        // (issue #133): disclosure keeps the drop visible instead of
+        // silent. Moved text is recorded as a deletion at its source
+        // and an insertion at its destination; table/section property
+        // changes and empty table/numbering markers keep the current
+        // structure and lose only their revision history.
+        let dropped_revision = doc.descendants().any(|node| {
+            matches!(
+                node.tag_name().name(),
+                "sectPrChange"
+                    | "tblPrChange"
+                    | "tblGridChange"
+                    | "trPrChange"
+                    | "tcPrChange"
+                    | "numberingChange"
+                    | "cellIns"
+                    | "cellDel"
+                    | "cellMerge"
+            ) && node.tag_name().namespace() == Some(W_NS)
+        });
+        if dropped_revision {
+            warn_once(
+                "tracked-change revision history",
+                "Some tracked table, section, and numbering changes are imported with their current structure; their revision history is not preserved.",
+                warnings,
+            );
+        }
+        let moved_text = doc.descendants().any(|node| {
+            matches!(
+                node.tag_name().name(),
+                "moveFrom" | "moveTo" | "customXmlMoveFrom" | "customXmlMoveTo"
+            ) && node.tag_name().namespace() == Some(W_NS)
+        });
+        if moved_text {
+            warn_once(
+                "Moved text",
+                "Moved text is imported as a deletion at its original location and an insertion at its new location.",
+                warnings,
+            );
+        }
     }
 }
