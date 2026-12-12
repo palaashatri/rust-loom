@@ -372,6 +372,10 @@ pub struct WriterDocument {
     pub tracked_changes: TrackedChanges,
     /// Inline hyperlinks keyed by `(block_id, start..end)`.
     pub hyperlinks: hyperlinks::HyperlinkTable,
+    /// Named bookmark destinations by name to block id, as imported from
+    /// DOCX (`w:bookmarkStart`); the destinations internal
+    /// (`w:anchor`/`#name`) hyperlinks need to survive a DOCX round trip.
+    pub bookmarks: std::collections::BTreeMap<String, u64>,
     /// Document blocks in order.
     pub blocks: Vec<RichBlock>,
     /// Active text selection in the canonical [`Self::editor_text`] stream.
@@ -391,6 +395,7 @@ impl WriterDocument {
             footnotes,
             tracked_changes,
             hyperlinks,
+            bookmarks,
             blocks,
             selection: _,
         } = self;
@@ -403,6 +408,7 @@ impl WriterDocument {
             && *footnotes == other.footnotes
             && *tracked_changes == other.tracked_changes
             && *hyperlinks == other.hyperlinks
+            && *bookmarks == other.bookmarks
             && *blocks == other.blocks
     }
 
@@ -418,6 +424,7 @@ impl WriterDocument {
             footnotes: Vec::new(),
             tracked_changes: TrackedChanges::default(),
             hyperlinks: Default::default(),
+            bookmarks: std::collections::BTreeMap::new(),
             blocks: Vec::new(),
             selection: TextSelection::caret(0),
         }
@@ -918,6 +925,7 @@ impl WriterDocument {
             footnotes,
             tracked_changes,
             hyperlinks: hyperlinks.unwrap_or_default(),
+            bookmarks: std::collections::BTreeMap::new(),
             blocks,
             selection,
         };

@@ -68,6 +68,7 @@ impl RecoveredDraft {
                     comments,
                     tracked_changes,
                     hyperlinks: _,
+                    bookmarks: _,
                     blocks,
                     footnotes,
                     selection: _,

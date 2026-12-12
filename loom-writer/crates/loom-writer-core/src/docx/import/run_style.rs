@@ -8,9 +8,9 @@ use loom_text::{CharacterStyle, FontWeight};
 /// bold/italic are set only on axes with no explicit `w:b`/`w:i` element, so
 /// an explicit flag (including `w:val="0"`) always wins for its axis while
 /// the family name itself still strips. A suffix that would leave no base
-/// family is a family name, not a cue. The complex-script family strips the
-/// same suffix textually, but no `cs_bold`/`cs_italic` is inferred from a
-/// font name; CS gating is unchanged.
+/// family is a family name, not a cue. The complex-script family is left
+/// unchanged: no `cs_bold`/`cs_italic` is inferred from a font name, and
+/// discarding CS style inference must not rename the CS font either.
 pub(super) fn apply_font_name_style_cues(
     style: &mut CharacterStyle,
     has_bold_flag: bool,
@@ -25,10 +25,6 @@ pub(super) fn apply_font_name_style_cues(
             style.italic = true;
         }
         style.font_family = base;
-    }
-    if let Some(cs_family) = style.cs_font_family.clone() {
-        let (base, _, _) = strip_style_suffix(&cs_family);
-        style.cs_font_family = Some(base);
     }
 }
 

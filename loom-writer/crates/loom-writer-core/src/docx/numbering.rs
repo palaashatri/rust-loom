@@ -359,20 +359,26 @@ pub(super) fn resolve_style_num_pr(
                     if num_id == "0" {
                         return None;
                     }
-                    let ilvl = snippet
+                    let explicit_ilvl = snippet
                         .find("<w:ilvl")
                         .and_then(|p| {
                             super::import::extract_attribute_value(&snippet[p..], "w:val")
                         })
-                        .map(|v| crate::list_levels::parse_list_level(&v))
+                        .map(|v| crate::list_levels::parse_list_level(&v));
+                    let ilvl = explicit_ilvl
                         .or_else(|| {
                             resolve_abstract_level_for_pstyle(archive, &num_id, &current_id)
                         })
                         .unwrap_or(0);
-                    // A single-level abstract resolves to ilvl 0 for every
-                    // builtin level (ListBullet2 included); the style
-                    // suffix carries the nesting in that encoding.
-                    let ilvl = if ilvl == 0 {
+                    // A format-uniform abstract resolves to ilvl 0 for
+                    // every builtin level (ListBullet2 included); the
+                    // style suffix carries the nesting in that producer
+                    // encoding. An explicit ilvl (even 0) in a
+                    // mixed-format definition is authoritative.
+                    let ilvl = if ilvl == 0
+                        && explicit_ilvl.is_none()
+                        && abstract_suffix_safe(Some(archive), &num_id)
+                    {
                         list_level_from_style_id(&current_id).unwrap_or(0)
                     } else {
                         ilvl
@@ -407,6 +413,59 @@ fn find_tag_block_by_attr<'a>(
         cursor = end;
     }
     None
+}
+
+/// Whether a builtin style suffix may carry the nesting level for
+/// `num_id`: the producer encodings where every level of the abstract
+/// definition shares one number format (a single-level abstract, or
+/// Pages' all-bullet hybrid), so taking the suffix level can never change
+/// the list kind. In a mixed-format definition (bullet at level 0,
+/// decimal at level 1) an explicit ilvl is authoritative instead. With
+/// no archive (table-cell paragraphs parse without one) the suffix
+/// behaviour is kept, since the definition cannot be inspected.
+pub(super) fn abstract_suffix_safe(archive: Option<&PackageArchive>, num_id: &str) -> bool {
+    let Some(archive) = archive else {
+        return true;
+    };
+    let Some(numbering_xml) = archive
+        .get("word/numbering.xml")
+        .and_then(|bytes| std::str::from_utf8(bytes).ok())
+    else {
+        return false;
+    };
+    let Some(num_block) =
+        find_tag_block_by_attr(numbering_xml, "<w:num ", "</w:num>", "w:numId", num_id)
+    else {
+        return false;
+    };
+    let Some(abs_pos) = num_block.find("<w:abstractNumId") else {
+        return false;
+    };
+    let Some(abs_id) = super::import::extract_attribute_value(&num_block[abs_pos..], "w:val")
+    else {
+        return false;
+    };
+    let Some(abs_block) = find_tag_block_by_attr(
+        numbering_xml,
+        "<w:abstractNum ",
+        "</w:abstractNum>",
+        "w:abstractNumId",
+        &abs_id,
+    ) else {
+        return false;
+    };
+    let mut formats = abs_block
+        .split("<w:lvl ")
+        .skip(1)
+        .filter_map(|chunk| chunk.split("</w:lvl>").next())
+        .filter_map(|lvl| {
+            let pos = lvl.find("<w:numFmt")?;
+            super::import::extract_attribute_value(&lvl[pos..], "w:val")
+        });
+    let Some(first) = formats.next() else {
+        return false;
+    };
+    formats.all(|format| format == first)
 }
 
 fn resolve_abstract_level_for_pstyle(

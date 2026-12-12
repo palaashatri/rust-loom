@@ -156,6 +156,7 @@ pub(crate) fn retained_bytes(before: &WriterDocument, after: &WriterDocument) ->
             footnotes,
             tracked_changes,
             hyperlinks,
+            bookmarks: _,
             blocks,
             selection: _,
         } = document;

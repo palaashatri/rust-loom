@@ -75,6 +75,7 @@ pub(super) fn parse_table(
                     p_start,
                     0,
                     None,
+                    &std::collections::BTreeMap::new(),
                     root_tag,
                     super::ParagraphOutput {
                         footnotes: &mut paragraph_references,
@@ -422,6 +423,7 @@ pub(super) fn normalize_paragraph_mark_revisions(
     references: &[FootnoteReference],
     revisions: &mut [RevisionRecord],
     comments: &[super::super::comments_import::CommentAnchor],
+    hyperlinks: &mut [crate::hyperlinks::HyperlinkSpan],
 ) -> Result<(), String> {
     let revision_blocks: Vec<(u64, u64)> = revisions
         .iter()
@@ -509,6 +511,17 @@ pub(super) fn normalize_paragraph_mark_revisions(
             return Err("DOCX paragraph-mark deletion fragments are not adjacent".into());
         }
         let first_len = blocks[index].text.len_bytes();
+        let merged_id = blocks[index].id;
+        let removed_id = next.id;
+        // Spans collected against the pre-merge blocks move with the merge:
+        // second-paragraph links keep their text on the merged block.
+        for span in hyperlinks.iter_mut() {
+            if span.block_id == removed_id {
+                span.block_id = merged_id;
+                span.start += first_len;
+                span.end += first_len;
+            }
+        }
         let merged_text = format!("{}{}", blocks[index].text.as_str(), next.text.as_str());
         let mut merged = RichBlock::new(blocks[index].id, "paragraph", &merged_text);
         merged.style = blocks[index].style.clone();

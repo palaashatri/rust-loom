@@ -141,7 +141,7 @@ fn pages_font_name_suffixes_model_bold_and_italic() {
         // still strips), and an explicit b does not block i inference.
         font_run_paragraph("Cambria Bold", "<w:b w:val=\"0\"/>", "explicit0"),
         font_run_paragraph("Cambria Italic", "<w:b/>", "explicitb"),
-        // Complex-script family strips the same suffix, but a font-name
+        // The complex-script family is preserved verbatim, and a font-name
         // suffix never invents cs_bold/cs_italic (CS gating untouched).
         "<w:p><w:r><w:rPr><w:rFonts w:ascii=\"Cambria Bold\" w:cs=\"Other Bold\"/></w:rPr><w:t>مرحبا</w:t></w:r></w:p>".to_string(),
     ]
@@ -220,17 +220,17 @@ fn pages_font_name_suffixes_model_bold_and_italic() {
     assert!(
         is_bold(&arabic)
             && arabic.font_family == "Cambria"
-            && arabic.cs_font_family.as_deref() == Some("Other")
+            && arabic.cs_font_family.as_deref() == Some("Other Bold")
             && arabic.cs_bold.is_none()
             && arabic.cs_italic.is_none(),
-        "cs family strips without inventing cs flags: {arabic:?}"
+        "cs family preserved without inventing cs flags: {arabic:?}"
     );
 }
 
 #[test]
 fn docx_hyperlinks_import_export_and_round_trip() {
     let body = r#"
-<w:p><w:r><w:t>See </w:t></w:r><w:hyperlink r:id="rIdLink" w:tooltip="Example tip"><w:r><w:t>Example</w:t></w:r></w:hyperlink><w:r><w:t> now </w:t></w:r><w:hyperlink w:anchor="sec1"><w:r><w:t>Section</w:t></w:r></w:hyperlink></w:p>"#;
+<w:p><w:r><w:t>See </w:t></w:r><w:hyperlink r:id="rIdLink" w:tooltip="Example tip"><w:r><w:t>Example</w:t></w:r></w:hyperlink><w:r><w:t> now </w:t></w:r><w:bookmarkStart w:id="0" w:name="sec1"/><w:hyperlink w:anchor="sec1"><w:r><w:t>Section</w:t></w:r></w:hyperlink><w:bookmarkEnd w:id="0"/></w:p>"#;
     let rels = r#"<?xml version="1.0"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
 <Relationship Id="rIdLink" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com/path" TargetMode="External"/>
@@ -264,6 +264,13 @@ fn docx_hyperlinks_import_export_and_round_trip() {
         &imported.blocks[0].text.as_str()[section.start..section.end],
         "Section"
     );
+    // The anchor's bookmark destination survives import (block granularity).
+    assert_eq!(
+        imported.bookmarks.get("sec1"),
+        Some(&imported.blocks[0].id),
+        "{:?}",
+        imported.bookmarks
+    );
 
     let exported = export_docx(&imported).expect("export");
     let document = part(&exported.bytes, "word/document.xml");
@@ -281,9 +288,22 @@ fn docx_hyperlinks_import_export_and_round_trip() {
         "exported hyperlink rel: {exported_rels}"
     );
 
+    assert!(
+        document.contains("<w:bookmarkStart")
+            && document.contains("w:name=\"sec1\"")
+            && document.contains("<w:bookmarkEnd"),
+        "exported bookmark destination: {document}"
+    );
+
     let reopened = import_docx(&exported.bytes).expect("reimport");
     assert_eq!(reopened.blocks[0].text.as_str(), "See Example now Section");
     assert_eq!(reopened.hyperlinks, imported.hyperlinks);
+    assert_eq!(
+        reopened.bookmarks.get("sec1"),
+        Some(&reopened.blocks[0].id),
+        "{:?}",
+        reopened.bookmarks
+    );
 }
 
 #[test]
@@ -328,4 +348,45 @@ fn docx_unsafe_hyperlink_scheme_flattens_without_failing_import() {
         "{:?}",
         imported.hyperlinks
     );
+}
+
+/// An explicit ilvl of 0 in a multi-level numbering definition is
+/// authoritative: the ListBullet2 style suffix must not move the item to
+/// level 1 (a decimal level in this definition), whether the level comes
+/// from the style's numPr or directly from the paragraph.
+#[test]
+fn explicit_zero_ilvl_is_not_overridden_by_style_suffix() {
+    let body = concat!(
+        "<w:p><w:pPr><w:pStyle w:val=\"ListBullet2\"/></w:pPr><w:r><w:t>styled</w:t></w:r></w:p>",
+        "<w:p><w:pPr><w:pStyle w:val=\"ListBullet2\"/><w:numPr><w:ilvl w:val=\"0\"/>",
+        "<w:numId w:val=\"1\"/></w:numPr></w:pPr><w:r><w:t>direct</w:t></w:r></w:p>",
+    );
+    let styles = concat!(
+        "<w:styles xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">",
+        "<w:style w:type=\"paragraph\" w:styleId=\"ListBullet2\">",
+        "<w:name w:val=\"List Bullet 2\"/>",
+        "<w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"1\"/></w:numPr></w:style></w:styles>",
+    );
+    let numbering = concat!(
+        "<w:numbering xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">",
+        "<w:abstractNum w:abstractNumId=\"0\">",
+        "<w:lvl w:ilvl=\"0\"><w:numFmt w:val=\"bullet\"/></w:lvl>",
+        "<w:lvl w:ilvl=\"1\"><w:numFmt w:val=\"decimal\"/></w:lvl>",
+        "</w:abstractNum>",
+        "<w:num w:numId=\"1\"><w:abstractNumId w:val=\"0\"/></w:num></w:numbering>",
+    );
+    let bytes = pack(&[
+        ("word/document.xml", &document_xml(body)),
+        ("word/styles.xml", styles),
+        ("word/numbering.xml", numbering),
+    ]);
+    let imported = import_docx(&bytes).expect("import");
+    assert_eq!(imported.blocks.len(), 2, "{:?}", imported.blocks);
+    for block in &imported.blocks {
+        assert_eq!(
+            block.kind, "list-bulleted",
+            "explicit ilvl 0 stays a bullet at level 0: {block:?}"
+        );
+        assert_eq!(block.style.list_level, 0, "{block:?}");
+    }
 }

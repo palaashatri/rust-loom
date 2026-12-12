@@ -585,7 +585,7 @@ fn writer_command_catalog() -> Vec<CommandSpec> {
         (
             "view.zoom_actual",
             "100% Zoom",
-            "Reset document zoom to 100% (75% of actual size)",
+            "Reset zoom to 100% (75% actual)",
             "view",
             32,
         ),

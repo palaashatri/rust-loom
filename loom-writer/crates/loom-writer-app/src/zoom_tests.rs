@@ -215,8 +215,12 @@ fn fit_actions_track_inspector_and_resize_geometry_without_breaking_text_alignme
         toolbar_commands::zoom_info_label(1.0, app.get_page_width_pt(), app.get_page_height_pt());
     let labels = menu_row_labels(&app);
     assert!(
-        labels.contains(&expected),
-        "zoom menu should show {expected:?}; rows are {labels:?}"
+        !labels.contains(&expected),
+        "zoom info is not a selectable menu row; rows are {labels:?}"
+    );
+    assert!(
+        ElementHandle::find_by_accessible_label(&app, &expected).count() > 0,
+        "zoom menu should show the info text {expected:?} outside the rows"
     );
 }
 
@@ -241,5 +245,56 @@ fn zoom_labels_report_physical_size_honestly() {
     assert_eq!(
         toolbar_commands::zoom_info_label(1.0, 612.0, 792.0),
         "75% of actual size · 6.4 × 8.3 in"
+    );
+}
+
+fn press_key(app: &WriterApp, key: slint::platform::Key) {
+    use slint::platform::WindowEvent;
+    let text = slint::SharedString::from(key);
+    app.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    app.window()
+        .dispatch_event(WindowEvent::KeyReleased { text });
+    render(app, COMPACT);
+}
+
+/// The rendered toolbar zoom item (Slint `* 75` bindings in toolbar.slint,
+/// not only the Rust mirror) reads 75% at 100% and 300% at 400%, and the
+/// Zoom menu's info text sits outside keyboard selection: Up from the
+/// first row wraps to Two-Up, the last command row.
+#[test]
+fn rendered_zoom_label_and_info_row_keyboard_behaviour() {
+    use slint::platform::Key;
+    let (app, state) = launched("Hello");
+    let rendered_zoom_button = |label: &str| {
+        render(&app, COMPACT);
+        ElementHandle::find_by_accessible_label(&app, label)
+            .find(|element| {
+                element.accessible_role() == Some(AccessibleRole::Button)
+                    && element.size().height >= 40.0
+            })
+            .is_some()
+    };
+    assert!(
+        rendered_zoom_button("Zoom 100% (75% of actual size)"),
+        "rendered toolbar zoom item at 100%"
+    );
+
+    zoom_button(&app, COMPACT);
+    assert!(!app.global::<crate::WriterFormatState>().get_two_up_pages());
+    press_key(&app, Key::UpArrow);
+    press_key(&app, Key::Return);
+    assert!(
+        app.global::<crate::WriterFormatState>().get_two_up_pages(),
+        "Up from Zoom In wraps to Two-Up, skipping the info text"
+    );
+
+    zoom_button(&app, COMPACT);
+    row(&app, "400%", COMPACT);
+    // Presets set the Slint page-zoom property the toolbar label binds.
+    assert!((app.get_page_zoom() - 4.0).abs() < 1e-3);
+    assert!(
+        rendered_zoom_button("Zoom 400% (300% of actual size)"),
+        "rendered toolbar zoom item at 400%"
     );
 }

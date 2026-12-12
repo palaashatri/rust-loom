@@ -238,6 +238,70 @@ fn paragraph_mark_deletion_round_trips_and_collapses_the_imported_paragraphs() {
     assert_revisions_round_trip(&changed, &reopened);
 }
 
+/// A hyperlink on the first merged paragraph must survive reconstruction
+/// of both paragraphs on export, and a link that starts in the second
+/// paragraph must land on the merged block after import normalization.
+#[test]
+fn paragraph_mark_deletion_keeps_hyperlinks_on_both_sides() {
+    use crate::hyperlinks::HyperlinkSpan;
+    let mut before = WriterDocument::new("deleted-mark-links", "Deleted mark links");
+    before.blocks.push(RichBlock::new(1, "paragraph", "left"));
+    before.blocks.push(RichBlock::new(2, "paragraph", "right"));
+    before
+        .hyperlinks
+        .set(HyperlinkSpan::url(1, 0..4, "https://example.com/left", None).expect("left link"));
+    before
+        .hyperlinks
+        .set(HyperlinkSpan::url(2, 0..5, "https://example.com/right", None).expect("right link"));
+    before.tracked_changes.set_recording(true);
+    let mut changed = before.clone();
+    changed
+        .replace_editor_text_at("leftright", Some(4))
+        .unwrap();
+    changed.record_user_edit_from(&before, Some(4)).unwrap();
+    // The merged block carries both links (the state revision preflight
+    // accepts); the editor merge itself does not rebase spans, so set the
+    // merged-state spans explicitly.
+    let merged_id = changed.blocks[0].id;
+    changed.hyperlinks = crate::hyperlinks::HyperlinkTable::default();
+    changed.hyperlinks.set(
+        HyperlinkSpan::url(merged_id, 0..4, "https://example.com/left", None)
+            .expect("left link merged"),
+    );
+    changed.hyperlinks.set(
+        HyperlinkSpan::url(merged_id, 4..9, "https://example.com/right", None)
+            .expect("right link merged"),
+    );
+
+    let exported = export_docx(&changed).expect("paragraph-mark deletion is supported");
+    let xml = document_xml(&exported.bytes);
+    assert!(
+        xml.matches("<w:hyperlink").count() >= 2 && xml.contains("left") && xml.contains("right"),
+        "both reconstructed paragraphs keep their links: {xml}"
+    );
+
+    let reopened = import_docx(&exported.bytes).expect("reopen paragraph-mark deletion");
+    assert_eq!(reopened.editor_text(), "leftright");
+    assert_eq!(reopened.blocks.len(), 1);
+    let block_id = reopened.blocks[0].id;
+    let left = reopened
+        .hyperlinks
+        .at(block_id, 0)
+        .expect("link on merged first paragraph");
+    assert_eq!(
+        &reopened.blocks[0].text.as_str()[left.start..left.end],
+        "left"
+    );
+    let right = reopened
+        .hyperlinks
+        .at(block_id, 5)
+        .expect("link rebased from second paragraph");
+    assert_eq!(
+        &reopened.blocks[0].text.as_str()[right.start..right.end],
+        "right"
+    );
+}
+
 #[test]
 fn cross_paragraph_deletion_round_trips_text_around_its_paragraph_mark() {
     let mut before = WriterDocument::new("deleted-range", "Deleted range");
