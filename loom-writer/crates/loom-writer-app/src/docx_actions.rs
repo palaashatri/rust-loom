@@ -123,6 +123,19 @@ pub(crate) fn fallback_startup_documents(
     }
 }
 
+/// Records a launch-open failure as a persistent status notice and
+/// shows it now. Recording it (rather than only setting the status
+/// text) is what keeps the explanation visible: the next state
+/// projection — the async font catalogue landing, the first settle —
+/// recomputes the status line from the document counts, and a bare
+/// `set_status_left` was overwritten before the user ever saw it
+/// (issue #135). Cleared by `replace_opened_document` when a real
+/// document takes the fallback's place.
+pub(crate) fn note_startup_open_error(app: &WriterApp, message: &str) {
+    crate::set_startup_open_error(Some(message.to_string()));
+    app.set_status_left(SharedString::from(message));
+}
+
 /// The status-line message for a file that could not be opened at launch.
 pub(crate) fn startup_open_error_message(open: Option<&str>, error: &str) -> String {
     match open {
@@ -361,6 +374,67 @@ mod tests {
             "{message}"
         );
         assert!(message.contains("Open…"), "{message}");
+    }
+
+    #[test]
+    fn startup_open_error_survives_state_projection_until_document_replaced() {
+        // Issue #135: the launch file failed, the window shows the blank
+        // fallback, and the explanation must survive the async font
+        // catalogue landing (which reprojects state and rewrites the
+        // status line with word counts) until a real document replaces
+        // the fallback.
+        let dialogs = Rc::new(loom_desktop::ScriptedFileDialogs::new([], [None]));
+        let (app, state) =
+            crate::actions_tests::test_state(crate::blank_startup_document(), dialogs);
+        // Drive the real launch path with a bad .docx: startup import
+        // fails, the fallback is the blank document, and the message
+        // built from that failure is what the status must keep showing.
+        let bad_path = std::env::temp_dir().join("loom-writer-bad-launch.docx");
+        std::fs::write(&bad_path, b"this is not a docx").expect("write bad fixture");
+        let bad_text = bad_path.to_string_lossy().into_owned();
+        let launch_error = match startup_documents_with_prepared_docx(None, Some(&bad_text), None) {
+            Ok(_) => panic!("bad launch file must fail startup import"),
+            Err(error) => error,
+        };
+        let _ = std::fs::remove_file(&bad_path);
+        let message = startup_open_error_message(Some(&bad_text), &launch_error);
+        assert!(
+            message.contains("Couldn't open") && message.contains("unreadable docx archive"),
+            "{message}"
+        );
+        note_startup_open_error(&app, &message);
+        assert!(
+            app.get_status_left().contains("unreadable docx archive"),
+            "{}",
+            app.get_status_left()
+        );
+        // Two projections later (catalogue-ready, settle): still shown.
+        crate::apply_state(&app, &state);
+        crate::apply_state(&app, &state);
+        assert!(
+            app.get_status_left().contains("unreadable docx archive"),
+            "startup error overwritten: {}",
+            app.get_status_left()
+        );
+        assert!(
+            app.get_status_left().contains("Couldn't open"),
+            "{}",
+            app.get_status_left()
+        );
+        // Opening a real document clears it — and the rejected file is
+        // not the save target before that (issue #106 semantics).
+        assert_eq!(*state.save_path.borrow(), None);
+        crate::replace_opened_document(
+            &app,
+            &state,
+            PathBuf::from("good.docx"),
+            crate::actions_tests::text_document("now a real document"),
+        );
+        assert!(
+            !app.get_status_left().contains("unreadable docx archive"),
+            "replaced document must clear the startup error: {}",
+            app.get_status_left()
+        );
     }
 
     #[test]
