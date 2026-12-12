@@ -14,17 +14,17 @@ Scope: all eight applications at `main` `b4a9263`, 94 commits after the [Dec 08 
 
 | Issue | Result at `b4a9263` |
 |---|---|
-| #97 large range | `=SUM(B1:XFD1048576)` evaluates instantly; crash recovery now quarantines a workbook whose calculation crashed |
-| #98 `Nan`/`inf` | stay text; XLSX round trip unchanged |
-| #99 nesting | 10,000 parentheses, 100,000 unary minus and 20,000 `IF` give `#PARSE!` instead of aborting; 64 nested `IF` evaluate |
-| #100 functions | `A:A`, `1:1`, array constants, empty arguments and the listed functions work |
-| #101 typed input | `12%`, `$5`, dates and `1/2` become numbers (see the input notes below) |
-| #102 CLI | `create` writes an empty `.loomtable` that `eval` reads |
-| #103–#105 Writer | every Dec 08 DOCX opens, with honest warnings; merged cells round-trip; no false complex-script warning |
-| #106 launch | Writer and Photo open a window; Photo opens a PNG. Writer gives no visible reason when the launch file is rejected |
-| #107–#109 Present | title geometry `0.05/0.90`; notes and bullet levels kept; "Imported, not saved"; `Ctrl+Q` quits and guards edits |
-| #110 portal | Open/Save explain that no dialog backend exists; "Save and close" keeps the deck open |
-| #111/#112 polish | menus exist in every app and Motion names the layer; residual items are in the UI issue |
+| [#97](https://github.com/palaashatri/rust-loom/issues/97) large range | `=SUM(B1:XFD1048576)` evaluates instantly; crash recovery now quarantines a workbook whose calculation crashed |
+| [#98](https://github.com/palaashatri/rust-loom/issues/98) `Nan`/`inf` | stay text; XLSX round trip unchanged |
+| [#99](https://github.com/palaashatri/rust-loom/issues/99) nesting | 10,000 parentheses, 100,000 unary minus and 20,000 `IF` give `#PARSE!` instead of aborting; 64 nested `IF` evaluate |
+| [#100](https://github.com/palaashatri/rust-loom/issues/100) functions | `A:A`, `1:1`, array constants, empty arguments and the listed functions work |
+| [#101](https://github.com/palaashatri/rust-loom/issues/101) typed input | `12%`, `$5`, dates and `1/2` become numbers (see the input notes below) |
+| [#102](https://github.com/palaashatri/rust-loom/issues/102) CLI | `create` writes an empty `.loomtable` that `eval` reads |
+| [#103](https://github.com/palaashatri/rust-loom/issues/103)–[#105](https://github.com/palaashatri/rust-loom/issues/105) Writer | every Dec 08 DOCX opens, with honest warnings; merged cells round-trip; no false complex-script warning |
+| [#106](https://github.com/palaashatri/rust-loom/issues/106) launch | Writer and Photo open a window; Photo opens a PNG. Writer gives no visible reason when the launch file is rejected |
+| [#107](https://github.com/palaashatri/rust-loom/issues/107)–[#109](https://github.com/palaashatri/rust-loom/issues/109) Present | title geometry `0.05/0.90`; notes and bullet levels kept; "Imported, not saved"; `Ctrl+Q` quits and guards edits |
+| [#110](https://github.com/palaashatri/rust-loom/issues/110) portal | Open/Save explain that no dialog backend exists; "Save and close" keeps the deck open |
+| [#111](https://github.com/palaashatri/rust-loom/issues/111)/[#112](https://github.com/palaashatri/rust-loom/issues/112) polish | menus exist in every app and Motion names the layer; residual items are in the UI issue |
 
 ## New reproductions
 
@@ -101,7 +101,7 @@ A 10×10 PSD layer with a 20,000×20,000 user mask (6.3 MB PackBits file) decode
 
 ### Creative applications
 
-- Video ([`video-timeline-labels.png`](video-timeline-labels.png)): the shared `ToolbarButton` shows `label` instead of `text`, so the solo buttons read "Solo track" and the zoom buttons read "Zoom out timeline"/"Zoom in timeline"; the track names are cut to "Vi…"/"Au…", and the first clip label is clipped at the left edge.
+- Video ([`video-timeline-labels.png`](video-timeline-labels.png)): the shared `ToolbarButton` shows `label` instead of `text`, so the solo buttons read "Solo track" and the zoom buttons read "Zoom out timeline"/"Zoom in timeline"; the track names are cut to "Vi…"/"Au…".
 - Default window sizes still differ (Motion/Video 1280×800, Studio 920×800, Encode 900×800). Encode's inspector tabs still wrap onto three rows ([`encode-inspector-tabs.png`](encode-inspector-tabs.png)). Studio's arrangement header still truncates ("10 sec…", "No region sel…"). Motion, Studio and Encode have no Help menu.
 
 ## Gate results
@@ -110,4 +110,19 @@ Recorded only as observed. Release build of every workspace passed. Core and CLI
 
 ## Issues filed
 
-Filled in when the issues are created.
+| Issue | App | Finding |
+|---|---|---|
+| [#127](https://github.com/palaashatri/rust-loom/issues/127) | Sheets | Same-sheet `INDIRECT` to a formula cell returns 0 or a stale value; `INDIRECT` cycles undetected |
+| [#128](https://github.com/palaashatri/rust-loom/issues/128) | Sheets | Text growth and array broadcasting bypass memory limits; one formula aborts or OOM-kills the app |
+| [#129](https://github.com/palaashatri/rust-loom/issues/129) | Sheets | Edits typed while calculating are lost when the calculation crashes |
+| [#130](https://github.com/palaashatri/rust-loom/issues/130) | Sheets | `ROW`/`ROWS`/`COLUMN` on the own cell, non-ASCII sheet names, `LET` names, `SEQUENCE` size, `ROWS` of an error, `COUNTIF` empty criterion |
+| [#131](https://github.com/palaashatri/rust-loom/issues/131) | Sheets | `COUNTIF` column is quadratic; 1M-row XLSX needs 2 GB |
+| [#132](https://github.com/palaashatri/rust-loom/issues/132) | Sheets | Typed date shows `####` and a serial in the formula bar; `1,234`/`(5)` stay text; `TRUE` becomes a checkbox |
+| [#133](https://github.com/palaashatri/rust-loom/issues/133) | Writer | Tracked changes from Word or LibreOffice make the document fail to open |
+| [#134](https://github.com/palaashatri/rust-loom/issues/134) | Writer | Crafted DOCX: stack overflow, unbounded `gridSpan`, 400 MB inflated part |
+| [#135](https://github.com/palaashatri/rust-loom/issues/135) | Writer | Rejected launch file opens an empty window with no reason |
+| [#136](https://github.com/palaashatri/rust-loom/issues/136) | Writer, Sheets, Present | Import depends on literal namespace prefixes; PPTX titles keep character references; VML text box rejects DOCX |
+| [#137](https://github.com/palaashatri/rust-loom/issues/137) | Present | Rotated shapes lose their fill on the Linux canvas; subtitle centring; truncated status |
+| [#138](https://github.com/palaashatri/rust-loom/issues/138) | All apps | Save replaces symlinks, resets permissions, splits hard links |
+| [#139](https://github.com/palaashatri/rust-loom/issues/139) | Photo | PSD masks bypass the 100-megapixel limit |
+| [#140](https://github.com/palaashatri/rust-loom/issues/140) | Creative apps | Video buttons show accessibility labels; residual #112 layout items |
