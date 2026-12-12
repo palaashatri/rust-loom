@@ -28,26 +28,6 @@ pub(crate) fn normalize_package_path(path: &str) -> String {
     segments.join("/")
 }
 
-#[cfg(test)]
-mod normalize_tests {
-    use super::normalize_package_path;
-
-    #[test]
-    fn dot_segments_resolve_before_lookup() {
-        assert_eq!(
-            normalize_package_path("ppt/notesSlides/./notesSlide1.xml"),
-            "ppt/notesSlides/notesSlide1.xml"
-        );
-        assert_eq!(
-            normalize_package_path("ppt/slides/../notesSlides/./notesSlide1.xml"),
-            "ppt/notesSlides/notesSlide1.xml"
-        );
-        assert_eq!(
-            normalize_package_path("ppt/media/image1.png"),
-            "ppt/media/image1.png"
-        );
-    }
-}
 
 /// Where a placeholder with no geometry of its own goes, in slide units.
 pub(crate) fn placeholder_box(kind: &ElementType) -> PlaceholderBox {
@@ -169,4 +149,25 @@ pub(crate) fn layout_box_for(
         other => other,
     };
     geometry.get(&(alias.to_string(), key.1)).copied()
+}
+
+#[cfg(test)]
+mod normalize_tests {
+    use super::normalize_package_path;
+
+    #[test]
+    fn dot_segments_resolve_before_lookup() {
+        assert_eq!(
+            normalize_package_path("ppt/notesSlides/./notesSlide1.xml"),
+            "ppt/notesSlides/notesSlide1.xml"
+        );
+        assert_eq!(
+            normalize_package_path("ppt/slides/../notesSlides/./notesSlide1.xml"),
+            "ppt/notesSlides/notesSlide1.xml"
+        );
+        assert_eq!(
+            normalize_package_path("ppt/media/image1.png"),
+            "ppt/media/image1.png"
+        );
+    }
 }

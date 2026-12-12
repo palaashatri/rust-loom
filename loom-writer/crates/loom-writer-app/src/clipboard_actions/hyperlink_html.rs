@@ -44,7 +44,7 @@ pub(super) fn selection_html(doc: &WriterDocument) -> Option<String> {
         // selected editor range, even when the block itself is empty or
         // the separator trails the selection's last text: the plain-text
         // payload keeps those separators, so the HTML must too.
-        if block_index > 0 && block_start - 1 >= start && block_start - 1 < end {
+        if block_index > 0 && block_start > start && block_start - 1 < end {
             html.push('\n');
         }
         let seg_start = start.max(block_start);
@@ -218,7 +218,7 @@ fn remove_head_span(html: &str) -> String {
         let boundary = lower[after..]
             .chars()
             .next()
-            .is_none_or(|c| !c.is_ascii_alphanumeric());
+            .map_or(true, |c| !c.is_ascii_alphanumeric());
         if !boundary {
             search = after;
             continue;

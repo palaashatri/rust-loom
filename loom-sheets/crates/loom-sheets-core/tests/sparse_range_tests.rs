@@ -450,7 +450,6 @@ fn indirect_argument_resolves_let_binding() {
 
 #[test]
 fn indirect_iferror_does_not_lock_fallback_for_temporary_error() {
-    use loom_sheets_core::CalcError;
     let mut data = Sheet::new("Data");
     data.set_str("A1", "42");
     data.set_str("E1", "Data!A1");

@@ -265,7 +265,7 @@ fn press_key(app: &WriterApp, key: slint::platform::Key) {
 #[test]
 fn rendered_zoom_label_and_info_row_keyboard_behaviour() {
     use slint::platform::Key;
-    let (app, state) = launched("Hello");
+    let (app, _state) = launched("Hello");
     let rendered_zoom_button = |label: &str| {
         render(&app, COMPACT);
         ElementHandle::find_by_accessible_label(&app, label)
