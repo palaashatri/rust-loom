@@ -151,6 +151,13 @@ fn model_para_lists(paragraphs: &[ListParagraph], text: &str) -> Option<Vec<Para
     if paragraphs.is_empty() || format_list_paragraphs(paragraphs) != text {
         return None;
     }
+    // A paragraph whose own text contains a newline formats to more lines
+    // than there are paragraphs; the `lines`-zip callers would silently drop
+    // the extra lines. Fall back to the literal per-line path, which keeps
+    // every line.
+    if paragraphs.iter().any(|p| p.text.contains('\n')) {
+        return None;
+    }
     let prefixes = paragraph_prefixes(paragraphs);
     Some(
         paragraphs
@@ -774,28 +781,32 @@ fn slide_xml(
     };
     let mut shapes = String::new();
     let mut next_id = 2u32;
-    // The fallback title placeholder carries `slide.title` only when no
-    // element already carries that text. Import derives `slide.title` from
-    // the first paragraph when a slide has no title placeholder (e.g. a
-    // text box), so emitting both would duplicate that shape in PowerPoint.
+    // The fallback title placeholder carries `slide.title` only when the
+    // first emitted paragraph does not already carry it. Import derives
+    // `slide.title` from the first paragraph when a slide has no title
+    // placeholder, so a later element carrying the title text must not
+    // suppress the fallback: reimport would take the earlier text instead.
+    // Pictures and charts emit no paragraph; a table stops the scan,
+    // since its first cell paragraph is not reproduced here.
     let title_text = slide.title.trim();
-    let title_carried_by_element = !title_text.is_empty()
-        && slide.elements.iter().any(|element| {
-            element.content.trim() == title_text
-                || element
-                    .content
-                    .lines()
-                    .next()
-                    .is_some_and(|line| line.trim() == title_text)
-                || element
-                    .runs
-                    .iter()
-                    .map(|run| run.text.as_str())
-                    .collect::<String>()
-                    .trim()
-                    == title_text
+    let first_paragraph = slide
+        .elements
+        .iter()
+        .find_map(|element| match element.element_type {
+            ElementType::Picture | ElementType::Chart => None,
+            ElementType::Table => Some(String::new()),
+            _ => {
+                let text: String = if element.runs.is_empty() {
+                    element.content.clone()
+                } else {
+                    element.runs.iter().map(|run| run.text.as_str()).collect()
+                };
+                Some(text.lines().next().unwrap_or_default().trim().to_string())
+            }
         });
-    if !has_title && !title_carried_by_element && !title_text.is_empty() {
+    let title_carried_by_first_paragraph =
+        !title_text.is_empty() && first_paragraph.as_deref() == Some(title_text);
+    if !has_title && !title_carried_by_first_paragraph && !title_text.is_empty() {
         shapes.push_str(&fallback_title_shape(next_id, slide, &background, sx, sy));
         next_id += 1;
     }

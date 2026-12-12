@@ -775,6 +775,47 @@ fn literal_list_prefixes_in_runs_export_semantically() {
 }
 
 #[test]
+fn paragraph_with_embedded_newline_exports_all_lines() {
+    // A model paragraph whose text itself contains a newline formats to
+    // two lines; export must not drop the second line via the line zip.
+    let paragraphs = vec![ListParagraph {
+        text: "first\nsecond".into(),
+        style: ListStyle::Bullet,
+        indent_level: 0,
+    }];
+    let content = format_list_paragraphs(&paragraphs);
+    assert_eq!(content, "• first\nsecond");
+    let mut body = element(
+        "body-newline",
+        ElementType::BodyText,
+        &content,
+        (60.0, 140.0, 500.0, 300.0),
+        0.0,
+    );
+    body.paragraphs = paragraphs;
+    let session = deck_with_body(body);
+
+    let pptx = Pptx::new(&session);
+    assert_eq!(
+        shape_run_texts(&pptx, 1, "body-newline"),
+        vec!["first", "second"]
+    );
+
+    let bytes = export_pptx(&session).expect("export");
+    let reimported = crate::pptx_import::import_pptx(&bytes).expect("import");
+    let re_body = reimported.slides[0]
+        .elements
+        .iter()
+        .find(|e| e.id == "body-newline")
+        .expect("reimported body");
+    assert!(
+        re_body.content.contains("first") && re_body.content.contains("second"),
+        "reimported content keeps both lines: {:?}",
+        re_body.content
+    );
+}
+
+#[test]
 fn bulleted_import_preserves_per_run_styling() {
     let slide = concat!(
         "<p:sld><p:cSld><p:spTree>",
@@ -1010,6 +1051,41 @@ fn gate_fixture_export_keeps_slide1_clean_and_chart_readable() {
     assert_eq!(chart.series.len(), 1);
     assert_eq!(chart.series[0].name, "Revenue");
     assert_eq!(chart.series[0].values, vec![10.0, 20.0, 30.0]);
+}
+
+/// The title text carried by a later text box must not suppress the
+/// fallback title placeholder: import derives the title from the first
+/// paragraph on the slide, so suppression would reimport "Caption".
+#[test]
+fn later_text_box_carrying_the_title_still_emits_the_fallback_title() {
+    let mut document = PresentationDocument::new("later-title", "Heading");
+    document.slides.clear();
+    let mut slide = Slide::new("s1", "Heading", "blank");
+    slide.add_element(element(
+        "cap",
+        ElementType::BodyText,
+        "Caption",
+        (40.0, 40.0, 400.0, 60.0),
+        0.0,
+    ));
+    slide.add_element(element(
+        "head",
+        ElementType::BodyText,
+        "Heading",
+        (40.0, 140.0, 400.0, 60.0),
+        0.0,
+    ));
+    document.slides = vec![slide];
+    let session = PresentationSession::new(document);
+    let bytes = export_pptx(&session).expect("export");
+    assert_eq!(extract_pptx_titles(&bytes).unwrap(), vec!["Heading"]);
+    let pptx = Pptx::new(&session);
+    let xml = pptx.text("ppt/slides/slide1.xml");
+    assert!(
+        xml.contains("type=\"title\""),
+        "fallback title emitted: {xml}"
+    );
+    assert!(xml.contains("Caption") && xml.contains("Heading"));
 }
 
 /// Import side of the same gate defect: notes parts are numbered by their

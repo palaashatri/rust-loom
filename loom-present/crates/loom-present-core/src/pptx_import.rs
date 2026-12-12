@@ -10,8 +10,8 @@ use std::collections::BTreeMap;
 use crate::list_text::{format_list_paragraphs, ListParagraph, ListStyle};
 use crate::pictures::ImageAsset;
 use crate::pptx_layout::{
-    layout_box_for, layout_placeholder_geometry, placeholder_box, placeholder_key,
-    LayoutGeometryCache, PlaceholderBox, PlaceholderKey,
+    layout_box_for, layout_placeholder_geometry, normalize_package_path, placeholder_box,
+    placeholder_key, LayoutGeometryCache, PlaceholderBox, PlaceholderKey,
 };
 use crate::{
     ElementStyle, ElementType, PresentationDocument, Slide, SlideElement, TextAlign, VerticalAnchor,
@@ -964,13 +964,13 @@ pub(crate) fn parse_rels_typed(rels_xml: &str) -> BTreeMap<String, (String, Stri
 
         if let (Some(id), Some(target)) = (extract_attr(tag, "Id"), extract_attr(tag, "Target")) {
             // Target is typically "../media/image1.png" -> normalize to "ppt/media/image1.png"
-            let normalized = if target.starts_with("../") {
+            let normalized = normalize_package_path(&if target.starts_with("../") {
                 format!("ppt/{}", target.trim_start_matches("../"))
             } else if target.starts_with('/') {
                 target.trim_start_matches('/').to_string()
             } else {
                 format!("ppt/slides/{target}")
-            };
+            });
             let kind = extract_attr(tag, "Type").unwrap_or_default();
             map.insert(id, (normalized, kind));
         }
@@ -1448,7 +1448,7 @@ mod tests {
 
     const SLIDE_RELS: &str = "<Relationships>\
         <Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout\" Target=\"../slideLayouts/slideLayout1.xml\"/>\
-        <Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide\" Target=\"../notesSlides/notesSlide1.xml\"/>\
+        <Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide\" Target=\"../notesSlides/./notesSlide1.xml\"/>\
         </Relationships>";
 
     /// Layout describes only the title; the master describes the body.

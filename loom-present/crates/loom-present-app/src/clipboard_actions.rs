@@ -1,7 +1,7 @@
 //! Multi-format clipboard actions for Present (W2 interop).
 
 use loom_clipboard::{read_clipboard, tsv_to_table, write_clipboard, ClipboardData};
-use loom_present_core::{ElementType, StyledTextRun, FONT_SIZE_RANGE};
+use loom_present_core::{ElementType, SlideElement, StyledTextRun, FONT_SIZE_RANGE};
 use slint::ComponentHandle;
 use std::rc::Rc;
 
@@ -73,7 +73,7 @@ pub(crate) fn copy_action(app: &PresentApp, state: &GuiState) {
                     if !elem.content.is_empty() {
                         let clip = ClipboardData {
                             plain_text: Some(elem.content.clone()),
-                            html: Some(runs_to_html(&elem.effective_runs())),
+                            html: Some(runs_to_html(&resolved_copy_runs(elem))),
                             ..Default::default()
                         };
                         if write_clipboard(&clip).is_ok() {
@@ -84,6 +84,26 @@ pub(crate) fn copy_action(app: &PresentApp, state: &GuiState) {
             }
         }
     }
+}
+
+/// Runs as copied: attributes a run leaves unset inherit the source
+/// object's own style (as the canvas resolves them); explicit run
+/// overrides, including explicit `false`, are preserved.
+fn resolved_copy_runs(elem: &SlideElement) -> Vec<StyledTextRun> {
+    let style = &elem.style;
+    elem.effective_runs()
+        .into_iter()
+        .map(|mut run| {
+            run.font_family = run.font_family.or_else(|| style.font_family.clone());
+            run.font_size_pt = run.font_size_pt.or(style.font_size_pt);
+            run.bold = run.bold.or(style.bold);
+            run.italic = run.italic.or(Some(style.italic));
+            run.underline = run.underline.or(Some(style.underline));
+            run.strikethrough = run.strikethrough.or(Some(style.strikethrough));
+            run.color = run.color.or_else(|| style.color.clone());
+            run
+        })
+        .collect()
 }
 
 /// Appends the plain-text-only warning on systems without rich clipboard formats.
@@ -144,7 +164,15 @@ pub(crate) fn paste_action(app: &PresentApp, state: &GuiState) {
         .as_deref()
         .is_some_and(|json| loom_objects::Table::from_json(json).is_ok());
     if private_table || html_is_table {
-        if let Some(table) = clip.to_table() {
+        // Only a genuinely parsed table takes this path: `to_table`
+        // would fall back to TSV/plain text and turn rich text into a
+        // 1x1 table.
+        let parsed_table = clip
+            .loom_objects_json
+            .as_deref()
+            .and_then(|json| loom_objects::Table::from_json(json).ok())
+            .or_else(|| clip.html.as_deref().and_then(loom_clipboard::html_to_table));
+        if let Some(table) = parsed_table {
             let res = state.session.borrow_mut().insert_table(table);
             match res {
                 Ok(_) => {
@@ -170,22 +198,24 @@ pub(crate) fn paste_action(app: &PresentApp, state: &GuiState) {
             let runs = html_to_styled_runs(html);
             let text: String = runs.iter().map(|run| run.text.as_str()).collect();
             if !text.is_empty() {
-                insert_pasted_text(state, runs);
-                crate::refresh(app, state);
-                crate::set_status(app, "Pasted text");
+                if insert_pasted_text(state, runs) {
+                    crate::refresh(app, state);
+                    crate::set_status(app, "Pasted text");
+                } else {
+                    crate::set_status(app, "Paste text failed: no active slide to paste into");
+                }
                 return;
             }
         }
     }
 
-    // 4. TSV text with tabbed rows, or a TSV payload with any tab.
-    let tsv_text = clip.tsv.as_deref().filter(|text| {
-        text.lines().filter(|line| line.contains('\t')).count() >= 2
-            || (clip.html.is_none() && clip.plain_text.is_none() && text.contains('\t'))
-    });
+    // 4. TSV text with any tab, including a single tab-delimited row
+    // (native readers also populate `plain_text` with the same value).
+    let tsv_text = clip.tsv.as_deref().filter(|text| text.contains('\t'));
     if let Some(text) = tsv_text {
         let table = tsv_to_table(text);
-        match state.session.borrow_mut().insert_table(table) {
+        let res = state.session.borrow_mut().insert_table(table);
+        match res {
             Ok(_) => {
                 crate::refresh(app, state);
                 crate::set_status(app, "Pasted table");
@@ -201,17 +231,22 @@ pub(crate) fn paste_action(app: &PresentApp, state: &GuiState) {
     // 5. Plain text fallback.
     let plain = clip.plain_text.or(clip.tsv);
     if let Some(text) = plain.filter(|text| !text.is_empty()) {
-        insert_pasted_text(state, vec![StyledTextRun::plain(text)]);
-        crate::refresh(app, state);
-        crate::set_status(app, "Pasted text");
+        if insert_pasted_text(state, vec![StyledTextRun::plain(text)]) {
+            crate::refresh(app, state);
+            crate::set_status(app, "Pasted text");
+        } else {
+            crate::set_status(app, "Paste text failed: no active slide to paste into");
+        }
     }
 }
 
 /// Inserts pasted text as a new, selected text object on the active slide.
-fn insert_pasted_text(state: &GuiState, runs: Vec<StyledTextRun>) {
+/// Returns false when nothing was inserted (no active slide), so callers
+/// only report success for a paste that actually landed.
+fn insert_pasted_text(state: &GuiState, runs: Vec<StyledTextRun>) -> bool {
     let text: String = runs.iter().map(|run| run.text.as_str()).collect();
     if text.is_empty() {
-        return;
+        return false;
     }
     let lines = text.lines().count().max(1) as f32;
     let height = (36.0 + lines * 26.0).min(320.0);
@@ -231,22 +266,24 @@ fn insert_pasted_text(state: &GuiState, runs: Vec<StyledTextRun>) {
         height,
     );
     element.set_runs(runs);
-    if session.add_element(element) {
-        let (index, id) = session
-            .document
-            .active_slide()
-            .map(|slide| {
-                (
-                    slide.elements.len().saturating_sub(1),
-                    slide.elements.last().map(|element| element.id.clone()),
-                )
-            })
-            .unwrap_or((0, None));
-        state.selected_element.set(index);
-        if let Some(id) = id {
-            session.select_element(&id, false);
-        }
+    if !session.add_element(element) {
+        return false;
     }
+    let (index, id) = session
+        .document
+        .active_slide()
+        .map(|slide| {
+            (
+                slide.elements.len().saturating_sub(1),
+                slide.elements.last().map(|element| element.id.clone()),
+            )
+        })
+        .unwrap_or((0, None));
+    state.selected_element.set(index);
+    if let Some(id) = id {
+        session.select_element(&id, false);
+    }
+    true
 }
 
 /// Writes styled runs as minimal HTML: `<b>`/`<i>`/`<u>`/`<s>` plus a
@@ -346,16 +383,16 @@ pub(crate) fn html_to_styled_runs(html: &str) -> Vec<StyledTextRun> {
     // (tag name, style saved before the tag applied)
     let mut stack: Vec<(String, HtmlRunStyle)> = Vec::new();
     let mut skip_tag: Option<String> = None;
+    let mut pending_break = false;
     let mut rest = html;
     while let Some(lt) = rest.find('<') {
         if skip_tag.is_none() {
-            push_html_text(&mut runs, &rest[..lt], &style);
+            push_html_text_with_pending(&mut runs, &rest[..lt], &style, &mut pending_break);
         }
         let after_lt = &rest[lt + 1..];
-        let Some(gt) = after_lt.find('>') else {
-            if skip_tag.is_none() {
-                push_html_text(&mut runs, &rest[lt..], &style);
-            }
+        let Some(gt) = find_tag_end(after_lt) else {
+            // Leave the incomplete tail to the final append below.
+            rest = &rest[lt..];
             break;
         };
         let raw_tag = after_lt[..gt].trim();
@@ -380,7 +417,8 @@ pub(crate) fn html_to_styled_runs(html: &str) -> Vec<StyledTextRun> {
         }
         if closing {
             if matches!(name.as_str(), "p" | "div" | "li") {
-                // The break was emitted when the block opened.
+                // Break before the next visible text (see pending_break).
+                pending_break = true;
                 pop_html_tag(&mut stack, &name, &mut style);
                 continue;
             }
@@ -395,10 +433,13 @@ pub(crate) fn html_to_styled_runs(html: &str) -> Vec<StyledTextRun> {
             }
             "br" => push_html_text(&mut runs, "\n", &style),
             "p" | "div" | "li" => {
-                let joined: String = runs.iter().map(|run| run.text.as_str()).collect();
-                if !joined.is_empty() && !joined.ends_with('\n') {
+                // Only the last emitted run decides the break; empty
+                // runs are never emitted, so no full-text rebuild needed.
+                let trailing = runs.iter().rev().find_map(|run| run.text.chars().last());
+                if trailing.is_some_and(|ch| ch != '\n') {
                     push_html_text(&mut runs, "\n", &style);
                 }
+                pending_break = false;
                 stack.push((name, style.clone()));
             }
             "b" | "strong" => {
@@ -433,7 +474,9 @@ pub(crate) fn html_to_styled_runs(html: &str) -> Vec<StyledTextRun> {
                         style.font_family = Some(family);
                     }
                 }
-                if let Some(size) = attr_value(raw_tag, "size").and_then(parse_font_size) {
+                if let Some(size) =
+                    attr_value(raw_tag, "size").and_then(|v| parse_font_size(v, style.font_size_pt))
+                {
                     style.font_size_pt = Some(size);
                 }
             }
@@ -446,7 +489,7 @@ pub(crate) fn html_to_styled_runs(html: &str) -> Vec<StyledTextRun> {
         }
     }
     if skip_tag.is_none() && !rest.is_empty() {
-        push_html_text(&mut runs, rest, &style);
+        push_html_text_with_pending(&mut runs, rest, &style, &mut pending_break);
     }
     loom_present_core::rich_text::normalize_runs(runs)
 }
@@ -457,6 +500,59 @@ fn push_html_text(runs: &mut Vec<StyledTextRun>, raw: &str, style: &HtmlRunStyle
         return;
     }
     runs.push(style.run(text));
+}
+
+/// Text push that first emits a pending block-close break, so inline
+/// text after a block stays on its own line without a trailing newline
+/// when nothing follows and without doubling between adjacent blocks.
+fn push_html_text_with_pending(
+    runs: &mut Vec<StyledTextRun>,
+    raw: &str,
+    style: &HtmlRunStyle,
+    pending_break: &mut bool,
+) {
+    let text = unescape_html(raw);
+    if text.is_empty() {
+        return;
+    }
+    if *pending_break {
+        *pending_break = false;
+        let trailing = runs.iter().rev().find_map(|run| run.text.chars().last());
+        if trailing.is_some_and(|ch| ch != '\n') {
+            runs.push(style.run("\n".to_string()));
+        }
+    }
+    runs.push(style.run(text));
+}
+
+/// Index of the `>` ending a tag, ignoring `>` inside quoted attribute
+/// values (a quote only opens after `=`, so apostrophes in unquoted
+/// values stay literal).
+fn find_tag_end(after_lt: &str) -> Option<usize> {
+    let mut quote: Option<u8> = None;
+    let mut prev_significant: u8 = 0;
+    for (i, &b) in after_lt.as_bytes().iter().enumerate() {
+        match quote {
+            Some(q) => {
+                if b == q {
+                    quote = None;
+                    prev_significant = b;
+                }
+            }
+            None => {
+                if b == b'>' {
+                    return Some(i);
+                }
+                if (b == b'"' || b == b'\'') && prev_significant == b'=' {
+                    quote = Some(b);
+                }
+                if !b.is_ascii_whitespace() {
+                    prev_significant = b;
+                }
+            }
+        }
+    }
+    None
 }
 
 fn pop_html_tag(stack: &mut Vec<(String, HtmlRunStyle)>, name: &str, style: &mut HtmlRunStyle) {
@@ -501,7 +597,7 @@ fn apply_css(style: &mut HtmlRunStyle, css: &str) {
                 }
             }
             "font-size" => {
-                if let Some(size) = parse_font_size(value) {
+                if let Some(size) = parse_font_size(value, style.font_size_pt) {
                     style.font_size_pt = Some(size);
                 }
             }
@@ -512,11 +608,19 @@ fn apply_css(style: &mut HtmlRunStyle, css: &str) {
                     || numeric >= 600
                 {
                     style.bold = true;
+                } else if value.eq_ignore_ascii_case("normal")
+                    || value.eq_ignore_ascii_case("lighter")
+                    || (numeric > 0 && numeric < 600)
+                {
+                    // Explicit reset overrides an inherited bold.
+                    style.bold = false;
                 }
             }
             "font-style" => {
                 if value.eq_ignore_ascii_case("italic") || value.eq_ignore_ascii_case("oblique") {
                     style.italic = true;
+                } else if value.eq_ignore_ascii_case("normal") {
+                    style.italic = false;
                 }
             }
             "text-decoration" | "text-decoration-line" => {
@@ -598,16 +702,18 @@ fn parse_font_family(raw: &str) -> Option<String> {
     loom_present_core::normalize_font_family(first).ok()
 }
 
-fn parse_font_size(raw: &str) -> Option<f32> {
+fn parse_font_size(raw: &str, inherited_pt: Option<f32>) -> Option<f32> {
     let value = raw.trim().to_ascii_lowercase();
     let (number, factor) = if let Some(number) = value.strip_suffix("pt") {
         (number, 1.0)
     } else if let Some(number) = value.strip_suffix("px") {
         (number, 0.75)
     } else if let Some(number) = value.strip_suffix("rem") {
+        // Root-relative: always against the defined 16 pt root size.
         (number, 16.0)
     } else if let Some(number) = value.strip_suffix("em") {
-        (number, 16.0)
+        // Relative to the inherited size, not an unrelated constant.
+        (number, inherited_pt.unwrap_or(16.0))
     } else {
         (value.as_str(), 1.0)
     };
@@ -625,7 +731,13 @@ fn unescape_html(raw: &str) -> String {
     while let Some(at) = rest.find('&') {
         out.push_str(&rest[..at]);
         let after = &rest[at + 1..];
-        let Some(semi) = after.find(';') else {
+        // Bounded candidate scan: a valid entity is alphanumerics and
+        // '#' up to ';'. Stopping at the first other character keeps a
+        // long chunk full of literal ampersands linear, not quadratic.
+        let semi = after
+            .find(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '#'))
+            .filter(|&i| after[i..].starts_with(';'));
+        let Some(semi) = semi else {
             out.push('&');
             rest = after;
             continue;
@@ -931,6 +1043,180 @@ mod tests {
         assert_eq!(sheets_tbl.cell_text(0, 0).as_deref(), Some("PresentA"));
         assert_eq!(sheets_tbl.cell_text(1, 1).as_deref(), Some("PresentB"));
 
+        set_mock_clipboard_enabled(false);
+    }
+
+    #[test]
+    fn html_parser_ignores_quoted_gt_and_keeps_incomplete_tail_once() {
+        let runs = html_to_styled_runs("<span title=\"a > b\" style=\"color:red\">Hi</span>");
+        let hi = runs.iter().find(|run| run.text == "Hi").expect("Hi run");
+        assert_eq!(hi.color.as_deref(), Some("#FF0000"), "{runs:?}");
+        let runs = html_to_styled_runs("<b>Hi<");
+        let text: String = runs.iter().map(|run| run.text.as_str()).collect();
+        assert_eq!(text, "Hi<", "{runs:?}");
+    }
+
+    #[test]
+    fn html_parser_block_breaks_pending_and_not_doubled() {
+        let text_of = |html: &str| {
+            html_to_styled_runs(html)
+                .iter()
+                .map(|run| run.text.clone())
+                .collect::<String>()
+        };
+        assert_eq!(text_of("<p>First</p>Second"), "First\nSecond");
+        assert_eq!(text_of("<p>A</p><p>B</p>"), "A\nB");
+        assert_eq!(text_of("<p>A</p>"), "A");
+    }
+
+    #[test]
+    fn html_parser_normal_weight_and_style_reset_inherited() {
+        let runs = html_to_styled_runs(
+            "<b>A<span style=\"font-weight:normal\">B</span>C</b><i>X<span style=\"font-style:normal\">Y</span></i>",
+        );
+        let run = |text: &str| runs.iter().find(|r| r.text == text).expect(text);
+        assert_ne!(run("B").bold, Some(true), "{runs:?}");
+        assert_eq!(run("C").bold, Some(true));
+        assert_ne!(run("Y").italic, Some(true), "{runs:?}");
+    }
+
+    #[test]
+    fn html_parser_em_resolves_against_inherited_size() {
+        let runs = html_to_styled_runs(
+            "<span style=\"font-size:24pt\"><span style=\"font-size:1em\">A</span><span style=\"font-size:2rem\">B</span></span>",
+        );
+        let a = runs.iter().find(|run| run.text == "A").expect("A run");
+        assert_eq!(a.font_size_pt, Some(24.0), "{runs:?}");
+        let b = runs.iter().find(|run| run.text == "B").expect("B run");
+        assert_eq!(b.font_size_pt, Some(32.0), "{runs:?}");
+    }
+
+    #[test]
+    fn html_unescape_bounds_entity_scan() {
+        assert_eq!(
+            unescape_html("&amp; & &#65; &#x42; &unknown; &amp"),
+            "& & A B &unknown; &amp"
+        );
+        let amps = format!("{}x", "&".repeat(100));
+        assert_eq!(unescape_html(&amps), amps);
+    }
+
+    #[test]
+    fn paste_bold_html_without_table_stays_rich_text() {
+        set_mock_clipboard_enabled(true);
+        let (app, state) = make_test_app();
+        let before = state
+            .session
+            .borrow()
+            .document
+            .active_slide()
+            .unwrap()
+            .elements
+            .len();
+        write_clipboard(&ClipboardData {
+            plain_text: Some("Hello".into()),
+            html: Some("<b>Hello</b>".into()),
+            ..Default::default()
+        })
+        .expect("write mock");
+        app.invoke_paste();
+        let session = state.session.borrow();
+        let slide = session.document.active_slide().expect("slide");
+        assert_eq!(slide.elements.len(), before + 1);
+        let pasted = slide.elements.last().expect("pasted element");
+        assert_eq!(pasted.element_type, ElementType::BodyText);
+        assert_eq!(pasted.runs.first().and_then(|run| run.bold), Some(true));
+        set_mock_clipboard_enabled(false);
+    }
+
+    #[test]
+    fn paste_single_row_and_multi_row_tsv_insert_tables() {
+        set_mock_clipboard_enabled(true);
+        let (app, state) = make_test_app();
+        write_clipboard(&ClipboardData {
+            plain_text: Some("a\tb".into()),
+            tsv: Some("a\tb".into()),
+            ..Default::default()
+        })
+        .expect("write mock");
+        app.invoke_paste();
+        {
+            let session = state.session.borrow();
+            let slide = session.document.active_slide().expect("slide");
+            let table_elem = slide
+                .elements
+                .iter()
+                .find(|e| e.element_type == ElementType::Table)
+                .expect("single-row TSV table pasted");
+            let table = table_elem.table().expect("table parses");
+            assert_eq!((table.row_count(), table.col_count()), (1, 2));
+        }
+        write_clipboard(&ClipboardData {
+            plain_text: Some("a\tb\nc\td".into()),
+            tsv: Some("a\tb\nc\td".into()),
+            ..Default::default()
+        })
+        .expect("write mock");
+        app.invoke_paste();
+        let session = state.session.borrow();
+        let slide = session.document.active_slide().expect("slide");
+        let tables: Vec<_> = slide
+            .elements
+            .iter()
+            .filter(|e| e.element_type == ElementType::Table)
+            .collect();
+        assert_eq!(tables.len(), 2, "multi-row TSV paste must not panic");
+        assert_eq!(tables[1].table().expect("table parses").row_count(), 2);
+        set_mock_clipboard_enabled(false);
+    }
+
+    #[test]
+    fn paste_without_active_slide_reports_failure() {
+        set_mock_clipboard_enabled(true);
+        let (app, state) = make_test_app();
+        state.session.borrow_mut().document.slides.clear();
+        write_clipboard(&ClipboardData {
+            plain_text: Some("nowhere to paste".into()),
+            ..Default::default()
+        })
+        .expect("write mock");
+        app.invoke_paste();
+        assert!(
+            app.get_status_left().contains("Paste text failed"),
+            "status: {}",
+            app.get_status_left()
+        );
+        set_mock_clipboard_enabled(false);
+    }
+
+    #[test]
+    fn copy_resolves_inherited_object_family_but_keeps_overrides() {
+        set_mock_clipboard_enabled(true);
+        let (app, state) = make_test_app();
+        {
+            let mut session = state.session.borrow_mut();
+            let slide = session.document.active_slide_mut().expect("slide");
+            slide.elements[0].style.font_family = Some("Georgia".into());
+            slide.elements[0].style.bold = Some(true);
+            slide.elements[0].set_runs(vec![
+                StyledTextRun::plain("inherit "),
+                StyledTextRun {
+                    text: "explicit".into(),
+                    font_family: Some("Menlo".into()),
+                    bold: Some(false),
+                    ..Default::default()
+                },
+            ]);
+            let id = slide.elements[0].id.clone();
+            session.select_element(&id, false);
+        }
+        app.invoke_copy();
+        let clip = read_clipboard().expect("read clipboard");
+        let html = clip.html.as_deref().expect("rich HTML written");
+        assert!(html.contains("font-family: Georgia"), "{html}");
+        assert!(html.contains("font-family: Menlo"), "{html}");
+        assert!(html.contains("<b>inherit </b>"), "{html}");
+        assert!(!html.contains("<b>explicit</b>"), "{html}");
         set_mock_clipboard_enabled(false);
     }
 }

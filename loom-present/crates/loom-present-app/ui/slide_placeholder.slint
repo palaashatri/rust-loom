@@ -1,0 +1,21 @@
+import { Theme } from "theme.slint";
+import { DocumentInk } from "object_part.slint";
+
+/// Faint prompt for an empty text element; never part of the deck.
+/// Extracted from slide_canvas.slint (byte budget); the caller supplies
+/// `text`, geometry, `is-title` (element type 0) and the anchor index
+/// (0 top / 2 bottom / anything else centred, matching ElementVisualMeta).
+export component SlidePlaceholderText inherits Text {
+    in property <bool> is-title: false;
+    in property <int> vanchor: 1;
+    in property <float> scale: 1.0;
+
+    font-family: Theme.document-font-family;
+    font-size: (root.is-title ? Theme.tokens.typography.display : Theme.tokens.typography.body-large) * root.scale;
+    color: DocumentInk.muted;
+    opacity: 0.6;
+    horizontal-alignment: root.is-title ? center : left;
+    vertical-alignment: root.vanchor == 0 ? top : root.vanchor == 2 ? bottom : center;
+    overflow: elide;
+    accessible-role: none;
+}
