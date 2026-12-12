@@ -1,5 +1,13 @@
 use super::*;
 
+/// Import budgets for one table (issue #134): a crafted
+/// `w:gridSpan w:val="2147483647"` must fail cleanly instead of
+/// allocating billions of placeholder cells. The column cap bounds one
+/// row's placement; the cell cap bounds the grid that
+/// `Table::new(rows, columns)` allocates.
+pub(super) const MAX_TABLE_COLUMNS: usize = 1024;
+pub(super) const MAX_TABLE_CELLS: usize = 1_000_000;
+
 type ParsedTable = (
     RichBlock,
     usize,
@@ -151,6 +159,11 @@ pub(super) fn parse_table(
                 .and_then(|value| value.parse::<usize>().ok())
                 .filter(|span| *span > 0)
                 .unwrap_or(1);
+            if grid_span > MAX_TABLE_COLUMNS {
+                return Err(format!(
+                    "DOCX table cell gridSpan {grid_span} exceeds the {MAX_TABLE_COLUMNS}-column import limit"
+                ));
+            }
             let v_merge = match tc_xml.find("<w:vMerge") {
                 None => VMerge::None,
                 Some(at) => {
@@ -176,6 +189,11 @@ pub(super) fn parse_table(
                 }
             }
             let column = grid_col;
+            if column + grid_span > MAX_TABLE_COLUMNS {
+                return Err(format!(
+                    "DOCX table exceeds the {MAX_TABLE_COLUMNS}-column import limit"
+                ));
+            }
             while row_cells.len() < column + grid_span {
                 row_cells.push(Vec::new());
                 row_cell_references.push(Vec::new());
@@ -234,6 +252,18 @@ pub(super) fn parse_table(
                 .unwrap_or(0),
         )
         .max(1);
+    // Checked before any row is widened to `columns` or the table grid
+    // is allocated: the declared grid itself is untrusted input.
+    if columns > MAX_TABLE_COLUMNS {
+        return Err(format!(
+            "DOCX table exceeds the {MAX_TABLE_COLUMNS}-column import limit"
+        ));
+    }
+    if rows.len().saturating_mul(columns) > MAX_TABLE_CELLS {
+        return Err(format!(
+            "DOCX table exceeds the {MAX_TABLE_CELLS}-cell import limit"
+        ));
+    }
     for row in rows.iter_mut() {
         row.resize_with(columns, Vec::new);
     }

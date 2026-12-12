@@ -10,6 +10,7 @@ use std::ffi::c_void;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Read, Write};
 use std::os::windows::ffi::OsStrExt;
+use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -32,6 +33,52 @@ extern "system" {
     #[link_name = "MoveFileExW"]
     fn move_file_ex_w(existing_file_name: *const u16, new_file_name: *const u16, flags: u32)
         -> i32;
+
+    #[link_name = "GetFileInformationByHandle"]
+    fn get_file_information_by_handle(
+        file: *mut c_void,
+        information: *mut ByHandleFileInformation,
+    ) -> i32;
+}
+
+/// `BY_HANDLE_FILE_INFORMATION` subset layout as documented for
+/// `GetFileInformationByHandle`; only `n_number_of_links` is read here.
+#[repr(C)]
+#[derive(Default)]
+struct ByHandleFileInformation {
+    dw_file_attributes: u32,
+    creation_time: FileTime,
+    last_access_time: FileTime,
+    last_write_time: FileTime,
+    dw_volume_serial_number: u32,
+    n_file_size_high: u32,
+    n_file_size_low: u32,
+    n_number_of_links: u32,
+    dw_file_index_high: u32,
+    dw_file_index_low: u32,
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct FileTime {
+    dw_low_date_time: u32,
+    dw_high_date_time: u32,
+}
+
+/// Number of hard links to `path`, via `nNumberOfLinks`. Used to route
+/// hard-linked destinations to the in-place rewrite path instead of a
+/// rename that would split the link group.
+pub(super) fn hard_link_count(path: &Path) -> io::Result<u32> {
+    let file = File::open(path)?;
+    let mut information = ByHandleFileInformation::default();
+    // SAFETY: `file` is alive for the call and its raw handle is a valid file
+    // handle; `information` is a valid, zero-initialised output buffer.
+    let result = unsafe { get_file_information_by_handle(file.as_raw_handle(), &mut information) };
+    if result == 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(information.n_number_of_links)
+    }
 }
 
 /// Replace an existing destination while retaining its previous bytes on any
@@ -77,8 +124,7 @@ pub(super) fn replace_existing(target: &Path, replacement: &Path) -> io::Result<
                     &backup,
                     replacement,
                 )),
-                Err(restore_error) => Err(io::Error::new(
-                    ErrorKind::Other,
+                Err(restore_error) => Err(io::Error::other(
                     format!(
                         "ReplaceFileW failed for '{}': {replace_error}; restoring the original bytes also failed ({restore_error}). Recovery copy retained at '{}'; staged replacement path was '{}'.",
                         target.display(), backup.display(), replacement.display()

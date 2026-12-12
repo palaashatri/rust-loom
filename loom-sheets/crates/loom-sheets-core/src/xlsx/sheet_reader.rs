@@ -373,14 +373,24 @@ pub(super) fn parse_worksheet(
                 "v" if cell.is_some() && opens => capture = Capture::Value,
                 "t" if cell.is_some() && opens && !under_phonetic => capture = Capture::Inline,
                 "row" => {
-                    if let Some(row) = find(&attrs, "r").and_then(|value| value.parse::<u32>().ok())
-                    {
-                        sheet.rows.push(RowInfo {
-                            row: row.saturating_sub(1),
-                            height: find(&attrs, "ht").and_then(|value| value.parse().ok()),
-                            custom: flag(&attrs, "customHeight"),
-                            hidden: flag(&attrs, "hidden"),
-                        });
+                    // Only rows the model must remember (#131): a
+                    // million-row sheet otherwise stores a RowInfo per
+                    // row even when every row is at the default height
+                    // and visible (all no-ops in `fill_sheet`).
+                    let custom = flag(&attrs, "customHeight");
+                    let hidden = flag(&attrs, "hidden");
+                    let height = find(&attrs, "ht").and_then(|value| value.parse().ok());
+                    if custom || hidden || height.is_some() {
+                        if let Some(row) =
+                            find(&attrs, "r").and_then(|value| value.parse::<u32>().ok())
+                        {
+                            sheet.rows.push(RowInfo {
+                                row: row.saturating_sub(1),
+                                height,
+                                custom,
+                                hidden,
+                            });
+                        }
                     }
                 }
                 "col" => {

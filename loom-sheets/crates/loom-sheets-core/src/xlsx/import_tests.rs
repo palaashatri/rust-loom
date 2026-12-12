@@ -301,3 +301,73 @@ fn a_workbook_exported_by_loom_imports_without_any_warning() {
     assert!((back.row_heights[&2] - 36.0).abs() < 1.0);
     assert_eq!(raw(&import.sheets[1], "A1"), Some("=First!B1+5"));
 }
+
+#[test]
+fn prefixed_namespace_package_imports_by_local_name() {
+    // #136: the same workbook with every prefix renamed (`zz:` for the
+    // spreadsheet namespace, `rel:` for officeDocument relationships)
+    // must import identically — resolution is by local name / namespace
+    // URI, never by literal prefix.
+    use loom_package::zip::PackageArchive;
+
+    const MAIN: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+    const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    const PREL: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
+    let mut archive = PackageArchive::new();
+    let mut add = |path: &str, xml: String| {
+        archive.add(path, xml.into_bytes()).expect("part adds");
+    };
+    add(
+        "[Content_Types].xml",
+        "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">\
+         <Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>\
+         <Default Extension=\"xml\" ContentType=\"application/xml\"/>\
+         <Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/>\
+         <Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>\
+         </Types>"
+            .to_string(),
+    );
+    add(
+        "_rels/.rels",
+        format!(
+            "<rel:Relationships xmlns:rel=\"{PREL}\">\
+             <rel:Relationship Id=\"rId1\" Type=\"{REL}/officeDocument\" Target=\"xl/workbook.xml\"/>\
+             </rel:Relationships>"
+        ),
+    );
+    add(
+        "xl/workbook.xml",
+        format!(
+            "<zz:workbook xmlns:zz=\"{MAIN}\" xmlns:rel=\"{REL}\">\
+             <zz:sheets><zz:sheet name=\"Data\" sheetId=\"1\" rel:id=\"rId1\"/></zz:sheets>\
+             </zz:workbook>"
+        ),
+    );
+    add(
+        "xl/_rels/workbook.xml.rels",
+        format!(
+            "<rel:Relationships xmlns:rel=\"{PREL}\">\
+             <rel:Relationship Id=\"rId1\" Type=\"{REL}/worksheet\" Target=\"worksheets/sheet1.xml\"/>\
+             </rel:Relationships>"
+        ),
+    );
+    add(
+        "xl/worksheets/sheet1.xml",
+        format!(
+            "<zz:worksheet xmlns:zz=\"{MAIN}\"><zz:sheetData>\
+             <zz:row r=\"1\">\
+             <zz:c r=\"A1\" t=\"inlineStr\"><zz:is><zz:t>hello</zz:t></zz:is></zz:c>\
+             <zz:c r=\"B1\"><zz:v>42</zz:v></zz:c>\
+             <zz:c r=\"C1\"><zz:f>1+2</zz:f><zz:v>3</zz:v></zz:c>\
+             </zz:row></zz:sheetData></zz:worksheet>"
+        ),
+    );
+    let bytes = archive.to_bytes().expect("package serializes");
+    let import = import_xlsx_sheets(&bytes).expect("prefixed package imports");
+    assert_eq!(import.sheets.len(), 1);
+    let sheet = &import.sheets[0];
+    assert_eq!(sheet.name, "Data");
+    assert_eq!(raw(sheet, "A1"), Some("hello"));
+    assert_eq!(raw(sheet, "B1"), Some("42"));
+    assert_eq!(raw(sheet, "C1"), Some("=1+2"));
+}

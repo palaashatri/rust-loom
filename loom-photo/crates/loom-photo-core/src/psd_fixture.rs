@@ -211,6 +211,88 @@ pub(crate) fn build_psd_ex(
     out
 }
 
+/// One 10x10 layer whose channel blocks declare zero length (the decoder
+/// returns zero planes for those), so mask rectangles of any size can be
+/// exercised without writing matching plane data. `user_mask` and the
+/// optional `real_mask` are `(width, height)` rectangles at `(0, 0)`.
+pub(crate) fn build_psd_mask_rects(
+    user_mask: (i32, i32),
+    real_mask: Option<(i32, i32)>,
+) -> Vec<u8> {
+    let mut channel_ids = vec![0i16, 1, 2, -1, -2];
+    if real_mask.is_some() {
+        channel_ids.push(-3);
+    }
+    let mut records: Vec<u8> = Vec::new();
+    pushi32(&mut records, 0);
+    pushi32(&mut records, 0);
+    pushi32(&mut records, 10);
+    pushi32(&mut records, 10);
+    push16(&mut records, channel_ids.len() as u16);
+    for cid in &channel_ids {
+        records.extend_from_slice(&cid.to_be_bytes());
+        push32(&mut records, 0);
+    }
+    records.extend_from_slice(b"8BIM");
+    records.extend_from_slice(b"norm");
+    records.push(255);
+    records.push(0);
+    records.push(8);
+    records.push(0);
+    let mut extra: Vec<u8> = Vec::new();
+    push32(&mut extra, if real_mask.is_some() { 36 } else { 20 });
+    pushi32(&mut extra, 0);
+    pushi32(&mut extra, 0);
+    pushi32(&mut extra, user_mask.1);
+    pushi32(&mut extra, user_mask.0);
+    extra.push(255);
+    extra.push(0);
+    match real_mask {
+        Some((rw, rh)) => {
+            extra.push(0);
+            extra.push(255);
+            pushi32(&mut extra, 0);
+            pushi32(&mut extra, 0);
+            pushi32(&mut extra, rh);
+            pushi32(&mut extra, rw);
+        }
+        None => extra.extend_from_slice(&[0, 0]),
+    }
+    push32(&mut extra, 0);
+    extra.push(1);
+    extra.push(b'M');
+    extra.extend_from_slice(&[0, 0]);
+    if extra.len() % 2 == 1 {
+        extra.push(0);
+    }
+    push32(&mut records, extra.len() as u32);
+    records.extend_from_slice(&extra);
+    let mut info: Vec<u8> = Vec::new();
+    info.extend_from_slice(&1i16.to_be_bytes());
+    info.extend_from_slice(&records);
+    if info.len() % 2 == 1 {
+        info.push(0);
+    }
+    let mut section: Vec<u8> = Vec::new();
+    push32(&mut section, info.len() as u32);
+    section.extend_from_slice(&info);
+    push32(&mut section, 0);
+    let mut out: Vec<u8> = Vec::new();
+    out.extend_from_slice(b"8BPS");
+    push16(&mut out, 1);
+    out.extend_from_slice(&[0u8; 6]);
+    push16(&mut out, 3);
+    push32(&mut out, 10);
+    push32(&mut out, 10);
+    push16(&mut out, 8);
+    push16(&mut out, 3);
+    push32(&mut out, 0);
+    push32(&mut out, 0);
+    push32(&mut out, section.len() as u32);
+    out.extend_from_slice(&section);
+    out
+}
+
 pub(crate) fn solid_plane(w: usize, h: usize, v: u8) -> Vec<u8> {
     vec![v; w * h]
 }

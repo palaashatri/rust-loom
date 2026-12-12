@@ -340,7 +340,9 @@ fn parse_tagged_blocks(
             b"luni" => {
                 if data.len() >= 4 {
                     let units = u32::from_be_bytes([data[0], data[1], data[2], data[3]]) as usize;
-                    let mut wide: Vec<u16> = Vec::with_capacity(units);
+                    // Cap pre-allocation at the pairs actually present.
+                    let capacity = units.min(data.len().saturating_sub(4) / 2);
+                    let mut wide: Vec<u16> = Vec::with_capacity(capacity);
                     for i in 0..units {
                         let off = 4 + i * 2;
                         if off + 2 > data.len() {
@@ -672,29 +674,38 @@ pub fn decode_psd(bytes: &[u8]) -> Result<PsdDecoded, String> {
             }
             for (index, record) in records.iter().enumerate() {
                 let (lw, lh) = (
-                    (record.right - record.left) as i64,
-                    (record.bottom - record.top) as i64,
+                    record.right as i64 - record.left as i64,
+                    record.bottom as i64 - record.top as i64,
                 );
                 check_pixel_count(lw, lh, "layer")?;
                 let ctx = format!("layer {} channel data", index + 1);
                 let mut decoded: Vec<(i16, Vec<u8>)> = Vec::with_capacity(record.channels.len());
                 for &(cid, clen) in &record.channels {
+                    // Mask rectangles size their planes independently of
+                    // the layer rectangle, so they need the same limit
+                    // check before any allocation (see issue #139).
                     let (cw, ch) = if cid == -2 {
                         match &record.mask_data {
-                            Some(m) => (
-                                (m.right - m.left).max(0) as usize,
-                                (m.bottom - m.top).max(0) as usize,
-                            ),
+                            Some(m) => {
+                                let (mw, mh) = (
+                                    m.right as i64 - m.left as i64,
+                                    m.bottom as i64 - m.top as i64,
+                                );
+                                check_pixel_count(mw, mh, "layer mask")?;
+                                (mw.max(0) as usize, mh.max(0) as usize)
+                            }
                             None => (lw.max(0) as usize, lh.max(0) as usize),
                         }
                     } else if cid == -3 {
                         match &record.mask_data {
                             Some(m) if m.real.is_some() => {
                                 let real = m.real.as_ref().unwrap();
-                                (
-                                    (real.right - real.left).max(0) as usize,
-                                    (real.bottom - real.top).max(0) as usize,
-                                )
+                                let (mw, mh) = (
+                                    real.right as i64 - real.left as i64,
+                                    real.bottom as i64 - real.top as i64,
+                                );
+                                check_pixel_count(mw, mh, "real layer mask")?;
+                                (mw.max(0) as usize, mh.max(0) as usize)
                             }
                             _ => (lw.max(0) as usize, lh.max(0) as usize),
                         }
@@ -1306,7 +1317,8 @@ mod tests {
     use crate::BlendMode as BM;
 
     use crate::psd_fixture::{
-        be16, build_psd, build_psd_ex, rgb16_channels, rgb_channels, solid_plane, FixtureLayer,
+        be16, build_psd, build_psd_ex, build_psd_mask_rects, rgb16_channels, rgb_channels,
+        solid_plane, FixtureLayer,
     };
 
     #[test]
@@ -1641,6 +1653,41 @@ mod tests {
         let again = import_psd(&exported.bytes).expect("reimport masked");
         let id2 = again.canvas.document.layers[0].id.clone();
         assert_eq!(again.canvas.layer_mask(&id2), import.canvas.layer_mask(&id));
+    }
+
+    #[test]
+    fn oversized_user_and_real_mask_rects_error_cleanly() {
+        // 20,000x20,000 masks on a 10x10 canvas: the tiny zero-length
+        // channel blocks mean a correct decoder errors before allocating.
+        let err = decode_psd(&build_psd_mask_rects((20_000, 20_000), None)).unwrap_err();
+        assert!(err.contains("layer mask"), "{err}");
+        assert!(err.contains("400000000"), "{err}");
+        assert!(err.contains("100000000"), "{err}");
+        let err = decode_psd(&build_psd_mask_rects((10, 10), Some((20_000, 20_000)))).unwrap_err();
+        assert!(err.contains("real layer mask"), "{err}");
+        assert!(err.contains("400000000"), "{err}");
+        // A small real mask still decodes and is preferred over the user mask.
+        let decoded =
+            decode_psd(&build_psd_mask_rects((10, 10), Some((10, 10)))).expect("small real mask");
+        assert_eq!(
+            decoded.layers[0].mask.as_ref().expect("mask").data.len(),
+            100
+        );
+    }
+
+    #[test]
+    fn mask_pixel_count_boundary_matches_layer_limit() {
+        // Exactly at the limit passes the same check layers use; over fails.
+        assert_eq!(
+            check_pixel_count(10_000, 10_000, "layer mask").unwrap(),
+            MAX_REFERENCE_PIXELS
+        );
+        let err = check_pixel_count(10_001, 10_000, "layer mask").unwrap_err();
+        assert!(err.contains("100010000"), "{err}");
+        assert!(err.contains("100000000"), "{err}");
+        let err = decode_psd(&build_psd_mask_rects((10_001, 10_000), None)).unwrap_err();
+        assert!(err.contains("layer mask"), "{err}");
+        assert!(err.contains("100010000"), "{err}");
     }
 
     #[test]

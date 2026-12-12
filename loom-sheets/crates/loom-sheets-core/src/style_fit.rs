@@ -21,6 +21,25 @@ pub fn chars_that_fit(width_px: f32, font_size: f32, bold: bool) -> usize {
 }
 
 impl CellStyle {
+    /// The narrowest column width (px, at `font_size`) that shows this
+    /// cell's formatted value, at least `width_px`. Only ISO-date cells
+    /// widen (#132): a typed date (`2026-01-02`, 10 chars) must not read
+    /// `####` in the 80px default column, so rendering fits the column
+    /// to the date instead. A non-date raw in a DateIso cell still
+    /// reserves the 10-char ISO width (formula cells show a serial that
+    /// formats to a date; the grid has no evaluated value at fit time).
+    pub fn fitted_min_width(&self, raw: &str, width_px: f32, font_size: f32) -> f32 {
+        if self.number_format != NumberFormat::DateIso {
+            return width_px;
+        }
+        let len = crate::number_text::parse_finite_number(raw)
+            .and_then(crate::dates::serial_to_iso)
+            .map_or(10, |s| s.chars().count());
+        let em = CHAR_EM + if self.bold { BOLD_EXTRA } else { 0.0 };
+        let per_char = (font_size * em).max(1.0);
+        width_px.max(PADDING + len as f32 * per_char)
+    }
+
     /// [`CellStyle::format_value`] shortened so that a number fits a column of
     /// `width_px` at `font_size`. Text is never altered here.
     pub fn format_value_fit(&self, raw: &str, width_px: f32, font_size: f32) -> String {
@@ -124,6 +143,21 @@ mod tests {
             style.format_value(raw)
         );
         assert_eq!(style.format_value(raw), raw);
+    }
+
+    #[test]
+    fn a_date_style_fits_the_default_column() {
+        // #132: 2026-01-02 is 10 chars; at 14px the 80px default fits 7.
+        let style = CellStyle {
+            number_format: NumberFormat::DateIso,
+            ..CellStyle::default()
+        };
+        let fitted = style.fitted_min_width("46024", 80.0, 14.0);
+        assert!(fitted > 80.0, "fitted width {fitted}");
+        assert_eq!(style.format_value_fit("46024", fitted, 14.0), "2026-01-02");
+        // Non-date formats never widen.
+        let general = CellStyle::default();
+        assert_eq!(general.fitted_min_width("46024", 80.0, 14.0), 80.0);
     }
 
     #[test]

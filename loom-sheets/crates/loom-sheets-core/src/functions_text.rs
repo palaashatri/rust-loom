@@ -9,8 +9,8 @@ use crate::{eval_expr, CalcError, CellRef, Expr, Value};
 type Lookup<'a> = &'a dyn Fn(CellRef) -> Value;
 type Text = Result<String, CalcError>;
 
-/// Excel's longest allowed cell text.
-const MAX_TEXT_CHARS: usize = 32_767;
+/// Excel's longest allowed cell text (shared with the evaluator, #128).
+const MAX_TEXT_CHARS: usize = crate::eval_context::MAX_TEXT_CHARS;
 
 /// Dispatch text functions from the main evaluator.
 pub(crate) fn eval_text_function(name: &str, args: &[Expr], lookup: Lookup) -> Option<Value> {
@@ -32,7 +32,14 @@ pub(crate) fn eval_text_function(name: &str, args: &[Expr], lookup: Lookup) -> O
         .map(Value::Text),
         _ => return None,
     };
-    Some(result.unwrap_or_else(Value::Error))
+    // Every text result shares the cell-text cap (#128): SUBSTITUTE and
+    // REPLACE pre-check their growth, this catches the rest (the input
+    // itself may already exceed the cap when read from a stored cell).
+    Some(match result {
+        Ok(Value::Text(text)) => crate::eval_context::capped_text_value(text),
+        Ok(other) => other,
+        Err(error) => Value::Error(error),
+    })
 }
 
 fn one_text(args: &[Expr], lookup: Lookup, f: impl Fn(&str) -> String) -> Text {
@@ -63,6 +70,20 @@ fn substitute(args: &[Expr], lookup: Lookup) -> Text {
         return Ok(text);
     }
     let Some(wanted) = instance else {
+        // Project the result size before replacing (#128): expanding
+        // every occurrence of a capped text by a capped replacement
+        // would otherwise allocate ~10^9 chars before any cap check.
+        let occurrences = text.matches(&old).count();
+        if occurrences > 0 {
+            let projected = text
+                .chars()
+                .count()
+                .saturating_sub(occurrences.saturating_mul(old.chars().count()))
+                .saturating_add(occurrences.saturating_mul(new.chars().count()));
+            if projected > MAX_TEXT_CHARS {
+                return Err(CalcError::Value);
+            }
+        }
         return Ok(text.replace(&old, &new));
     };
     let mut out = String::new();

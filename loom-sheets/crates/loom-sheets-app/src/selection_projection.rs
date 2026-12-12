@@ -15,16 +15,14 @@ pub(crate) fn update_selection_range(
 ) {
     let selected = selection.focus;
     let range = selection.range();
-    let formula = sheet
-        .raw(selected)
-        .map(SharedString::from)
-        .unwrap_or_default();
+    let formula_text = formula_bar_text(sheet, selected);
+    let formula = SharedString::from(formula_text.as_str());
     app.set_inspector_formula(if formula.starts_with('=') {
         formula.clone()
     } else {
         SharedString::new()
     });
-    app.set_selection_formula(formula);
+    app.set_selection_formula(formula_text.into());
     app.invoke_reset_formula_edit_buffer();
     app.set_selected_cell(selected.to_a1().into());
     app.set_selected_row(selected.row as i32);
@@ -96,6 +94,25 @@ pub(crate) fn update_selection_range(
         Some(summary) => app.set_status_right(SharedString::from(summary)),
         None => app.set_status_right(SharedString::new()),
     }
+}
+
+/// What the formula bar shows for a cell: its raw text, except a typed
+/// date cell (DateIso format over a numeric serial raw, not a formula
+/// and not literal text), which shows the formatted date instead of
+/// the serial (#132). Committing that text reparses to the same serial
+/// through `parse_user_input`, so editing stays lossless.
+fn formula_bar_text(sheet: &Sheet, cell: CellRef) -> String {
+    let Some(raw) = sheet.raw(cell) else {
+        return String::new();
+    };
+    let is_text = sheet.cells.get(&cell).is_some_and(|c| c.text);
+    if !is_text
+        && !raw.starts_with('=')
+        && sheet.cell_style(cell).number_format == NumberFormat::DateIso
+    {
+        return sheet.cell_style(cell).format_value(raw);
+    }
+    raw.to_string()
 }
 
 fn format_stat_number(value: f64) -> String {
@@ -197,8 +214,37 @@ pub(crate) fn format_selection_summary(
 
 #[cfg(test)]
 mod tests {
-    use super::format_selection_summary;
+    use super::{format_selection_summary, formula_bar_text};
     use loom_sheets_core::{evaluate, CellRange, CellRef, Sheet};
+
+    #[test]
+    fn formula_bar_shows_typed_date_and_commit_round_trips() {
+        // #132: the formula bar shows the date, not the serial, and
+        // committing that text is a no-op (same serial reparsed).
+        let mut sheet = Sheet::new("S");
+        let a1 = CellRef::parse("A1").unwrap();
+        let b1 = CellRef::parse("B1").unwrap();
+        sheet.set_user_input(a1, "2026-01-02");
+        sheet.set_str("B1", "=TODAY()");
+        sheet.set_str("C1", "42");
+        assert_eq!(sheet.raw(a1), Some("46024"));
+        assert_eq!(formula_bar_text(&sheet, a1), "2026-01-02");
+        assert_eq!(formula_bar_text(&sheet, b1), "=TODAY()");
+        assert_eq!(
+            formula_bar_text(&sheet, CellRef::parse("C1").unwrap()),
+            "42"
+        );
+        let mut undo = Vec::new();
+        let mut redo = Vec::new();
+        assert!(!crate::commit_formula_edit(
+            &mut sheet,
+            &mut undo,
+            &mut redo,
+            a1,
+            "2026-01-02"
+        ));
+        assert_eq!(sheet.raw(a1), Some("46024"));
+    }
 
     #[test]
     fn single_cell_selection_has_no_summary() {
