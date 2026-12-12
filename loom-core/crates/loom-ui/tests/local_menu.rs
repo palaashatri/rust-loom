@@ -188,3 +188,58 @@ fn content_sized_menu_labels_align_the_popup_in_both_directions() {
         window.set_open_index(-1);
     }
 }
+
+fn many_bar_button(window: &LocalMenuManyProbeWindow, label: &str) -> (f32, f32) {
+    let element = i_slint_backend_testing::ElementHandle::find_by_accessible_label(window, label)
+        .find(|e| {
+            e.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Button)
+                && e.absolute_position().y < 36.0
+        })
+        .unwrap_or_else(|| panic!("menu bar button {label:?}"));
+    let p = element.absolute_position();
+    (p.x, element.size().width)
+}
+
+fn many_popup_item_x(window: &LocalMenuManyProbeWindow, label: &str) -> (f32, f32) {
+    let element = i_slint_backend_testing::ElementHandle::find_by_accessible_label(window, label)
+        .find(|e| e.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::ListItem))
+        .unwrap_or_else(|| panic!("popup item {label:?}"));
+    (element.absolute_position().x, element.size().width)
+}
+
+/// Past the twelfth menu the popup prefix must keep accumulating actual
+/// button widths: index 13 (the fourteenth label) aligns under its own
+/// short button exactly like index 0, in both reading directions.
+#[test]
+fn popup_aligns_under_the_fourteenth_menu() {
+    loom_test_support::capture::set_platform();
+    let window = LocalMenuManyProbeWindow::new().expect("create local menu many probe");
+    Theme::get(&window).set_active_theme("light".into());
+
+    for rtl in [false, true] {
+        Theme::get(&window).set_rtl(rtl);
+        let _ = loom_test_support::capture::snapshot_component(&window, 1600.0, 300.0, 1.0)
+            .expect("render many probe");
+        let mut diffs = Vec::new();
+        for (index, label, item) in [(0, "File", "Item0"), (12, "Notes", "Item12"), (13, "Last", "LastItem")] {
+            window.set_open_index(index);
+            let _ = loom_test_support::capture::snapshot_component(&window, 1600.0, 300.0, 1.0)
+                .expect("render open many probe");
+            let (button_x, button_w) = many_bar_button(&window, label);
+            let (item_x, item_w) = many_popup_item_x(&window, item);
+            diffs.push(if rtl {
+                (button_x + button_w) - (item_x + item_w)
+            } else {
+                item_x - button_x
+            });
+        }
+        let first = diffs[0];
+        for (index, diff) in [(12, diffs[1]), (13, diffs[2])] {
+            assert!(
+                (diff - first).abs() < 1.0,
+                "rtl={rtl}: popup aligns under menu {index}, diff {diff} vs first {first}"
+            );
+        }
+        window.set_open_index(-1);
+    }
+}

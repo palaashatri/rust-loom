@@ -45,21 +45,33 @@ export component RangeSlider inherits Rectangle {
             height: parent.height; border-radius: 2px; background: root.enabled ? Theme.palette().accent : Theme.palette().ink-disabled;
         }
     }
-    Rectangle {
+    thumb := Rectangle {
         x: root.maximum > root.minimum ? clamp((root.value - root.minimum) / (root.maximum - root.minimum) * (root.width - root.thumb-width), 0px, max(0px, root.width - root.thumb-width)) : 0px;
         y: 6px; width: root.thumb-width; height: 16px; border-radius: 8px;
         background: Theme.palette().surface-raised; border-width: focus.has-focus ? 2px : 1px;
         border-color: focus.has-focus ? Theme.palette().focus : Theme.palette().accent;
     }
+    // Pointer mapping runs over the thumb's travel distance (track minus
+    // thumb width), not the full track, and keeps the grab offset taken
+    // on press: clicking a fractional thumb's centre at maximum stays at
+    // maximum instead of jumping back by the thumb's half-width.
+    property <length> grab-offset: 0px;
     touch := TouchArea {
         enabled: root.enabled;
+        pointer-event(event) => {
+            if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
+                focus.focus();
+                root.grab-offset = clamp(self.mouse-x - thumb.x, 0px, root.thumb-width);
+                root.value = root.minimum + clamp((self.mouse-x - root.grab-offset) / max(1px, root.width - root.thumb-width), 0.0, 1.0) * (root.maximum - root.minimum); root.changed(root.value);
+            }
+        }
         moved => {
             if (self.pressed) {
-                focus.focus(); root.value = root.minimum + max(0.0, min(1.0, self.mouse-x / root.width)) * (root.maximum - root.minimum); root.changed(root.value);
+                focus.focus(); root.value = root.minimum + clamp((self.mouse-x - root.grab-offset) / max(1px, root.width - root.thumb-width), 0.0, 1.0) * (root.maximum - root.minimum); root.changed(root.value);
             }
         }
         clicked => {
-            focus.focus(); root.value = root.minimum + max(0.0, min(1.0, self.mouse-x / root.width)) * (root.maximum - root.minimum); root.changed(root.value);
+            focus.focus(); root.value = root.minimum + clamp((self.mouse-x - root.grab-offset) / max(1px, root.width - root.thumb-width), 0.0, 1.0) * (root.maximum - root.minimum); root.changed(root.value);
         }
     }
 }

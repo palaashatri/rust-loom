@@ -120,6 +120,10 @@ export component LoomFontList inherits Rectangle {
         root.reveal();
     }
 
+    changed row-count => {
+        root.scroll-y = clamp(root.scroll-y, -root.max-scroll, 0px);
+    }
+
     changed search-focus-tick => {
         if (root.search-focus-tick > 0) {
             search-field.focus-input();
@@ -127,7 +131,7 @@ export component LoomFontList inherits Rectangle {
     }
 
     /// Scrolls the minimum that brings the highlighted line fully into view.
-    function reveal() {
+    public function reveal() {
         if (root.effective-line < 0 || root.row-count == 0) {
             return;
         }
@@ -262,6 +266,10 @@ export component LoomFontList inherits Rectangle {
                 placeholder: root.search-placeholder;
                 value <=> root.search-query;
                 edited(text) => {
+                    // Emit first: the host replaces the filtered model in
+                    // this callback, and the highlight reset below must
+                    // read the NEW model, not the previous one.
+                    root.search-changed(text);
                     if (!root.external-control) {
                         root.scroll-y = 0px;
                         if (root.rich-lines) {
@@ -280,7 +288,6 @@ export component LoomFontList inherits Rectangle {
                             root.highlighted-line = -1;
                         }
                     }
-                    root.search-changed(text);
                 }
             }
 
@@ -383,9 +390,9 @@ export component LoomFontList inherits Rectangle {
                                 accessible-checkable: true;
                                 accessible-checked: font-row.is-checked;
                                 accessible-action-default => {
-                                    root.highlighted-index = font-row.font-index;
-                                    if (root.rich-lines) {
-                                        root.highlighted-line = font-row.idx;
+                                    if (!root.external-control) {
+                                        root.highlighted-index = font-row.font-index;
+                                        if (root.rich-lines) { root.highlighted-line = font-row.idx; }
                                     }
                                     root.pick-row(font-row.font-index, font-row.row-value);
                                 }
@@ -394,9 +401,9 @@ export component LoomFontList inherits Rectangle {
                                     width: parent.width;
                                     height: parent.height;
                                     clicked => {
-                                        root.highlighted-index = font-row.font-index;
-                                        if (root.rich-lines) {
-                                            root.highlighted-line = font-row.idx;
+                                        if (!root.external-control) {
+                                            root.highlighted-index = font-row.font-index;
+                                            if (root.rich-lines) { root.highlighted-line = font-row.idx; }
                                         }
                                         root.pick-row(font-row.font-index, font-row.row-value);
                                     }

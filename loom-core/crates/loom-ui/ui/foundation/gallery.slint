@@ -10,7 +10,7 @@ import {
     LoomMenu, LoomPopover, LoomDialog,
     LoomTableRow, LoomEmptyState, LoomErrorState,
     LoomCanvasHandle, LoomTimelineRuler, LoomTimelineMarker,
-    LoomFontPicker,
+    LoomFontPicker, RangeSlider, LoomStartHub,
 } from "../foundation.slint";
 import {
     GallerySection, ButtonsSection, FieldsSection, ChoiceSection, NavigationSection,
@@ -54,6 +54,12 @@ export component FoundationGallery inherits Window {
         "Georgia", "Menlo", "SF Mono", "JetBrains Mono",
     ];
     callback filter-fonts(string);
+    in-out property <float> slider-value: 40.0;
+    in-out property <float> slider-scroll: 100.0;
+    in-out property <bool> gallery-hub-open: true;
+    in-out property <int> gallery-hub-tab: 0;
+    in-out property <int> gallery-hub-selected: 0;
+    in-out property <string> gallery-hub-search: "";
 
     VerticalLayout {
         width: root.width;
@@ -191,6 +197,86 @@ export component FoundationGallery inherits Window {
                                         vertical-alignment: center;
                                     }
                                     Rectangle { horizontal-stretch: 1; background: transparent; }
+                                }
+                            }
+                            Rectangle { height: 1px; background: Theme.palette().border; }
+                            GallerySection {
+                                title: "Range Slider & Start Hub";
+                                detail: "Keyboard slider steps and fractional-thumb scrollbar mapping; shared start hub with tabs, search and recents";
+                                VerticalLayout {
+                                    spacing: Theme.tokens.space.md;
+                                    HorizontalLayout {
+                                        spacing: Theme.tokens.space.lg;
+                                        alignment: start;
+                                        cross-axis-alignment: center;
+                                        RangeSlider {
+                                            label: "Opacity";
+                                            width: 220px;
+                                            minimum: 0.0;
+                                            maximum: 100.0;
+                                            value <=> root.slider-value;
+                                        }
+                                        Text {
+                                            text: Math.round(root.slider-value) + "%";
+                                            font-size: Theme.type.caption;
+                                            color: Theme.palette().ink-secondary;
+                                            vertical-alignment: center;
+                                        }
+                                        RangeSlider {
+                                            label: "Disabled";
+                                            width: 180px;
+                                            minimum: 0.0;
+                                            maximum: 100.0;
+                                            value: 40.0;
+                                            enabled: false;
+                                        }
+                                        Rectangle { horizontal-stretch: 1; background: transparent; }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: Theme.tokens.space.lg;
+                                        alignment: start;
+                                        cross-axis-alignment: center;
+                                        RangeSlider {
+                                            label: "Timeline scroll";
+                                            width: 320px;
+                                            minimum: 0.0;
+                                            maximum: 100.0;
+                                            thumb-fraction: 0.5;
+                                            value <=> root.slider-scroll;
+                                        }
+                                        Text {
+                                            text: "scroll " + Math.round(root.slider-scroll) + " (half-track thumb)";
+                                            font-size: Theme.type.caption;
+                                            color: Theme.palette().ink-secondary;
+                                            vertical-alignment: center;
+                                        }
+                                        Rectangle { horizontal-stretch: 1; background: transparent; }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: Theme.tokens.space.md;
+                                        alignment: start;
+                                        LoomButton {
+                                            label: "Show Start Hub";
+                                            variant: "secondary";
+                                            clicked => { root.gallery-hub-open = true; }
+                                        }
+                                    }
+                                    LoomStartHub {
+                                        height: 520px;
+                                        open <=> root.gallery-hub-open;
+                                        sidebar-tab <=> root.gallery-hub-tab;
+                                        search-query <=> root.gallery-hub-search;
+                                        selected-index <=> root.gallery-hub-selected;
+                                        hub-label: "Gallery Start Hub";
+                                        app-name: "Gallery";
+                                        tab-labels: ["Recents", "Files on Disk"];
+                                        new-label: "New Document";
+                                        recents: [
+                                            { name: "Alpha Plan", path: "/tmp/gallery/alpha.loomdoc", subtitle: "Modified 5m ago", kind: "LOOM" },
+                                            { name: "Beta Budget", path: "/tmp/gallery/beta.xlsx", subtitle: "Modified 1d ago", kind: "XLSX" },
+                                        ];
+                                        close-hub => { root.gallery-hub-open = false; }
+                                    }
                                 }
                             }
                             Rectangle { height: 1px; background: Theme.palette().border; }

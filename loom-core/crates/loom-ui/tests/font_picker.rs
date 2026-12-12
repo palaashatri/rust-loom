@@ -156,8 +156,18 @@ fn font_picker_rich_lines_skip_headings_and_support_external_and_floating_modes(
     let size = field.size();
     click(&window, pos.x + size.width * 0.5, pos.y + size.height * 0.5);
     assert!(window.get_open(), "click opens the rich picker");
+    assert_eq!(
+        window.get_highlighted_line(),
+        1,
+        "open resolves font index 0 to its line past the heading"
+    );
     press(&window, Key::Escape);
     assert!(!window.get_open(), "Escape closes back to the field");
+
+    // Backspace is not printable type-ahead: it must not open or seed.
+    press(&window, Key::Backspace);
+    assert!(!window.get_open(), "Backspace does not start type-ahead");
+    assert_eq!(window.get_type_ahead_count(), 0);
 
     // A printable key on the closed field opens it filtered by that key.
     press_text(&window, "g");
@@ -255,6 +265,15 @@ fn font_picker_rich_lines_skip_headings_and_support_external_and_floating_modes(
     assert_eq!(window.get_last_choose(), 1);
     assert!(window.get_open(), "external picker does not close itself");
 
+    // Disabling hides the popup but must not overwrite host-owned open.
+    window.set_enabled(false);
+    assert!(
+        window.get_open(),
+        "external host keeps open state on disable"
+    );
+    window.set_enabled(true);
+    window.set_open(false);
+
     // Floating mode anchors the popup at the supplied window-relative Y.
     window.set_external_control(false);
     window.set_open(true);
@@ -264,6 +283,14 @@ fn font_picker_rich_lines_skip_headings_and_support_external_and_floating_modes(
     window.set_anchor_y(160.0);
     let floating = loom_test_support::capture::snapshot_component(&window, 360.0, 360.0, 1.0)
         .expect("render floating font picker");
+    window.set_anchor_y(40.0);
+    let floating_low = loom_test_support::capture::snapshot_component(&window, 360.0, 360.0, 1.0)
+        .expect("render floating font picker at lower anchor");
+    assert_ne!(
+        floating, floating_low,
+        "changing the supplied anchor moves the floating popup"
+    );
+    window.set_anchor_y(160.0);
     window.set_floating_popup(false);
     let inline_after = loom_test_support::capture::snapshot_component(&window, 360.0, 360.0, 1.0)
         .expect("render inline font picker again");

@@ -168,7 +168,7 @@ export component LocalMenuPopup inherits Rectangle {
     // font size and weight as LoomButton's non-primary measure) and sums the
     // button widths before the open menu. A button is text + LoomButton's md
     // horizontal padding on both sides (`menu-extra`); the bar layouts use
-    // spacing 0. Twelve menus are measured; beyond that the old token pitch
+    // spacing 0. Twenty menus are measured; beyond that the old token pitch
     // continues the sum so a longer menu still opens near its label.
     property <length> menu-extra: Theme.tokens.space.lg * 2;
     measure-0 := Text { visible: false; text: root.labels.length > 0 ? root.labels[0] : ""; font-size: Theme.type.body; font-weight: 500; }
@@ -183,6 +183,14 @@ export component LocalMenuPopup inherits Rectangle {
     measure-9 := Text { visible: false; text: root.labels.length > 9 ? root.labels[9] : ""; font-size: Theme.type.body; font-weight: 500; }
     measure-10 := Text { visible: false; text: root.labels.length > 10 ? root.labels[10] : ""; font-size: Theme.type.body; font-weight: 500; }
     measure-11 := Text { visible: false; text: root.labels.length > 11 ? root.labels[11] : ""; font-size: Theme.type.body; font-weight: 500; }
+    measure-12 := Text { visible: false; text: root.labels.length > 12 ? root.labels[12] : ""; font-size: Theme.type.body; font-weight: 500; }
+    measure-13 := Text { visible: false; text: root.labels.length > 13 ? root.labels[13] : ""; font-size: Theme.type.body; font-weight: 500; }
+    measure-14 := Text { visible: false; text: root.labels.length > 14 ? root.labels[14] : ""; font-size: Theme.type.body; font-weight: 500; }
+    measure-15 := Text { visible: false; text: root.labels.length > 15 ? root.labels[15] : ""; font-size: Theme.type.body; font-weight: 500; }
+    measure-16 := Text { visible: false; text: root.labels.length > 16 ? root.labels[16] : ""; font-size: Theme.type.body; font-weight: 500; }
+    measure-17 := Text { visible: false; text: root.labels.length > 17 ? root.labels[17] : ""; font-size: Theme.type.body; font-weight: 500; }
+    measure-18 := Text { visible: false; text: root.labels.length > 18 ? root.labels[18] : ""; font-size: Theme.type.body; font-weight: 500; }
+    measure-19 := Text { visible: false; text: root.labels.length > 19 ? root.labels[19] : ""; font-size: Theme.type.body; font-weight: 500; }
     property <length> cum-1: measure-0.preferred-width + root.menu-extra;
     property <length> cum-2: root.cum-1 + measure-1.preferred-width + root.menu-extra;
     property <length> cum-3: root.cum-2 + measure-2.preferred-width + root.menu-extra;
@@ -195,6 +203,14 @@ export component LocalMenuPopup inherits Rectangle {
     property <length> cum-10: root.cum-9 + measure-9.preferred-width + root.menu-extra;
     property <length> cum-11: root.cum-10 + measure-10.preferred-width + root.menu-extra;
     property <length> cum-12: root.cum-11 + measure-11.preferred-width + root.menu-extra;
+    property <length> cum-13: root.cum-12 + measure-12.preferred-width + root.menu-extra;
+    property <length> cum-14: root.cum-13 + measure-13.preferred-width + root.menu-extra;
+    property <length> cum-15: root.cum-14 + measure-14.preferred-width + root.menu-extra;
+    property <length> cum-16: root.cum-15 + measure-15.preferred-width + root.menu-extra;
+    property <length> cum-17: root.cum-16 + measure-16.preferred-width + root.menu-extra;
+    property <length> cum-18: root.cum-17 + measure-17.preferred-width + root.menu-extra;
+    property <length> cum-19: root.cum-18 + measure-18.preferred-width + root.menu-extra;
+    property <length> cum-20: root.cum-19 + measure-19.preferred-width + root.menu-extra;
     // Width of the buttons before the open menu, in reading order. The reading
     // prefix is the same sum in RTL, where it is measured back from the right
     // edge, so the popup mirrors exactly.
@@ -211,7 +227,15 @@ export component LocalMenuPopup inherits Rectangle {
         : root.open-index == 10 ? root.cum-10
         : root.open-index == 11 ? root.cum-11
         : root.open-index == 12 ? root.cum-12
-        : root.cum-12 + (root.open-index - 12) * Theme.menu-label-width;
+        : root.open-index == 13 ? root.cum-13
+        : root.open-index == 14 ? root.cum-14
+        : root.open-index == 15 ? root.cum-15
+        : root.open-index == 16 ? root.cum-16
+        : root.open-index == 17 ? root.cum-17
+        : root.open-index == 18 ? root.cum-18
+        : root.open-index == 19 ? root.cum-19
+        : root.open-index == 20 ? root.cum-20
+        : root.cum-20 + (root.open-index - 20) * Theme.menu-label-width;
 
     TouchArea {
         clicked => { root.open-index = -1; }
