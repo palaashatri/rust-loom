@@ -28,7 +28,6 @@ pub(crate) fn normalize_package_path(path: &str) -> String {
     segments.join("/")
 }
 
-
 /// Where a placeholder with no geometry of its own goes, in slide units.
 pub(crate) fn placeholder_box(kind: &ElementType) -> PlaceholderBox {
     match kind {
