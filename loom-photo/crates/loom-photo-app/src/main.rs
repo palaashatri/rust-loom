@@ -1350,6 +1350,7 @@ fn main() -> Result<(), String> {
     if let Some(out_dir) = &args.journey {
         return run_journey(&args, out_dir);
     }
+    loom_desktop::windows_platform::init_backend_if_needed()?;
     let app = PhotoApp::new().map_err(|error| error.to_string())?;
     macos_chrome::install_macos_app_icon();
     app.set_local_menu_visible(!cfg!(target_os = "macos"));

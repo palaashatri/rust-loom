@@ -11,6 +11,20 @@ const KEYSTROKE_BUDGET_100_MS: f64 = 16.7;
 const KEYSTROKE_BUDGET_400_MS: f64 = 33.0;
 const RENDER_BUDGET_MS: f64 = 45.0;
 const OPEN_BUDGET_400_MS: f64 = 2000.0;
+/// Peak-RSS budgets in MiB (printed as `peak_rss_mb`), asserted only under
+/// `LOOM_FRAME_BENCH=enforce` on macOS. Calibrated 2026-12-11 on macOS
+/// M2 Pro, release, `--test-threads=1`: measured 20p=196, 100p=177,
+/// 400p=392 MiB, so budgets are ~2x/2x/1.6x measured. Scenarios share one
+/// test process (run order is alphabetical in libtest: 100p, 100x20 table,
+/// 20p, 400p, ...), so a later reading inherits earlier allocator
+/// retention; the macOS metric here is current RSS via `ps` (see
+/// `peak_working_set_mb`), not a getrusage peak. Linux (VmHWM peak) and
+/// Windows (PeakWorkingSet64) definitions/hosts are uncalibrated against
+/// these numbers, so off macOS RSS is printed but not asserted; the time
+/// budgets above remain asserted on every OS.
+const RSS_BUDGET_20_PAGES_MB: f64 = 384.0;
+const RSS_BUDGET_100_PAGES_MB: f64 = 384.0;
+const RSS_BUDGET_400_PAGES_MB: f64 = 640.0;
 /// The software renderer panics once content passes 32,767 px, and the editor's
 /// text input holds the whole document, so past about this many pages a
 /// software-rendered frame cannot be captured. That is a limit of the capture
@@ -287,6 +301,13 @@ fn bench_size(pages: usize, mode: &str) {
     let match_count =
         find_bar::editor_matches(&state.current.borrow(), "dolor", Default::default()).len();
     let rss = peak_working_set_mb();
+    let rss_budget_mb = if pages <= 20 {
+        RSS_BUDGET_20_PAGES_MB
+    } else if pages <= 100 {
+        RSS_BUDGET_100_PAGES_MB
+    } else {
+        RSS_BUDGET_400_PAGES_MB
+    };
 
     eprintln!(
         "WRITER_BENCH pages={pages} real_pages={real_pages} build_ms={build_ms:.0} \
@@ -294,7 +315,7 @@ fn bench_size(pages: usize, mode: &str) {
          keystroke_ms p50={k50:.2} p95={k95:.2} max={kmax:.2}; scroll_cb_ms p50={s50:.2} p95={s95:.2} max={smax:.2}; \
          render_ms p50={r50:.2} p95={r95:.2} max={rmax:.2}; save_ms={save_ms:.1} open_ms={open_ms:.1} \
          open_apply_ms={open_apply_ms:.1} file_kb={size_kb}; pdf_ms={pdf_ms:.1} pdf_kb={}; \
-         find_matches={match_count} find_update_ms={find_ms:.1}; peak_rss_mb={rss:.0}; render_panics={render_panics}/60 render_skipped_over_software_limit={}",
+         find_matches={match_count} find_update_ms={find_ms:.1}; peak_rss_mb={rss:.0} peak_rss_budget_mb={rss_budget_mb:.0}; render_panics={render_panics}/60 render_skipped_over_software_limit={}",
         pdf.len() / 1024,
         !render_supported
     );
@@ -323,6 +344,13 @@ fn bench_size(pages: usize, mode: &str) {
             let open = open_ms + open_apply_ms;
             assert!(open < OPEN_BUDGET_400_MS, "{pages}p open {open:.0} ms");
         }
+        // RSS budgets are macOS-calibrated (see constants); off macOS the
+        // value above is printed for future per-OS calibration only.
+        #[cfg(target_os = "macos")]
+        assert!(
+            rss <= rss_budget_mb,
+            "{pages}p peak RSS {rss:.0} MiB exceeds {rss_budget_mb:.0} MiB"
+        );
     }
 }
 
