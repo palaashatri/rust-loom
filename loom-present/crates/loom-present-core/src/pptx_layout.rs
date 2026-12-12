@@ -12,6 +12,22 @@ use loom_package::zip::PackageArchive;
 use crate::pptx_import::{extract_attr, find_tag_start, parse_rels_typed, parse_xfrm_if_present};
 use crate::ElementType;
 
+/// Resolves `.` and `..` segments in a package part path, as OPC target URI
+/// resolution requires before the exact archive lookup.
+pub(crate) fn normalize_package_path(path: &str) -> String {
+    let mut segments: Vec<&str> = Vec::new();
+    for piece in path.split('/') {
+        match piece {
+            "" | "." => {}
+            ".." => {
+                segments.pop();
+            }
+            other => segments.push(other),
+        }
+    }
+    segments.join("/")
+}
+
 /// Where a placeholder with no geometry of its own goes, in slide units.
 pub(crate) fn placeholder_box(kind: &ElementType) -> PlaceholderBox {
     match kind {
@@ -132,4 +148,25 @@ pub(crate) fn layout_box_for(
         other => other,
     };
     geometry.get(&(alias.to_string(), key.1)).copied()
+}
+
+#[cfg(test)]
+mod normalize_tests {
+    use super::normalize_package_path;
+
+    #[test]
+    fn dot_segments_resolve_before_lookup() {
+        assert_eq!(
+            normalize_package_path("ppt/notesSlides/./notesSlide1.xml"),
+            "ppt/notesSlides/notesSlide1.xml"
+        );
+        assert_eq!(
+            normalize_package_path("ppt/slides/../notesSlides/./notesSlide1.xml"),
+            "ppt/notesSlides/notesSlide1.xml"
+        );
+        assert_eq!(
+            normalize_package_path("ppt/media/image1.png"),
+            "ppt/media/image1.png"
+        );
+    }
 }

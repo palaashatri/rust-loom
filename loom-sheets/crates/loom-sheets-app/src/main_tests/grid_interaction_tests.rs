@@ -961,6 +961,93 @@ fn grid_edit_caret_sits_at_the_mirrored_formula_bar_cursor_position() {
 }
 
 #[test]
+fn grid_edit_caret_follows_the_native_formula_bar_cursor() {
+    // Companion to the geometry test above: this one never sets
+    // FormulaAssist.caret-x directly. It focuses the real formula input,
+    // moves its native cursor by typing, and checks the grid caret
+    // follows — so the cursor-change publishing path (controls.slint ->
+    // sheet_bars.slint) stays covered end to end.
+    use i_slint_backend_testing::{AccessibleRole, ElementHandle};
+    use slint::platform::{PointerEventButton, WindowEvent};
+
+    set_platform();
+    let app = SheetsApp::new().expect("create SheetsApp");
+    app.window().set_size(PhysicalSize::new(1280, 800));
+    apply_layout_breakpoints(&app, 1280);
+    apply_headless_viewport_size(&app, 1280, 800);
+    project_sheet(&app, &Sheet::new("Empty"));
+    let _ = snapshot_component(&app, 1280.0, 800.0, 1.0).expect("lay out the window");
+
+    let fields: Vec<_> = ElementHandle::find_by_accessible_label(&app, "Formula bar")
+        .filter(|e| e.accessible_role() == Some(AccessibleRole::TextInput))
+        .collect();
+    assert_eq!(fields.len(), 1, "one formula bar text input");
+    let (pos, size) = (fields[0].absolute_position(), fields[0].size());
+    let point = slint::LogicalPosition::new(pos.x + size.width / 2.0, pos.y + size.height / 2.0);
+    let window = app.window();
+    window.dispatch_event(WindowEvent::PointerMoved { position: point });
+    window.dispatch_event(WindowEvent::PointerPressed {
+        position: point,
+        button: PointerEventButton::Left,
+    });
+    window.dispatch_event(WindowEvent::PointerReleased {
+        position: point,
+        button: PointerEventButton::Left,
+    });
+    slint::platform::update_timers_and_animations();
+
+    let caret_column = |image: &image::RgbaImage| -> (u32, u32) {
+        let mut best = (0u32, 0u32);
+        for x in 38..114u32 {
+            let mut run = 0u32;
+            for y in 178..198u32 {
+                let px = image.get_pixel(x, y).0;
+                if px[0] < 100 && px[1] < 100 && px[2] < 100 {
+                    run += 1;
+                    if run > best.1 {
+                        best = (x, run);
+                    }
+                } else {
+                    run = 0;
+                }
+            }
+        }
+        best
+    };
+
+    app.set_is_editing(true);
+    app.set_formula_edit_buffer("typed text".into());
+    let before = snapshot_component(&app, 1280.0, 800.0, 1.0).expect("caret-at-start frame");
+    let (before_x, before_run) = caret_column(&before);
+    assert!(
+        before_run >= 14,
+        "editing A1 must draw a caret column, longest run was {before_run} at x={before_x}"
+    );
+
+    // Type one character into the focused formula input: its native
+    // cursor advances and must publish a new caret-x on its own.
+    window.dispatch_event(WindowEvent::KeyPressed { text: "x".into() });
+    window.dispatch_event(WindowEvent::KeyReleased { text: "x".into() });
+    slint::platform::update_timers_and_animations();
+    let published_x = app.global::<FormulaAssist>().get_caret_x();
+    assert!(
+        published_x > 0.0,
+        "typing in the formula bar must publish caret-x without the test setting it, got {published_x}"
+    );
+
+    let after = snapshot_component(&app, 1280.0, 800.0, 1.0).expect("caret-moved frame");
+    let (after_x, after_run) = caret_column(&after);
+    assert!(
+        after_run >= 14,
+        "moved caret must still draw, longest run was {after_run} at x={after_x}"
+    );
+    assert!(
+        after_x > before_x + 3,
+        "grid caret must follow the native formula cursor: {before_x} -> {after_x}"
+    );
+}
+
+#[test]
 fn grid_edit_caret_sits_in_the_merged_cell_mirror_at_the_scaled_cursor_position() {
     set_platform();
     let app = SheetsApp::new().expect("create SheetsApp");

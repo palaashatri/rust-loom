@@ -76,6 +76,136 @@ pub fn render_frame_rgba(
         .ok_or_else(|| "accumulated shutter frame has unexpected size".to_string())
 }
 
+/// Shared rasterizer options with system fonts loaded once per process.
+/// `usvg::Options::default()` carries an empty font database, so text
+/// layers silently vanish from PNG/MP4 exports; loading system fonts and
+/// mapping the generic families to families that are actually present
+/// keeps exported text on screen on every platform.
+fn raster_options() -> resvg::usvg::Options<'static> {
+    use std::sync::{Arc, OnceLock};
+    static FONTDB: OnceLock<Arc<resvg::usvg::fontdb::Database>> = OnceLock::new();
+    let fontdb = FONTDB
+        .get_or_init(|| {
+            let mut db = resvg::usvg::fontdb::Database::new();
+            load_system_font_files(&mut db);
+            let present = |db: &resvg::usvg::fontdb::Database, names: &[&str]| {
+                names.iter().find_map(|name| {
+                    db.faces().find_map(|face| {
+                        face.families
+                            .iter()
+                            .find(|(family, _)| family.eq_ignore_ascii_case(name))
+                            .map(|(family, _)| family.clone())
+                    })
+                })
+            };
+            if let Some(sans) = present(
+                &db,
+                &[
+                    "Arial",
+                    "Helvetica Neue",
+                    "Helvetica",
+                    "DejaVu Sans",
+                    "Liberation Sans",
+                    "Noto Sans",
+                ],
+            ) {
+                db.set_sans_serif_family(sans);
+            }
+            if let Some(serif) = present(
+                &db,
+                &[
+                    "Times New Roman",
+                    "Georgia",
+                    "DejaVu Serif",
+                    "Liberation Serif",
+                ],
+            ) {
+                db.set_serif_family(serif);
+            }
+            if let Some(mono) = present(
+                &db,
+                &[
+                    "Courier New",
+                    "Menlo",
+                    "DejaVu Sans Mono",
+                    "Liberation Mono",
+                ],
+            ) {
+                db.set_monospace_family(mono);
+            }
+            Arc::new(db)
+        })
+        .clone();
+    let mut options = resvg::usvg::Options::default();
+    options.fontdb = fontdb;
+    // Exported text carries `font-family="sans-serif"`; resolving the
+    // generic name through the mapping above finds a loaded face.
+    options.font_family = "sans-serif".to_string();
+    options
+}
+
+/// Loads every font file under the platform's system font directories.
+/// Done by hand because this build of resvg is compiled without fontdb's
+/// `fs` feature, so `Database::load_system_fonts` is unavailable;
+/// `load_font_data` needs no feature. Runs once (the caller caches the
+/// database), so the directory walk cost is a one-time export startup.
+fn load_system_font_files(db: &mut resvg::usvg::fontdb::Database) {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    #[cfg(target_os = "macos")]
+    {
+        dirs.push(PathBuf::from("/Library/Fonts"));
+        dirs.push(PathBuf::from("/System/Library/Fonts"));
+        dirs.push(PathBuf::from("/System/Library/AssetsV2"));
+        if let Ok(home) = std::env::var("HOME") {
+            dirs.push(PathBuf::from(home).join("Library/Fonts"));
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let root = std::env::var_os("SYSTEMROOT")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+        dirs.push(root.join("Fonts"));
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            dirs.push(PathBuf::from(local).join("Microsoft/Windows/Fonts"));
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        dirs.push(PathBuf::from("/usr/share/fonts"));
+        dirs.push(PathBuf::from("/usr/local/share/fonts"));
+        if let Ok(home) = std::env::var("HOME") {
+            dirs.push(PathBuf::from(&home).join(".fonts"));
+            dirs.push(PathBuf::from(home).join(".local/share/fonts"));
+        }
+    }
+
+    let mut stack = dirs;
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else {
+                let is_font = path.extension().is_some_and(|ext| {
+                    ext.eq_ignore_ascii_case("ttf")
+                        || ext.eq_ignore_ascii_case("otf")
+                        || ext.eq_ignore_ascii_case("ttc")
+                        || ext.eq_ignore_ascii_case("otc")
+                });
+                if is_font {
+                    if let Ok(data) = std::fs::read(&path) {
+                        db.load_font_data(data);
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn render_single_frame_rgba(
     doc: &CompositionDocument,
     time_secs: f32,
@@ -83,7 +213,7 @@ fn render_single_frame_rgba(
     let width = doc.width.max(1);
     let height = doc.height.max(1);
     let svg = export_svg_frame(doc, time_secs);
-    let tree = resvg::usvg::Tree::from_data(svg.as_bytes(), &resvg::usvg::Options::default())
+    let tree = resvg::usvg::Tree::from_data(svg.as_bytes(), &raster_options())
         .map_err(|error| format!("exported SVG frame is not renderable: {error}"))?;
     let mut pixmap = resvg::tiny_skia::Pixmap::new(width, height)
         .ok_or_else(|| format!("composition size {width}x{height} is not renderable"))?;
@@ -184,6 +314,27 @@ mod tests {
         assert_eq!(pixel(&last, 48, 24), ACCENT);
         assert_eq!(pixel(&last, 16, 24), BACKGROUND);
         assert_ne!(first.as_raw(), last.as_raw());
+    }
+
+    #[test]
+    fn render_frame_rgba_includes_text_layers() {
+        // Regression: the rasterizer used an empty font database, so text
+        // layers silently disappeared from PNG and MP4 exports.
+        let mut doc = moving_shape_document(10.0, 1.0);
+        doc.width = 640;
+        doc.height = 360;
+        doc.layers.clear();
+        let mut title = MotionLayer::new("title", "Exact SVG Title", "Text");
+        title.add_keyframe("x", 0.0, 320.0);
+        title.add_keyframe("y", 0.0, 180.0);
+        doc.add_layer(title);
+
+        let frame = render_frame_rgba(&doc, 0.0).expect("render text frame");
+        let non_background = frame.pixels().filter(|pixel| pixel.0 != BACKGROUND).count();
+        assert!(
+            non_background > 100,
+            "rendered text must paint pixels, found only {non_background} non-background pixels"
+        );
     }
 
     #[test]

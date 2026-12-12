@@ -3,33 +3,8 @@ import {
     LoomPanel, LoomSectionHeader, LoomSegmentedControl, LoomNumericField,
     LoomTextField, LoomIconButton, LoomToolbarSpacer, LoomToggle
 } from "foundation.slint";
-import { MotionRangeSlider } from "motion_components.slint";
+import { MotionRangeSlider, MotionSliderRow } from "motion_components.slint";
 import { Theme } from "theme.slint";
-
-export component MotionSliderRow inherits VerticalLayout {
-    in property <string> label: "Value";
-    in property <string> value-display: "";
-    in-out property <float> value: 0.0;
-    in property <float> minimum: 0.0;
-    in property <float> maximum: 100.0;
-    in property <bool> enabled: true;
-    callback changed(float);
-
-    spacing: Theme.tokens.space.xs;
-    HorizontalLayout {
-        Text { text: root.label; font-size: Theme.tokens.typography.caption; color: Theme.palette().ink-secondary; }
-        LoomToolbarSpacer { }
-        Text { text: root.value-display; font-size: Theme.tokens.typography.caption; font-weight: 600; color: Theme.palette().ink; }
-    }
-    MotionRangeSlider {
-        label: root.label;
-        value <=> root.value;
-        minimum: root.minimum;
-        maximum: root.maximum;
-        enabled: root.enabled;
-        changed(val) => { root.changed(val); }
-    }
-}
 
 export component MotionInspector inherits LoomPanel {
     in property <bool> expanded: true;
@@ -96,6 +71,13 @@ export component MotionInspector inherits LoomPanel {
     // visible from the component root inside the tab conditionals).
     property <bool> wiggle-seed-focused: false;
     property <bool> emitter-color-focused: false;
+    // The layer each draft was typed on. Clicking another layer row does
+    // not move keyboard focus, so a draft typed on layer A can still be
+    // focused when B becomes active; a commit whose origin layer no
+    // longer matches is discarded instead of writing A's draft to B.
+    // Same-layer refreshes keep the current draft-preservation behaviour.
+    property <string> wiggle-seed-draft-layer: "";
+    property <string> emitter-color-draft-layer: "";
     changed wiggle-seed-text => { if (!root.wiggle-seed-focused) { root.wiggle-seed-draft = root.wiggle-seed-text; } }
     changed emitter-color-text => { if (!root.emitter-color-focused) { root.emitter-color-draft = root.emitter-color-text; } }
 
@@ -306,7 +288,15 @@ export component MotionInspector inherits LoomPanel {
                     title: "Seed";
                     enabled: root.wiggle-enabled;
                     value <=> root.wiggle-seed-draft;
-                    accepted(t) => { root.wiggle-seed-changed(t); root.wiggle-seed-draft = root.wiggle-seed-text; }
+                    edited(t) => { root.wiggle-seed-draft-layer = root.layer-detail; }
+                    accepted(t) => {
+                        if (root.wiggle-seed-draft-layer == "" || root.wiggle-seed-draft-layer == root.layer-detail) {
+                            root.wiggle-seed-changed(t);
+                        }
+                        root.wiggle-seed-draft-layer = root.layer-detail;
+                        root.wiggle-seed-draft = root.wiggle-seed-text;
+                    }
+                    cancelled => { root.wiggle-seed-draft-layer = root.layer-detail; root.wiggle-seed-draft = root.wiggle-seed-text; }
                 }
                 property <bool> seed-field-focused: wiggle-seed-field.focused;
                 changed seed-field-focused => { root.wiggle-seed-focused = seed-field-focused; if (!seed-field-focused) { root.wiggle-seed-draft = root.wiggle-seed-text; } }
@@ -396,7 +386,7 @@ export component MotionInspector inherits LoomPanel {
 
             MotionSliderRow {
                 label: "Spread";
-                value-display: Math.round(root.emitter-velocity-spread) + "°";
+                unit: "°";
                 value: root.emitter-velocity-spread;
                 minimum: 0.0;
                 maximum: 180.0;
@@ -406,7 +396,7 @@ export component MotionInspector inherits LoomPanel {
 
             MotionSliderRow {
                 label: "Speed";
-                value-display: Math.round(root.emitter-speed) + " px/s";
+                unit: "px/s";
                 value: root.emitter-speed;
                 minimum: 0.0;
                 maximum: 600.0;
@@ -416,7 +406,7 @@ export component MotionInspector inherits LoomPanel {
 
             MotionSliderRow {
                 label: "Direction";
-                value-display: Math.round(root.emitter-direction) + "°";
+                unit: "°";
                 value: root.emitter-direction;
                 minimum: -180.0;
                 maximum: 180.0;
@@ -426,7 +416,6 @@ export component MotionInspector inherits LoomPanel {
 
             MotionSliderRow {
                 label: "Max Particles";
-                value-display: "" + Math.round(root.emitter-max-particles);
                 value: root.emitter-max-particles;
                 minimum: 0.0;
                 maximum: 2000.0;
@@ -442,7 +431,15 @@ export component MotionInspector inherits LoomPanel {
                     placeholder: "#RRGGBB";
                     enabled: root.emitter-enabled;
                     value <=> root.emitter-color-draft;
-                    accepted(t) => { root.emitter-color-changed(t); root.emitter-color-draft = root.emitter-color-text; }
+                    edited(t) => { root.emitter-color-draft-layer = root.layer-detail; }
+                    accepted(t) => {
+                        if (root.emitter-color-draft-layer == "" || root.emitter-color-draft-layer == root.layer-detail) {
+                            root.emitter-color-changed(t);
+                        }
+                        root.emitter-color-draft-layer = root.layer-detail;
+                        root.emitter-color-draft = root.emitter-color-text;
+                    }
+                    cancelled => { root.emitter-color-draft-layer = root.layer-detail; root.emitter-color-draft = root.emitter-color-text; }
                 }
                 property <bool> color-field-focused: emitter-color-field.focused;
                 changed color-field-focused => { root.emitter-color-focused = color-field-focused; if (!color-field-focused) { root.emitter-color-draft = root.emitter-color-text; } }

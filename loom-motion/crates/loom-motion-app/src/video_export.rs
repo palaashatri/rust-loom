@@ -17,6 +17,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use loom_desktop::SaveFileRequest;
 use loom_motion_core::CompositionDocument;
+use slint::ComponentHandle;
 
 use crate::{initial_directory, set_status, GuiState, MotionApp};
 
@@ -106,8 +107,12 @@ pub fn ffmpeg_encode_args(
     frame_rate: f32,
     width: u32,
     height: u32,
+    frame_count: usize,
     output: &Path,
 ) -> Result<Vec<String>, String> {
+    if frame_count == 0 {
+        return Err("cannot encode a video with zero frames".to_string());
+    }
     let fps = format_frame_rate(frame_rate)?;
     let pattern = frames_dir.join("frame_%04d.png");
     let mut arguments = vec![
@@ -124,6 +129,10 @@ pub fn ffmpeg_encode_args(
         "yuv420p".to_string(),
         "-crf".to_string(),
         "18".to_string(),
+        // Bound encoding to this export's frame count so the image2
+        // demuxer can never read past `frame_NNNNNN.png` into stale files.
+        "-frames:v".to_string(),
+        frame_count.to_string(),
     ];
     if width % 2 == 1 || height % 2 == 1 {
         arguments.push("-vf".to_string());
@@ -143,12 +152,27 @@ struct TemporaryFramesDir {
 }
 
 impl TemporaryFramesDir {
-    fn new() -> Self {
-        let nonce = NEXT_EXPORT_ID.fetch_add(1, Ordering::Relaxed);
-        Self {
-            path: std::env::temp_dir()
-                .join(format!("loom-motion-video-{}-{nonce}", std::process::id())),
+    /// Creates a fresh directory atomically (`create_dir`, never
+    /// `create_dir_all`): a same-PID leftover from a killed process must
+    /// never be reused, or its stale `frame_*.png` files would be encoded
+    /// as extra frames. Name collisions retry with the next nonce.
+    fn new() -> Result<Self, String> {
+        for _ in 0..100 {
+            let nonce = NEXT_EXPORT_ID.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir()
+                .join(format!("loom-motion-video-{}-{nonce}", std::process::id()));
+            match std::fs::create_dir(&path) {
+                Ok(()) => return Ok(Self { path }),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => {
+                    return Err(format!(
+                        "could not create temporary frames directory '{}': {error}",
+                        path.display()
+                    ));
+                }
+            }
         }
+        Err("could not create a unique temporary frames directory after 100 attempts".to_string())
     }
 }
 
@@ -211,7 +235,7 @@ pub fn export_video_with_ffmpeg(
     // Validate the frame rate before rendering any frames.
     format_frame_rate(doc.frame_rate)?;
 
-    let frames_dir = TemporaryFramesDir::new();
+    let frames_dir = TemporaryFramesDir::new()?;
     let sequence = crate::sequence_export::write_png_sequence(doc, &frames_dir.path, progress)?;
 
     let temporary_output = temporary_output_path(output);
@@ -220,6 +244,7 @@ pub fn export_video_with_ffmpeg(
         doc.frame_rate,
         doc.width.max(1),
         doc.height.max(1),
+        sequence.frames_written,
         &temporary_output,
     )?;
     let encoded = Command::new(ffmpeg_executable)
@@ -287,29 +312,40 @@ fn video_request(state: &GuiState) -> SaveFileRequest {
 }
 
 /// Runs the File-menu/palette "Export Video (MP4)..." action: ask for the
-/// destination, render PNG frames, encode with FFmpeg, and report through the
-/// status bar exactly like the PNG-sequence export.
+/// destination, then render PNG frames and encode with FFmpeg on a worker
+/// thread (this callback runs on the event-loop path, and a synchronous
+/// export would freeze redraws, transport, and close requests until it
+/// returned). Progress and completion are posted back to the event loop;
+/// temporary-frame cleanup stays inside the worker's export call.
 pub(crate) fn run_export_video_dialog(app: &MotionApp, state: &GuiState) {
     match state.dialogs.save_file(&video_request(state)) {
         Ok(Some(path)) => {
             let doc = state.current.borrow().clone();
-            let mut progress = |written: usize, total: usize| {
-                set_status(
-                    app,
-                    format!("Exporting video: rendering frame {written}/{total}"),
-                );
-            };
-            match export_video(&doc, &path, &mut progress) {
-                Ok(report) => set_status(
-                    app,
-                    format!(
-                        "Exported {} frames as MP4 video to {}",
-                        report.frames_written,
-                        report.output.display()
+            let weak = app.as_weak();
+            set_status(app, "Exporting video: rendering frames...");
+            std::thread::spawn(move || {
+                let progress_weak = weak.clone();
+                let mut progress = |written: usize, total: usize| {
+                    let _ = progress_weak.upgrade_in_event_loop(move |app| {
+                        set_status(
+                            &app,
+                            format!("Exporting video: rendering frame {written}/{total}"),
+                        );
+                    });
+                };
+                let result = export_video(&doc, &path, &mut progress);
+                let _ = weak.upgrade_in_event_loop(move |app| match result {
+                    Ok(report) => set_status(
+                        &app,
+                        format!(
+                            "Exported {} frames as MP4 video to {}",
+                            report.frames_written,
+                            report.output.display()
+                        ),
                     ),
-                ),
-                Err(error) => set_status(app, format!("Video export failed: {error}")),
-            }
+                    Err(error) => set_status(&app, format!("Video export failed: {error}")),
+                });
+            });
         }
         Ok(None) => set_status(app, "Video export cancelled"),
         Err(error) => set_status(app, format!("Export dialog failed: {error}")),
@@ -347,7 +383,7 @@ mod tests {
     fn ffmpeg_encode_args_include_framerate_codecs_and_faststart() {
         let frames_dir = Path::new("/tmp/loom motion frames with spaces");
         let output = Path::new("/Users/tester/My Videos/composition final.mp4");
-        let args = ffmpeg_encode_args(frames_dir, 24.0, 64, 48, output).expect("build args");
+        let args = ffmpeg_encode_args(frames_dir, 24.0, 64, 48, 3, output).expect("build args");
 
         assert_eq!(
             args,
@@ -365,6 +401,8 @@ mod tests {
                 "yuv420p",
                 "-crf",
                 "18",
+                "-frames:v",
+                "3",
                 "-movflags",
                 "+faststart",
                 "/Users/tester/My Videos/composition final.mp4",
@@ -379,6 +417,7 @@ mod tests {
             23.976,
             1919,
             1080,
+            24,
             Path::new("/tmp/out.mp4"),
         )
         .expect("build args");
@@ -397,6 +436,7 @@ mod tests {
                 frame_rate,
                 64,
                 48,
+                3,
                 Path::new("/tmp/out.mp4"),
             )
             .expect_err("invalid frame rate must fail");
@@ -405,6 +445,32 @@ mod tests {
                 "frame rate {frame_rate}: unexpected error: {error}"
             );
         }
+    }
+
+    #[test]
+    fn ffmpeg_encode_args_reject_zero_frames_and_temp_dirs_are_fresh() {
+        let error = ffmpeg_encode_args(
+            Path::new("/tmp/frames"),
+            24.0,
+            64,
+            48,
+            0,
+            Path::new("/tmp/out.mp4"),
+        )
+        .expect_err("zero-frame encode must fail");
+        assert!(error.contains("zero frames"), "unexpected error: {error}");
+
+        // Each export gets its own freshly created directory: a sentinel
+        // left in the first export's directory is invisible to the next.
+        let first = TemporaryFramesDir::new().expect("first temp dir");
+        std::fs::write(first.path.join("frame_0004.png"), b"stale").expect("write sentinel");
+        let second = TemporaryFramesDir::new().expect("second temp dir");
+        assert_ne!(first.path, second.path);
+        assert!(second.path.is_dir());
+        assert!(
+            !second.path.join("frame_0004.png").exists(),
+            "a fresh export directory must never inherit stale frames"
+        );
     }
 
     #[test]

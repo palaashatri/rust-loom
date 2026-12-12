@@ -1263,6 +1263,10 @@ mod tests {
         assert_eq!(app.get_timeline_duration(), 16.5);
 
         app.set_timeline_zoom(16.0);
+        // Let the queued zoom-change handler run (it re-anchors scroll on
+        // the playhead) before setting the scroll under test, mirroring
+        // timeline_zoom_change_keeps_playhead_anchored_in_ui.
+        slint::platform::update_timers_and_animations();
         app.set_timeline_scroll(6.0);
         refresh(&app, &state);
         assert_eq!(
@@ -1320,6 +1324,9 @@ mod tests {
         // the lane width to these callbacks; Rust owns the math.
         let (app, _state) = test_app_and_state(ScriptedFileDialogs::default());
         app.set_timeline_zoom(16.0);
+        // Pump queued zoom-change handlers first, so no pending anchor
+        // pass can overwrite the wheel-scroll assertions below.
+        slint::platform::update_timers_and_animations();
 
         // Plain wheel down (delta_y < 0) scrolls forward by
         // 100/800 of the 1.03125 s visible span at 16x.
@@ -1333,10 +1340,21 @@ mod tests {
         assert!(app.get_timeline_scroll().abs() < 1e-4);
 
         // Ctrl+wheel (via the zoom callback) zooms in one factor step and
-        // re-anchors on the playhead at its lane fraction.
+        // re-anchors on the playhead at its lane fraction. Establish that
+        // precondition explicitly with handlers pumped at each step: from
+        // 1x (whole timeline visible) the playhead sits at 12/16.5, and
+        // zooming to 8x anchors it there. (Previously this relied on the
+        // queued 16x handler coalescing into the 8x change.)
+        app.set_timeline_zoom(1.0);
+        slint::platform::update_timers_and_animations();
         app.set_playhead_seconds(12.0);
         app.set_timeline_zoom(8.0);
         slint::platform::update_timers_and_animations();
+        let precondition = (12.0 - f64::from(app.get_timeline_scroll())) / (16.5 / 8.0);
+        assert!(
+            (precondition - 12.0 / 16.5).abs() < 1e-3,
+            "setup must anchor the playhead at 8x, got fraction {precondition}"
+        );
         app.invoke_timeline_wheel_zoom(120.0);
         slint::platform::update_timers_and_animations();
         let zoom = f64::from(app.get_timeline_zoom());

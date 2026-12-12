@@ -161,10 +161,11 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {
 
     check_fail_point(FailPoint::BeforeTempCreate)?;
 
-    let file_name = path
-        .file_name()
-        .ok_or_else(|| StorageError::UnsafePath(path.display().to_string()))?
-        .to_string_lossy();
+    // The destination must name a file, but the staging name stays short
+    // and independent of it: a 240-byte destination basename would push a
+    // derived staging name past the 255-byte component limit.
+    path.file_name()
+        .ok_or_else(|| StorageError::UnsafePath(path.display().to_string()))?;
 
     let count = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     let pid = std::process::id();
@@ -172,7 +173,7 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
-    let tmp_name = format!(".{file_name}.{pid}.{count}.{now}.loom-tmp");
+    let tmp_name = format!(".loom-tmp-{pid}-{count}-{now}");
     let tmp_path = parent.join(tmp_name);
 
     // Write and sync the temporary file first. On any failure (including a
@@ -200,9 +201,10 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {
     #[cfg(windows)]
     if path.exists() {
         // ReplaceFileW keeps the existing target recoverable until replacement
-        // succeeds. Its backup path is in the same directory and volume, and
-        // its failures retain the staged replacement for recovery; leave both
-        // in place rather than deleting the path its error reports.
+        // succeeds. Its backup path is in the same directory and volume.
+        // Replacement/restore failures retain the recovery files for manual
+        // recovery; a backup-preparation failure removes the stage inside
+        // `replace_existing` before any replacement was attempted.
         windows_replace::replace_existing(path, &tmp_path)?;
     } else {
         // A newly created target has nothing to preserve. Rename fails rather
@@ -698,6 +700,19 @@ mod tests {
             .filter(|e| e.file_name().to_string_lossy().contains("tmp"))
             .collect();
         assert!(left.is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn atomic_write_accepts_a_near_limit_destination_name() {
+        // 236 letters + ".pdf" is a legal 240-byte component; a staging
+        // name derived from it would exceed the 255-byte limit.
+        let dir = temp_dir("long-name");
+        let p = dir.join(format!("{}.pdf", "a".repeat(236)));
+        atomic_write(&p, b"payload").unwrap();
+        assert_eq!(read_file(&p).unwrap(), b"payload");
+        atomic_write(&p, b"again").unwrap();
+        assert_eq!(read_file(&p).unwrap(), b"again");
         let _ = fs::remove_dir_all(&dir);
     }
 

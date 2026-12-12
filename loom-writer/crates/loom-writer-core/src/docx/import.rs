@@ -232,7 +232,7 @@ pub fn import_docx(docx_bytes: &[u8]) -> Result<WriterDocument, String> {
         .and_then(extract_core_title)
         .unwrap_or_else(|| "Untitled Document".to_string());
 
-    let (blocks, references, revisions, block_formats, comment_anchors, hyperlink_spans) =
+    let (blocks, references, revisions, block_formats, comment_anchors, hyperlink_spans, bookmarks) =
         parse_document_body_and_references(xml, Some(&archive))?;
     let document = roxmltree::Document::parse(xml)
         .map_err(|error| format!("invalid DOCX document.xml: {error}"))?;
@@ -258,6 +258,9 @@ pub fn import_docx(docx_bytes: &[u8]) -> Result<WriterDocument, String> {
     doc.comments = comments;
     for span in hyperlink_spans {
         doc.hyperlinks.set(span);
+    }
+    for (name, block_id) in bookmarks {
+        doc.bookmarks.insert(name, block_id);
     }
     // A header/footer needs room from the page edge. Word and LibreOffice
     // happily author smaller margins; widening the margin to the model
@@ -308,7 +311,7 @@ pub fn parse_document_body_with_archive(
     xml: &str,
     archive: Option<&PackageArchive>,
 ) -> Result<Vec<RichBlock>, String> {
-    parse_document_body_and_references(xml, archive).map(|(blocks, _, _, _, _, _)| blocks)
+    parse_document_body_and_references(xml, archive).map(|(blocks, _, _, _, _, _, _)| blocks)
 }
 
 type ParsedDocumentBody = (
@@ -318,6 +321,7 @@ type ParsedDocumentBody = (
     std::collections::BTreeMap<u64, RevisionBlockFormatChange>,
     Vec<super::comments_import::CommentAnchor>,
     Vec<crate::hyperlinks::HyperlinkSpan>,
+    Vec<(String, u64)>,
 );
 
 fn parse_document_body_and_references(
@@ -350,6 +354,12 @@ fn parse_document_body_and_references(
     let mut block_formats = std::collections::BTreeMap::new();
     let mut comment_anchors = Vec::new();
     let mut hyperlink_spans = Vec::new();
+    let mut bookmarks: Vec<(String, u64)> = Vec::new();
+    // Relationship targets resolve once per import, not per paragraph.
+    let hyperlink_rels = archive
+        .and_then(|archive| archive.get("word/_rels/document.xml.rels"))
+        .map(|bytes| parse_rels(&String::from_utf8_lossy(bytes)))
+        .unwrap_or_default();
     let mut cursor = 0usize;
     let mut next_id = 1u64;
 
@@ -391,6 +401,7 @@ fn parse_document_body_and_references(
                     p_abs,
                     next_id,
                     archive,
+                    &hyperlink_rels,
                     root_tag,
                     ParagraphOutput {
                         footnotes: &mut local_references,
@@ -470,6 +481,27 @@ fn parse_document_body_and_references(
                                 },
                             );
                         }
+                        // Bookmark destinations: user bookmarks starting
+                        // in this paragraph target the paragraph's block
+                        // (the model has block granularity). Internal
+                        // underscore bookmarks are producer state.
+                        {
+                            let slice = &body_xml[p_abs..next_cursor];
+                            let mut mark_at = 0usize;
+                            while let Some(rel) = slice[mark_at..].find("<w:bookmarkStart") {
+                                let mstart = mark_at + rel;
+                                let mend = slice[mstart..]
+                                    .find('>')
+                                    .map_or(slice.len(), |e| mstart + e + 1);
+                                if let Some(name) =
+                                    extract_attribute_value(&slice[mstart..mend], "w:name")
+                                        .filter(|name| !name.starts_with('_'))
+                                {
+                                    bookmarks.push((name, block.id));
+                                }
+                                mark_at = mend;
+                            }
+                        }
                         blocks.push(block);
                         next_id += 1;
                     } else if !local_references.is_empty() {
@@ -511,6 +543,7 @@ fn parse_document_body_and_references(
         &references,
         &mut revisions,
         &comment_anchors,
+        &mut hyperlink_spans,
     )?;
     super::comments_import::validate_document_markers(xml, &comment_anchors)?;
     Ok((
@@ -520,6 +553,7 @@ fn parse_document_body_and_references(
         block_formats,
         comment_anchors,
         hyperlink_spans,
+        bookmarks,
     ))
 }
 
@@ -1282,6 +1316,7 @@ fn parse_paragraph(
     start: usize,
     id: u64,
     archive: Option<&PackageArchive>,
+    hyperlink_rels: &std::collections::BTreeMap<String, String>,
     root_tag: &str,
     output: ParagraphOutput<'_>,
 ) -> Result<Option<(Option<RichBlock>, usize)>, String> {
@@ -1428,12 +1463,22 @@ fn parse_paragraph(
             paragraph_style.list_level = 0;
             None
         }
+        // An explicit direct ilvl wins, including 0, unless a producer
+        // encoding applies: every level of the abstract shares one format
+        // and the style suffix carries the nesting (direct ilvl is then
+        // 0 at every nesting level).
         Some(num_id) => Some((
             num_id.to_string(),
-            direct_ilvl
-                .filter(|ilvl| *ilvl > 0)
-                .or(style_list_level)
-                .unwrap_or(0),
+            match direct_ilvl {
+                Some(0)
+                    if style_list_level.is_some()
+                        && super::numbering::abstract_suffix_safe(archive, num_id) =>
+                {
+                    style_list_level.unwrap_or(0)
+                }
+                Some(ilvl) => ilvl,
+                None => style_list_level.unwrap_or(0),
+            },
         )),
         None => paragraph_style_id
             .as_deref()
@@ -1442,6 +1487,7 @@ fn parse_paragraph(
             })
             .map(|(num_id, style_ilvl)| (num_id, direct_ilvl.unwrap_or(style_ilvl))),
     };
+    let num_pr_resolved = resolved_num_pr.is_some();
     if let Some((num_id_val, ilvl)) = resolved_num_pr {
         if let Some((resolved_kind, marker)) =
             super::numbering::resolve_num_id_list_style(archive, &num_id_val, ilvl)
@@ -1458,7 +1504,9 @@ fn parse_paragraph(
     if crate::list_levels::is_list_kind(&kind) {
         if let Some(ilvl) = direct_ilvl.filter(|ilvl| *ilvl > 0) {
             paragraph_style.list_level = ilvl;
-        } else if paragraph_style.list_level == 0 {
+        } else if paragraph_style.list_level == 0 && direct_ilvl.is_none() && !num_pr_resolved {
+            // No explicit level anywhere: the style suffix may carry the
+            // nesting. A resolved style numPr already decided the level.
             if let Some(ilvl) = style_list_level {
                 paragraph_style.list_level = ilvl;
             }
@@ -1468,16 +1516,12 @@ fn parse_paragraph(
     let mut text = String::new();
     let mut runs = Vec::new();
     let mut local_revisions = Vec::new();
-    let hyperlink_rels = archive
-        .and_then(|archive| archive.get("word/_rels/document.xml.rels"))
-        .map(|bytes| parse_rels(&String::from_utf8_lossy(bytes)))
-        .unwrap_or_default();
     parse_paragraph_runs(
         p_xml,
         root_tag,
         &kind,
         id,
-        &hyperlink_rels,
+        hyperlink_rels,
         ParagraphRunOutput {
             text: &mut text,
             runs: &mut runs,

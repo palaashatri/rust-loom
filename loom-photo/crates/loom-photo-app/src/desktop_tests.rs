@@ -490,6 +490,46 @@ fn photo_help_menu_is_enabled_and_projected_into_local_menu() {
 }
 
 #[test]
+fn about_modal_owns_keyboard_and_card_clicks_do_not_dismiss_it() {
+    use slint::platform::{Key, WindowEvent};
+    set_platform();
+    let app = PhotoApp::new().expect("create PhotoApp");
+    let press = |key: Key| {
+        let text = slint::SharedString::from(key);
+        app.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        app.window()
+            .dispatch_event(WindowEvent::KeyReleased { text });
+    };
+    let click = |x: f32, y: f32| {
+        let position = slint::LogicalPosition::new(x, y);
+        app.window().dispatch_event(WindowEvent::PointerPressed {
+            position,
+            button: slint::platform::PointerEventButton::Left,
+        });
+        app.window().dispatch_event(WindowEvent::PointerReleased {
+            position,
+            button: slint::platform::PointerEventButton::Left,
+        });
+    };
+    let _ = loom_test_support::capture::snapshot_component(&app, 1280.0, 800.0, 1.0)
+        .expect("render PhotoApp");
+    assert!(dispatch_command(&app, "help.about"));
+    let about = app.global::<PhotoAboutState>();
+    assert!(about.get_open());
+    // Clicking the card itself (centre of the window) must not dismiss.
+    click(640.0, 400.0);
+    assert!(about.get_open(), "card click must not dismiss About");
+    // Escape dismisses About instead of reaching the canvas behind it.
+    press(Key::Escape);
+    assert!(!about.get_open(), "Escape must dismiss About");
+    // Backdrop click still dismisses.
+    assert!(dispatch_command(&app, "help.about"));
+    click(8.0, 8.0);
+    assert!(!about.get_open(), "backdrop click must dismiss About");
+}
+
+#[test]
 fn photo_help_dispatch_opens_welcome_about_and_shortcuts_palette() {
     set_platform();
     let app = PhotoApp::new().expect("create PhotoApp");

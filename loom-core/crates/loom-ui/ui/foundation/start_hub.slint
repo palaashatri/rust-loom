@@ -36,6 +36,8 @@ component StartHubSidebarItem inherits Rectangle {
 
     height: 34px;
     border-radius: Theme.tokens.metrics.radius-medium;
+    border-width: item-focus.has-focus ? 2px : 0px;
+    border-color: Theme.palette().focus;
     background: root.active
         ? Theme.palette().accent.with-alpha(0.14)
         : (item-touch.has-hover ? Theme.palette().surface-sunken : transparent);
@@ -60,8 +62,26 @@ component StartHubSidebarItem inherits Rectangle {
         }
     }
 
+    // Keyboard-operable tab: focusable, Return/Space activates through
+    // the same callback as pointer and accessibility activation, and the
+    // focus border above makes the stop visible.
+    item-focus := FocusScope {
+        width: root.width;
+        height: root.height;
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == " ") {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
     item-touch := TouchArea {
-        clicked => { root.clicked(); }
+        clicked => {
+            item-focus.focus();
+            root.clicked();
+        }
     }
 }
 
@@ -140,6 +160,15 @@ export component LoomStartHub inherits Rectangle {
     changed hub-open => {
         if root.hub-open {
             hub-focus.focus();
+        }
+    }
+
+    // An emptied list (e.g. a filter with no matches) drops the retained
+    // scroll offset, so restoring the list shows the selection at the top
+    // instead of the previous bottom position.
+    changed recents => {
+        if root.recents.length == 0 {
+            root.list-scroll-y = 0px;
         }
     }
 

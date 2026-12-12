@@ -28,10 +28,21 @@ pub(crate) fn clamp_zoom(zoom: f64) -> f64 {
     finite_or(zoom, MIN_ZOOM).clamp(MIN_ZOOM, MAX_ZOOM)
 }
 
+/// Minimum visible span in seconds, shared with the Slint painter
+/// (`visible-duration` in video_timeline.slint): anchoring and painting
+/// must use the same visible duration or the playhead drifts off its
+/// anchored fraction on very short timelines.
+pub(crate) const MIN_VISIBLE_DURATION: f64 = 0.01;
+
 /// Seconds of timeline covered by the lane width at `zoom`.
 pub(crate) fn visible_duration(duration: f64, zoom: f64) -> f64 {
     let duration = sanitized_duration(duration);
-    (duration / clamp_zoom(zoom)).min(duration)
+    if duration <= 0.0 {
+        return 0.0;
+    }
+    (duration / clamp_zoom(zoom))
+        .max(MIN_VISIBLE_DURATION)
+        .min(duration)
 }
 
 /// Largest legal scroll offset: the viewport's last position still ends at
@@ -307,6 +318,22 @@ mod tests {
                 assert!(close(left + fraction, (scroll + visible) / 16.5));
             }
         }
+    }
+
+    #[test]
+    fn tiny_timelines_share_the_painted_minimum_visible_span() {
+        // 0.125 s at 16x: the shared 0.01 s floor wins over 0.125/16, in
+        // both anchoring (here) and painting (video_timeline.slint), so a
+        // centred playhead stays centred after zooming.
+        assert!(close(visible_duration(0.125, 16.0), MIN_VISIBLE_DURATION));
+        assert!(close(max_scroll(0.125, 16.0), 0.125 - MIN_VISIBLE_DURATION));
+        let scroll = anchored_scroll(1.0, 16.0, 0.0, 0.0625, 0.125);
+        assert!(close(scroll, 0.0625 - 0.5 * MIN_VISIBLE_DURATION));
+        assert!(close(time_fraction(0.0625, scroll, 0.125, 16.0), 0.5));
+        // Zero duration stays zero; sub-floor durations cap at the duration.
+        assert_eq!(visible_duration(0.0, 16.0), 0.0);
+        assert!(close(visible_duration(0.005, 16.0), 0.005));
+        assert_eq!(max_scroll(0.005, 16.0), 0.0);
     }
 
     #[test]

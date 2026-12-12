@@ -13,17 +13,21 @@
 //! of same-colour neighbours), then sRGB gamma encoding.
 //!
 //! Not applied: ColorMatrix/camera-to-XYZ conversion (parsed into metadata
-//! only), highlight recovery, noise reduction, and lens corrections. Lossy
+//! only), highlight recovery, noise reduction, and lens corrections.
+//! Non-unsigned `SampleFormat`, non-default `RowInterleaveFactor`, and
+//! non-default `SubTileBlockSize` images error cleanly rather than decode
+//! scrambled. Lossy
 //! JPEG (34892), JPEG 2000 (34712), LZW and other compressions error
 //! cleanly. CR2/CR3/NEF/ARW proprietary files are detected by extension or
 //! header where a reliable signature exists and return a clear
 //! unsupported-format error; they are never faked.
 
 use crate::{RgbaImage, MAX_REFERENCE_PIXELS};
-use std::collections::BTreeMap;
 
+mod decode;
 mod inflate;
 mod ljpeg;
+mod tiff;
 
 /// Metadata produced while developing a DNG.
 #[derive(Debug, Clone, PartialEq)]
@@ -56,220 +60,8 @@ pub struct DngImage {
     pub info: DngInfo,
 }
 
-type RawTag = (u16, u32, [u8; 4]); // type, count, inline value/offset field
-type Ifd = BTreeMap<u16, RawTag>;
-
-fn type_size(ty: u16) -> Option<usize> {
-    match ty {
-        1 | 2 | 6 | 7 => Some(1),
-        3 | 8 => Some(2),
-        4 | 9 | 11 => Some(4),
-        5 | 10 => Some(8),
-        12 => Some(8),
-        _ => None,
-    }
-}
-
-fn read_u16(data: &[u8], off: usize, little: bool) -> Option<u16> {
-    let b = data.get(off..off + 2)?;
-    Some(if little {
-        u16::from_le_bytes([b[0], b[1]])
-    } else {
-        u16::from_be_bytes([b[0], b[1]])
-    })
-}
-
-fn read_u32(data: &[u8], off: usize, little: bool) -> Option<u32> {
-    let b = data.get(off..off + 4)?;
-    Some(if little {
-        u32::from_le_bytes([b[0], b[1], b[2], b[3]])
-    } else {
-        u32::from_be_bytes([b[0], b[1], b[2], b[3]])
-    })
-}
-
-fn tiff_little_endian(data: &[u8]) -> Option<bool> {
-    match data.get(0..4) {
-        Some(b"II*\0") => Some(true),
-        Some(b"MM\0*") => Some(false),
-        _ => None,
-    }
-}
-
-fn parse_ifd(data: &[u8], offset: usize, little: bool) -> Result<Ifd, String> {
-    let count =
-        read_u16(data, offset, little).ok_or_else(|| "truncated TIFF IFD".to_string())? as usize;
-    let mut ifd = Ifd::new();
-    for i in 0..count {
-        let entry = offset + 2 + i * 12;
-        let tag =
-            read_u16(data, entry, little).ok_or_else(|| "truncated TIFF IFD entry".to_string())?;
-        let ty = read_u16(data, entry + 2, little).unwrap_or(0);
-        let cnt = read_u32(data, entry + 4, little).unwrap_or(0);
-        let mut field = [0u8; 4];
-        if let Some(f) = data.get(entry + 8..entry + 12) {
-            field.copy_from_slice(f);
-        }
-        ifd.insert(tag, (ty, cnt, field));
-    }
-    Ok(ifd)
-}
-
-fn tag_bytes(data: &[u8], little: bool, ifd: &Ifd, tag: u16) -> Result<Option<Vec<u8>>, String> {
-    let Some(&(ty, count, field)) = ifd.get(&tag) else {
-        return Ok(None);
-    };
-    let size = type_size(ty).ok_or_else(|| format!("TIFF tag {tag} has unknown type {ty}"))?;
-    let total = size
-        .checked_mul(count as usize)
-        .ok_or_else(|| format!("TIFF tag {tag} size overflow"))?;
-    if total <= 4 {
-        return Ok(Some(field[..total].to_vec()));
-    }
-    let off = if little {
-        u32::from_le_bytes(field) as usize
-    } else {
-        u32::from_be_bytes(field) as usize
-    };
-    let slice = data
-        .get(off..off + total)
-        .ok_or_else(|| format!("TIFF tag {tag} data overruns file"))?;
-    Ok(Some(slice.to_vec()))
-}
-
-fn tag_values(data: &[u8], little: bool, ifd: &Ifd, tag: u16) -> Result<Option<Vec<f64>>, String> {
-    let Some(bytes) = tag_bytes(data, little, ifd, tag)? else {
-        return Ok(None);
-    };
-    let &(ty, count, _) = ifd.get(&tag).unwrap();
-    let count = count as usize;
-    let u16s: Vec<u16> = bytes
-        .chunks_exact(2)
-        .map(|c| {
-            if little {
-                u16::from_le_bytes([c[0], c[1]])
-            } else {
-                u16::from_be_bytes([c[0], c[1]])
-            }
-        })
-        .collect();
-    let u32s: Vec<u32> = bytes
-        .chunks_exact(4)
-        .map(|c| {
-            if little {
-                u32::from_le_bytes([c[0], c[1], c[2], c[3]])
-            } else {
-                u32::from_be_bytes([c[0], c[1], c[2], c[3]])
-            }
-        })
-        .collect();
-    let out: Vec<f64> = match ty {
-        1 | 7 => bytes.iter().take(count).map(|&b| b as f64).collect(),
-        2 => vec![0.0; count],
-        3 => u16s.iter().map(|&v| v as f64).collect(),
-        4 => u32s.iter().map(|&v| v as f64).collect(),
-        5 => (0..count)
-            .map(|i| {
-                let n = f64::from(u32s[i * 2]);
-                let d = f64::from(u32s[i * 2 + 1]);
-                if d == 0.0 {
-                    0.0
-                } else {
-                    n / d
-                }
-            })
-            .collect(),
-        6 => bytes.iter().take(count).map(|&b| b as i8 as f64).collect(),
-        8 => u16s.iter().map(|&v| v as i16 as f64).collect(),
-        9 => u32s.iter().map(|&v| v as i32 as f64).collect(),
-        10 => (0..count)
-            .map(|i| {
-                let n = f64::from(u32s[i * 2] as i32);
-                let d = f64::from(u32s[i * 2 + 1] as i32);
-                if d == 0.0 {
-                    0.0
-                } else {
-                    n / d
-                }
-            })
-            .collect(),
-        11 => u32s.iter().map(|&v| f64::from(f32::from_bits(v))).collect(),
-        12 => (0..count)
-            .map(|i| {
-                let first = u64::from(u32s[i * 2]);
-                let second = u64::from(u32s[i * 2 + 1]);
-                let bits = if little {
-                    first | (second << 32)
-                } else {
-                    (first << 32) | second
-                };
-                f64::from_bits(bits)
-            })
-            .collect(),
-        _ => vec![0.0; count],
-    };
-    Ok(Some(out))
-}
-
-fn collect_ifds(data: &[u8], little: bool) -> Result<Vec<Ifd>, String> {
-    let first =
-        read_u32(data, 4, little).ok_or_else(|| "truncated TIFF header".to_string())? as usize;
-    let mut offsets: Vec<usize> = Vec::new();
-    let mut visited: Vec<usize> = Vec::new();
-    let mut queue = vec![first];
-    while let Some(off) = queue.pop() {
-        if off == 0 || visited.contains(&off) || visited.len() >= 16 {
-            continue;
-        }
-        visited.push(off);
-        let ifd = parse_ifd(data, off, little)?;
-        let count = ifd.len();
-        let next_off_pos = off + 2 + count * 12;
-        let next = read_u32(data, next_off_pos, little).unwrap_or(0) as usize;
-        if let Ok(Some(subs)) = tag_values(data, little, &ifd, 330) {
-            for s in subs {
-                if s > 0.0 {
-                    queue.push(s as usize);
-                }
-            }
-        }
-        offsets.push(off);
-        if next != 0 {
-            queue.push(next);
-        }
-        // Store parsed IFD through a side channel: re-parse on demand below.
-        let _ = ifd;
-    }
-    let mut ifds = Vec::new();
-    for off in offsets {
-        ifds.push(parse_ifd(data, off, little)?);
-    }
-    Ok(ifds)
-}
-
-fn pick_raw_ifd(ifds: &[Ifd]) -> Option<usize> {
-    let mut best: Option<(i32, usize)> = None;
-    for (idx, ifd) in ifds.iter().enumerate() {
-        if !ifd.contains_key(&256) || !ifd.contains_key(&257) {
-            continue;
-        }
-        if !ifd.contains_key(&273) && !ifd.contains_key(&324) {
-            continue;
-        }
-        let mut score = 0;
-        if ifd.contains_key(&50706) {
-            score += 2;
-        }
-        if ifd.contains_key(&33422) || ifd.contains_key(&33421) {
-            score += 2;
-        }
-        match best {
-            Some((best_score, _)) if score <= best_score => {}
-            _ => best = Some((score, idx)),
-        }
-    }
-    best.map(|(_, idx)| idx)
-}
+use decode::{decode_chunk, decode_sample_bytes};
+use tiff::{collect_ifds, pick_raw_ifd, tag_bytes, tag_values, tiff_little_endian};
 
 /// Returns true when the bytes are a TIFF stream whose IFDs carry DNG tags.
 pub fn looks_like_dng(bytes: &[u8]) -> bool {
@@ -343,109 +135,6 @@ fn compression_name(code: u32) -> &'static str {
     }
 }
 
-fn decode_sample_bytes(
-    data: &[u8],
-    little: bool,
-    offset: usize,
-    count: usize,
-    bits: u32,
-    out: &mut Vec<u32>,
-    ctx: &str,
-) -> Result<(), String> {
-    if bits == 8 {
-        let slice = data
-            .get(offset..offset + count)
-            .ok_or_else(|| format!("truncated raw sample data ({ctx})"))?;
-        out.extend(slice.iter().map(|&b| b as u32));
-    } else {
-        let need = count.checked_mul(2).ok_or("sample count overflow")?;
-        let slice = data
-            .get(offset..offset + need)
-            .ok_or_else(|| format!("truncated raw sample data ({ctx})"))?;
-        for i in 0..count {
-            let v = if little {
-                u16::from_le_bytes([slice[i * 2], slice[i * 2 + 1]])
-            } else {
-                u16::from_be_bytes([slice[i * 2], slice[i * 2 + 1]])
-            };
-            out.push(v as u32);
-        }
-    }
-    Ok(())
-}
-
-/// Decodes one strip/tile chunk of `want` samples at `bits` per sample.
-/// `count` is the on-disk byte count (compressed size for Compression 7/8).
-/// `row_samples` is the sample stride of one row inside the chunk (image or
-/// tile width times SamplesPerPixel), used only for Deflate Predictor=2.
-#[allow(clippy::too_many_arguments)]
-fn decode_chunk(
-    data: &[u8],
-    little: bool,
-    offset: usize,
-    count: usize,
-    want: usize,
-    bits: u32,
-    compression: u32,
-    predictor: u32,
-    row_samples: usize,
-    spp: u32,
-    ctx: &str,
-) -> Result<Vec<u32>, String> {
-    match compression {
-        1 => {
-            if count * 8 < want * bits as usize {
-                return Err(format!(
-                    "{ctx} declares {count} bytes but {want} samples are needed"
-                ));
-            }
-            let mut out = Vec::with_capacity(want);
-            decode_sample_bytes(data, little, offset, want, bits, &mut out, ctx)?;
-            Ok(out)
-        }
-        8 | 32946 => {
-            let slice = data
-                .get(offset..offset + count)
-                .ok_or_else(|| format!("truncated compressed sample data ({ctx})"))?;
-            let want_bytes = want
-                .checked_mul((bits / 8) as usize)
-                .ok_or("sample byte count overflow")?;
-            let raw = inflate::inflate_zlib(slice, want_bytes, ctx)?;
-            let mut out = Vec::with_capacity(want);
-            if bits == 8 {
-                out.extend(raw.iter().map(|&b| b as u32));
-            } else {
-                for pair in raw.chunks_exact(2) {
-                    out.push(if little {
-                        u16::from_le_bytes([pair[0], pair[1]]) as u32
-                    } else {
-                        u16::from_be_bytes([pair[0], pair[1]]) as u32
-                    });
-                }
-            }
-            if predictor == 2 {
-                inflate::undo_horizontal_predictor(
-                    &mut out,
-                    row_samples,
-                    spp as usize,
-                    bits,
-                );
-            }
-            Ok(out)
-        }
-        7 => {
-            let slice = data
-                .get(offset..offset + count)
-                .ok_or_else(|| format!("truncated compressed sample data ({ctx})"))?;
-            ljpeg::decode_lossless_jpeg(slice, want, bits, ctx)
-        }
-        _ => Err(format!(
-            "unsupported DNG compression {compression} ({}); subset supports uncompressed (1), lossless JPEG (7), and Deflate (8) only",
-            compression_name(compression)
-        )),
-    }
-}
-
 /// Develops a DNG to an 8-bit sRGB image with metadata.
 pub fn decode_dng_detailed(bytes: &[u8]) -> Result<DngImage, String> {
     let mut warnings: Vec<String> = Vec::new();
@@ -498,6 +187,17 @@ pub fn decode_dng_detailed(bytes: &[u8]) -> Result<DngImage, String> {
             "unsupported BitsPerSample {bits}; subset supports 8 or 16"
         ));
     }
+    // SampleFormat (339) defaults to 1 (unsigned integer). Anything else
+    // (signed 2, IEEE float 3, ...) would be misread as unsigned samples,
+    // e.g. half-float 0x3800 becoming 14336, so reject it up front on
+    // every compression path.
+    if let Some(formats) = tag_u32(339)? {
+        if formats.iter().any(|&f| f != 1.0) {
+            return Err(format!(
+                "unsupported SampleFormat {formats:?}; subset supports unsigned integer (1) only"
+            ));
+        }
+    }
     let compression = tag_u32(259)?
         .and_then(|v| v.first().copied())
         .unwrap_or(1.0) as u32;
@@ -540,6 +240,29 @@ pub fn decode_dng_detailed(bytes: &[u8]) -> Result<DngImage, String> {
             ));
         }
     }
+    // RowInterleaveFactor (50975, default 1) stores rows in interleaved
+    // field order (e.g. 0,2,1,3); appending strips in file order would
+    // silently swap rows while keeping the right sample count.
+    if let Some(factor) = tag_u32(50975)?.and_then(|v| v.first().copied()) {
+        if factor != 1.0 {
+            return Err(format!(
+                "unsupported RowInterleaveFactor {factor}; subset supports the default (1) only"
+            ));
+        }
+    }
+    // Pre-1.1 DNG lossless-JPEG streams store the category-16 magnitude
+    // bits that modern T.81 omits. DNGBackwardVersion (50707) is the
+    // oldest reader version that can decode the file, so it (falling back
+    // to DNGVersion 50706) selects the reading below 1.1.0.0.
+    let legacy_cat16 = {
+        let backward = tag_bytes(bytes, little, ifd, 50707)?;
+        let version = match &backward {
+            Some(v) if v.len() >= 4 => Some(v.clone()),
+            _ => tag_bytes(bytes, little, ifd, 50706)?,
+        };
+        matches!(version, Some(v) if v.len() >= 4
+            && (v[0], v[1], v[2], v[3]) < (1, 1, 0, 0))
+    };
     let photometric = tag_u32(262)?.and_then(|v| v.first().copied());
     let mut cfa_repeat: (u32, u32) = (0, 0);
     let mut cfa_pattern: Vec<u8> = Vec::new();
@@ -606,20 +329,40 @@ pub fn decode_dng_detailed(bytes: &[u8]) -> Result<DngImage, String> {
         for (i, (&off, &count)) in offsets.iter().zip(counts.iter()).enumerate() {
             let rows_here = rows_per_strip.min((mosaic_h as usize).saturating_sub(next_row));
             let want = rows_here * mosaic_w as usize * spp as usize;
-            let decoded = decode_chunk(
-                bytes,
-                little,
-                off as usize,
-                count as usize,
-                want,
-                bits,
-                compression,
-                predictor,
-                mosaic_w as usize * spp as usize,
-                spp,
-                &format!("strip {i}"),
-            )?;
-            samples.extend(decoded);
+            let ctx = format!("strip {i}");
+            if compression == 1 {
+                // Decode uncompressed strips straight into the destination
+                // (already image-sized) instead of a second `want`-sample
+                // buffer that peaks alongside it.
+                let declared_bits = (count as usize)
+                    .checked_mul(8)
+                    .ok_or("strip byte count overflow")?;
+                let needed_bits = want
+                    .checked_mul(bits as usize)
+                    .ok_or("sample count overflow")?;
+                if declared_bits < needed_bits {
+                    return Err(format!(
+                        "{ctx} declares {count} bytes but {want} samples are needed"
+                    ));
+                }
+                decode_sample_bytes(bytes, little, off as usize, want, bits, &mut samples, &ctx)?;
+            } else {
+                let decoded = decode_chunk(
+                    bytes,
+                    little,
+                    off as usize,
+                    count as usize,
+                    want,
+                    bits,
+                    compression,
+                    predictor,
+                    mosaic_w as usize * spp as usize,
+                    spp,
+                    &ctx,
+                    legacy_cat16,
+                )?;
+                samples.extend(decoded);
+            }
             next_row += rows_here;
         }
         if next_row < mosaic_h as usize {
@@ -644,15 +387,43 @@ pub fn decode_dng_detailed(bytes: &[u8]) -> Result<DngImage, String> {
         }
         let tiles_across = (mosaic_w as usize).div_ceil(tile_w);
         let tiles_down = (mosaic_h as usize).div_ceil(tile_h);
-        if offsets.len() < tiles_across * tiles_down {
+        let needed_tiles = tiles_across
+            .checked_mul(tiles_down)
+            .ok_or("tile grid overflow")?;
+        // Exact count: excess entries would otherwise be decompressed by
+        // the loop below only to be discarded as outside the image.
+        if offsets.len() != needed_tiles {
             return Err(format!(
-                "tile grid needs {} tiles, {} offsets present",
-                tiles_across * tiles_down,
+                "tile grid needs {needed_tiles} tiles, {} offsets present",
                 offsets.len()
             ));
         }
+        // SubTileBlockSize (50974, default 1x1) groups tile pixels into
+        // blocks before row-scan storage; placing decoded samples in
+        // row-scan order would scramble a non-default tile.
+        if let Some(block) = tag_u32(50974)? {
+            if block.len() != 2 || block.iter().any(|&v| v != 1.0) {
+                return Err(format!(
+                    "unsupported SubTileBlockSize {block:?}; subset supports the default 1x1 row-scan order only"
+                ));
+            }
+        }
+        // Cap the padded tile before any decoder allocates against it: the
+        // image pixel limit does not bound a huge declared tile on a small
+        // image. Ordinary edge tiles legitimately pad past the image, so
+        // the limit applies to the padded tile dimensions themselves.
+        let tile_pixels = tile_w
+            .checked_mul(tile_h)
+            .ok_or("tile pixel count overflow")?;
+        if tile_pixels > MAX_REFERENCE_PIXELS {
+            return Err(format!(
+                "DNG tile is {tile_pixels} pixels ({tile_w}x{tile_h}); limit is {MAX_REFERENCE_PIXELS}"
+            ));
+        }
         samples = vec![0u32; expected_samples];
-        let tile_samples = tile_w * tile_h * spp as usize;
+        let tile_samples = tile_pixels
+            .checked_mul(spp as usize)
+            .ok_or("tile sample count overflow")?;
         for (idx, (&off, &count)) in offsets.iter().zip(counts.iter()).enumerate() {
             let tile = decode_chunk(
                 bytes,
@@ -666,6 +437,7 @@ pub fn decode_dng_detailed(bytes: &[u8]) -> Result<DngImage, String> {
                 tile_w * spp as usize,
                 spp,
                 &format!("tile {idx}"),
+                legacy_cat16,
             )?;
             let (tx, ty) = (idx % tiles_across, idx / tiles_across);
             for dy in 0..tile_h {
@@ -1054,6 +826,11 @@ mod tests {
         crop_size: Option<[u16; 2]>,
         color_matrix1: bool,
         layout: Layout,
+        sample_format: Option<u16>,
+        row_interleave: Option<u16>,
+        sub_tile_block: Option<[u16; 2]>,
+        dng_backward: Option<[u8; 4]>,
+        legacy_ljpeg_cat16: bool,
     }
 
     impl Default for Opts {
@@ -1073,6 +850,11 @@ mod tests {
                 layout: Layout::Strips {
                     rows_per_strip: 1000,
                 },
+                sample_format: None,
+                row_interleave: None,
+                sub_tile_block: None,
+                dng_backward: None,
+                legacy_ljpeg_cat16: false,
             }
         }
     }
@@ -1236,13 +1018,23 @@ mod tests {
                 }
                 7 => {
                     let samples = blob_u16s(&blob, opts.little);
-                    super::ljpeg::test_encoder::encode(
-                        &samples,
-                        row_len,
-                        16,
-                        opts.predictor as u32,
-                        opts.restart_interval,
-                    )
+                    if opts.legacy_ljpeg_cat16 {
+                        super::ljpeg::test_encoder::encode_legacy_cat16(
+                            &samples,
+                            row_len,
+                            16,
+                            opts.predictor as u32,
+                            opts.restart_interval,
+                        )
+                    } else {
+                        super::ljpeg::test_encoder::encode(
+                            &samples,
+                            row_len,
+                            16,
+                            opts.predictor as u32,
+                            opts.restart_interval,
+                        )
+                    }
                 }
                 _ => blob,
             })
@@ -1350,6 +1142,18 @@ mod tests {
         }
         if opts.color_matrix1 {
             push_entry(&mut entries, 50721, 10, value_srational_identity(little));
+        }
+        if let Some(f) = opts.sample_format {
+            push_entry(&mut entries, 339, 3, value_u16s(&[f], little));
+        }
+        if let Some(f) = opts.row_interleave {
+            push_entry(&mut entries, 50975, 3, value_u16s(&[f], little));
+        }
+        if let Some(b) = opts.sub_tile_block {
+            push_entry(&mut entries, 50974, 3, value_u16s(&b, little));
+        }
+        if let Some(v) = opts.dng_backward {
+            push_entry(&mut entries, 50707, 1, v.to_vec());
         }
         entries.sort_by_key(|e| e.tag);
         let offsets_entry = entries
@@ -1675,14 +1479,15 @@ mod tests {
         let stream = super::ljpeg::test_encoder::encode(&samples, 8, 16, 1, 0);
         let cut = stream.len() / 2;
         assert!(
-            super::ljpeg::decode_lossless_jpeg(&stream[..cut], samples.len(), 16, "test").is_err(),
+            super::ljpeg::decode_lossless_jpeg(&stream[..cut], samples.len(), 16, "test", false)
+                .is_err(),
             "truncated lossless JPEG must error"
         );
         // 8-bit precision path round-trips directly.
         let small: Vec<u16> = vec![0, 40, 90, 200, 30, 60, 120, 255];
         let stream8 = super::ljpeg::test_encoder::encode(&small, 4, 8, 4, 0);
-        let decoded =
-            super::ljpeg::decode_lossless_jpeg(&stream8, small.len(), 8, "test").expect("8-bit");
+        let decoded = super::ljpeg::decode_lossless_jpeg(&stream8, small.len(), 8, "test", false)
+            .expect("8-bit");
         assert_eq!(
             decoded,
             small.iter().map(|&v| v as u32).collect::<Vec<u32>>()
@@ -1744,5 +1549,142 @@ mod tests {
             .warnings
             .iter()
             .any(|w| w.contains("not applied")));
+    }
+    #[test]
+    fn nondefault_sample_format_row_interleave_and_subtile_rejected() {
+        let samples = gradient(8, 4);
+        let opts = Opts {
+            sample_format: Some(3),
+            ..Opts::default()
+        };
+        let bytes = build_dng(8, 4, (2, 2), &RGGB, &samples, &opts);
+        let err = decode_dng(&bytes).unwrap_err();
+        assert!(err.contains("SampleFormat"), "{err}");
+
+        let opts = Opts {
+            row_interleave: Some(2),
+            ..Opts::default()
+        };
+        let bytes = build_dng(8, 4, (2, 2), &RGGB, &samples, &opts);
+        let err = decode_dng(&bytes).unwrap_err();
+        assert!(err.contains("RowInterleaveFactor"), "{err}");
+
+        let opts = Opts {
+            layout: Layout::Tiles {
+                tile_w: 4,
+                tile_h: 4,
+            },
+            sub_tile_block: Some([2, 2]),
+            ..Opts::default()
+        };
+        let bytes = build_dng(8, 4, (2, 2), &RGGB, &samples, &opts);
+        let err = decode_dng(&bytes).unwrap_err();
+        assert!(err.contains("SubTileBlockSize"), "{err}");
+    }
+
+    #[test]
+    fn truncated_zlib_trailer_rejected_and_raw_cinfo8_fallback_accepted() {
+        use std::io::Write as _;
+        let payload: Vec<u8> = (0u8..=40).collect();
+        let mut encoder =
+            flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+        encoder.write_all(&payload).expect("encode");
+        let stream = encoder.finish().expect("finish");
+        assert_eq!(
+            super::inflate::inflate_zlib(&stream, payload.len(), "test"),
+            Ok(payload.clone())
+        );
+        // Full payload but a partial Adler-32 trailer must not import.
+        let truncated = &stream[..stream.len() - 2];
+        assert!(
+            super::inflate::inflate_zlib(truncated, payload.len(), "test").is_err(),
+            "missing part of the Adler-32 trailer must error"
+        );
+
+        // Raw stored block whose first bytes (0x88 0x1c) pass the low-nibble
+        // and %31 zlib checks but carry CINFO=8: not a zlib header, so the
+        // raw fallback must decode it.
+        let raw_payload: Vec<u8> = (0u8..28).collect();
+        let mut raw = vec![0x88, 0x1C, 0x00, 0xE3, 0xFF];
+        raw.extend_from_slice(&raw_payload);
+        raw.extend_from_slice(&[0x01, 0x00, 0x00, 0xFF, 0xFF]);
+        assert_eq!(
+            super::inflate::inflate_zlib(&raw, raw_payload.len(), "test"),
+            Ok(raw_payload)
+        );
+    }
+
+    #[test]
+    fn ljpeg_point_transform_predictor7_roundtrip() {
+        // Output samples are multiples of 2^2, coded at precision 8-2=6.
+        let samples: Vec<u16> = (0..16u16).map(|i| (i % 4) * 40 + (i / 4) * 16).collect();
+        let stream = super::ljpeg::test_encoder::encode_point_transform(&samples, 4, 8, 7, 0, 2);
+        let decoded = super::ljpeg::decode_lossless_jpeg(&stream, samples.len(), 8, "test", false)
+            .expect("point-transform stream");
+        assert_eq!(
+            decoded,
+            samples.iter().map(|&v| v as u32).collect::<Vec<u32>>()
+        );
+        // SOF precision is the output width: a 16-bit DNG must reject it.
+        assert!(
+            super::ljpeg::decode_lossless_jpeg(&stream, samples.len(), 16, "test", false).is_err()
+        );
+    }
+
+    #[test]
+    fn ljpeg_missing_eoi_or_extra_sos_rejected() {
+        let samples: Vec<u16> = vec![0, 40, 90, 200, 30, 60, 120, 255];
+        let stream = super::ljpeg::test_encoder::encode(&samples, 4, 8, 1, 0);
+        assert!(
+            super::ljpeg::decode_lossless_jpeg(&stream, samples.len(), 8, "test", false).is_ok()
+        );
+        let no_eoi = &stream[..stream.len() - 2];
+        assert!(
+            super::ljpeg::decode_lossless_jpeg(no_eoi, samples.len(), 8, "test", false).is_err(),
+            "scan ending at EOF without EOI must error"
+        );
+        let mut extra_sos = no_eoi.to_vec();
+        extra_sos.extend_from_slice(&[0xFF, 0xDA]);
+        assert!(
+            super::ljpeg::decode_lossless_jpeg(&extra_sos, samples.len(), 8, "test", false)
+                .is_err(),
+            "scan terminated by a second SOS must error"
+        );
+    }
+
+    #[test]
+    fn legacy_and_modern_cat16_dngs_decode() {
+        // Gradient starts at sample 0, so the first forced predictor-1
+        // difference is -32768: category 16, the one value whose modern
+        // T.81 encoding carries no magnitude bits.
+        let samples = gradient(8, 4);
+        let plain = build_dng(8, 4, (2, 2), &RGGB, &samples, &Opts::default());
+        let plain_pixels = decode_dng(&plain).expect("plain").pixels;
+
+        let modern_opts = Opts {
+            compression: 7,
+            predictor: 1,
+            ..Opts::default()
+        };
+        let modern = build_dng(8, 4, (2, 2), &RGGB, &samples, &modern_opts);
+        assert_eq!(
+            decode_dng(&modern).expect("modern cat16").pixels,
+            plain_pixels,
+            "modern (no-bits) category 16"
+        );
+
+        let legacy_opts = Opts {
+            compression: 7,
+            predictor: 1,
+            dng_backward: Some([1, 0, 0, 0]),
+            legacy_ljpeg_cat16: true,
+            ..Opts::default()
+        };
+        let legacy = build_dng(8, 4, (2, 2), &RGGB, &samples, &legacy_opts);
+        assert_eq!(
+            decode_dng(&legacy).expect("legacy cat16").pixels,
+            plain_pixels,
+            "pre-1.1 DNGBackwardVersion selects stored magnitude bits"
+        );
     }
 }

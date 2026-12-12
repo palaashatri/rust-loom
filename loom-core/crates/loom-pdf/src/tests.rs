@@ -449,12 +449,38 @@ fn standard_runs_measure_with_core_font_advances() {
     assert_eq!(at("Helvetica", false, false, "i"), 222.0);
     assert_eq!(at("Helvetica", true, false, "i"), 278.0);
     assert_eq!(at("Helvetica", false, false, " "), 278.0);
+    // Non-ASCII WinAnsi advances are the selected face's own AFM widths in
+    // every Helvetica variant: fractions 834, degree 400, superscripts 333.
+    for (bold, italic) in [(false, false), (true, false), (false, true), (true, true)] {
+        assert_eq!(
+            at("Helvetica", bold, italic, "\u{bd}"),
+            834.0,
+            "½ {bold}/{italic}"
+        );
+        assert_eq!(at("Helvetica", bold, italic, "\u{bc}\u{be}"), 1668.0);
+        assert_eq!(
+            at("Helvetica", bold, italic, "\u{b0}"),
+            400.0,
+            "° {bold}/{italic}"
+        );
+        assert_eq!(at("Helvetica", bold, italic, "\u{b9}\u{b2}\u{b3}"), 999.0);
+    }
+    assert_eq!(at("Helvetica", false, false, "'"), 191.0);
+    assert_eq!(at("Helvetica", true, true, "'"), 238.0);
+    assert_eq!(at("Helvetica", false, false, "\u{2019}"), 222.0);
+    assert_eq!(
+        at("Helvetica", false, false, "\u{178}\u{fe}"),
+        667.0 + 556.0
+    );
+    assert_eq!(at("Helvetica", false, false, "\u{fd}"), 500.0);
     // Times-Roman AFM advances.
     assert_eq!(
         at("Times New Roman", false, false, "A A"),
         722.0 + 250.0 + 722.0
     );
     assert_eq!(at("Times", false, false, "W"), 944.0);
+    assert_eq!(at("Times", false, false, "'"), 180.0);
+    assert_eq!(at("Times", true, false, "'"), 278.0);
     // Courier is 600 for every glyph, in every variant.
     assert_eq!(at("Courier", false, false, "iiii"), 2400.0);
     assert_eq!(at("Courier New", true, true, "W W"), 1800.0);

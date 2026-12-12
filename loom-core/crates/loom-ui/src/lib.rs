@@ -993,6 +993,9 @@ mod visual_tests {
             1,
             "DownArrow selects the next row"
         );
+        // Clear the path the row button already reported, so this
+        // assertion can only pass if Return itself opens the selection.
+        window.set_last_open_path("".into());
         press(Key::Return);
         assert_eq!(
             window.get_last_open_path(),

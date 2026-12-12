@@ -61,6 +61,21 @@ pub fn should_sync_alt_release(
     }
 }
 
+/// Whether an Alt resync decision needs the native `VK_MENU` state at all:
+/// only triggers that can sync (`should_sync_alt_release` with the menu
+/// reportedly up) need it, so `Other` events and window activity with
+/// keyboard input pending skip the native query.
+pub fn alt_resync_needs_menu_query(
+    trigger: AltGuardTrigger,
+    has_pending_keyboard_input: bool,
+) -> bool {
+    match trigger {
+        AltGuardTrigger::ModifiersAltReleased => true,
+        AltGuardTrigger::WindowActivity => !has_pending_keyboard_input,
+        AltGuardTrigger::Other => false,
+    }
+}
+
 /// Whether a `GetAsyncKeyState(VK_MENU)` result shows Alt still held
 /// (high bit set).
 pub fn vk_menu_is_down(state: i16) -> bool {
@@ -119,7 +134,9 @@ pub fn install_alt_modifier_guard(window: &slint::Window) {
         // input is only probed behind window-activity triggers.
         let pending =
             matches!(trigger, AltGuardTrigger::WindowActivity) && has_pending_keyboard_input();
-        let menu_down = vk_menu_is_down(unsafe { GetAsyncKeyState(VK_MENU) });
+        // Short-circuit: events that cannot resync skip the native query.
+        let menu_down = alt_resync_needs_menu_query(trigger, pending)
+            && vk_menu_is_down(unsafe { GetAsyncKeyState(VK_MENU) });
         if should_sync_alt_release(trigger, pending, menu_down) {
             let _ = window.try_dispatch_event(slint::platform::WindowEvent::KeyReleased {
                 text: slint::platform::Key::Alt.into(),
@@ -259,6 +276,8 @@ mod windows_impl {
         fn wglCreateContext(hdc: Hdc) -> Hglrc;
         fn wglDeleteContext(hglrc: Hglrc) -> c_int;
         fn wglMakeCurrent(hdc: Hdc, hglrc: Hglrc) -> c_int;
+        fn wglGetCurrentContext() -> Hglrc;
+        fn wglGetCurrentDC() -> Hdc;
         fn wglGetProcAddress(name: *const u8) -> *const c_void;
     }
 
@@ -332,6 +351,11 @@ mod windows_impl {
                 if format != 0 && SetPixelFormat(hdc, format, &pfd) != 0 {
                     let hglrc = wglCreateContext(hdc);
                     if !hglrc.is_null() {
+                        // Preserve the caller's current context: the probe
+                        // may run on a thread that already has one bound,
+                        // and `wglMakeCurrent` failure also clears it.
+                        let prev_hglrc = wglGetCurrentContext();
+                        let prev_hdc = wglGetCurrentDC();
                         if wglMakeCurrent(hdc, hglrc) != 0 {
                             let proc_addr =
                                 wglGetProcAddress(c"glCreateShader".as_ptr().cast()) as usize;
@@ -339,6 +363,7 @@ mod windows_impl {
                             supported = super::shader_proc_address_is_valid(proc_addr);
                             wglMakeCurrent(null_mut(), null_mut());
                         }
+                        let _ = wglMakeCurrent(prev_hdc, prev_hglrc);
                         wglDeleteContext(hglrc);
                     }
                 }
@@ -414,6 +439,17 @@ mod tests {
         // Anything else never syncs.
         assert!(!should_sync_alt_release(Other, false, false));
         assert!(!should_sync_alt_release(Other, true, true));
+    }
+
+    #[test]
+    fn menu_query_skipped_when_resync_impossible() {
+        use AltGuardTrigger::*;
+        // Mirrors should_sync_alt_release with the menu reportedly up.
+        assert!(alt_resync_needs_menu_query(ModifiersAltReleased, false));
+        assert!(alt_resync_needs_menu_query(WindowActivity, false));
+        assert!(!alt_resync_needs_menu_query(WindowActivity, true));
+        assert!(!alt_resync_needs_menu_query(Other, false));
+        assert!(!alt_resync_needs_menu_query(Other, true));
     }
 
     #[test]

@@ -4,6 +4,7 @@ export { LoomToastItem, LoomToasts, LoomPerfHudState, LoomPanelLayout }
 import { RotatedSelectionOverlay } from "slide_handles.slint";
 
 import { ObjectPart, ElementVisualMeta, ObjectPartView, ElementInk, DocumentInk } from "object_part.slint";
+import { SlidePlaceholderText } from "slide_placeholder.slint";
 import { SpacingGuide, SlideGuideOverlays, SlidePathLayer, SlideFooterBar, SlideCursorHud, SlideLockedBadge, SlideTooSmallBars } from "slide_overlays.slint";
 export { ObjectPart, ElementVisualMeta, ElementInk, SpacingGuide }
 
@@ -303,20 +304,15 @@ export component PresentSlideCanvas inherits Rectangle {
                     overflow: elide;
                 }
 
-                if root.editing-enabled && root.editing-idx != idx && root.element-placeholders.length > idx && root.element-placeholders[idx] != "" : Text {
+                if root.editing-enabled && root.editing-idx != idx && root.element-placeholders.length > idx && root.element-placeholders[idx] != "" : SlidePlaceholderText {
                     x: Theme.tokens.space.sm * slide.text-scale;
                     y: Theme.tokens.space.xs * slide.text-scale;
                     width: max(1px, parent.width - Theme.tokens.space.lg * 2 * slide.text-scale);
                     height: max(1px, parent.height - Theme.tokens.space.sm * 2 * slide.text-scale);
                     text: root.element-placeholders[idx];
-                    font-family: Theme.document-font-family;
-                    font-size: (root.element-types[idx] == 0 ? Theme.tokens.typography.display : Theme.tokens.typography.body-large) * slide.text-scale;
-                    color: DocumentInk.muted;
-                    opacity: 0.6;
-                    horizontal-alignment: root.element-types[idx] == 0 ? center : left;
-                    vertical-alignment: ObjectParts.element-meta.length > idx && ObjectParts.element-meta[idx].vanchor == 0 ? top : ObjectParts.element-meta.length > idx && ObjectParts.element-meta[idx].vanchor == 2 ? bottom : center;
-                    overflow: elide;
-                    accessible-role: none;
+                    is-title: root.element-types[idx] == 0;
+                    vanchor: ObjectParts.element-meta.length > idx ? ObjectParts.element-meta[idx].vanchor : 1;
+                    scale: slide.text-scale;
                 }
 
                 // Tables and charts: cells, bars and labels laid out by the element.
@@ -407,7 +403,10 @@ export component PresentSlideCanvas inherits Rectangle {
                     // A table edits one cell, in place, with that cell's own text.
                     property <bool> in-cell: root.element-types[idx] == 7 && ObjectParts.active-cells.length > idx;
                     // A text object with its own style edits in that style.
-                    property <bool> styled: root.element-types[idx] <= 5 && root.element-parts.length > idx && root.element-parts[idx].length > 0 && ObjectParts.active-cells.length > idx;
+                    // Types 9-12 (rounded rect, arrow, line, callout) are
+                    // text-bearing shapes whose active cell carries the
+                    // anchor; pictures (6), tables (7) and charts (8) are not.
+                    property <bool> styled: (root.element-types[idx] <= 5 || (root.element-types[idx] >= 9 && root.element-types[idx] <= 12)) && root.element-parts.length > idx && root.element-parts[idx].length > 0 && ObjectParts.active-cells.length > idx;
                     x: self.in-cell ? ObjectParts.active-cells[idx].fx * parent.width + 4px
                         : Theme.tokens.space.sm * slide.text-scale;
                     y: self.in-cell ? ObjectParts.active-cells[idx].fy * parent.height

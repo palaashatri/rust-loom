@@ -174,6 +174,26 @@ fn max_visible_wrapped_rows(line_count: usize, elem_height: f32, band_frac: f32)
     line_count.min(max_rows)
 }
 
+/// `(top, height)` of a text block inside its box for `anchor`, given the
+/// band the block may occupy and the block's natural height (its lines at
+/// their scaled line height). Top/Bottom anchor the natural-height block
+/// (short text sits at the box edges like plain text, instead of centred
+/// in a fixed band); Middle centres the same block.
+fn anchored_text_block(anchor: VerticalAnchor, band_frac: f32, natural_frac: f32) -> (f32, f32) {
+    let margin = (1.0 - band_frac) / 2.0;
+    let block = if natural_frac.is_finite() && natural_frac > 0.0 {
+        natural_frac.min(band_frac)
+    } else {
+        band_frac
+    };
+    let top = match anchor {
+        VerticalAnchor::Top => margin,
+        VerticalAnchor::Middle => (1.0 - block) / 2.0,
+        VerticalAnchor::Bottom => 1.0 - margin - block,
+    };
+    (top, block)
+}
+
 fn wrapped_row_scale(shown_rows: usize, elem_height: f32, band_frac: f32, max_fs: f32) -> f32 {
     if shown_rows == 0 || elem_height <= 0.0 || max_fs <= 0.0 {
         return 1.0;
@@ -307,14 +327,16 @@ fn rich_run_parts(element: &SlideElement) -> Vec<ObjectPart> {
         .fold(0.0f32, f32::max);
     let fs_scale = wrapped_row_scale(lines.len(), element.height, 0.8, max_fs);
     let line_count = lines.len().max(1) as f32;
-    let line_h = 0.8 / line_count;
-    // The line slices tile a band of the box; the anchor picks where the band
-    // starts (centred, as before, for the default middle anchor).
-    let block_top = match style.vertical_anchor {
-        VerticalAnchor::Top => 0.0,
-        VerticalAnchor::Middle => 0.1,
-        VerticalAnchor::Bottom => 0.2,
+    // The block is its lines at their natural (scaled) line height; the
+    //anchor positions that block, so a short run hugs the top/bottom edge
+    //instead of sitting at 40%/60% inside a fixed 80% band.
+    let natural_block = if element.height > 0.0 && max_fs > 0.0 {
+        line_count * (max_fs * fs_scale * WRAPPED_LINE_HEIGHT_FACTOR) / element.height
+    } else {
+        0.0
     };
+    let (block_top, block_height) = anchored_text_block(style.vertical_anchor, 0.8, natural_block);
+    let line_h = block_height / line_count;
     let mut out = Vec::new();
     for (line_idx, line) in lines.into_iter().enumerate() {
         let total_chars: usize = line
@@ -410,10 +432,20 @@ fn styled_parts(element: &SlideElement) -> Vec<ObjectPart> {
                     let fs_scale = wrapped_row_scale(shown_rows, element.height, 0.84, text.fs);
                     let truncated = shown_rows < lines.len();
                     let n = shown_rows as f32;
-                    let lh = 0.84 / n;
+                    // Anchor the whole multiline block by its natural
+                    // height: Bottom puts both lines together at the
+                    // bottom instead of spreading them across the box.
+                    let natural_block = if element.height > 0.0 && text.fs > 0.0 {
+                        n * (text.fs * fs_scale * WRAPPED_LINE_HEIGHT_FACTOR) / element.height
+                    } else {
+                        0.0
+                    };
+                    let (block_top, block_height) =
+                        anchored_text_block(element.style.vertical_anchor, 0.84, natural_block);
+                    let lh = block_height / n;
                     for (i, line) in lines.into_iter().take(shown_rows).enumerate() {
                         let mut p = text.clone();
-                        p.fy = 0.08 + i as f32 * lh;
+                        p.fy = block_top + i as f32 * lh;
                         p.fh = lh;
                         p.fs *= fs_scale;
                         p.wrap = false;
@@ -1219,6 +1251,97 @@ mod tests {
         assert!(parts.iter().all(|p| !p.wrap));
         let combined: String = parts.iter().map(|p| p.text.as_str()).collect();
         assert!(combined.contains("Epsilon"), "lost tail: {combined}");
+    }
+
+    #[test]
+    fn rich_run_anchor_positions_the_text_height_block() {
+        let rich_elem = |anchor: VerticalAnchor| SlideElement {
+            id: "rich-anchor".into(),
+            element_type: ElementType::BodyText,
+            content: String::new(),
+            x: 0.0,
+            y: 0.0,
+            width: 300.0,
+            height: 80.0,
+            rotation_deg: 0.0,
+            action: None,
+            style: loom_present_core::ElementStyle {
+                vertical_anchor: anchor,
+                ..Default::default()
+            },
+            runs: vec![loom_present_core::StyledTextRun {
+                text: "Hi".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+
+        let top = parts_for(&rich_elem(VerticalAnchor::Top));
+        assert_eq!(top.len(), 1);
+        assert!(
+            (top[0].fy - 0.1).abs() < 0.02 && top[0].fh < 0.4,
+            "top anchor must hug the top by text height, got fy={} fh={}",
+            top[0].fy,
+            top[0].fh
+        );
+
+        let bottom = parts_for(&rich_elem(VerticalAnchor::Bottom));
+        assert_eq!(bottom.len(), 1);
+        assert!(
+            ((bottom[0].fy + bottom[0].fh) - 0.9).abs() < 0.02,
+            "bottom anchor must end the text block at the bottom margin, got fy={} fh={}",
+            bottom[0].fy,
+            bottom[0].fh
+        );
+
+        let middle = parts_for(&rich_elem(VerticalAnchor::Middle));
+        assert_eq!(middle.len(), 1);
+        assert!(
+            ((middle[0].fy + middle[0].fh / 2.0) - 0.5).abs() < 0.02,
+            "middle anchor must keep the block centred, got fy={} fh={}",
+            middle[0].fy,
+            middle[0].fh
+        );
+    }
+
+    #[test]
+    fn decorated_multiline_anchor_positions_the_whole_block() {
+        let decorated_elem = |anchor: VerticalAnchor| SlideElement {
+            id: "deco-anchor".into(),
+            element_type: ElementType::BodyText,
+            content: "one\ntwo".into(),
+            x: 0.0,
+            y: 0.0,
+            width: 500.0,
+            height: 80.0,
+            rotation_deg: 0.0,
+            action: None,
+            style: loom_present_core::ElementStyle {
+                vertical_anchor: anchor,
+                underline: true,
+                ..Default::default()
+            },
+            runs: Vec::new(),
+            ..Default::default()
+        };
+
+        let bottom = parts_for(&decorated_elem(VerticalAnchor::Bottom));
+        assert_eq!(bottom.len(), 2, "both lines draw: {bottom:?}");
+        assert!(
+            (bottom[1].fy - (bottom[0].fy + bottom[0].fh)).abs() < 1e-4,
+            "bottom-anchored lines must form one contiguous block: {bottom:?}"
+        );
+        assert!(
+            ((bottom[1].fy + bottom[1].fh) - 0.92).abs() < 0.02 && bottom[0].fy > 0.3,
+            "the two-line block must sit together at the bottom: {bottom:?}"
+        );
+
+        let top = parts_for(&decorated_elem(VerticalAnchor::Top));
+        assert_eq!(top.len(), 2);
+        assert!(
+            (top[0].fy - 0.08).abs() < 0.02,
+            "top-anchored block must start at the top margin: {top:?}"
+        );
     }
 
     #[test]

@@ -38,7 +38,16 @@ extern "system" {
 /// reported failure. This uses the documented file-replacement API, but does
 /// not claim a broader crash-atomic guarantee than Windows documents.
 pub(super) fn replace_existing(target: &Path, replacement: &Path) -> io::Result<()> {
-    let backup = copy_to_unique_backup(target)?;
+    // Backup preparation runs before any replacement attempt, so a failure
+    // here needs no recovery state: drop the staged replacement instead of
+    // leaving an orphan sibling the caller never reports.
+    let backup = match copy_to_unique_backup(target) {
+        Ok(backup) => backup,
+        Err(error) => {
+            let _ = fs::remove_file(replacement);
+            return Err(error);
+        }
+    };
     match call_replace_file(target, replacement, None) {
         Ok(()) => {
             // A stale snapshot is safer than returning failure after commit.
@@ -251,10 +260,11 @@ fn copy_to_unique_backup(target: &Path) -> io::Result<PathBuf> {
 
 fn unique_backup_path(target: &Path) -> io::Result<PathBuf> {
     let parent = target.parent().unwrap_or_else(|| Path::new("."));
-    let name = target
+    // Keep the candidate short and independent of the destination basename,
+    // which may itself be near the 255-byte component limit.
+    target
         .file_name()
-        .ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "destination has no file name"))?
-        .to_string_lossy();
+        .ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "destination has no file name"))?;
 
     for _ in 0..32 {
         let count = BACKUP_COUNTER.fetch_add(1, Ordering::Relaxed);
@@ -263,7 +273,7 @@ fn unique_backup_path(target: &Path) -> io::Result<PathBuf> {
             .unwrap_or_default()
             .as_nanos();
         let candidate = parent.join(format!(
-            ".{name}.{}.{}.{}.loom-backup",
+            ".loom-backup-{}-{}-{}",
             std::process::id(),
             count,
             now

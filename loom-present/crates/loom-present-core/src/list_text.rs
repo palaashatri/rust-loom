@@ -116,8 +116,18 @@ pub fn prefix_runs_for_paragraphs(
                 paras.push(Vec::new());
             }
             if !part.is_empty() {
-                let mut piece = run.clone();
-                piece.text = part.to_string();
+                // Build from `part` + style fields only: cloning `run` would
+                // copy its full (possibly merged, multiline) text per piece.
+                let piece = crate::StyledTextRun {
+                    text: part.to_string(),
+                    font_family: run.font_family.clone(),
+                    font_size_pt: run.font_size_pt,
+                    bold: run.bold,
+                    italic: run.italic,
+                    underline: run.underline,
+                    strikethrough: run.strikethrough,
+                    color: run.color.clone(),
+                };
                 paras.last_mut().expect("non-empty paragraphs").push(piece);
             }
         }

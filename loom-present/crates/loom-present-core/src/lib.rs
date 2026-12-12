@@ -1058,7 +1058,7 @@ impl PresentationDocument {
         self.slides.iter().map(|s| s.elements.len()).sum()
     }
 
-    /// Searches speaker notes across all slides for a query string, returning (slide_index, slide_title).
+    /// Searches speaker notes for a query, returning (slide_index, slide_title).
     pub fn search_speaker_notes(&self, query: &str, case_sensitive: bool) -> Vec<(usize, String)> {
         let q = if case_sensitive {
             query.to_string()

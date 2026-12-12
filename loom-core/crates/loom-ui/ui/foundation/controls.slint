@@ -286,7 +286,8 @@ export component LoomTextField inherits VerticalLayout {
     // character would land in front of the first one.
     public function focus-input() {
         input.focus();
-        input.set-selection-offsets(input.text.character-count, input.text.character-count);
+        input.select-all();
+        input.clear-selection();
     }
     /// Focus the field and place the caret at the given UTF-8 byte offset.
     public function focus-at(byte-offset: int) {
@@ -377,7 +378,7 @@ export component LoomSearchField inherits VerticalLayout {
     in property <bool> enabled: true;
     out property <length> clear-button-width: clear-btn.width;
     callback edited(string);
-    public function focus-input() { input.focus(); input.set-selection-offsets(input.text.character-count, input.text.character-count); }
+    public function focus-input() { input.focus(); input.select-all(); input.clear-selection(); }
 
     spacing: Theme.tokens.space.xs;
     horizontal-stretch: 1;

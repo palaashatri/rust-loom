@@ -79,3 +79,42 @@ export component LocalMenuAlignProbeWindow inherits Window {
         open-index <=> root.open-index;
     }
 }
+
+/// Fourteen menus, for pinning that the popup still opens under its button
+/// past the first twelve measured labels (index 13 exercises the fallback
+/// that used the fixed token pitch).
+export component LocalMenuManyProbeWindow inherits Window {
+    title: "Local menu many probe";
+    width: 1600px;
+    height: 300px;
+    background: Theme.palette().canvas;
+
+    in-out property <int> open-index: -1;
+
+    property <[string]> many-labels: ["File", "Edit", "View", "Go", "Help", "Tools", "Window", "Format", "Insert", "Slide", "Table", "Chart", "Notes", "Last"];
+
+    LocalMenuBar {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: 36px;
+        labels: root.many-labels;
+        open-index <=> root.open-index;
+    }
+
+    LocalMenuPopup {
+        x: 0px;
+        y: 36px;
+        width: parent.width;
+        height: parent.height - 36px;
+        leading-pad: Theme.tokens.space.sm;
+        labels: root.many-labels;
+        items: [
+            { menu_index: 0, label: "Item0", command_id: "m.0", shortcut: "", enabled: true, checked: false, checkable: false, separator: false },
+            { menu_index: 12, label: "Item12", command_id: "m.12", shortcut: "", enabled: true, checked: false, checkable: false, separator: false },
+            { menu_index: 13, label: "LastItem", command_id: "m.13", shortcut: "", enabled: true, checked: false, checkable: false, separator: false },
+        ];
+        open-index <=> root.open-index;
+        selected-index: -1;
+    }
+}

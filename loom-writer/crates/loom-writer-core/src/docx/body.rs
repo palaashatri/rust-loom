@@ -21,6 +21,22 @@ use crate::{
     TABLE_CELL_BASE_FONT_SIZE_PT,
 };
 
+/// `bookmarkStart`/`bookmarkEnd` pairs for bookmarks targeting `block_id`,
+/// at the paragraph start (the model destination granularity is the block).
+/// Ids follow the sorted bookmark order, so output stays deterministic.
+fn bookmark_elements(doc: &WriterDocument, block_id: u64) -> String {
+    let mut xml = String::new();
+    for (id, (name, target)) in doc.bookmarks.iter().enumerate() {
+        if *target == block_id {
+            xml.push_str(&format!(
+                "<w:bookmarkStart w:id=\"{id}\" w:name=\"{}\"/><w:bookmarkEnd w:id=\"{id}\"/>",
+                xml::attr(name)
+            ));
+        }
+    }
+    xml
+}
+
 /// The body part plus what the numbering part needs to know about it.
 pub(super) struct Body {
     pub xml: String,
@@ -231,7 +247,11 @@ pub(super) fn build(
                 && revision.boundary_kind == RevisionBoundaryKind::ParagraphMark
                 && revision.anchor.block_id == block.id
         }) {
-            xml.push_str(&deleted_paragraph_mark_xml(block, revision));
+            xml.push_str(&deleted_paragraph_mark_xml(
+                block,
+                revision,
+                &hyperlink_export,
+            ));
             previous_numbered_marker = None;
             continue;
         }
@@ -372,6 +392,7 @@ pub(super) fn build(
             &paragraph_marks,
             paragraph_format,
         ));
+        xml.push_str(&bookmark_elements(doc, block.id));
         xml.push_str(&paragraph_content(
             block,
             index,
@@ -998,11 +1019,44 @@ fn rich_block_text_slice(block: &RichBlock, range: std::ops::Range<usize>) -> Ri
     slice
 }
 
-fn deleted_paragraph_mark_xml(block: &RichBlock, revision: &RevisionRecord) -> String {
+/// The plan's segments clipped to `range` of `block_id` and rebased to
+/// range-local offsets, for a reconstructed slice of a merged block.
+fn clipped_hyperlinks(
+    plan: &HyperlinkExport,
+    block_id: u64,
+    range: std::ops::Range<usize>,
+) -> HyperlinkExport {
+    HyperlinkExport {
+        segments: plan
+            .segments
+            .iter()
+            .filter(|segment| {
+                segment.block_id == block_id
+                    && segment.end > range.start
+                    && segment.start < range.end
+            })
+            .map(|segment| super::hyperlink_export::Segment {
+                block_id,
+                start: segment.start.max(range.start) - range.start,
+                end: segment.end.min(range.end) - range.start,
+                open_tag: segment.open_tag.clone(),
+            })
+            .collect(),
+        rels: plan.rels.clone(),
+    }
+}
+
+fn deleted_paragraph_mark_xml(
+    block: &RichBlock,
+    revision: &RevisionRecord,
+    hyperlinks: &HyperlinkExport,
+) -> String {
     let split = revision.anchor.start;
     let text = block.text.as_str();
     let first = rich_block_text_slice(block, 0..split);
     let second = rich_block_text_slice(block, split..text.len());
+    let first_links = clipped_hyperlinks(hyperlinks, block.id, 0..split);
+    let second_links = clipped_hyperlinks(hyperlinks, block.id, split..text.len());
     let deleted_payload = revision
         .before
         .as_ref()
@@ -1023,7 +1077,7 @@ fn deleted_paragraph_mark_xml(block: &RichBlock, revision: &RevisionRecord) -> S
         ParagraphContentSources {
             anchors: &[],
             footnotes: &[],
-            hyperlinks: &HyperlinkExport::default(),
+            hyperlinks: &first_links,
         },
         &[],
         &[],
@@ -1046,7 +1100,7 @@ fn deleted_paragraph_mark_xml(block: &RichBlock, revision: &RevisionRecord) -> S
         ParagraphContentSources {
             anchors: &[],
             footnotes: &[],
-            hyperlinks: &HyperlinkExport::default(),
+            hyperlinks: &second_links,
         },
         &[],
         &[],

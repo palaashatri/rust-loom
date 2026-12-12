@@ -79,10 +79,9 @@ export component WriterToolbarMenu inherits Rectangle {
             { id: "view.zoom_fit_width", label: "Fit Width", shortcut: "", checked: false, checkable: false, enabled: root.view-width > 48px && root.page-width-pt > 0.0 },
             { id: "view.zoom_fit_page", label: "Fit Page", shortcut: "", checked: false, checkable: false, enabled: root.view-width > 48px && root.view-height > 48px && root.page-width-pt > 0.0 && root.page-height-pt > 0.0 },
             { id: "view.two_up", label: "Two-Up (Facing Pages)", shortcut: "", checked: WriterFormatState.two-up-pages, checkable: true, enabled: true },
-            // Informational only: how large the page is actually shown, so
-            // the percentages above are never read as actual size (#111).
-            // Kept last so Zoom In stays the first row for keyboard users.
-            { id: "view.zoom_info", label: "\{root.physical-percent}% of actual size · \{Math.floor(root.rendered-width-tenths / 10)}.\{Math.mod(root.rendered-width-tenths, 10)} × \{Math.floor(root.rendered-height-tenths / 10)}.\{Math.mod(root.rendered-height-tenths, 10)} in", shortcut: "", checked: false, checkable: false, enabled: false },
+            // The physical-size information row is rendered below the
+            // selectable rows instead of as one of them (see items layout),
+            // so keyboard navigation never lands on it.
         ]
         : root.kind == 3 ? [
             { id: "insert.page_break", label: "Page Break", shortcut: root.primary-mod + "+Enter", checked: false, checkable: false, enabled: true },
@@ -240,6 +239,22 @@ export component WriterToolbarMenu inherits Rectangle {
                         selected: idx == root.selected;
                         pointer-hovered => { root.selected = idx; }
                         activated => { root.command(row.id); }
+                    }
+                    // Informational only (#111): how large the page is
+                    // actually shown, outside the selectable command rows.
+                    if root.kind == 2 : HorizontalLayout {
+                        height: Theme.scaled-control-height;
+                        padding-left: Theme.rtl ? Theme.tokens.space.md : Theme.tokens.space.md + Theme.tokens.metrics.icon-size + Theme.tokens.space.sm;
+                        padding-right: Theme.rtl ? Theme.tokens.space.md + Theme.tokens.metrics.icon-size + Theme.tokens.space.sm : Theme.tokens.space.md;
+                        zoom-info-text := Text {
+                            text: "\{root.physical-percent}% of actual size · \{Math.floor(root.rendered-width-tenths / 10)}.\{Math.mod(root.rendered-width-tenths, 10)} × \{Math.floor(root.rendered-height-tenths / 10)}.\{Math.mod(root.rendered-height-tenths, 10)} in";
+                            font-size: Theme.type.body;
+                            font-weight: 500;
+                            color: Theme.palette().ink-disabled;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            accessible-label: self.text;
+                        }
                     }
                 }
             }
