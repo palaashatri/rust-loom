@@ -32,6 +32,7 @@ qa_records = [
   "docs/qa/linux-2026-11-07/README.md",
   "docs/qa/macos-2026-11-28/README.md",
   "docs/qa/linux-2026-12-08/README.md",
+  "docs/qa/linux-2026-12-12/README.md",
 ]
 exceptions = [
   ".agents/skills/linux-desktop-input/SKILL.md",

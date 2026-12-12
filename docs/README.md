@@ -35,5 +35,6 @@ Open only the named section needed to establish an original finding, owner grant
 | [Linux QA, Nov 07](qa/linux-2026-11-07/README.md) | Dated Linux desktop QA run record |
 | [macOS Native UI & Logo Audit, Nov 28](qa/macos-2026-11-28/README.md) | Dated macOS 27.2.1 Design Bible, logo, and Apple iWork 14.5 comparison record |
 | [Linux hostile review, Dec 08](qa/linux-2026-12-08/README.md) | Dated Linux (Xvfb) hostile functional/UI review of all eight applications; findings filed as GitHub issues |
+| [Linux hostile review, Dec 12](qa/linux-2026-12-12/README.md) | Second Linux hostile review after 94 commits: Dec 08 fixes rechecked, new findings filed as GitHub issues |
 
 Migration evidence is in `.work/docs-split-20261027/`: the pre-split source snapshot, exact line-range hashes, final file hashes, caller/link checks and focused governance outputs. Ignored evidence is not a second authority.
