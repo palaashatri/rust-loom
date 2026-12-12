@@ -2,6 +2,20 @@
 //! atomic file writes via unique temporary files, directory syncing, timestamp-aware
 //! autosave management, failure injection, and append-only recovery journaling with
 //! torn-tail self-healing and interior corruption detection.
+//!
+//! # `atomic_write` destination semantics
+//!
+//! The destination path is resolved before staging, so a save never silently
+//! changes what the caller's path points at:
+//!
+//! | Destination | Semantics |
+//! |---|---|
+//! | Symlink (chain, relative, or dangling) | The final target is resolved manually (up to 40 hops, so loops and dangling links are handled without `canonicalize`). The temporary file is staged in the *target's* directory and renamed over the target; the symlink itself survives pointing at the updated content. A dangling link creates its target, creating the target's parent directories if needed (this crate has always created missing parent directories). A loop beyond 40 hops fails with [`StorageError::UnsafePath`]. |
+//! | Existing regular file | On Unix the existing mode bits (`mode & 0o7777`, including setuid/sticky) are copied onto the staged file after its bytes are written and before it is synced and renamed, so a `0600` file stays private. On Windows the existing file is replaced through `ReplaceFileW`. A brand-new file keeps the default `0666 & umask` mode. |
+//! | Hard-linked file (`nlink > 1`) | A rename would split the link group (other names would keep the old inode). Instead the file is rewritten in place (truncate, write, sync), preserving the inode so every name sees the new content. Crash safety is degraded for this case only: a crash or power loss mid-write can leave the file empty or partial, unlike the staged rename path. |
+//! | Read-only existing file | Refused with an I/O error before any staging or mutation (Unix: no write bits set; Windows: read-only attribute). |
+//! | Non-regular destination (directory, device such as `/dev/null` or `/dev/stdout`, FIFO, socket, or a symlink resolving to one) | Refused with [`StorageError::UnsafePath`] before staging. A device or FIFO is never renamed over. |
+//! | Ownership / timestamps | Ownership (`chown`) is not attempted: a renamed-over file is owned by the process's effective uid/gid and may differ from the replaced file's owner. `atime`/`mtime` update naturally from the write. |
 
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
@@ -137,35 +151,50 @@ fn active_fail_point() -> Option<FailPoint> {
     FAIL_POINT.with(|cell| cell.get())
 }
 
-/// Writes `data` through a same-directory temporary file, then replaces `path` after syncing the file.
+/// Writes `data` to `path`, preserving the destination's identity.
+///
+/// The final destination is resolved first (see the crate-level semantics
+/// table): a symlink destination is followed to its ultimate target and the
+/// link itself is left in place, permissions of an existing regular file are
+/// carried onto the replacement, a hard-linked file is rewritten in place so
+/// its link group keeps sharing one inode, and a non-regular destination
+/// (directory, device, FIFO, socket) is refused rather than replaced.
 ///
 /// On Windows, an existing destination is replaced through the recoverable replacement path.
 ///
 /// # Errors
-/// Returns an error if creating the parent or temporary file, writing or syncing the data, or replacing the destination fails.
+/// Returns an error if resolving the destination, creating the (target's)
+/// parent or temporary file, writing or syncing the data, or replacing the
+/// destination fails, if the destination is read-only, if it is not a regular
+/// file, or if symlink resolution loops.
 pub fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {
-    let parent = path
-        .parent()
-        .ok_or_else(|| StorageError::UnsafePath(path.display().to_string()))?;
-    fs::create_dir_all(parent)?;
-
-    if path.exists() {
-        let meta = fs::metadata(path)?;
-        if meta.permissions().readonly() {
-            return Err(StorageError::Io(format!(
-                "destination '{}' is read-only",
-                path.display()
-            )));
-        }
-    }
-
-    check_fail_point(FailPoint::BeforeTempCreate)?;
-
     // The destination must name a file, but the staging name stays short
     // and independent of it: a 240-byte destination basename would push a
     // derived staging name past the 255-byte component limit.
     path.file_name()
         .ok_or_else(|| StorageError::UnsafePath(path.display().to_string()))?;
+
+    let final_path = resolve_final_path(path)?;
+    let parent = final_path
+        .parent()
+        .ok_or_else(|| StorageError::UnsafePath(final_path.display().to_string()))?;
+    // Preserve this crate's long-standing behaviour of creating missing
+    // parent directories — now for the *target's* parent, so writing through
+    // a dangling symlink creates the target (and its directories).
+    fs::create_dir_all(parent)?;
+
+    let existing = existing_destination(&final_path, path)?;
+
+    check_fail_point(FailPoint::BeforeTempCreate)?;
+
+    // A rename would split a hard-link group: every other name would keep
+    // the old inode and content. Rewrite in place instead (documented
+    // crash-safety trade-off in the crate docs).
+    if let Some(existing) = &existing {
+        if existing.hard_links > 1 {
+            return write_in_place(&final_path, data);
+        }
+    }
 
     let count = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     let pid = std::process::id();
@@ -175,6 +204,7 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {
         .as_nanos();
     let tmp_name = format!(".loom-tmp-{pid}-{count}-{now}");
     let tmp_path = parent.join(tmp_name);
+    let existing_mode = existing.as_ref().and_then(|dest| dest.mode);
 
     // Write and sync the temporary file first. On any failure (including a
     // full volume mid-write) remove the temporary sibling so no orphan is
@@ -184,6 +214,11 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {
         check_fail_point(FailPoint::DuringWrite)?;
         file.write_all(data)?;
         file.flush()?;
+        // Carry the replaced file's mode onto the stage after writing (so a
+        // write cannot clear setuid bits) and before sync/rename.
+        if let Some(mode) = existing_mode {
+            apply_mode(&file, mode)?;
+        }
         check_fail_point(FailPoint::BeforeSync)?;
         file.sync_all()?;
         Ok(())
@@ -198,35 +233,197 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {
         return Err(error);
     }
 
+    // Re-check right before committing: if the destination was swapped for a
+    // symlink or a non-regular file since resolution, renaming would replace
+    // that entry instead of the file we resolved. Abort rather than do so.
+    if let Ok(meta) = fs::symlink_metadata(&final_path) {
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(StorageError::UnsafePath(format!(
+                "destination '{}' changed to a non-regular file during write",
+                final_path.display()
+            )));
+        }
+    }
+
     #[cfg(windows)]
-    if path.exists() {
+    if final_path.exists() {
         // ReplaceFileW keeps the existing target recoverable until replacement
         // succeeds. Its backup path is in the same directory and volume.
         // Replacement/restore failures retain the recovery files for manual
         // recovery; a backup-preparation failure removes the stage inside
         // `replace_existing` before any replacement was attempted.
-        windows_replace::replace_existing(path, &tmp_path)?;
+        windows_replace::replace_existing(&final_path, &tmp_path)?;
     } else {
         // A newly created target has nothing to preserve. Rename fails rather
         // than overwriting if another process creates it after the exists check.
-        if let Err(error) = fs::rename(&tmp_path, path) {
+        if let Err(error) = fs::rename(&tmp_path, &final_path) {
             let _ = fs::remove_file(&tmp_path);
             return Err(error.into());
         }
     }
 
     #[cfg(not(windows))]
-    if let Err(error) = fs::rename(&tmp_path, path) {
+    if let Err(error) = fs::rename(&tmp_path, &final_path) {
         let _ = fs::remove_file(&tmp_path);
         return Err(error.into());
     }
 
-    // Durably sync directory on Unix
+    // Durably sync directory on Unix. An empty parent means the current
+    // directory; `File::open("")` would fail and the sync would be skipped.
     #[cfg(unix)]
     {
-        let _ = File::open(parent).and_then(|d| d.sync_all());
+        let sync_dir: &Path = if parent.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            parent
+        };
+        let _ = File::open(sync_dir).and_then(|d| d.sync_all());
     }
 
+    Ok(())
+}
+
+/// Maximum symlink hops followed while resolving a destination, matching the
+/// traditional `MAXSYMLINKS` limit; beyond it the chain is a loop.
+const MAX_SYMLINK_HOPS: usize = 40;
+
+/// Resolve `path` through any symlink chain to its final target path.
+///
+/// Unlike `fs::canonicalize`, this also works for dangling links: relative
+/// targets are joined onto the link's parent and missing components are left
+/// for the caller (and the OS) to handle. Symlinked *parent* components are
+/// not resolved — the OS collapses those identically for the staged sibling
+/// and the rename, which is all correctness here needs.
+fn resolve_final_path(path: &Path) -> Result<PathBuf> {
+    let mut current = path.to_path_buf();
+    let mut hops = 0_usize;
+    loop {
+        let meta = match fs::symlink_metadata(&current) {
+            Ok(meta) => meta,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(current);
+            }
+            Err(error) => return Err(error.into()),
+        };
+        if !meta.file_type().is_symlink() {
+            return Ok(current);
+        }
+        hops += 1;
+        if hops > MAX_SYMLINK_HOPS {
+            return Err(StorageError::UnsafePath(format!(
+                "too many levels of symbolic links resolving '{}'",
+                path.display()
+            )));
+        }
+        let target = fs::read_link(&current)?;
+        if target.as_os_str().is_empty() {
+            return Err(StorageError::UnsafePath(format!(
+                "symlink '{}' has an empty target",
+                current.display()
+            )));
+        }
+        current = if is_absolute_path(&target) {
+            target
+        } else {
+            match current.parent() {
+                Some(parent) => parent.join(target),
+                None => target,
+            }
+        };
+    }
+}
+
+/// Facts about an existing regular-file destination needed to preserve it.
+struct ExistingDest {
+    /// Unix mode bits (`mode & 0o7777`); `None` on non-Unix platforms.
+    mode: Option<u32>,
+    /// Number of hard links to the destination inode.
+    hard_links: u64,
+}
+
+/// Inspect the resolved destination: `Ok(None)` if it does not exist yet,
+/// an error if it is read-only or not a regular file.
+fn existing_destination(final_path: &Path, display_path: &Path) -> Result<Option<ExistingDest>> {
+    let meta = match fs::symlink_metadata(final_path) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err(StorageError::UnsafePath(format!(
+            "destination '{}' is not a regular file",
+            display_path.display()
+        )));
+    }
+    if meta.permissions().readonly() {
+        return Err(StorageError::Io(format!(
+            "destination '{}' is read-only",
+            final_path.display()
+        )));
+    }
+    Ok(Some(ExistingDest {
+        mode: dest_mode(&meta),
+        hard_links: existing_hard_link_count(final_path, &meta),
+    }))
+}
+
+#[cfg(unix)]
+fn dest_mode(meta: &fs::Metadata) -> Option<u32> {
+    use std::os::unix::fs::MetadataExt;
+    Some(meta.mode() & 0o7777)
+}
+
+#[cfg(not(unix))]
+fn dest_mode(_meta: &fs::Metadata) -> Option<u32> {
+    None
+}
+
+#[cfg(unix)]
+fn existing_hard_link_count(_path: &Path, meta: &fs::Metadata) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    meta.nlink()
+}
+
+#[cfg(windows)]
+fn existing_hard_link_count(path: &Path, _meta: &fs::Metadata) -> u64 {
+    u64::from(windows_replace::hard_link_count(path).unwrap_or(1))
+}
+
+#[cfg(not(any(unix, windows)))]
+fn existing_hard_link_count(_path: &Path, _meta: &fs::Metadata) -> u64 {
+    1
+}
+
+/// Copy preserved mode bits onto the staged file (Unix only; on Windows the
+/// destination is replaced via `ReplaceFileW` and read-only destinations are
+/// refused by [`existing_destination`] before staging).
+#[cfg(unix)]
+fn apply_mode(file: &File, mode: u32) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    file.set_permissions(fs::Permissions::from_mode(mode & 0o7777))?;
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn apply_mode(_file: &File, _mode: u32) -> Result<()> {
+    Ok(())
+}
+
+/// Rewrite a hard-linked destination in place so every name sharing its inode
+/// sees the new content. Injected failures are still checked before any
+/// mutation, but a real crash/power loss mid-write may leave the file empty
+/// or partial — the documented trade-off versus the staged rename path.
+fn write_in_place(path: &Path, data: &[u8]) -> Result<()> {
+    let mut file = OpenOptions::new().write(true).open(path)?;
+    check_fail_point(FailPoint::DuringWrite)?;
+    check_fail_point(FailPoint::BeforeRename)?;
+    file.set_len(0)?;
+    file.seek(SeekFrom::Start(0))?;
+    file.write_all(data)?;
+    file.flush()?;
+    check_fail_point(FailPoint::BeforeSync)?;
+    file.sync_all()?;
     Ok(())
 }
 
@@ -713,6 +910,246 @@ mod tests {
         assert_eq!(read_file(&p).unwrap(), b"payload");
         atomic_write(&p, b"again").unwrap();
         assert_eq!(read_file(&p).unwrap(), b"again");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_destination_is_preserved_and_target_updated() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let dir = temp_dir("symlink-preserved");
+        let real_dir = dir.join("real");
+        fs::create_dir_all(&real_dir).unwrap();
+        let target = real_dir.join("report.md");
+        fs::write(&target, b"old").unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o640)).unwrap();
+        let link = dir.join("link.md");
+        std::os::unix::fs::symlink("real/report.md", &link).unwrap();
+
+        atomic_write(&link, b"new").unwrap();
+
+        assert!(
+            fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "the symlink itself must survive"
+        );
+        assert_eq!(read_file(&target).unwrap(), b"new");
+        assert_eq!(read_file(&link).unwrap(), b"new");
+        assert_eq!(
+            fs::metadata(&target).unwrap().mode() & 0o7777,
+            0o640,
+            "the target's mode must be preserved through the symlink"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_chain_and_relative_links_across_directories_resolve() {
+        let dir = temp_dir("symlink-chain");
+        let real_dir = dir.join("real").join("deep");
+        fs::create_dir_all(&real_dir).unwrap();
+        let target = real_dir.join("doc.txt");
+        fs::write(&target, b"old").unwrap();
+        let link_dir = dir.join("links");
+        fs::create_dir_all(&link_dir).unwrap();
+        // link-a (in links/) -> ../real/deep/doc.txt; link-b (in dir/) -> links/link-a.
+        std::os::unix::fs::symlink("../real/deep/doc.txt", link_dir.join("link-a.txt")).unwrap();
+        std::os::unix::fs::symlink("links/link-a.txt", dir.join("link-b.txt")).unwrap();
+
+        atomic_write(&dir.join("link-b.txt"), b"new").unwrap();
+
+        assert!(fs::symlink_metadata(dir.join("link-b.txt"))
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert!(fs::symlink_metadata(link_dir.join("link-a.txt"))
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(read_file(&target).unwrap(), b"new");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dangling_symlink_creates_target_and_missing_parents() {
+        let dir = temp_dir("symlink-dangling");
+        let link = dir.join("link.md");
+        std::os::unix::fs::symlink("missing/sub/target.md", &link).unwrap();
+
+        atomic_write(&link, b"created").unwrap();
+
+        assert!(fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        let target = dir.join("missing").join("sub").join("target.md");
+        assert_eq!(read_file(&target).unwrap(), b"created");
+        assert_eq!(read_file(&link).unwrap(), b"created");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_loop_is_refused_without_touching_links() {
+        let dir = temp_dir("symlink-loop");
+        let a = dir.join("a.txt");
+        let b = dir.join("b.txt");
+        std::os::unix::fs::symlink("b.txt", &a).unwrap();
+        std::os::unix::fs::symlink("a.txt", &b).unwrap();
+
+        let error = atomic_write(&a, b"new").unwrap_err();
+        assert!(matches!(error, StorageError::UnsafePath(_)), "{error}");
+        assert!(fs::symlink_metadata(&a).unwrap().file_type().is_symlink());
+        assert!(fs::symlink_metadata(&b).unwrap().file_type().is_symlink());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn existing_file_mode_is_preserved_after_overwrite() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let dir = temp_dir("mode-preserved");
+        let path = dir.join("private.md");
+        fs::write(&path, b"secret").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+
+        atomic_write(&path, b"still-secret").unwrap();
+
+        assert_eq!(fs::metadata(&path).unwrap().mode() & 0o7777, 0o600);
+        assert_eq!(read_file(&path).unwrap(), b"still-secret");
+
+        // Special bits are part of the preserved mode: setuid + sticky + 0640.
+        let special = dir.join("special.md");
+        fs::write(&special, b"data").unwrap();
+        fs::set_permissions(&special, fs::Permissions::from_mode(0o5640)).unwrap();
+        atomic_write(&special, b"data2").unwrap();
+        assert_eq!(fs::metadata(&special).unwrap().mode() & 0o7777, 0o5640);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn readonly_destination_is_refused_and_left_intact() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp_dir("readonly-refused");
+        let path = dir.join("locked.md");
+        fs::write(&path, b"original").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o444)).unwrap();
+
+        let error = atomic_write(&path, b"overwrite").unwrap_err();
+        assert!(matches!(error, StorageError::Io(_)), "{error}");
+        assert_eq!(read_file(&path).unwrap(), b"original");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hardlinked_destination_keeps_one_inode_for_all_names() {
+        use std::os::unix::fs::MetadataExt;
+        let dir = temp_dir("hardlink-preserved");
+        let a = dir.join("a.txt");
+        let b = dir.join("b.txt");
+        fs::write(&a, b"old").unwrap();
+        fs::hard_link(&a, &b).unwrap();
+        let ino_before = fs::metadata(&a).unwrap().ino();
+
+        atomic_write(&a, b"new-content").unwrap();
+
+        assert_eq!(read_file(&a).unwrap(), b"new-content");
+        assert_eq!(
+            read_file(&b).unwrap(),
+            b"new-content",
+            "the other hard link must see the new content"
+        );
+        assert_eq!(fs::metadata(&a).unwrap().ino(), ino_before);
+        assert_eq!(fs::metadata(&b).unwrap().ino(), ino_before);
+        assert_eq!(fs::metadata(&a).unwrap().nlink(), 2);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hardlinked_target_written_through_symlink_stays_linked() {
+        use std::os::unix::fs::MetadataExt;
+        let dir = temp_dir("hardlink-through-symlink");
+        let target = dir.join("real.txt");
+        let other = dir.join("other.txt");
+        fs::write(&target, b"old").unwrap();
+        fs::hard_link(&target, &other).unwrap();
+        let ino_before = fs::metadata(&target).unwrap().ino();
+        let link = dir.join("link.txt");
+        std::os::unix::fs::symlink("real.txt", &link).unwrap();
+
+        atomic_write(&link, b"via-link").unwrap();
+
+        assert!(fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(read_file(&target).unwrap(), b"via-link");
+        assert_eq!(read_file(&other).unwrap(), b"via-link");
+        assert_eq!(fs::metadata(&target).unwrap().ino(), ino_before);
+        assert_eq!(fs::metadata(&other).unwrap().ino(), ino_before);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn non_regular_destinations_are_refused_not_replaced() {
+        let dir = temp_dir("non-regular-refused");
+        let subdir = dir.join("a-directory");
+        fs::create_dir_all(&subdir).unwrap();
+        fs::write(subdir.join("keep.txt"), b"keep").unwrap();
+
+        let error = atomic_write(&subdir, b"new").unwrap_err();
+        assert!(matches!(error, StorageError::UnsafePath(_)), "{error}");
+        assert!(subdir.is_dir());
+        assert_eq!(read_file(&subdir.join("keep.txt")).unwrap(), b"keep");
+
+        // A symlink to a directory resolves to the directory and is refused too.
+        let link = dir.join("dir-link");
+        std::os::unix::fs::symlink("a-directory", &link).unwrap();
+        let error = atomic_write(&link, b"new").unwrap_err();
+        assert!(matches!(error, StorageError::UnsafePath(_)), "{error}");
+        assert!(fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert!(subdir.is_dir());
+        let _ = fs::remove_dir_all(&dir);
+
+        // Device entries must never be renamed over, even by this test.
+        let dev_null = Path::new("/dev/null");
+        if dev_null.exists() {
+            let error = atomic_write(dev_null, b"new").unwrap_err();
+            assert!(matches!(error, StorageError::UnsafePath(_)), "{error}");
+            assert!(!fs::symlink_metadata(dev_null).unwrap().is_file());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn fifo_destination_is_refused_not_replaced() {
+        let dir = temp_dir("fifo-refused");
+        let fifo = dir.join("pipe");
+        let status = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .expect("run mkfifo");
+        assert!(status.success(), "mkfifo failed");
+        // Do not open the FIFO (that would block); symlink_metadata suffices.
+        let mode = {
+            use std::os::unix::fs::MetadataExt;
+            fs::symlink_metadata(&fifo).unwrap().mode()
+        };
+        assert_eq!(mode & 0o170000, 0o010000, "fixture must be a FIFO");
+
+        let error = atomic_write(&fifo, b"new").unwrap_err();
+        assert!(matches!(error, StorageError::UnsafePath(_)), "{error}");
         let _ = fs::remove_dir_all(&dir);
     }
 
