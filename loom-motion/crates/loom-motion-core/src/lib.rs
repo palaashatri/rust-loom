@@ -1310,24 +1310,35 @@ pub fn generate_audio_driven_keyframes(
     target_fps: f64,
     smoothing_factor: f32,
 ) -> Vec<AudioAmplitudeKeyframe> {
-    if samples.is_empty() || sample_rate == 0 || target_fps <= 0.0 {
+    if samples.is_empty() || sample_rate == 0 || !target_fps.is_finite() || target_fps <= 0.0 {
         return Vec::new();
     }
 
-    let samples_per_frame = (sample_rate as f64 / target_fps).round().max(1.0) as usize;
-    let num_frames = samples.len() / samples_per_frame;
+    // Window boundaries come from each frame index (`frame * sample_rate /
+    // fps`, rounded to the nearest sample), not from repeatedly advancing a
+    // rounded samples-per-frame count: at 8000 Hz / 60 fps the rounded step
+    // (133) drifts ~1.5 s by frame 36000 while window labels use exact
+    // `frame / fps` times. When the rate divides evenly the boundaries are
+    // identical to the old fixed-step result.
+    let sample_rate = f64::from(sample_rate);
+    let num_frames = (samples.len() as f64 * target_fps / sample_rate).floor() as usize;
     let mut keyframes = Vec::with_capacity(num_frames);
 
     let smooth = smoothing_factor.clamp(0.0, 0.95);
     let mut current_envelope = 0.0f32;
 
     for frame_idx in 0..num_frames {
-        let start = frame_idx * samples_per_frame;
-        let end = (start + samples_per_frame).min(samples.len());
-        let frame_samples = &samples[start..end];
+        let start = (frame_idx as f64 * sample_rate / target_fps).round() as usize;
+        let end = (((frame_idx + 1) as f64 * sample_rate / target_fps).round() as usize)
+            .min(samples.len());
+        let frame_samples = &samples[start.min(samples.len())..end.max(start.min(samples.len()))];
 
-        let sum_sq: f32 = frame_samples.iter().map(|s| s * s).sum();
-        let rms = (sum_sq / frame_samples.len() as f32).sqrt();
+        let rms = if frame_samples.is_empty() {
+            0.0
+        } else {
+            let sum_sq: f32 = frame_samples.iter().map(|s| s * s).sum();
+            (sum_sq / frame_samples.len() as f32).sqrt()
+        };
 
         // One-pole low-pass envelope smoothing
         current_envelope = current_envelope * smooth + rms * (1.0 - smooth);
@@ -1467,12 +1478,27 @@ pub fn step_particles(
     dt: f32,
     frame_index: u64,
 ) -> usize {
-    let dt = dt.max(0.0);
     let emit_count = if config.emission_rate.is_finite() && config.emission_rate > 0.0 && dt > 0.0 {
         (config.emission_rate * dt).round().max(0.0) as usize
     } else {
         0
     };
+    step_particles_with_births(particles, config, dt, frame_index, emit_count)
+}
+
+/// Like [`step_particles`] but spawns exactly `births` particles this step,
+/// so fixed-step samplers can derive births from cumulative emission at
+/// each absolute step instead of rounding `emission_rate * dt` per call
+/// (which drops fractional births or inflates the rate).
+pub(crate) fn step_particles_with_births(
+    particles: &mut Vec<Particle>,
+    config: &ParticleEmitterConfig,
+    dt: f32,
+    frame_index: u64,
+    births: usize,
+) -> usize {
+    let dt = dt.max(0.0);
+    let emit_count = births;
 
     let base_angle = config.direction_degrees.to_radians();
     let spread = config.spread_degrees.to_radians();
@@ -1571,57 +1597,6 @@ pub fn sample_layer_transform(layer: &MotionLayer, time_secs: f32) -> SampledTra
         scale: sample.scale,
         rotation_degrees: sample.rotation,
     }
-}
-
-/// Time remapping modes for looping source content.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TimeRemapMode {
-    /// Play once then hold last frame past duration.
-    #[default]
-    Hold,
-    /// Wrap modulo duration.
-    Loop,
-    /// Bounce back and forth across [0, duration].
-    PingPong,
-}
-
-/// Maps composition time to source time under a remap mode with speed multiplier.
-///
-/// Source time is `comp_time_seconds * speed`, then resolved by `mode` into
-/// `[0, source_duration_seconds]`. Returns an error unless `comp_time_seconds` is finite and
-/// non-negative and both `source_duration_seconds` and `speed` are finite and positive.
-pub fn remap_source_time(
-    comp_time_seconds: f64,
-    source_duration_seconds: f64,
-    speed: f64,
-    mode: TimeRemapMode,
-) -> Result<f64, String> {
-    if !source_duration_seconds.is_finite() || source_duration_seconds <= 0.0 {
-        return Err("source duration must be finite and greater than zero".into());
-    }
-    if !speed.is_finite() || speed <= 0.0 {
-        return Err("speed must be finite and greater than zero".into());
-    }
-    if !comp_time_seconds.is_finite() || comp_time_seconds < 0.0 {
-        return Err("composition time must be finite and non-negative".into());
-    }
-
-    let t_src = comp_time_seconds * speed;
-    Ok(match mode {
-        TimeRemapMode::Hold => t_src.clamp(0.0, source_duration_seconds),
-        TimeRemapMode::Loop => t_src % source_duration_seconds,
-        TimeRemapMode::PingPong => {
-            // Triangle wave over period 2*duration mapping into [0, duration].
-            let period = 2.0 * source_duration_seconds;
-            let phase = t_src % period;
-            if phase <= source_duration_seconds {
-                phase
-            } else {
-                period - phase
-            }
-        }
-    })
 }
 
 /// Composition-frame count needed to play `source_frames` exactly once at playback `speed`
@@ -2684,6 +2659,28 @@ mod tests {
 
         // Later frames during sine burst should have substantial amplitude
         assert!(keyframes[25].amplitude > 0.4);
+    }
+
+    #[test]
+    fn audio_envelope_windows_track_frame_index_at_nondividing_rates() {
+        // 8000 Hz at 60 fps: 133.33 samples/frame. A pulse in the final
+        // 100 samples (t >= 5.9875 s) belongs to the last frame window
+        // (frame 359, labelled 359/60 s); the old rounded-step windows
+        // ended at sample 47880 and missed it entirely.
+        let mut samples = vec![0.0f32; 48000];
+        samples[47900..48000].fill(1.0);
+
+        let keyframes = generate_audio_driven_keyframes(&samples, 8000, 60.0, 0.0);
+        assert_eq!(keyframes.len(), 360);
+        let last = keyframes.last().expect("last envelope frame");
+        assert!((last.time_seconds - 359.0 / 60.0).abs() < 1e-9);
+        // 100 of the window's 133 samples are loud: RMS = sqrt(100/133).
+        assert!(
+            last.amplitude > 0.8,
+            "final-window pulse must land in frame 359, got {}",
+            last.amplitude
+        );
+        assert!(keyframes[358].amplitude < 1e-6);
     }
 
     #[test]

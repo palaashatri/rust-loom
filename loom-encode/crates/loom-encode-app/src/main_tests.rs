@@ -560,6 +560,30 @@ mod tests {
         assert_eq!(ffmpeg_override_path(Some(std::ffi::OsStr::new(""))), None);
     }
 
+    /// Unique temp directory removed on drop, including assert panics.
+    struct IsolatedMediaDir(PathBuf);
+
+    impl IsolatedMediaDir {
+        fn new() -> Self {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let dir = std::env::temp_dir().join(format!(
+                "loom-encode-generated-{}-{nanos}",
+                std::process::id()
+            ));
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+    }
+
+    impl Drop for IsolatedMediaDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
     #[test]
     fn generated_media_encodes_through_start_queue_and_missing_input_fails_cleanly() {
         // UI-25: real generated media (lavfi) through the media-setup
@@ -574,9 +598,8 @@ mod tests {
             "readiness probe must report the ffmpeg version, got {:?}",
             backend.version
         );
-        let dir =
-            std::env::temp_dir().join(format!("loom-encode-generated-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let media_dir = IsolatedMediaDir::new();
+        let dir = media_dir.0.clone();
         let source = create_generated_video_fixture(&backend, &dir);
         let output = dir.join("generated-output.mp4");
 
@@ -699,7 +722,5 @@ mod tests {
             !missing_output.exists(),
             "missing-input job must not claim an output file"
         );
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -54,7 +54,10 @@ export component VideoTimeline inherits Rectangle {
     background: Theme.palette().surface-sunken;
     clip: true;
 
-    property <float> visible-duration: max(0.01, root.timeline-duration / max(1.0, root.zoom-level));
+    // One visible-duration policy, mirrored by timeline_viewport.rs
+    // (MIN_VISIBLE_DURATION): zoom clamped to the UI range, 0.01 s floor,
+    // never more than the duration itself, zero for an empty timeline.
+    property <float> visible-duration: root.timeline-duration > 0.0 ? min(root.timeline-duration, max(0.01, root.timeline-duration / min(16.0, max(1.0, root.zoom-level)))) : 0.0;
     property <float> max-scroll-offset: max(0.0, root.timeline-duration - root.visible-duration);
     // Scrollbar thumb share of the header slider track: the visible window
     // over the whole duration, clamped (mirrored by the thumb_fraction test
@@ -326,7 +329,13 @@ export component VideoTimeline inherits Rectangle {
                         property <float> clip-right-fraction: (root.clip-starts[clip-index] + root.clip-durations[clip-index] - root.scroll-offset) / root.visible-duration;
                         visible: index == 0 && self.clip-right-fraction > 0.0 && self.clip-left-fraction < 1.0;
                         property <length> clip-start-x: max(0px, parent.width * self.clip-left-fraction);
-                        property <length> clip-render-width: max(0px, min(parent.width * self.clip-right-fraction, parent.width) - self.clip-start-x - 3px);
+                        // Short clips keep a minimum visual/hit width (the
+                        // pre-viewport component's 56px body) so the two
+                        // 9px trim handles always leave a move area between
+                        // them; this widens only the painted card, never the
+                        // clip's actual time bounds, and never past the lane.
+                        property <length> clip-min-width: min(56px, max(0px, parent.width - self.clip-start-x - 3px));
+                        property <length> clip-render-width: max(self.clip-min-width, max(0px, min(parent.width * self.clip-right-fraction, parent.width) - self.clip-start-x - 3px));
                         property <color> fill-color: clip-index == root.active-clip-index ? Theme.palette().content-accent : clip-touch.has-hover ? Theme.palette().content-accent-soft : Theme.palette().content-cool;
                         property <color> caption-ink: root.caption-ink(self.fill-color);
                         x: self.clip-start-x;

@@ -239,13 +239,17 @@ fn finite_or(value: f32, fallback: f32) -> f32 {
 }
 
 /// Normalizes a persisted emitter direction into the inspector slider's
-/// `[-180, 180)` range; the core engine accepts any finite angle, so
-/// hand-edited values such as `270` display as their equivalent `-90`.
+/// inclusive `[-180, 180]` range, preserving values already in range
+/// (notably the `+180` endpoint the slider itself can store); the core
+/// engine accepts any finite angle, so hand-edited values such as `270`
+/// display as their equivalent `-90`.
 fn normalize_degrees(value: f32, fallback: f32) -> f32 {
-    if value.is_finite() {
-        (value + 180.0).rem_euclid(360.0) - 180.0
-    } else {
+    if !value.is_finite() {
         fallback
+    } else if (-180.0..=180.0).contains(&value) {
+        value
+    } else {
+        (value + 180.0).rem_euclid(360.0) - 180.0
     }
 }
 
@@ -592,10 +596,13 @@ pub fn wire_procedural_callbacks(app: &MotionApp, state: &Rc<GuiState>) {
         let app_ref = app.as_weak();
         app.on_add_particle_emitter(move || {
             if let Some(app) = app_ref.upgrade() {
+                // Distinct key per creation (layer count grows each add),
+                // so consecutive adds are not coalesced into one undo step.
+                let next = state.current.borrow().len();
                 commit(
                     &app,
                     &state,
-                    "add-particle-emitter".to_string(),
+                    format!("add-particle-emitter:{next}"),
                     |doc| {
                         add_particle_emitter_layer(doc);
                         Ok(())
@@ -813,6 +820,18 @@ mod tests {
         assert_eq!(app.get_emitter_color_text().as_str(), "#b86f4b");
         assert!(!app.get_time_remap_enabled());
         assert_eq!(app.get_time_remap_mode(), 0);
+    }
+
+    #[test]
+    fn normalize_degrees_preserves_slider_endpoints() {
+        assert_eq!(normalize_degrees(180.0, 90.0), 180.0);
+        assert_eq!(normalize_degrees(-180.0, 90.0), -180.0);
+        assert_eq!(normalize_degrees(90.0, 0.0), 90.0);
+        // Out-of-range persisted angles still wrap to their equivalent.
+        assert_eq!(normalize_degrees(270.0, 90.0), -90.0);
+        assert_eq!(normalize_degrees(-270.0, 90.0), 90.0);
+        assert_eq!(normalize_degrees(f32::NAN, 90.0), 90.0);
+        assert_eq!(normalize_degrees(f32::INFINITY, 90.0), 90.0);
     }
 
     #[test]
@@ -1079,5 +1098,31 @@ mod tests {
             "#12abef",
             "invalid color text reverts on resync"
         );
+    }
+
+    #[test]
+    fn consecutive_emitter_adds_each_get_their_own_undo_step() {
+        loom_test_support::capture::set_platform();
+        let app = MotionApp::new().expect("create app");
+        let doc = document();
+        let base = doc.layers.len();
+        let state = wired_state(doc);
+        wire_procedural_callbacks(&app, &state);
+
+        app.invoke_add_particle_emitter();
+        app.invoke_add_particle_emitter();
+        assert_eq!(state.current.borrow().layers.len(), base + 2);
+
+        {
+            let mut current = state.current.borrow_mut();
+            assert!(state.history.borrow_mut().undo(&mut current));
+            assert_eq!(
+                current.layers.len(),
+                base + 1,
+                "one undo removes one emitter"
+            );
+            assert!(state.history.borrow_mut().undo(&mut current));
+            assert_eq!(current.layers.len(), base, "second undo removes the other");
+        }
     }
 }

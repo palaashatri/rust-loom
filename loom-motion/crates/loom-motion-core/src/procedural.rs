@@ -506,6 +506,57 @@ impl LayerTimeRemapSettings {
     }
 }
 
+/// Time remapping modes for looping source content.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TimeRemapMode {
+    /// Play once then hold last frame past duration.
+    #[default]
+    Hold,
+    /// Wrap modulo duration.
+    Loop,
+    /// Bounce back and forth across [0, duration].
+    PingPong,
+}
+
+/// Maps composition time to source time under a remap mode with speed multiplier.
+///
+/// Source time is `comp_time_seconds * speed`, then resolved by `mode` into
+/// `[0, source_duration_seconds]`. Returns an error unless `comp_time_seconds` is finite and
+/// non-negative and both `source_duration_seconds` and `speed` are finite and positive.
+pub fn remap_source_time(
+    comp_time_seconds: f64,
+    source_duration_seconds: f64,
+    speed: f64,
+    mode: TimeRemapMode,
+) -> Result<f64, String> {
+    if !source_duration_seconds.is_finite() || source_duration_seconds <= 0.0 {
+        return Err("source duration must be finite and greater than zero".into());
+    }
+    if !speed.is_finite() || speed <= 0.0 {
+        return Err("speed must be finite and greater than zero".into());
+    }
+    if !comp_time_seconds.is_finite() || comp_time_seconds < 0.0 {
+        return Err("composition time must be finite and non-negative".into());
+    }
+
+    let t_src = comp_time_seconds * speed;
+    Ok(match mode {
+        TimeRemapMode::Hold => t_src.clamp(0.0, source_duration_seconds),
+        TimeRemapMode::Loop => t_src % source_duration_seconds,
+        TimeRemapMode::PingPong => {
+            // Triangle wave over period 2*duration mapping into [0, duration].
+            let period = 2.0 * source_duration_seconds;
+            let phase = t_src % period;
+            if phase <= source_duration_seconds {
+                phase
+            } else {
+                period - phase
+            }
+        }
+    })
+}
+
 /// Maximum live particles one emitter layer may emit per frame. Sampled
 /// particles and SVG export both stop at this count.
 pub const MAX_PARTICLE_COUNT: usize = 2000;
@@ -659,12 +710,13 @@ impl LayerEmitterSettings {
     }
 
     /// Live particles at layer-local time `local_time_secs`, relative to
-    /// the layer origin. Deterministic: advances
-    /// [`crate::step_particles`] in fixed [`PARTICLE_STEP_SECS`] steps
-    /// from the start of the live window (particles older than one
-    /// lifetime are dead, so restarting there with absolute step
-    /// indices preserves every live particle exactly), folding `seed`
-    /// into each step index. Disabled settings, non-positive birth
+    /// the layer origin. Deterministic: advances the fixed
+    /// [`PARTICLE_STEP_SECS`] simulation with absolute step indices and
+    /// cumulative births, folding `seed` into each step index. The
+    /// replay may restart at the live window only while the particle
+    /// cap cannot bind; a binding cap replays from step 0 because
+    /// admission history before the window decides which newborns were
+    /// dropped. Disabled settings, non-positive birth
     /// rate/lifetime, and times before the first step yield no
     /// particles. The result never exceeds `max_particles` (clamped to
     /// [`MAX_PARTICLE_COUNT`]); newborn excess is dropped after each
@@ -690,21 +742,44 @@ impl LayerEmitterSettings {
         if config.life <= 0.0 || config.emission_rate <= 0.0 {
             return Vec::new();
         }
-        let steps_total = (f64::from(local_time_secs) / f64::from(PARTICLE_STEP_SECS) + 1e-9)
-            .floor()
-            .max(0.0) as u64;
+        // One consistent 60 Hz clock: multiply by exact 60 instead of
+        // dividing by the f32-rounded step, plus a small boundary
+        // tolerance for f32 timestamp representation error, so frame
+        // boundaries land on the correct step count.
+        let steps_total = (f64::from(local_time_secs) * 60.0 + 1e-3).floor().max(0.0) as u64;
         if steps_total == 0 {
             return Vec::new();
         }
-        let live_steps = (f64::from(config.life) / f64::from(PARTICLE_STEP_SECS)).ceil() as u64 + 2;
-        let start_step = steps_total.saturating_sub(live_steps);
+        let live_steps = (f64::from(config.life) * 60.0).ceil() as u64 + 2;
+        // Replaying only the live window from empty is exact only while
+        // the particle cap cannot bind: once it can, which newborns were
+        // dropped depends on the population before the window, so replay
+        // from step 0. The no-cap population bound is births over the
+        // live window, i.e. about rate * (life + a few steps).
+        let cap_can_bind = f64::from(config.emission_rate)
+            * (f64::from(config.life) + 3.0 * f64::from(PARTICLE_STEP_SECS))
+            + 1.0
+            > max_particles as f64;
+        let start_step = if cap_can_bind {
+            0
+        } else {
+            steps_total.saturating_sub(live_steps)
+        };
         let mut particles: Vec<crate::Particle> = Vec::new();
         for step in start_step..steps_total {
-            crate::step_particles(
+            // Births from cumulative emission at this absolute step, so
+            // fractional rates (15/s, 90/s at 60 Hz) emit at their rate
+            // instead of rounding per step; seeding stays absolute.
+            let rate = f64::from(config.emission_rate);
+            let step_secs = f64::from(PARTICLE_STEP_SECS);
+            let births = (rate * (step + 1) as f64 * step_secs).round()
+                - (rate * step as f64 * step_secs).round();
+            crate::step_particles_with_births(
                 &mut particles,
                 &config,
                 PARTICLE_STEP_SECS,
                 self.seed.wrapping_add(step),
+                births.max(0.0) as usize,
             );
             if particles.len() > max_particles {
                 particles.truncate(max_particles);
@@ -1073,6 +1148,79 @@ mod tests {
         let mut bad = settings.clone();
         bad.birth_rate = f32::NAN;
         assert!(bad.particles_at(1.0).is_empty());
+    }
+
+    #[test]
+    fn particle_clock_lands_on_frame_boundaries() {
+        let mut settings = emitter_layer(7).emitter;
+        settings.birth_rate = 60.0;
+        settings.lifetime_secs = 5.0;
+        settings.max_particles = 500;
+        for frame in 1..=4_u32 {
+            let at = settings.particles_at(frame as f32 / 60.0);
+            assert_eq!(at.len(), frame as usize, "frame {frame}");
+        }
+        assert_eq!(
+            settings.particles_at(1.0).len(),
+            60,
+            "one second is step 60"
+        );
+    }
+
+    #[test]
+    fn particle_fractional_rates_emit_at_configured_rate() {
+        let mut settings = emitter_layer(7).emitter;
+        settings.lifetime_secs = 5.0;
+        settings.max_particles = 500;
+        settings.birth_rate = 15.0;
+        assert_eq!(settings.particles_at(2.0).len(), 30, "15/s over 2 s");
+        settings.birth_rate = 90.0;
+        assert_eq!(settings.particles_at(2.0).len(), 180, "90/s over 2 s");
+    }
+
+    #[test]
+    fn particle_cap_replay_matches_full_history() {
+        // Rate 600/s with a 5 s life saturates the 500 cap; replaying
+        // only the live window from empty keeps different particles.
+        let mut settings = emitter_layer(7).emitter;
+        settings.birth_rate = 600.0;
+        settings.lifetime_secs = 5.0;
+        settings.max_particles = 500;
+        let sampled = settings.particles_at(6.0);
+        let config = settings.engine_config();
+        let mut particles: Vec<crate::Particle> = Vec::new();
+        for step in 0..360_u64 {
+            let rate = f64::from(config.emission_rate);
+            let step_secs = f64::from(PARTICLE_STEP_SECS);
+            let births = (rate * (step + 1) as f64 * step_secs).round()
+                - (rate * step as f64 * step_secs).round();
+            crate::step_particles_with_births(
+                &mut particles,
+                &config,
+                PARTICLE_STEP_SECS,
+                settings.seed.wrapping_add(step),
+                births.max(0.0) as usize,
+            );
+            particles.truncate(500);
+        }
+        let radius = finite_or(settings.size_px, 0.0).clamp(0.0, 128.0);
+        let expected: Vec<SampledParticle> = particles
+            .into_iter()
+            .filter_map(|particle| {
+                let opacity = if particle.max_life > 0.0 {
+                    (particle.life / particle.max_life).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                Some(SampledParticle {
+                    x: particle.x,
+                    y: particle.y,
+                    radius_px: radius,
+                    opacity,
+                })
+            })
+            .collect();
+        assert_eq!(sampled, expected);
     }
 
     fn remapped_layer() -> MotionLayer {

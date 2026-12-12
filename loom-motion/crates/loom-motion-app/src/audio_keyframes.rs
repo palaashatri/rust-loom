@@ -12,12 +12,25 @@ use loom_motion_core::{generate_audio_driven_keyframes, CompositionDocument};
 
 use crate::{initial_directory, refresh_motion, report_recovery, set_status, GuiState, MotionApp};
 
+/// Import budgets for the WAV path: a picked file is untrusted input, so
+/// its byte size, decoded sample count, and generated envelope size are
+/// capped before allocation (mirrors the repo import-cap rule).
+const MAX_WAV_BYTES: usize = 64 * 1024 * 1024;
+const MAX_DECODED_SAMPLES: usize = 16_777_216;
+const MAX_ENVELOPE_KEYFRAMES: usize = 100_000;
+
 /// Parses an uncompressed 16-bit PCM WAV (RIFF/WAVE) byte stream into mono
 /// samples in `[-1, 1]` plus the sample rate. Multi-channel files are
 /// downmixed by averaging channels. Compressed, float, and non-16-bit
 /// files are rejected with an error naming the unsupported encoding rather
 /// than being silently misinterpreted.
 pub fn parse_wav_pcm16(bytes: &[u8]) -> Result<(Vec<f32>, u32), String> {
+    if bytes.len() > MAX_WAV_BYTES {
+        return Err(format!(
+            "WAV file is {} bytes, exceeding the {MAX_WAV_BYTES}-byte limit for audio keyframe generation",
+            bytes.len()
+        ));
+    }
     if bytes.len() < 12 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
         return Err("not a WAV file (missing RIFF/WAVE header)".to_string());
     }
@@ -68,6 +81,11 @@ pub fn parse_wav_pcm16(bytes: &[u8]) -> Result<(Vec<f32>, u32), String> {
     let data = data.ok_or_else(|| "WAV file has no data chunk".to_string())?;
     let frame_bytes = 2 * channels as usize;
     let frames = data.len() / frame_bytes;
+    if frames > MAX_DECODED_SAMPLES {
+        return Err(format!(
+            "WAV file has {frames} samples, exceeding the {MAX_DECODED_SAMPLES}-sample limit for audio keyframe generation"
+        ));
+    }
     let mut samples = Vec::with_capacity(frames);
     for frame in 0..frames {
         let frame_start = frame * frame_bytes;
@@ -107,8 +125,25 @@ pub fn apply_audio_driven_keyframes(
     if !start_time.is_finite() || !layer_duration.is_finite() || layer_duration < 0.0 {
         return Err("active layer has an invalid time interval".to_string());
     }
-    let envelope =
-        generate_audio_driven_keyframes(samples, sample_rate, doc.frame_rate as f64, 0.3);
+    if sample_rate == 0 {
+        return Err("audio produced no keyframes (empty input or zero sample rate)".to_string());
+    }
+    // Bound the envelope before generating it: only frames up to the layer
+    // interval's end can ever be applied, so generate from that prefix of
+    // the samples, and reject when even that prefix would exceed the
+    // keyframe budget (e.g. a 1 Hz file whose nominal envelope is tens of
+    // millions of entries for a layer that accepts hundreds).
+    let fps = f64::from(doc.frame_rate);
+    let layer_end_seconds = f64::from(start_time) + f64::from(layer_duration);
+    let relevant_end = (layer_end_seconds * f64::from(sample_rate)).ceil() as usize;
+    let relevant = &samples[..relevant_end.min(samples.len())];
+    let estimated_frames = (relevant.len() as f64 * fps / f64::from(sample_rate)) as usize;
+    if estimated_frames > MAX_ENVELOPE_KEYFRAMES {
+        return Err(format!(
+            "audio would produce {estimated_frames} envelope keyframes for the active layer interval, exceeding the {MAX_ENVELOPE_KEYFRAMES}-keyframe limit; trim the audio or lengthen the layer"
+        ));
+    }
+    let envelope = generate_audio_driven_keyframes(relevant, sample_rate, fps, 0.3);
     if envelope.is_empty() {
         return Err("audio produced no keyframes (empty input or zero sample rate)".to_string());
     }
@@ -154,6 +189,19 @@ pub(crate) fn run_generate_audio_keyframes_dialog(app: &MotionApp, state: &GuiSt
             return;
         }
     };
+    if let Ok(metadata) = std::fs::metadata(&path) {
+        if metadata.len() > MAX_WAV_BYTES as u64 {
+            set_status(
+                app,
+                format!(
+                    "Audio keyframes failed: '{}' is {} bytes, exceeding the {MAX_WAV_BYTES}-byte limit",
+                    path.display(),
+                    metadata.len()
+                ),
+            );
+            return;
+        }
+    }
     let bytes = match std::fs::read(&path) {
         Ok(bytes) => bytes,
         Err(error) => {
@@ -174,6 +222,10 @@ pub(crate) fn run_generate_audio_keyframes_dialog(app: &MotionApp, state: &GuiSt
     let mut updated = state.current.borrow().clone();
     match apply_audio_driven_keyframes(&mut updated, &samples, sample_rate) {
         Ok(applied) => {
+            // Each generation is a discrete command, not a drag: break
+            // coalescing so a second generation snapshots the result of
+            // the first and stays independently undoable.
+            state.history.borrow_mut().break_coalescing();
             state.checkpoint("audio-keyframes");
             *state.current.borrow_mut() = updated;
             refresh_motion(app, state);
@@ -301,5 +353,46 @@ mod tests {
             apply_audio_driven_keyframes(&mut doc, &[], 1000).expect_err("empty audio must fail");
         assert!(error.contains("no keyframes"), "unexpected error: {error}");
         assert!(doc.layers[0].scale_keys.is_empty());
+    }
+
+    #[test]
+    fn wav_import_budgets_reject_oversized_inputs_before_allocation() {
+        let error = parse_wav_pcm16(&vec![0u8; MAX_WAV_BYTES + 1])
+            .expect_err("file over the byte budget must fail");
+        assert!(error.contains("exceeding"), "unexpected error: {error}");
+
+        // 200k samples at 1 Hz / 60 fps would nominally produce 12M
+        // envelope frames for a 2000 s layer: reject by budget, cheaply.
+        let mut doc = CompositionDocument::new("budget", "Budget");
+        doc.frame_rate = 60.0;
+        let mut layer = MotionLayer::new("layer", "Layer", "VectorShape");
+        layer.duration = 2000.0;
+        doc.add_layer(layer);
+        let error = apply_audio_driven_keyframes(&mut doc, &vec![0.5f32; 200_000], 1)
+            .expect_err("envelope over the keyframe budget must fail");
+        assert!(
+            error.contains("envelope keyframes") && error.contains("exceeding"),
+            "unexpected error: {error}"
+        );
+        assert!(doc.layers[0].scale_keys.is_empty());
+    }
+
+    #[test]
+    fn long_audio_is_bounded_to_the_layer_interval_before_generation() {
+        let mut doc = CompositionDocument::new("prefix", "Prefix");
+        doc.frame_rate = 10.0;
+        let mut layer = MotionLayer::new("layer", "Layer", "VectorShape");
+        layer.duration = 1.0;
+        doc.add_layer(layer);
+
+        // 100 s of audio at 1000 Hz for a 1 s layer: only the first
+        // second's samples are enveloped, yielding the 10 layer frames.
+        let mut samples = vec![0.0f32; 500];
+        samples.extend(std::iter::repeat_n(0.9f32, 500));
+        samples.extend(std::iter::repeat_n(0.9f32, 99_000));
+        let applied =
+            apply_audio_driven_keyframes(&mut doc, &samples, 1000).expect("apply bounded audio");
+        assert_eq!(applied, 10);
+        assert_eq!(doc.layers[0].scale_keys.len(), 10);
     }
 }
