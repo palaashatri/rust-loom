@@ -671,8 +671,11 @@ fn filter_panel_readback_and_live_edit_undo_as_one_drag_gesture() {
     );
     let composite_r2 = state.session.borrow().canvas.composite().unwrap();
 
-    // One drag: two ticks, exactly one undo step back to the stored spec.
+    // One drag: a no-op first tick at the stored value, then two changed
+    // ticks, exactly one undo step back to the stored spec. The no-op tick
+    // must not consume the drag's checkpoint eligibility.
     studio.invoke_slider_drag_started();
+    studio.invoke_filter_blur_changed(2.0);
     studio.invoke_filter_blur_changed(5.0);
     studio.invoke_filter_blur_changed(7.0);
     studio.invoke_slider_drag_ended();
@@ -860,6 +863,21 @@ fn filter_panel_edit_covers_sharpen_vignette_and_noise() {
             "invalid seed {bad:?} reverts the display"
         );
     }
+
+    // Escape (cancel) after typing over the seed restores the stored
+    // seed text with no spec mutation.
+    studio.set_grain_seed_text("9".into());
+    studio.invoke_filter_grain_seed_cancelled();
+    assert_eq!(
+        studio.get_grain_seed_text(),
+        "42",
+        "cancelled seed edit must restore the stored seed display"
+    );
+    assert_eq!(
+        spec_at(&state, 3),
+        FilterSpec::noise(0.5, true, 42),
+        "cancelled seed edit must not change the spec"
+    );
 
     // Radius slider against a noise entry is likewise a no-op.
     studio.invoke_filter_sharpen_radius_changed(9.0);

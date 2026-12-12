@@ -1,23 +1,44 @@
 //! TIFF/DNG Deflate (Compression=8 Adobe Deflate, 32946 Deflate): each
 //! strip/tile is an independent zlib stream. Pure-Rust inflate via `flate2`.
 
-use std::io::Read;
+use flate2::{Decompress, FlushDecompress, Status};
 
-/// Inflates one zlib stream, requiring exactly `expected` output bytes.
-/// A raw-DEFLATE fallback tolerates writers that omitted the zlib wrapper.
+/// Inflates one zlib stream, requiring exactly `expected` output bytes and
+/// stream completion (`Status::StreamEnd`, which for zlib also verifies the
+/// Adler-32). A stream that produces all expected bytes but is truncated
+/// before its trailer therefore errors instead of importing. A raw-DEFLATE
+/// fallback tolerates writers that omitted the zlib wrapper.
 pub(super) fn inflate_zlib(data: &[u8], expected: usize, ctx: &str) -> Result<Vec<u8>, String> {
-    let limit = (expected as u64).saturating_add(1);
     let try_decode = |raw: bool| -> Result<Vec<u8>, String> {
-        let decoder: Box<dyn Read> = if raw {
-            Box::new(flate2::read::DeflateDecoder::new(data))
-        } else {
-            Box::new(flate2::read::ZlibDecoder::new(data))
-        };
+        // `Decompress::new` takes whether a zlib header is expected.
+        let mut decompressor = Decompress::new(!raw);
         let mut out = Vec::with_capacity(expected.min(1 << 20));
-        decoder
-            .take(limit)
-            .read_to_end(&mut out)
-            .map_err(|e| format!("corrupt deflate stream ({ctx}): {e}"))?;
+        let mut input = data;
+        let mut buf = [0u8; 8192];
+        loop {
+            let before_in = decompressor.total_in();
+            let before_out = decompressor.total_out();
+            let status = decompressor
+                .decompress(input, &mut buf, FlushDecompress::Finish)
+                .map_err(|e| format!("corrupt deflate stream ({ctx}): {e}"))?;
+            let produced = (decompressor.total_out() - before_out) as usize;
+            out.extend_from_slice(&buf[..produced]);
+            if out.len() > expected {
+                return Err(format!(
+                    "deflate stream ({ctx}) produced more than {expected} bytes"
+                ));
+            }
+            let consumed = (decompressor.total_in() - before_in) as usize;
+            input = &input[consumed..];
+            if status == Status::StreamEnd {
+                break;
+            }
+            if produced == 0 && consumed == 0 {
+                return Err(format!(
+                    "deflate stream ({ctx}) ended before stream completion"
+                ));
+            }
+        }
         if out.len() != expected {
             return Err(format!(
                 "deflate stream ({ctx}) produced {} bytes, expected {expected}",
@@ -30,9 +51,12 @@ pub(super) fn inflate_zlib(data: &[u8], expected: usize, ctx: &str) -> Result<Ve
         Ok(out) => Ok(out),
         Err(zlib_err) => {
             // Raw-DEFLATE fallback only for streams without a zlib header;
-            // data that does carry one must pass zlib integrity checks.
+            // data that does carry one must pass zlib integrity checks. A
+            // valid zlib header needs CINFO <= 7 (window <= 32K); a raw
+            // stored block can otherwise masquerade (e.g. 0x88 0x1c).
             let has_zlib_header = data.len() >= 2
                 && data[0] & 0x0F == 8
+                && data[0] >> 4 <= 7
                 && (u16::from(data[0]) << 8 | u16::from(data[1])) % 31 == 0;
             if has_zlib_header {
                 Err(zlib_err)

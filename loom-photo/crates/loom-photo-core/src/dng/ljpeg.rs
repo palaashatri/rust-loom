@@ -165,6 +165,13 @@ impl<'a> BitReader<'a> {
             None => Err("truncated lossless JPEG scan at restart boundary".into()),
         }
     }
+
+    /// The marker that terminated the entropy data, loading any prefetched
+    /// bytes to find it. `None` means the data ended without a marker.
+    fn terminating_marker(&mut self) -> Option<u8> {
+        self.fill();
+        self.marker
+    }
 }
 
 fn predict(predictor: u32, a: i64, b: i64, c: i64) -> i64 {
@@ -225,13 +232,18 @@ fn next_marker(data: &[u8], pos: &mut usize) -> Result<Option<u8>, String> {
 }
 
 /// Decodes one lossless-JPEG stream (one strip/tile) to `expected_samples`
-/// sample values. `tiff_bits` is the DNG BitsPerSample the stream must
-/// match once precision and point transform are combined.
+/// sample values. `tiff_bits` is the DNG BitsPerSample the SOF precision
+/// must match directly; the point transform only reduces the coded
+/// precision (`precision - Pt`) and the decoder rescales by `2^Pt` after
+/// reconstruction (T.81 Annex H). `legacy_cat16` selects the pre-1.1 DNG
+/// encoding of difference category 16 (magnitude bits stored) instead of
+/// the T.81 special case (category 16, no bits, value -32768).
 pub(super) fn decode_lossless_jpeg(
     data: &[u8],
     expected_samples: usize,
     tiff_bits: u32,
     ctx: &str,
+    legacy_cat16: bool,
 ) -> Result<Vec<u32>, String> {
     // Frame state, filled by SOF3.
     let mut precision: u32 = 0;
@@ -377,14 +389,19 @@ pub(super) fn decode_lossless_jpeg(
                 if predictor > 7 {
                     return Err(format!("invalid lossless JPEG predictor {predictor}"));
                 }
-                let effective_bits = precision + point_transform;
-                if effective_bits != tiff_bits {
+                if point_transform >= precision {
                     return Err(format!(
-                        "lossless JPEG precision {precision} with point transform {point_transform} \
+                        "lossless JPEG point transform {point_transform} must be below \
+                         precision {precision} ({ctx})"
+                    ));
+                }
+                if precision != tiff_bits {
+                    return Err(format!(
+                        "lossless JPEG precision {precision} \
                          does not match DNG BitsPerSample {tiff_bits} ({ctx})"
                     ));
                 }
-                let samples = decode_scan(
+                let (samples, terminating) = decode_scan(
                     data,
                     pos,
                     &scan_order,
@@ -396,7 +413,19 @@ pub(super) fn decode_lossless_jpeg(
                     frame_w,
                     frame_h,
                     restart_interval,
+                    legacy_cat16,
                 )?;
+                if terminating != Some(0xD9) {
+                    return Err(match terminating {
+                        Some(0xDA) => format!(
+                            "lossless JPEG scan terminated by another SOS instead of EOI ({ctx})"
+                        ),
+                        Some(m) => format!(
+                            "lossless JPEG scan terminated by marker 0x{m:02X} instead of EOI ({ctx})"
+                        ),
+                        None => format!("lossless JPEG scan has no EOI marker ({ctx})"),
+                    });
+                }
                 return finish(samples, expected_samples);
             }
             0xD0..=0xD7 => {
@@ -434,10 +463,17 @@ fn decode_scan(
     frame_w: usize,
     frame_h: usize,
     restart_interval: usize,
-) -> Result<Vec<u32>, String> {
+    legacy_cat16: bool,
+) -> Result<(Vec<u32>, Option<u8>), String> {
     let nf = scan_order.len();
-    let mid: i64 = (1i64 << (precision - 1)) << point_transform;
-    let mask: u64 = (1u64 << (precision + point_transform)) - 1;
+    // Prediction runs in the reduced domain (coded precision P - Pt, whose
+    // midpoint is 2^(P-Pt-1)); reconstructed samples are then rescaled by
+    // 2^Pt to the SOF precision width (T.81 Annex H.2). Predictor state
+    // below is therefore kept reduced, while `planes` hold output samples.
+    let reduced_bits = precision - point_transform;
+    let mid: i64 = 1i64 << (reduced_bits - 1);
+    let mask: u64 = (1u64 << precision) - 1;
+    let reduced_mask: i64 = (1i64 << reduced_bits) - 1;
     let mut planes: Vec<Vec<u32>> = (0..nf).map(|_| vec![0u32; frame_w * frame_h]).collect();
     let mut reader = BitReader {
         data,
@@ -456,7 +492,7 @@ fn decode_scan(
             let v = if y == 0 {
                 mid
             } else {
-                planes[slot][(y - 1) * frame_w] as i64
+                (planes[slot][(y - 1) * frame_w] as i64) >> point_transform
             };
             left[slot] = v;
             top[slot] = v;
@@ -481,31 +517,36 @@ fn decode_scan(
                 top[slot] = if y == 0 {
                     mid
                 } else {
-                    planes[slot][(y - 1) * frame_w + x] as i64
+                    (planes[slot][(y - 1) * frame_w + x] as i64) >> point_transform
                 };
                 let pred = predict(p, left[slot], top[slot], topleft[slot]);
                 let table = dc_tables
                     .get(&scan_tables[slot])
                     .ok_or_else(|| "missing DC Huffman table".to_string())?;
-                let diff = decode_diff(&mut reader, table)?;
-                let raw = pred + (diff << point_transform);
-                let sample = (raw as u64 & mask) as u32;
+                let diff = decode_diff(&mut reader, table, legacy_cat16)?;
+                let reduced = (pred + diff) & reduced_mask;
+                let sample = ((reduced << point_transform) as u64 & mask) as u32;
                 planes[slot][y * frame_w + x] = sample;
-                left[slot] = sample as i64;
+                left[slot] = reduced;
             }
             mcu += 1;
         }
     }
+    let terminating = reader.terminating_marker();
     let mut out = Vec::with_capacity(frame_w * frame_h * nf);
     for i in 0..frame_w * frame_h {
         for slot in 0..nf {
             out.push(planes[slot][i]);
         }
     }
-    Ok(out)
+    Ok((out, terminating))
 }
 
-fn decode_diff(reader: &mut BitReader, table: &HuffTable) -> Result<i64, String> {
+fn decode_diff(
+    reader: &mut BitReader,
+    table: &HuffTable,
+    legacy_cat16: bool,
+) -> Result<i64, String> {
     let sss = table.decode(reader)? as u32;
     if sss > 16 {
         return Err(format!(
@@ -514,6 +555,12 @@ fn decode_diff(reader: &mut BitReader, table: &HuffTable) -> Result<i64, String>
     }
     if sss == 0 {
         return Ok(0);
+    }
+    if sss == 16 && !legacy_cat16 {
+        // T.81 special case: category 16 has the single value -32768 and
+        // carries no magnitude bits. (Pre-1.1 DNG writers stored the bits;
+        // `legacy_cat16` keeps that reading for those streams.)
+        return Ok(-32768);
     }
     let v = reader.get_bits(sss)? as i64;
     Ok(if v < (1i64 << (sss - 1)) {
@@ -577,14 +624,83 @@ pub(super) mod test_encoder {
         }
     }
 
-    /// Encodes `samples` (row-major, `width` per row, precision 8 or 16).
-    #[allow(unused_assignments)]
+    /// Encodes `samples` (row-major, `width` per row, precision 8 or 16)
+    /// at point transform 0 in modern T.81 form (category 16 carries no
+    /// magnitude bits).
     pub(crate) fn encode(
         samples: &[u16],
         width: usize,
         precision: u8,
         predictor: u32,
         restart_interval: u32,
+    ) -> Vec<u8> {
+        encode_inner(
+            samples,
+            width,
+            precision,
+            precision,
+            predictor,
+            restart_interval,
+            0,
+            false,
+        )
+    }
+
+    /// Like [`encode`] but with the pre-1.1 DNG category-16 encoding
+    /// (magnitude bits stored), for legacy-mode decoder tests.
+    pub(crate) fn encode_legacy_cat16(
+        samples: &[u16],
+        width: usize,
+        precision: u8,
+        predictor: u32,
+        restart_interval: u32,
+    ) -> Vec<u8> {
+        encode_inner(
+            samples,
+            width,
+            precision,
+            precision,
+            predictor,
+            restart_interval,
+            0,
+            true,
+        )
+    }
+
+    /// Encodes output-precision `samples` (each a multiple of `2^pt`) with
+    /// point transform `pt`: samples are right-shifted by `pt` before
+    /// prediction, per T.81 Annex H.
+    pub(crate) fn encode_point_transform(
+        samples: &[u16],
+        width: usize,
+        precision: u8,
+        predictor: u32,
+        restart_interval: u32,
+        pt: u8,
+    ) -> Vec<u8> {
+        let reduced: Vec<u16> = samples.iter().map(|s| s >> pt).collect();
+        encode_inner(
+            &reduced,
+            width,
+            precision - pt,
+            precision,
+            predictor,
+            restart_interval,
+            pt,
+            false,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments, unused_assignments)]
+    fn encode_inner(
+        samples: &[u16],
+        width: usize,
+        coded_precision: u8,
+        sof_precision: u8,
+        predictor: u32,
+        restart_interval: u32,
+        point_transform: u8,
+        legacy_cat16: bool,
     ) -> Vec<u8> {
         let height = samples.len() / width;
         // Canonical codes: categories 0..=14 at length 4, 15/16 at length 5.
@@ -611,16 +727,21 @@ pub(super) mod test_encoder {
         dht.extend_from_slice(&[0, 0, 0, 15, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
         dht.extend_from_slice(&(0u8..=16).collect::<Vec<u8>>());
         seg(&mut out, 0xC4, &dht);
-        // SOF3.
-        let mut sof: Vec<u8> = vec![precision];
+        // SOF3 (precision is the output precision; coded precision is
+        // `sof_precision - point_transform`).
+        let mut sof: Vec<u8> = vec![sof_precision];
         sof.extend_from_slice(&(height as u16).to_be_bytes());
         sof.extend_from_slice(&(width as u16).to_be_bytes());
         sof.extend_from_slice(&[1, 1, 0x11, 0]);
         seg(&mut out, 0xC3, &sof);
-        // SOS: Ns=1, Td=0, Ss=predictor, Se=0, AhAl=0.
-        seg(&mut out, 0xDA, &[1, 1, 0x00, predictor as u8, 0, 0]);
+        // SOS: Ns=1, Td=0, Ss=predictor, Se=0, AhAl=point_transform.
+        seg(
+            &mut out,
+            0xDA,
+            &[1, 1, 0x00, predictor as u8, 0, point_transform],
+        );
 
-        let mid: i64 = 1i64 << (precision - 1);
+        let mid: i64 = 1i64 << (coded_precision - 1);
         let (mut left, mut top, mut topleft) = (mid, mid, mid);
         let (mut resync_x, mut resync_y) = (0usize, 0usize);
         let mut rst: u8 = 0;
@@ -661,7 +782,10 @@ pub(super) mod test_encoder {
                 let cat = category(diff);
                 let (code, len) = code_of(cat);
                 writer.push_bits(code, len);
-                if cat > 0 {
+                if cat == 16 && !legacy_cat16 {
+                    // T.81 special case: the sole category-16 value
+                    // (-32768) carries no magnitude bits.
+                } else if cat > 0 {
                     let bits_val = if diff > 0 {
                         diff as u32
                     } else {

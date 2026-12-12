@@ -221,6 +221,7 @@ export component PhotoEffectsPanel inherits VerticalLayout {
         enabled: PhotoStudioState.active-filter-kind == "Noise" && !PhotoStudioState.sidebar-locked;
         value <=> PhotoStudioState.grain-seed-text;
         accepted(t) => { PhotoStudioState.filter-grain-seed-changed(t); }
+        cancelled => { PhotoStudioState.filter-grain-seed-cancelled(); }
     }
     if PhotoStudioState.active-filter-kind == "Noise" : Text {
         text: "Press Enter to apply the seed (whole number, 0 or more). New grain entries start at seed 42.";

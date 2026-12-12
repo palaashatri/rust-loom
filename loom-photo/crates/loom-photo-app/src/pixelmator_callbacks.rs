@@ -13,6 +13,22 @@ use crate::{
     set_status, should_checkpoint_slider, GuiState, PhotoApp, PhotoStudioState, RefreshMode,
 };
 
+/// Peek (without consuming) whether the next changed filter-slider tick
+/// must take the drag's one checkpoint. Unlike `should_checkpoint_slider`,
+/// this does not set the flag: a no-op first tick (e.g. pointer-down
+/// emitting the already-stored value) must leave checkpoint eligibility
+/// intact for the first tick that actually changes the spec, so
+/// `mark_filter_slider_checkpointed` runs only after a changed edit.
+fn filter_slider_checkpoint(state: &GuiState) -> bool {
+    !state.in_slider_drag.get() || !state.slider_drag_checkpointed.get()
+}
+
+fn mark_filter_slider_checkpointed(state: &GuiState) {
+    if state.in_slider_drag.get() {
+        state.slider_drag_checkpointed.set(true);
+    }
+}
+
 fn wire_tool_options(app: &PhotoApp, state: &Rc<GuiState>) {
     let studio = app.global::<PhotoStudioState>();
     macro_rules! forward {
@@ -138,7 +154,7 @@ pub(crate) fn wire(app: &PhotoApp, state: &Rc<GuiState>) {
         studio.on_filter_blur_changed(move |v| {
             if let Some(app) = app_ref.upgrade() {
                 let changed = {
-                    let checkpoint = should_checkpoint_slider(&state);
+                    let checkpoint = filter_slider_checkpoint(&state);
                     crate::effects::edit_active_filter_blur(
                         &mut state.session.borrow_mut(),
                         v.round().clamp(0.0, 24.0) as u32,
@@ -147,6 +163,7 @@ pub(crate) fn wire(app: &PhotoApp, state: &Rc<GuiState>) {
                     .unwrap_or(false)
                 };
                 if changed {
+                    mark_filter_slider_checkpointed(&state);
                     mark_mutated(&state);
                     let mode = if state.in_slider_drag.get() {
                         RefreshMode::InteractiveCanvas
@@ -164,7 +181,7 @@ pub(crate) fn wire(app: &PhotoApp, state: &Rc<GuiState>) {
         studio.on_filter_sharpen_changed(move |v| {
             if let Some(app) = app_ref.upgrade() {
                 let changed = {
-                    let checkpoint = should_checkpoint_slider(&state);
+                    let checkpoint = filter_slider_checkpoint(&state);
                     crate::effects::edit_active_filter_sharpen(
                         &mut state.session.borrow_mut(),
                         v,
@@ -173,6 +190,7 @@ pub(crate) fn wire(app: &PhotoApp, state: &Rc<GuiState>) {
                     .unwrap_or(false)
                 };
                 if changed {
+                    mark_filter_slider_checkpointed(&state);
                     mark_mutated(&state);
                     let mode = if state.in_slider_drag.get() {
                         RefreshMode::InteractiveCanvas
@@ -190,7 +208,7 @@ pub(crate) fn wire(app: &PhotoApp, state: &Rc<GuiState>) {
         studio.on_filter_sharpen_radius_changed(move |v| {
             if let Some(app) = app_ref.upgrade() {
                 let changed = {
-                    let checkpoint = should_checkpoint_slider(&state);
+                    let checkpoint = filter_slider_checkpoint(&state);
                     crate::effects::edit_active_filter_sharpen_radius(
                         &mut state.session.borrow_mut(),
                         v.round().clamp(1.0, 64.0) as u32,
@@ -199,6 +217,7 @@ pub(crate) fn wire(app: &PhotoApp, state: &Rc<GuiState>) {
                     .unwrap_or(false)
                 };
                 if changed {
+                    mark_filter_slider_checkpointed(&state);
                     mark_mutated(&state);
                     let mode = if state.in_slider_drag.get() {
                         RefreshMode::InteractiveCanvas
@@ -216,7 +235,7 @@ pub(crate) fn wire(app: &PhotoApp, state: &Rc<GuiState>) {
         studio.on_filter_vignette_changed(move |strength_pct, midpoint_pct, feather_pct| {
             if let Some(app) = app_ref.upgrade() {
                 let changed = {
-                    let checkpoint = should_checkpoint_slider(&state);
+                    let checkpoint = filter_slider_checkpoint(&state);
                     crate::effects::edit_active_filter_vignette(
                         &mut state.session.borrow_mut(),
                         strength_pct / 100.0,
@@ -227,6 +246,7 @@ pub(crate) fn wire(app: &PhotoApp, state: &Rc<GuiState>) {
                     .unwrap_or(false)
                 };
                 if changed {
+                    mark_filter_slider_checkpointed(&state);
                     mark_mutated(&state);
                     let mode = if state.in_slider_drag.get() {
                         RefreshMode::InteractiveCanvas
@@ -244,7 +264,7 @@ pub(crate) fn wire(app: &PhotoApp, state: &Rc<GuiState>) {
         studio.on_filter_grain_changed(move |amount_pct, colored| {
             if let Some(app) = app_ref.upgrade() {
                 let changed = {
-                    let checkpoint = should_checkpoint_slider(&state);
+                    let checkpoint = filter_slider_checkpoint(&state);
                     crate::effects::edit_active_filter_noise(
                         &mut state.session.borrow_mut(),
                         amount_pct / 100.0,
@@ -254,6 +274,7 @@ pub(crate) fn wire(app: &PhotoApp, state: &Rc<GuiState>) {
                     .unwrap_or(false)
                 };
                 if changed {
+                    mark_filter_slider_checkpointed(&state);
                     mark_mutated(&state);
                     let mode = if state.in_slider_drag.get() {
                         RefreshMode::InteractiveCanvas
@@ -301,6 +322,34 @@ pub(crate) fn wire(app: &PhotoApp, state: &Rc<GuiState>) {
                     mark_mutated(&state);
                     let _ = refresh_photo_mode(&app, &state, RefreshMode::Full);
                 } else if let Some(stored) = stored_seed_text {
+                    app.global::<PhotoStudioState>()
+                        .set_grain_seed_text(stored.as_str().into());
+                }
+            }
+        });
+    }
+
+    {
+        // Escape in the seed field: restore the stored seed's text without
+        // mutating the spec or recording history (the two-way-bound field
+        // has already overwritten the displayed text while typing).
+        let state = state.clone();
+        let app_ref = app.as_weak();
+        studio.on_filter_grain_seed_cancelled(move || {
+            if let Some(app) = app_ref.upgrade() {
+                let stored = {
+                    let session = state.session.borrow();
+                    match session.canvas.document.active_layer() {
+                        Some(l)
+                            if l.kind == LayerKind::Filter
+                                && l.filter_spec.is_some_and(|s| s.kind == FilterKind::Noise) =>
+                        {
+                            Some(l.filter_spec.expect("checked above").seed.to_string())
+                        }
+                        _ => None,
+                    }
+                };
+                if let Some(stored) = stored {
                     app.global::<PhotoStudioState>()
                         .set_grain_seed_text(stored.as_str().into());
                 }
