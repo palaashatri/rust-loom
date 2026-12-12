@@ -41,8 +41,8 @@ export component SmokeWindow inherits Window {
 
         Toolbar {
             ToolbarGroup {
-                ToolbarButton { icon: "new"; label: "New"; }
-                ToolbarButton { icon: "open"; label: "Open"; }
+                ToolbarButton { icon: "new"; text: "New"; label: "New"; }
+                ToolbarButton { icon: "open"; text: "Open"; label: "Open"; }
                 ToolbarIconButton { icon: "save"; label: "Save"; }
             }
             ToolbarGroup {
@@ -53,7 +53,7 @@ export component SmokeWindow inherits Window {
             ToolbarSpacer { }
             ToolbarGroup {
                 SearchField { label: "Search commands"; placeholder: "Search"; width: 180px; }
-                ToolbarButton { icon: "export"; label: "Export"; primary: true; }
+                ToolbarButton { icon: "export"; text: "Export"; label: "Export"; primary: true; }
             }
         }
 
@@ -72,11 +72,11 @@ export component SmokeWindow inherits Window {
                     SectionHeader { title: "Buttons"; }
                     HorizontalLayout {
                         spacing: 6px;
-                        ToolbarButton { icon: "bold"; label: "Bold"; checked: true; }
+                        ToolbarButton { icon: "bold"; text: "Bold"; label: "Bold"; checked: true; }
                         ToolbarIconButton { icon: "italic"; label: "Italic"; }
                         ToolbarIconButton { icon: "underline"; label: "Underline"; enabled: false; }
                     }
-                    ToolbarButton { label: "Primary Action"; primary: true; }
+                    ToolbarButton { text: "Primary Action"; label: "Primary Action"; primary: true; }
 
                     SectionHeader { title: "Fields"; }
                     TextField { label: "Name"; placeholder: "Untitled"; value: "Project 01"; }
@@ -239,8 +239,8 @@ component DirectionalProbeLtr inherits HorizontalLayout {
     padding-left: root.leading-padding;
     padding-right: root.trailing-padding;
     spacing: 4px;
-    first := ToolbarButton { icon: "settings"; label: "Leading action"; }
-    second := ToolbarButton { icon: "export"; label: "Trailing action"; }
+    first := ToolbarButton { icon: "settings"; text: "Leading action"; label: "Leading action"; }
+    second := ToolbarButton { icon: "export"; text: "Trailing action"; label: "Trailing action"; }
 }
 
 component DirectionalProbeRtl inherits HorizontalLayout {
@@ -253,8 +253,8 @@ component DirectionalProbeRtl inherits HorizontalLayout {
     padding-left: root.trailing-padding;
     padding-right: root.leading-padding;
     spacing: 4px;
-    second := ToolbarButton { icon: "export"; label: "Trailing action"; }
-    first := ToolbarButton { icon: "settings"; label: "Leading action"; }
+    second := ToolbarButton { icon: "export"; text: "Trailing action"; label: "Trailing action"; }
+    first := ToolbarButton { icon: "settings"; text: "Leading action"; label: "Leading action"; }
 }
 
 /// Small executable probe for direction and localization-sensitive geometry.
@@ -293,9 +293,41 @@ export component DirectionalPropertyProbeWindow inherits Window {
         y: 82px;
         width: 180px;
         label: "A deliberately long localized property label";
-        ToolbarButton { icon: "check"; label: "Value"; }
+        ToolbarButton { icon: "check"; text: "Value"; label: "Value"; }
     }
     out property <bool> property-row-stacked: property-row.resolved-stacked;
     out property <length> property-row-label-height: property-row.resolved-label-height;
     out property <length> property-row-control-y: property-row.resolved-control-y;
+}
+
+/// Regression probe for #140: `ToolbarButton` must paint `text`, never the
+/// accessible `label`. Each shortened-caption button is paired with a
+/// reference button carrying the same visible text and no label; their
+/// widths must match exactly, so a long accessible name cannot widen (or
+/// paint into) the visible control.
+export component ToolbarButtonTextProbeWindow inherits Window {
+    width: 640px;
+    height: 96px;
+    background: Theme.palette().chrome;
+
+    out property <length> solo-width: solo.width;
+    out property <length> solo-ref-width: solo-ref.width;
+    out property <length> zoom-out-width: zoom-out.width;
+    out property <length> zoom-out-ref-width: zoom-out-ref.width;
+    out property <length> icon-only-width: icon-only.width;
+    out property <length> text-only-width: text-only.width;
+
+    HorizontalLayout {
+        padding: 12px;
+        spacing: 12px;
+        alignment: start;
+        cross-axis-alignment: center;
+
+        solo := ToolbarButton { text: "S"; label: "Solo track"; }
+        solo-ref := ToolbarButton { text: "S"; }
+        zoom-out := ToolbarButton { text: "−"; label: "Zoom out timeline"; }
+        zoom-out-ref := ToolbarButton { text: "−"; }
+        icon-only := ToolbarButton { icon: "settings"; label: "Settings action"; }
+        text-only := ToolbarButton { text: "Export"; }
+    }
 }

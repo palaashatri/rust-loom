@@ -170,6 +170,16 @@ export component VideoTimeline inherits Rectangle {
                     label: "Zoom in timeline";
                     clicked => { root.zoom-level = min(16.0, root.zoom-level + 0.5); }
                 }
+                // Visible caption for the stretch slider: without it the
+                // header reads as two zoom sliders flanking the zoom
+                // buttons (#140/#112). The zoom slider is flanked by
+                // its −/+ buttons; this one only scrolls.
+                Text {
+                    text: "Scroll";
+                    color: Theme.palette().ink-secondary;
+                    font-size: Theme.tokens.typography.micro;
+                    font-weight: 700;
+                }
                 Slider {
                     label: "Timeline scroll";
                     horizontal-stretch: 1;

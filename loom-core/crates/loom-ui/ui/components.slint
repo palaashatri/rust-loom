@@ -71,10 +71,8 @@ export component LoomWindow inherits Window {
 }
 
 /// Compatibility spelling for the canonical horizontal toolbar button.
-/// `ToolbarButton` owns both the legacy `text` input and the explicit
-/// `label` input. Its resolved label prefers `label`, then `text`, then the
-/// icon name, so icon-only callers remain accessible without preventing
-/// callers from setting the inherited label independently.
+/// `ToolbarButton` paints only `text` (empty is icon-only); `label` is the
+/// accessible name, falling back to `text`, then the icon name (#140).
 export component ToolButton inherits ToolbarButton { }
 
 

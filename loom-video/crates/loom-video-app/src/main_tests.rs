@@ -219,6 +219,50 @@ mod tests {
     }
 
     #[test]
+    fn timeline_toolbar_buttons_paint_glyphs_not_accessible_labels() {
+        // #140: the shared ToolbarButton painted its accessible label, so
+        // the solo button rendered "Solo track" and the zoom buttons
+        // rendered "Zoom out/in timeline". Visible captions must stay the
+        // short `text` glyphs while the buttons keep their spoken names.
+        use i_slint_backend_testing::{AccessibleRole, ElementHandle};
+        let (app, _) = test_app_and_state(ScriptedFileDialogs::default());
+        configure_responsive_layout(&app, 1280);
+        let _image = snapshot_component(&app, 1280.0, 800.0, 1.0).unwrap();
+
+        let caption_width = |label: &str| {
+            let button = ElementHandle::find_by_accessible_label(&app, label)
+                .find(|item| item.accessible_role() == Some(AccessibleRole::Button))
+                .unwrap_or_else(|| panic!("button {label:?}"));
+            let origin = button.absolute_position();
+            let size = button.size();
+            assert!(
+                size.width < 70.0,
+                "{label:?} button width {} must fit its short caption, not its accessible label",
+                size.width
+            );
+            let captions: Vec<_> =
+                ElementHandle::find_by_element_id(&app, "ToolbarButton::label-content")
+                    .filter(|caption| {
+                        let pos = caption.absolute_position();
+                        pos.x >= origin.x
+                            && pos.x < origin.x + size.width
+                            && pos.y >= origin.y
+                            && pos.y < origin.y + size.height
+                    })
+                    .collect();
+            assert_eq!(captions.len(), 1, "{label:?} painted caption count");
+            let width = captions[0].size().width;
+            assert!(
+                width > 0.0 && width < 20.0,
+                "{label:?} painted caption width {width} must be the short glyph"
+            );
+        };
+        caption_width("Zoom out timeline");
+        caption_width("Zoom in timeline");
+        caption_width("Solo track");
+    }
+
+    #[test]
     fn new_project_creates_untitled_clean_state() {
         let scripted = ScriptedFileDialogs::default();
         let (app, state) = test_app_and_state(scripted);

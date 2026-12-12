@@ -3091,6 +3091,7 @@ dependencies = [
 name = "loom-video-app"
 version = "0.1.0"
 dependencies = [
+ "i-slint-backend-testing",
  "loom-desktop",
  "loom-production",
  "loom-storage",
