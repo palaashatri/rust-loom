@@ -98,7 +98,10 @@ export component SlidePathLayer inherits Rectangle {
         opacity: meta.opacity * meta.anim-opacity;
         accessible-role: none;
 
-        if !root.miniature && meta.fill-commands != "" && (idx < root.element-types.length && (root.element-types[idx] == 3 || root.element-types[idx] == 4 || root.element-types[idx] == 5 || meta.has-custom-fill || meta.has-gradient)) : Path {
+        // Types 9-12 (rounded rect, arrow, line, callout) fill here too: with
+        // no custom fill they previously drew only their outline when rotated,
+        // because their unrotated part fill is hidden behind `uses-path` (#137).
+        if !root.miniature && meta.fill-commands != "" && (idx < root.element-types.length && (root.element-types[idx] == 3 || root.element-types[idx] == 4 || root.element-types[idx] == 5 || root.element-types[idx] >= 9 || meta.has-custom-fill || meta.has-gradient)) : Path {
             width: 100%;
             height: 100%;
             viewbox-width: max(1.0, meta.aabb-w);
@@ -108,7 +111,9 @@ export component SlidePathLayer inherits Rectangle {
                 : meta.has-custom-fill ? meta.fill-color
                 : (root.element-types[idx] == 3 ? DocumentInk.shape-fill
                 : root.element-types[idx] == 4 ? DocumentInk.circle-fill
-                : root.element-types[idx] == 5 ? DocumentInk.stat-fill : transparent);
+                : root.element-types[idx] == 5 ? DocumentInk.stat-fill
+                : root.element-types[idx] == 11 ? DocumentInk.shape-line-fill
+                : root.element-types[idx] >= 9 ? DocumentInk.shape-alt-fill : transparent);
             accessible-role: none;
         }
         if !root.miniature && meta.has-stroke && meta.stroke-commands != "" : Path {

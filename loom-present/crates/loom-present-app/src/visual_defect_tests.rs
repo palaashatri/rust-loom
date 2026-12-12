@@ -856,3 +856,125 @@ fn parity_rotation_new_shapes_rich_runs_and_slide_bg_render_visibly() {
     assert!(pdf_bytes.starts_with(b"%PDF-"));
     let _ = img0;
 }
+
+/// #137: a rotated rounded rectangle (the shape a python-pptx import
+/// produces: rotation 30, no style fill of its own) drew only its selection
+/// outline on the canvas — the path layer's fill guard skipped types 9-12 —
+/// while the thumbnail filled it unrotated. The canvas must now draw the
+/// rotated fill itself; its text stays upright like the thumbnail's.
+#[test]
+fn rotated_rounded_rect_draws_its_rotated_fill_on_the_canvas() {
+    set_platform();
+    let mut doc = PresentationDocument::new("rotated", "Rotated");
+    doc.slides[0].elements.push(SlideElement {
+        id: "shape-1".into(),
+        element_type: ElementType::ShapeRoundedRect,
+        content: "Shape".into(),
+        x: 300.0,
+        y: 200.0,
+        width: 400.0,
+        height: 160.0,
+        rotation_deg: 30.0,
+        action: None,
+        style: Default::default(),
+        runs: Vec::new(),
+        effects: None,
+        group_id: None,
+        locked: false,
+        flip_h: false,
+        flip_v: false,
+        paragraphs: Vec::new(),
+    });
+    let s = launched();
+    *s.state.session.borrow_mut() = PresentationSession::new(doc);
+    refresh(&s.app, &s.state);
+    show_unselected_slide(&s);
+    apply_theme(&s.app, "light");
+    let image = snapshot_component(&s.app, 1280.0, 800.0, 1.0).expect("canvas render");
+
+    let canvas = editor_canvas(&s.app);
+    let (sx, sy, sw, sh) = paper_stage(&image, canvas);
+    assert!(
+        sw > 200 && sh > 100,
+        "slide stage not found: {sx},{sy} {sw}x{sh}"
+    );
+    // Slide units (1000 x 562.5) to window pixels.
+    let to_px = |ux: f32, uy: f32| {
+        (
+            (sx as f32 + ux / 1000.0 * sw as f32).round() as u32,
+            (sy as f32 + uy / 562.5 * sh as f32).round() as u32,
+        )
+    };
+    let filled = |ux: f32, uy: f32| {
+        let (x, y) = to_px(ux, uy);
+        let px = image.get_pixel(x, y).0;
+        (px[0] as i32 - 214).abs() <= 8
+            && (px[1] as i32 - 224).abs() <= 8
+            && (px[2] as i32 - 245).abs() <= 8
+    };
+    // Rotate a local offset (from the element centre 500,280) by 30 degrees.
+    let rotated = |lx: f32, ly: f32| {
+        let (sin, cos) = 30f32.to_radians().sin_cos();
+        (500.0 + lx * cos - ly * sin, 280.0 + lx * sin + ly * cos)
+    };
+    // Inside the rotated rect, clear of its rounded corners and its text.
+    let (ux, uy) = rotated(170.0, 55.0);
+    assert!(filled(ux, uy), "rotated fill missing inside the shape");
+    // Inside the rotated rect but below the unrotated box: only a rotated
+    // fill can cover this point. (170,70) would sit outside the rounded
+    // corner arc; (150,60) is well inside it.
+    let (ux, uy) = rotated(150.0, 60.0);
+    assert!(uy > 360.0, "sample must leave the unrotated box: {uy}");
+    assert!(
+        filled(ux, uy),
+        "rotated fill missing beyond the unrotated box"
+    );
+    // Inside the unrotated box's top-right corner but outside the rotated
+    // rect: paper, proving the fill really is rotated, not the thumbnail's
+    // axis-aligned one.
+    let (x, y) = to_px(500.0 + 185.0, 280.0 - 70.0);
+    assert_eq!(
+        image.get_pixel(x, y).0,
+        PAPER,
+        "unrotated corner must stay paper for a rotated fill"
+    );
+}
+
+/// #137: a long failure status was cut off mid-word in the one-line status
+/// bar. The leading text now wraps (the bar grows to a second line) and the
+/// full message is mirrored into a toast.
+#[test]
+fn long_failure_status_wraps_and_toasts_instead_of_clipping() {
+    set_platform();
+    let s = launched();
+    let app = &s.app;
+    // Narrow window: the long message cannot fit the bar on one line.
+    snapshot_component(app, 800.0, 600.0, 1.0).unwrap();
+    let short_height = element(app, "PresentStatusBar").size().height;
+
+    let long = "Save failed: file dialog unavailable: the dialog could not be shown \
+        (install xdg-desktop-portal with a backend such as xdg-desktop-portal-gtk, or zenity); \
+        the dialog could not be shown because no portal backend is running and the desktop \
+        portal frontend reported that no application-confined file chooser is available \
+        to this process right now, so the save was not attempted";
+    set_status(app, long);
+    snapshot_component(app, 800.0, 600.0, 1.0).unwrap();
+    let long_height = element(app, "PresentStatusBar").size().height;
+    assert!(
+        long_height > short_height && long_height < short_height * 2.0 + 16.0,
+        "status bar should grow by one wrapped line, not clip or balloon: \
+         short={short_height} long={long_height}"
+    );
+
+    let items = app.global::<crate::LoomToasts>().get_items();
+    let messages: Vec<String> = (0..items.row_count())
+        .filter_map(|i| items.row_data(i))
+        .map(|item| item.message.to_string())
+        .collect();
+    assert!(
+        messages
+            .iter()
+            .any(|m| m.contains("file dialog unavailable")),
+        "long failure should reach a toast in full: {messages:?}"
+    );
+}

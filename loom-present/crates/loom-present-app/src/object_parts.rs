@@ -399,6 +399,8 @@ fn styled_parts(element: &SlideElement) -> Vec<ObjectPart> {
         let mut fill = part(0.0, 0.0, 1.0, 1.0);
         fill.has_bg = true;
         fill.shape_kind = SharedString::from(tag);
+        // DocumentInk.shape-line-fill / shape-alt-fill mirror these defaults
+        // for the rotated-path layer (slide_overlays.slint).
         let default_hex = if element.element_type == ElementType::ShapeLine {
             "#1f2328"
         } else {
