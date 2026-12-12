@@ -1,7 +1,7 @@
 import {
     LoomButton, LoomIconButton, LoomTextField, LoomSearchField, LoomSegmentedControl,
     LoomToolbarGroup, LoomToolbarSpacer, LoomToolbarDivider, LoomOverflowButton,
-    LoomSectionHeader, LoomTabStrip, LoomCaret,
+    LoomSectionHeader, LoomTabStrip,
 } from "foundation.slint";
 import { Icon } from "icons.slint";
 import { Theme } from "theme.slint";
@@ -15,6 +15,7 @@ import { SheetHeaders } from "sheet_headers.slint";
 import { SheetSelectionOverlay, SheetScrollbars } from "sheet_grid_chrome.slint";
 export { SheetSelectionOverlay, SheetScrollbars } from "sheet_grid_chrome.slint";
 import { FormulaRefCellOverlay, FormulaAssist, FormulaAssistPopup } from "formula_assist.slint";
+import { CellEditMirror } from "cell_edit_mirror.slint";
 
 export { SheetTabs, FormulaNameBar, SheetStatusRow } from "sheet_bars.slint";
 export { FormulaAssist, FormulaAssistPopup } from "formula_assist.slint";
@@ -242,41 +243,14 @@ export component SheetTable inherits Rectangle {
                             // While a value is being typed the active cell shows it,
                             // as in every spreadsheet. The formula bar stays the
                             // editor; this is a live, read-only mirror of its text.
-                            if is-active && root.editing : Rectangle {
+                            if is-active && root.editing : CellEditMirror {
                                 width: parent.width;
                                 height: parent.height;
-                                background: Theme.palette().surface;
-                                border-width: 2px;
-                                border-color: Theme.is-high-contrast
-                                    ? Theme.palette().ink : Theme.palette().selection;
-                                Text {
-                                    x: 8px;
-                                    width: parent.width - 16px;
-                                    height: parent.height;
-                                    text: root.edit-text;
-                                    font-family: cell-idx < CellRichFormat.font-families.length && CellRichFormat.font-families[cell-idx] != ""
-                                        ? CellRichFormat.font-families[cell-idx]
-                                        : Theme.document-font-family;
-                                    font-size: font-px * 1px * root.zoom-factor * max(1.0, Theme.text-scale);
-                                    color: Theme.palette().ink;
-                                    horizontal-alignment: left;
-                                    vertical-alignment: center;
-                                    overflow: elide;
-                                }
-                                // Shared caret (#96): the formula bar holds the
-                                // native caret; this mirrors it at the grid
-                                // cell's font scale. FormulaAssist.caret-x is
-                                // measured at the formula font (Theme.type.body),
-                                // so scale by mirror/formula font size and clamp
-                                // to the text area. Colour matches the mirror ink.
-                                LoomCaret {
-                                    x: 8px + max(0px, min(FormulaAssist.caret-x * (font-px * root.zoom-factor * max(1.0, Theme.text-scale)) / (Theme.type.body / 1px), parent.width - 18px));
-                                    y: (parent.height - self.height) / 2;
-                                    width: 2px;
-                                    height: max(1px, min(parent.height - 8px, font-px * 1px * root.zoom-factor * max(1.0, Theme.text-scale) * 1.2));
-                                    background: Theme.palette().ink;
-                                    poke-pulse: FormulaAssist.caret-byte-offset;
-                                }
+                                edit-text: root.edit-text;
+                                font-family: cell-idx < CellRichFormat.font-families.length && CellRichFormat.font-families[cell-idx] != ""
+                                    ? CellRichFormat.font-families[cell-idx]
+                                    : Theme.document-font-family;
+                                mirror-font-px: font-px * root.zoom-factor * max(1.0, Theme.text-scale);
                             }
 
                             FormulaRefCellOverlay {

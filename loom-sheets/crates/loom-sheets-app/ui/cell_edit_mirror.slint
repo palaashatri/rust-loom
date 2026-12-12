@@ -1,0 +1,46 @@
+import { Theme } from "theme.slint";
+import { LoomCaret } from "foundation.slint";
+import { FormulaAssist } from "formula_assist.slint";
+
+/// Live edit mirror for the active grid cell: the formula bar stays the
+/// editor, this shows its text plus the shared caret at the cell's font
+/// scale while editing (#96). Extracted from components.slint, which is
+/// at its legacy byte ceiling and may not grow.
+export component CellEditMirror inherits Rectangle {
+    in property <string> edit-text: "";
+    in property <string> font-family: "";
+    /// Mirror font size in px (cell font scaled by zoom/text-scale).
+    in property <float> mirror-font-px: 13.0;
+
+    background: Theme.palette().surface;
+    border-width: 2px;
+    border-color: Theme.is-high-contrast
+        ? Theme.palette().ink : Theme.palette().selection;
+
+    Text {
+        x: 8px;
+        width: parent.width - 16px;
+        height: parent.height;
+        text: root.edit-text;
+        font-family: root.font-family != ""
+            ? root.font-family
+            : Theme.document-font-family;
+        font-size: root.mirror-font-px * 1px;
+        color: Theme.palette().ink;
+        horizontal-alignment: left;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    // FormulaAssist.caret-x is text-relative at the formula font
+    // (Theme.type.body), so scale by mirror/formula font size and clamp
+    // to the text area. Colour matches the mirror ink.
+    LoomCaret {
+        x: 8px + max(0px, min(FormulaAssist.caret-x * root.mirror-font-px / (Theme.type.body / 1px), parent.width - 18px));
+        y: (parent.height - self.height) / 2;
+        width: 2px;
+        height: max(1px, min(parent.height - 8px, root.mirror-font-px * 1px * 1.2));
+        background: Theme.palette().ink;
+        poke-pulse: FormulaAssist.caret-byte-offset;
+    }
+}

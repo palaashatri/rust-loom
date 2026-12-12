@@ -106,11 +106,18 @@ pub fn evaluate_workbook(sheets: &[Sheet]) -> Vec<HashMap<CellRef, Value>> {
     // sheet-qualified text the target is locked in permanently, so a
     // volatile argument (e.g. `RAND`/`RANDBETWEEN`) is evaluated once for
     // rewriting and is not re-rolled by later passes.
-    let pre_pass_results = results.clone();
     let rewrite_pass_cap = parsed
         .values()
         .map(|formula| count_indirect_calls(&formula.root))
         .sum::<usize>();
+    // No INDIRECT calls remain: the pass loop runs exactly once, so the
+    // snapshot clone and the rewrite sweep cannot change anything.
+    let has_dynamic_indirect = rewrite_pass_cap > 0;
+    let pre_pass_results = if has_dynamic_indirect {
+        results.clone()
+    } else {
+        Vec::new()
+    };
     for pass in 0..=rewrite_pass_cap {
         if pass > 0 {
             results = pre_pass_results.clone();
@@ -300,7 +307,9 @@ pub fn evaluate_workbook(sheets: &[Sheet]) -> Vec<HashMap<CellRef, Value>> {
             }
         }
         eval_context::reset_ops();
-        if rewrite_dynamic_indirect_targets(&mut parsed, sheets, &names, &results) == 0 {
+        if !has_dynamic_indirect
+            || rewrite_dynamic_indirect_targets(&mut parsed, sheets, &names, &results) == 0
+        {
             break;
         }
     }
@@ -396,28 +405,71 @@ fn eval_workbook_node(
         sheets[index].cells.keys().map(|c| (c.row, c.col)).collect();
     let mut rewritten = root.clone();
     for (name, start, end) in range_blocks {
-        let (min_row, max_row, min_col, max_col) =
-            if let Some(&target) = names.get(&name.to_ascii_lowercase()) {
-                if let Some((u_min_c, u_min_r, u_max_c, u_max_r)) = sheets[target].used_range() {
-                    let r0 = start.row.min(end.row).max(u_min_r);
-                    let r1 = start.row.max(end.row).min(u_max_r);
-                    let c0 = start.col.min(end.col).max(u_min_c);
-                    let c1 = start.col.max(end.col).min(u_max_c);
-                    if r0 > r1 || c0 > c1 {
-                        (0, 0, 0, 0)
-                    } else {
-                        (r0, r1, c0, c1)
+        let Some(&target) = names.get(&name.to_ascii_lowercase()) else {
+            return (Value::Error(CalcError::Ref), seen.map(RefCell::into_inner));
+        };
+        // Occupied means stored cells plus evaluated results (formula
+        // values and spill placements) inside the requested rectangle.
+        // A disjoint rectangle is genuinely empty: it must never fall
+        // back to reading A1 through a (0, 0, 0, 0) intersection.
+        let occupied = foreign_range_occupied(&sheets[target], &results[target], start, end);
+        if occupied.is_empty() {
+            if let Some(seen) = &seen {
+                let area = (start.row.max(end.row) - start.row.min(end.row) + 1) as usize;
+                let cols = (start.col.max(end.col) - start.col.min(end.col) + 1) as usize;
+                if area.saturating_mul(cols) <= eval_context::MAX_DENSE_RANGE_CELLS {
+                    for row in start.row.min(end.row)..=start.row.max(end.row) {
+                        for col in start.col.min(end.col)..=start.col.max(end.col) {
+                            seen.borrow_mut()
+                                .insert((target, CellRef { row, col }), Value::Empty);
+                        }
                     }
-                } else {
-                    (0, 0, 0, 0)
                 }
-            } else {
-                return (Value::Error(CalcError::Ref), seen.map(RefCell::into_inner));
-            };
+            }
+            rewritten = substitute_range_with(
+                &rewritten,
+                &name,
+                &start,
+                &end,
+                Expr::ArrayConst { rows: Vec::new() },
+            );
+            continue;
+        }
+        let min_row = occupied.iter().map(|c| c.row).min().unwrap_or(0);
+        let max_row = occupied.iter().map(|c| c.row).max().unwrap_or(0);
+        let min_col = occupied.iter().map(|c| c.col).min().unwrap_or(0);
+        let max_col = occupied.iter().map(|c| c.col).max().unwrap_or(0);
         let height = (max_row - min_row + 1) as usize;
         let width = (max_col - min_col + 1) as usize;
         if height.saturating_mul(width) > eval_context::MAX_DENSE_RANGE_CELLS {
-            return (Value::Error(CalcError::Num), seen.map(RefCell::into_inner));
+            // Sparse far-apart occupied cells: flatten-based aggregates
+            // (SUM and kin) iterate occupied cells only; shape-needing
+            // consumers keep the dense #NUM! budget error.
+            if occupied.len() > eval_context::MAX_DENSE_RANGE_CELLS {
+                return (Value::Error(CalcError::Num), seen.map(RefCell::into_inner));
+            }
+            let values: Vec<Value> = occupied
+                .iter()
+                .map(|&cell| resolve_foreign(names, results, &name, cell))
+                .collect();
+            if let Some(seen) = &seen {
+                for (&cell, value) in occupied.iter().zip(&values) {
+                    seen.borrow_mut().insert((target, cell), value.clone());
+                }
+            }
+            let sparse = Expr::ArrayConst {
+                rows: vec![values
+                    .into_iter()
+                    .map(Expr::Constant)
+                    .collect::<Vec<Expr>>()],
+            };
+            match substitute_sparse_range(&rewritten, &name, &start, &end, &sparse) {
+                Some(next) => {
+                    rewritten = next;
+                    continue;
+                }
+                None => return (Value::Error(CalcError::Num), seen.map(RefCell::into_inner)),
+            }
         }
         let (block_row, block_col) = claim_block(&mut taken, width, height);
         for dr in 0..height {
@@ -664,6 +716,13 @@ fn collect_foreign_nodes(
                 collect_foreign_nodes(arg, ranges, singles);
             }
         }
+        Expr::ArrayConst { rows } => {
+            for row in rows {
+                for elem in row {
+                    collect_foreign_nodes(elem, ranges, singles);
+                }
+            }
+        }
         _ => {}
     }
 }
@@ -859,7 +918,8 @@ fn rewrite_dynamic_indirect_targets(
             let Some(formula) = parsed.get(&node) else {
                 continue;
             };
-            rewrite_dynamic_indirect_expr(&formula.root, node, sheets, names, results)
+            let root = formula.root.clone();
+            rewrite_dynamic_indirect_expr(&root, node, sheets, names, results, parsed)
         };
         if changed > 0 {
             if let Some(formula) = parsed.get_mut(&node) {
@@ -880,15 +940,112 @@ fn rewrite_dynamic_indirect_expr(
     sheets: &[Sheet],
     names: &HashMap<String, usize>,
     results: &[HashMap<CellRef, Value>],
+    parsed: &HashMap<Node, crate::Formula>,
 ) -> (Expr, usize) {
+    let rw = |e: &Expr| rewrite_dynamic_indirect_expr(e, node, sheets, names, results, parsed);
     match expr {
+        Expr::Func { name, args } if name == "LET" && args.len() >= 3 && args.len() % 2 == 1 => {
+            rewrite_let_indirect(args, node, sheets, names, results, parsed)
+        }
+        Expr::Func { name, args } if name == "IF" && (args.len() == 2 || args.len() == 3) => {
+            // Only the branch evaluation actually takes may gain a
+            // dependency edge; an unselected branch stays verbatim so a
+            // would-be cycle through it never materializes.
+            let (cond, cond_changed) = rw(&args[0]);
+            let (value, _) = eval_workbook_node(sheets, names, results, node.0, &cond, false);
+            let selected = match crate::functions_util::to_bool(value) {
+                Ok(true) => Some(1),
+                Ok(false) if args.len() == 3 => Some(2),
+                Ok(false) | Err(_) => None,
+            };
+            let mut changed = cond_changed;
+            let mut new_args = vec![cond, args[1].clone()];
+            if args.len() == 3 {
+                new_args.push(args[2].clone());
+            }
+            if let Some(index) = selected {
+                let (rewritten, count) = rw(&args[index]);
+                changed += count;
+                new_args[index] = rewritten;
+            }
+            (
+                Expr::Func {
+                    name: name.clone(),
+                    args: new_args,
+                },
+                changed,
+            )
+        }
+        Expr::Func { name, args } if name == "IFS" && args.len() >= 2 => {
+            let mut changed = 0usize;
+            let mut new_args: Vec<Expr> = Vec::with_capacity(args.len());
+            let mut decided = false;
+            let mut index = 0usize;
+            while index < args.len() {
+                if decided || index + 1 >= args.len() {
+                    // Past the taken pair (or a trailing catch-all value):
+                    // leave the rest verbatim this pass.
+                    new_args.push(args[index].clone());
+                    index += 1;
+                    continue;
+                }
+                let (cond, cond_changed) = rw(&args[index]);
+                changed += cond_changed;
+                let (value, _) = eval_workbook_node(sheets, names, results, node.0, &cond, false);
+                new_args.push(cond);
+                match crate::functions_util::to_bool(value) {
+                    Ok(true) => {
+                        let (rewritten, count) = rw(&args[index + 1]);
+                        changed += count;
+                        new_args.push(rewritten);
+                        decided = true;
+                    }
+                    Ok(false) => new_args.push(args[index + 1].clone()),
+                    Err(_) => {
+                        new_args.push(args[index + 1].clone());
+                        decided = true;
+                    }
+                }
+                index += 2;
+            }
+            (
+                Expr::Func {
+                    name: name.clone(),
+                    args: new_args,
+                },
+                changed,
+            )
+        }
+        Expr::Func { name, args } if name == "IFERROR" && args.len() == 2 => {
+            let (head, head_changed) = rw(&args[0]);
+            let (value, seen) = eval_workbook_node(sheets, names, results, node.0, &head, true);
+            let defer = seen.as_ref().is_some_and(|seen| {
+                seen.iter()
+                    .filter(|(_, v)| matches!(v, Value::Error(_)))
+                    .any(|(read, _)| depends_on_pending_indirect(*read, sheets, names, parsed))
+            });
+            let mut changed = head_changed;
+            let tail = if matches!(value, Value::Error(_)) && !defer {
+                let (rewritten, count) = rw(&args[1]);
+                changed += count;
+                rewritten
+            } else {
+                args[1].clone()
+            };
+            (
+                Expr::Func {
+                    name: name.clone(),
+                    args: vec![head, tail],
+                },
+                changed,
+            )
+        }
         Expr::Func { name, args } => {
             let mut changed = 0usize;
             let new_args: Vec<Expr> = args
                 .iter()
                 .map(|arg| {
-                    let (rewritten, count) =
-                        rewrite_dynamic_indirect_expr(arg, node, sheets, names, results);
+                    let (rewritten, count) = rw(arg);
                     changed += count;
                     rewritten
                 })
@@ -899,7 +1056,7 @@ fn rewrite_dynamic_indirect_expr(
             };
             if name == "INDIRECT" {
                 if let Some(replacement) =
-                    dynamic_indirect_replacement(&candidate, node, sheets, names, results)
+                    dynamic_indirect_replacement(&candidate, node, sheets, names, results, parsed)
                 {
                     return (replacement, changed + 1);
                 }
@@ -907,13 +1064,12 @@ fn rewrite_dynamic_indirect_expr(
             (candidate, changed)
         }
         Expr::Unary(inner) => {
-            let (rewritten, changed) =
-                rewrite_dynamic_indirect_expr(inner, node, sheets, names, results);
+            let (rewritten, changed) = rw(inner);
             (Expr::Unary(Box::new(rewritten)), changed)
         }
         Expr::Binary { lhs, op, rhs } => {
-            let (new_lhs, left) = rewrite_dynamic_indirect_expr(lhs, node, sheets, names, results);
-            let (new_rhs, right) = rewrite_dynamic_indirect_expr(rhs, node, sheets, names, results);
+            let (new_lhs, left) = rw(lhs);
+            let (new_rhs, right) = rw(rhs);
             (
                 Expr::Binary {
                     lhs: Box::new(new_lhs),
@@ -930,8 +1086,7 @@ fn rewrite_dynamic_indirect_expr(
                 .map(|row| {
                     row.iter()
                         .map(|elem| {
-                            let (rewritten, count) =
-                                rewrite_dynamic_indirect_expr(elem, node, sheets, names, results);
+                            let (rewritten, count) = rw(elem);
                             changed += count;
                             rewritten
                         })
@@ -942,6 +1097,134 @@ fn rewrite_dynamic_indirect_expr(
         }
         other => (other.clone(), 0),
     }
+}
+
+/// Rewrite inside a `LET`: each binding value and the calculation see the
+/// names bound before them, so substitute those bindings (mirroring the
+/// evaluator's LET scoping) before rewriting, letting an `INDIRECT(target)`
+/// argument evaluate through its binding instead of deferring forever.
+fn rewrite_let_indirect(
+    args: &[Expr],
+    node: Node,
+    sheets: &[Sheet],
+    names: &HashMap<String, usize>,
+    results: &[HashMap<CellRef, Value>],
+    parsed: &HashMap<Node, crate::Formula>,
+) -> (Expr, usize) {
+    let rw = |e: &Expr| rewrite_dynamic_indirect_expr(e, node, sheets, names, results, parsed);
+    let Some((calculation, pairs)) = args.split_last() else {
+        return (args.first().cloned().unwrap_or(Expr::Missing), 0);
+    };
+    let mut bindings: Vec<(String, Expr)> = Vec::new();
+    let mut changed = 0usize;
+    let mut new_args: Vec<Expr> = Vec::with_capacity(args.len());
+    for pair in pairs.chunks(2) {
+        let substituted = substitute_let_names(&pair[1], &bindings);
+        let (rewritten, count) = rw(&substituted);
+        changed += count;
+        if let Expr::Name(bound) = &pair[0] {
+            bindings.push((bound.clone(), rewritten.clone()));
+        }
+        new_args.push(pair[0].clone());
+        new_args.push(rewritten);
+    }
+    let substituted = substitute_let_names(calculation, &bindings);
+    let (rewritten, count) = rw(&substituted);
+    changed += count;
+    new_args.push(rewritten);
+    (
+        Expr::Func {
+            name: "LET".to_string(),
+            args: new_args,
+        },
+        changed,
+    )
+}
+
+/// `expr` with bound LET names replaced by their (already substituted)
+/// binding expressions; nested LETs shadow outer names as the evaluator does.
+fn substitute_let_names(expr: &Expr, bindings: &[(String, Expr)]) -> Expr {
+    match expr {
+        Expr::Name(name) => bindings
+            .iter()
+            .rev()
+            .find(|(bound, _)| bound == name)
+            .map_or_else(|| expr.clone(), |(_, replacement)| replacement.clone()),
+        Expr::Unary(inner) => Expr::Unary(Box::new(substitute_let_names(inner, bindings))),
+        Expr::Binary { lhs, op, rhs } => Expr::Binary {
+            lhs: Box::new(substitute_let_names(lhs, bindings)),
+            op: *op,
+            rhs: Box::new(substitute_let_names(rhs, bindings)),
+        },
+        Expr::Func { name, args } if name == "LET" => Expr::Func {
+            name: name.clone(),
+            args: substitute_nested_let_names(args, bindings),
+        },
+        Expr::Func { name, args } => Expr::Func {
+            name: name.clone(),
+            args: args
+                .iter()
+                .map(|arg| substitute_let_names(arg, bindings))
+                .collect(),
+        },
+        Expr::ArrayConst { rows } => Expr::ArrayConst {
+            rows: rows
+                .iter()
+                .map(|row| {
+                    row.iter()
+                        .map(|e| substitute_let_names(e, bindings))
+                        .collect()
+                })
+                .collect(),
+        },
+        other => other.clone(),
+    }
+}
+
+fn substitute_nested_let_names(args: &[Expr], bindings: &[(String, Expr)]) -> Vec<Expr> {
+    let Some((calculation, pairs)) = args.split_last() else {
+        return Vec::new();
+    };
+    let mut scope: Vec<(String, Expr)> = bindings.to_vec();
+    let mut out = Vec::with_capacity(args.len());
+    for pair in pairs.chunks(2) {
+        out.push(pair[0].clone());
+        if let [_, value] = pair {
+            out.push(substitute_let_names(value, &scope));
+        }
+        if let Expr::Name(bound) = &pair[0] {
+            scope.retain(|(earlier, _)| earlier != bound);
+        }
+    }
+    out.push(substitute_let_names(calculation, &scope));
+    out
+}
+
+/// Whether `target` transitively depends on an unrewritten `INDIRECT`, so
+/// an error read from it may be a temporary placeholder, not settled.
+fn depends_on_pending_indirect(
+    target: Node,
+    sheets: &[Sheet],
+    names: &HashMap<String, usize>,
+    parsed: &HashMap<Node, crate::Formula>,
+) -> bool {
+    let mut visited: HashSet<Node> = HashSet::new();
+    let mut stack = vec![target];
+    while let Some(current) = stack.pop() {
+        if !visited.insert(current) {
+            continue;
+        }
+        let Some(formula) = parsed.get(&current) else {
+            continue;
+        };
+        if count_indirect_calls(&formula.root) > 0 {
+            return true;
+        }
+        for dep in workbook_dep_edges(sheets, names, current.0, &formula.root) {
+            stack.push(dep);
+        }
+    }
+    false
 }
 
 /// The static replacement for one dynamic `INDIRECT` call, or `None` to
@@ -961,6 +1244,7 @@ fn dynamic_indirect_replacement(
     sheets: &[Sheet],
     names: &HashMap<String, usize>,
     results: &[HashMap<CellRef, Value>],
+    parsed: &HashMap<Node, crate::Formula>,
 ) -> Option<Expr> {
     let Expr::Func { args, .. } = call else {
         return None;
@@ -978,7 +1262,21 @@ fn dynamic_indirect_replacement(
             }
         }
     }
-    let (value, _) = eval_workbook_node(sheets, names, results, node.0, &args[0], false);
+    let (value, seen) = eval_workbook_node(sheets, names, results, node.0, &args[0], true);
+    // An argument that cleanly evaluates only because IFERROR caught a
+    // temporary placeholder error (from a still-pending dynamic INDIRECT
+    // upstream) must not lock its fallback target yet; deferring lets a
+    // later pass classify the settled value, while a genuine error —
+    // whose reads depend on no pending INDIRECT — locks immediately.
+    if let Some(seen) = &seen {
+        let pending = seen
+            .iter()
+            .filter(|(_, v)| matches!(v, Value::Error(_)))
+            .any(|(read, _)| depends_on_pending_indirect(*read, sheets, names, parsed));
+        if pending {
+            return None;
+        }
+    }
     let text = crate::functions_util::to_text(value).ok()?;
     let trimmed = text.trim();
     if trimmed.is_empty() {
@@ -1023,6 +1321,36 @@ fn dynamic_indirect_replacement(
     }
 }
 
+/// Functions that inspect the reference itself, so their foreign argument
+/// keeps its original coordinates instead of the synthetic overlay cell.
+fn is_reference_aware(func: &str) -> bool {
+    matches!(func, "ROW" | "COLUMN" | "FORMULATEXT" | "ISFORMULA")
+}
+
+/// Occupied cells of a foreign rectangle (stored plus evaluated/spilled),
+/// row-major.
+fn foreign_range_occupied(
+    sheet: &Sheet,
+    sheet_results: &HashMap<CellRef, Value>,
+    start: CellRef,
+    end: CellRef,
+) -> BTreeSet<CellRef> {
+    let (r0, r1) = (start.row.min(end.row), start.row.max(end.row));
+    let (c0, c1) = (start.col.min(end.col), start.col.max(end.col));
+    let mut occupied: BTreeSet<CellRef> = sheet
+        .cells
+        .iter_range(start, end)
+        .map(|(cell, _)| *cell)
+        .collect();
+    occupied.extend(
+        sheet_results
+            .keys()
+            .filter(|cell| cell.row >= r0 && cell.row <= r1 && cell.col >= c0 && cell.col <= c1)
+            .copied(),
+    );
+    occupied
+}
+
 /// Replace one foreign range node with a synthetic local range.
 fn substitute_range(
     root: &Expr,
@@ -1032,53 +1360,147 @@ fn substitute_range(
     new_start: CellRef,
     new_end: CellRef,
 ) -> Expr {
-    match root {
-        Expr::SheetRange {
-            sheet,
-            start: s,
-            end: e,
-        } if sheet == name && s == start && e == end => Expr::Range {
+    substitute_range_with(
+        root,
+        name,
+        start,
+        end,
+        Expr::Range {
             start: new_start,
             end: new_end,
         },
-        Expr::Unary(inner) => Expr::Unary(Box::new(substitute_range(
-            inner, name, start, end, new_start, new_end,
-        ))),
+    )
+}
+
+/// Replace every foreign node `replace` claims, honouring reference-aware
+/// functions and traversing array constants.
+fn substitute_foreign(root: &Expr, replace: &dyn Fn(&Expr) -> Option<Expr>) -> Expr {
+    if let Some(replacement) = replace(root) {
+        return replacement;
+    }
+    match root {
+        Expr::Unary(inner) => Expr::Unary(Box::new(substitute_foreign(inner, replace))),
         Expr::Binary { lhs, op, rhs } => Expr::Binary {
-            lhs: Box::new(substitute_range(lhs, name, start, end, new_start, new_end)),
-            rhs: Box::new(substitute_range(rhs, name, start, end, new_start, new_end)),
+            lhs: Box::new(substitute_foreign(lhs, replace)),
+            rhs: Box::new(substitute_foreign(rhs, replace)),
             op: *op,
         },
-        Expr::Func { name: func, args } => Expr::Func {
-            name: func.clone(),
+        Expr::Func { name, .. } if is_reference_aware(name) => root.clone(),
+        Expr::Func { name, args } => Expr::Func {
+            name: name.clone(),
             args: args
                 .iter()
-                .map(|arg| substitute_range(arg, name, start, end, new_start, new_end))
+                .map(|arg| substitute_foreign(arg, replace))
+                .collect(),
+        },
+        Expr::ArrayConst { rows } => Expr::ArrayConst {
+            rows: rows
+                .iter()
+                .map(|row| row.iter().map(|e| substitute_foreign(e, replace)).collect())
                 .collect(),
         },
         other => other.clone(),
     }
 }
 
+/// Replace every matching foreign range node with `replacement`.
+fn substitute_range_with(
+    root: &Expr,
+    name: &str,
+    start: &CellRef,
+    end: &CellRef,
+    replacement: Expr,
+) -> Expr {
+    substitute_foreign(root, &|expr| match expr {
+        Expr::SheetRange {
+            sheet,
+            start: s,
+            end: e,
+        } if sheet == name && s == start && e == end => Some(replacement.clone()),
+        _ => None,
+    })
+}
+
+/// Functions whose result depends only on the flattened values of a range
+/// argument, never on its shape or blank positions.
+const SPARSE_AGGREGATES: [&str; 19] = [
+    "SUM", "AVERAGE", "COUNT", "COUNTA", "MAX", "MIN", "PRODUCT", "SUMSQ", "GCD", "LCM", "STDEV.P",
+    "STDEV.S", "STDEVP", "STDEVS", "VAR.P", "VAR.S", "VARP", "VARS", "SUBTOTAL",
+];
+
+/// Sparse replacement only as a direct aggregate argument (or verbatim in a
+/// reference-aware function); `None` keeps the dense `#NUM!` budget error.
+fn substitute_sparse_range(
+    root: &Expr,
+    name: &str,
+    start: &CellRef,
+    end: &CellRef,
+    replacement: &Expr,
+) -> Option<Expr> {
+    fn walk(
+        node: &Expr,
+        parent: Option<&str>,
+        name: &str,
+        start: &CellRef,
+        end: &CellRef,
+        replacement: &Expr,
+    ) -> Option<Expr> {
+        match node {
+            Expr::SheetRange {
+                sheet,
+                start: s,
+                end: e,
+            } if sheet == name && s == start && e == end => match parent {
+                Some(func) if SPARSE_AGGREGATES.contains(&func) => Some(replacement.clone()),
+                Some(func) if is_reference_aware(func) => Some(node.clone()),
+                _ => None,
+            },
+            Expr::Unary(inner) => Some(Expr::Unary(Box::new(walk(
+                inner,
+                None,
+                name,
+                start,
+                end,
+                replacement,
+            )?))),
+            Expr::Binary { lhs, op, rhs } => Some(Expr::Binary {
+                lhs: Box::new(walk(lhs, None, name, start, end, replacement)?),
+                op: *op,
+                rhs: Box::new(walk(rhs, None, name, start, end, replacement)?),
+            }),
+            Expr::Func { name: func, args } => {
+                let mut out = Vec::with_capacity(args.len());
+                for arg in args {
+                    out.push(walk(arg, Some(func), name, start, end, replacement)?);
+                }
+                Some(Expr::Func {
+                    name: func.clone(),
+                    args: out,
+                })
+            }
+            Expr::ArrayConst { rows } => {
+                let mut out_rows = Vec::with_capacity(rows.len());
+                for row in rows {
+                    let mut out_row = Vec::with_capacity(row.len());
+                    for elem in row {
+                        out_row.push(walk(elem, None, name, start, end, replacement)?);
+                    }
+                    out_rows.push(out_row);
+                }
+                Some(Expr::ArrayConst { rows: out_rows })
+            }
+            other => Some(other.clone()),
+        }
+    }
+    walk(root, None, name, start, end, replacement)
+}
+
 /// Replace one foreign cell node with a synthetic local cell.
 fn substitute_cell(root: &Expr, name: &str, cell: &CellRef, fresh: CellRef) -> Expr {
-    match root {
-        Expr::SheetCell { sheet, cell: c } if sheet == name && c == cell => Expr::Cell(fresh),
-        Expr::Unary(inner) => Expr::Unary(Box::new(substitute_cell(inner, name, cell, fresh))),
-        Expr::Binary { lhs, op, rhs } => Expr::Binary {
-            lhs: Box::new(substitute_cell(lhs, name, cell, fresh)),
-            rhs: Box::new(substitute_cell(rhs, name, cell, fresh)),
-            op: *op,
-        },
-        Expr::Func { name: func, args } => Expr::Func {
-            name: func.clone(),
-            args: args
-                .iter()
-                .map(|arg| substitute_cell(arg, name, cell, fresh))
-                .collect(),
-        },
-        other => other.clone(),
-    }
+    substitute_foreign(root, &|expr| match expr {
+        Expr::SheetCell { sheet, cell: c } if sheet == name && c == cell => Some(Expr::Cell(fresh)),
+        _ => None,
+    })
 }
 
 #[cfg(test)]

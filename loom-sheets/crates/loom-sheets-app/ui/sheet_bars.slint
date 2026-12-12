@@ -72,7 +72,13 @@ component FormulaFieldScope inherits FocusScope {
             }
         }
         changed cursor-x => {
-            FormulaAssist.caret-x = self.cursor-x;
+            // Publish a text-relative caret x: in RTL the input is
+            // right-aligned, so the raw cursor x includes the unused
+            // leading width before the text, which the left-aligned grid
+            // mirror must not scale. LTR (left-aligned) has no slack.
+            let input-width = field.width - Theme.tokens.space.xl;
+            let slack = Theme.rtl ? max(0px, input-width - edit-measure.preferred-width) : 0px;
+            FormulaAssist.caret-x = max(0px, self.cursor-x - slack);
         }
         edited(text) => {
             FormulaAssist.caret-byte-offset = self.cursor-position-byte-offset;
@@ -84,6 +90,17 @@ component FormulaFieldScope inherits FocusScope {
             root.value = root.selection-formula;
             root.cancel();
         }
+    }
+
+    // Rendered width of the formula text at the field's font, used to
+    // remove right-alignment slack from the published caret x (see the
+    // cursor-x handler above).
+    edit-measure := Text {
+        visible: false;
+        text: root.value;
+        font-family: Theme.document-font-family;
+        font-size: Theme.type.body;
+        wrap: TextWrap.no-wrap;
     }
 }
 

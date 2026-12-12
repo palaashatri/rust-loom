@@ -25,8 +25,10 @@ export global FormulaAssist {
     in-out property <string> signature-summary: "";
     in-out property <[FormulaRefHighlight]> ref-highlights: [];
     in-out property <int> caret-byte-offset: -1;
-    // Caret x inside the formula bar's text input (logical px), mirrored
-    // into the active grid cell while editing (#96).
+    // Caret x inside the formula bar's text input, relative to the start
+    // of its text (logical px; right-alignment slack removed by the
+    // publisher in sheet_bars.slint), mirrored into the active grid cell
+    // while editing (#96).
     in-out property <length> caret-x: 0px;
     in-out property <int> restore-caret-seq: 0;
 
