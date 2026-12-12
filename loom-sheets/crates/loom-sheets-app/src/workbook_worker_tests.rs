@@ -825,7 +825,10 @@ fn versioned_cell_recovery_replays_exact_edits_after_a_complete_checkpoint() {
         recovered.checkpoint.is_some(),
         "the versioned journal must start from one complete package"
     );
-    assert_eq!(recovered.operations.len(), 1);
+    // Each edit accepted while the gate was held was journaled at submit
+    // time (#129), so the three cell edits and the tab move are four durable
+    // records rather than one coalesced worker batch.
+    assert_eq!(recovered.operations.len(), 4);
 
     let (_restarted_worker, restarted) =
         WorkbookWorker::start_at(recovery_path, "loom.sheets/1").expect("restart worker");
@@ -1176,5 +1179,111 @@ fn a_replacement_records_its_file_so_a_restart_restores_the_draft_under_it() {
     assert_eq!(
         recovered.sheets[0].raw(CellRef::parse("A1").unwrap()),
         Some("42")
+    );
+}
+
+/// Issue #129: edits accepted while a long calculation runs must be durable
+/// before that calculation can lose them. The test gate stands in for the
+/// long evaluation: the worker cannot dequeue anything while it is held, so
+/// an edit journaled only by the worker would not be on disk yet.
+#[test]
+fn edit_submitted_while_calculation_runs_is_journaled_before_dequeue() {
+    let temporary = ScratchDirectory::new();
+    let (worker, startup) =
+        WorkbookWorker::start_at(temporary.path(), "loom.sheets/1").expect("start worker");
+    assert!(startup.recovery_error.is_none());
+    let mut sheet = Sheet::new("Data");
+    sheet.set_str("A1", "1");
+    worker
+        .initialize_workbook(1, 0, vec![sheet])
+        .expect("initialize workbook");
+    worker.wait_for_result(1).expect("initial result");
+
+    let (entered, release) = worker.enqueue_test_gate();
+    entered
+        .recv_timeout(Duration::from_secs(5))
+        .expect("worker held at gate");
+
+    // Accepted (Ok) while the worker is busy, exactly as typed cells are
+    // shown during a long calculation.
+    worker
+        .submit_cell(CellUpdate {
+            revision: 2,
+            active_sheet: 0,
+            sheet: 0,
+            cell: CellRef::parse("B1").unwrap(),
+            raw: Some("while-calculating".to_string()),
+        })
+        .expect("submit text edit during gate");
+    worker
+        .submit_cell(CellUpdate {
+            revision: 3,
+            active_sheet: 0,
+            sheet: 0,
+            cell: CellRef::parse("C1").unwrap(),
+            raw: Some("=REPT(\"x\",100)".to_string()),
+        })
+        .expect("submit formula edit during gate");
+    worker
+        .submit_cell(CellUpdate {
+            revision: 4,
+            active_sheet: 0,
+            sheet: 0,
+            cell: CellRef::parse("C2").unwrap(),
+            raw: Some("=C1&C1".to_string()),
+        })
+        .expect("submit dependent edit during gate");
+
+    // The worker has not dequeued any of these, yet the journal must already
+    // carry them: a crash/OOM now cannot lose what the grid accepted.
+    let journaled =
+        loom_production::RecoveryJournal::open(versioned_recovery_path(&temporary.path()))
+            .expect("open recovery journal for inspection")
+            .recover()
+            .expect("read recovery journal")
+            .operations
+            .iter()
+            .map(|record| String::from_utf8_lossy(&record.payload).into_owned())
+            .collect::<Vec<_>>()
+            .join("\n");
+    assert!(
+        journaled.contains("while-calculating"),
+        "submit-time journal must contain the text edit before dequeue: {journaled}"
+    );
+    assert!(
+        journaled.contains("REPT"),
+        "submit-time journal must contain the formula edit before dequeue: {journaled}"
+    );
+    assert!(
+        journaled.contains("C1&C1"),
+        "submit-time journal must contain the dependent edit before dequeue: {journaled}"
+    );
+
+    release.send(()).expect("release worker gate");
+    let applied = worker.wait_for_result(4).expect("queued edits result");
+    assert!(applied.recovery_error.is_none());
+    drop(worker);
+
+    // Crash-style reopen: recovery replays checkpoint + journal.
+    let (_, startup) =
+        WorkbookWorker::start_at(temporary.path(), "loom.sheets/1").expect("restart worker");
+    let recovered = crate::restore_workbook_from_snapshot(
+        startup
+            .restored_payload
+            .as_deref()
+            .expect("restored payload after restart"),
+    )
+    .expect("restore restarted workbook");
+    assert_eq!(
+        recovered.sheets[0].raw(CellRef::parse("B1").unwrap()),
+        Some("while-calculating")
+    );
+    assert_eq!(
+        recovered.sheets[0].raw(CellRef::parse("C1").unwrap()),
+        Some("=REPT(\"x\",100)")
+    );
+    assert_eq!(
+        recovered.sheets[0].raw(CellRef::parse("C2").unwrap()),
+        Some("=C1&C1")
     );
 }

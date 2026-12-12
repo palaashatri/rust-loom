@@ -98,49 +98,89 @@ fn eval_xlookup(raw_args: &[Expr], lookup: &dyn Fn(CellRef) -> Value) -> Option<
     }
 }
 
-/// ROWS: count the number of rows in an array or range.
+/// ROWS: count the number of rows in an array or range. A direct
+/// reference reads its dimensions without evaluating any cell (#130), an
+/// error argument is that error (not 1), and SEQUENCE reports its
+/// dimensions without materializing the array.
 fn eval_rows(raw_args: &[Expr], lookup: &dyn Fn(CellRef) -> Value) -> Option<Value> {
     if raw_args.len() != 1 {
         return Some(Value::Error(CalcError::Value));
     }
 
     match &raw_args[0] {
-        Expr::Range { start, end } => {
-            let rows = (start.row.max(end.row) - start.row.min(end.row) + 1) as i32;
-            Some(Value::Number(rows as f64))
-        }
-        Expr::Cell(_) => Some(Value::Number(1.0)),
-        _ => {
-            let val = eval_expr(&raw_args[0], lookup);
-            match val {
-                Value::Array(_, rows, _) => Some(Value::Number(rows as f64)),
-                Value::Empty => Some(Value::Number(1.0)),
-                _ => Some(Value::Number(1.0)),
+        Expr::Range { start, end } => Some(Value::Number(
+            (start.row.max(end.row) - start.row.min(end.row) + 1) as f64,
+        )),
+        Expr::SheetRange { sheet, start, end } => {
+            if crate::eval_context::sheet_exists(sheet) {
+                Some(Value::Number(
+                    (start.row.max(end.row) - start.row.min(end.row) + 1) as f64,
+                ))
+            } else {
+                Some(Value::Error(CalcError::Ref))
             }
         }
+        Expr::Cell(_) => Some(Value::Number(1.0)),
+        Expr::SheetCell { sheet, .. } => {
+            if crate::eval_context::sheet_exists(sheet) {
+                Some(Value::Number(1.0))
+            } else {
+                Some(Value::Error(CalcError::Ref))
+            }
+        }
+        Expr::Func { name, args } if name == "SEQUENCE" => {
+            match crate::functions::sequence_dimensions(args, lookup) {
+                Ok((rows, _, _, _)) => Some(Value::Number(rows as f64)),
+                Err(e) => Some(Value::Error(e)),
+            }
+        }
+        _ => match eval_expr(&raw_args[0], lookup) {
+            Value::Array(_, rows, _) => Some(Value::Number(rows as f64)),
+            Value::Error(e) => Some(Value::Error(e)),
+            _ => Some(Value::Number(1.0)),
+        },
     }
 }
 
-/// COLUMNS: count the number of columns in an array or range.
+/// COLUMNS: count the number of columns in an array or range. The
+/// dimension/error rules mirror [`eval_rows`].
 fn eval_columns(raw_args: &[Expr], lookup: &dyn Fn(CellRef) -> Value) -> Option<Value> {
     if raw_args.len() != 1 {
         return Some(Value::Error(CalcError::Value));
     }
 
     match &raw_args[0] {
-        Expr::Range { start, end } => {
-            let cols = (start.col.max(end.col) - start.col.min(end.col) + 1) as i32;
-            Some(Value::Number(cols as f64))
-        }
-        Expr::Cell(_) => Some(Value::Number(1.0)),
-        _ => {
-            let val = eval_expr(&raw_args[0], lookup);
-            match val {
-                Value::Array(_, _, cols) => Some(Value::Number(cols as f64)),
-                Value::Empty => Some(Value::Number(1.0)),
-                _ => Some(Value::Number(1.0)),
+        Expr::Range { start, end } => Some(Value::Number(
+            (start.col.max(end.col) - start.col.min(end.col) + 1) as f64,
+        )),
+        Expr::SheetRange { sheet, start, end } => {
+            if crate::eval_context::sheet_exists(sheet) {
+                Some(Value::Number(
+                    (start.col.max(end.col) - start.col.min(end.col) + 1) as f64,
+                ))
+            } else {
+                Some(Value::Error(CalcError::Ref))
             }
         }
+        Expr::Cell(_) => Some(Value::Number(1.0)),
+        Expr::SheetCell { sheet, .. } => {
+            if crate::eval_context::sheet_exists(sheet) {
+                Some(Value::Number(1.0))
+            } else {
+                Some(Value::Error(CalcError::Ref))
+            }
+        }
+        Expr::Func { name, args } if name == "SEQUENCE" => {
+            match crate::functions::sequence_dimensions(args, lookup) {
+                Ok((_, cols, _, _)) => Some(Value::Number(cols as f64)),
+                Err(e) => Some(Value::Error(e)),
+            }
+        }
+        _ => match eval_expr(&raw_args[0], lookup) {
+            Value::Array(_, _, cols) => Some(Value::Number(cols as f64)),
+            Value::Error(e) => Some(Value::Error(e)),
+            _ => Some(Value::Number(1.0)),
+        },
     }
 }
 
@@ -361,6 +401,126 @@ mod tests {
     fn rows_and_columns_of_a_spilled_array_are_not_swapped() {
         assert_eq!(num("=ROWS(SEQUENCE(3,2))"), 3.0);
         assert_eq!(num("=COLUMNS(SEQUENCE(3,2))"), 2.0);
+    }
+
+    #[test]
+    fn row_column_rows_on_own_cell_read_positions_not_values() {
+        // #130: ROW()/COLUMN()/ROWS() inspect a reference's position, so
+        // naming the formula's own cell (or a range containing it) is not
+        // a circular reference.
+        let mut sheet = Sheet::new("t");
+        sheet.set_str("D1", "=ROW(D1)");
+        sheet.set_str("E1", "=ROWS($E$1:E1)");
+        sheet.set_str("F1", "=COLUMN(F1)");
+        sheet.set_str("A15", "=ROW(A:A)");
+        sheet.set_str("A16", "=ROW(A1:A20)");
+        sheet.set_str("A2", "=ROWS($A$1:A2)");
+        let vals = evaluate(&sheet);
+        let at = |a1: &str| vals.get(&CellRef::parse(a1).unwrap()).cloned();
+        assert_eq!(at("D1"), Some(Value::Number(1.0)));
+        assert_eq!(at("E1"), Some(Value::Number(1.0)));
+        assert_eq!(at("F1"), Some(Value::Number(6.0)));
+        // Non-array ROW(range) is the range's first row (LibreOffice
+        // documented behaviour; Excel's @ROW likewise takes the first).
+        assert_eq!(at("A15"), Some(Value::Number(1.0)));
+        assert_eq!(at("A16"), Some(Value::Number(1.0)));
+        assert_eq!(at("A2"), Some(Value::Number(2.0)));
+    }
+
+    #[test]
+    fn rows_and_columns_propagate_errors() {
+        // #130: ROWS/COLUMNS of an error value are that error, not 1.
+        let mut sheet = Sheet::new("t");
+        sheet.set_str("A1", "=ROWS(1/0)");
+        sheet.set_str("A2", "=COLUMNS(1/0)");
+        sheet.set_str("A3", "=ROWS(SEQUENCE(-5))");
+        let vals = evaluate(&sheet);
+        let at = |a1: &str| vals.get(&CellRef::parse(a1).unwrap()).cloned();
+        assert_eq!(at("A1"), Some(Value::Error(CalcError::DivZero)));
+        assert_eq!(at("A2"), Some(Value::Error(CalcError::DivZero)));
+        assert_eq!(at("A3"), Some(Value::Error(CalcError::Value)));
+    }
+
+    #[test]
+    fn rows_of_large_sequence_reads_its_dimensions() {
+        // #130: SEQUENCE follows Excel's sheet-size limits (1,048,576
+        // rows), and ROWS reports the dimension.
+        assert_eq!(num("=ROWS(SEQUENCE(10001))"), 10001.0);
+        assert_eq!(num("=COLUMNS(SEQUENCE(2,10001))"), 10001.0);
+        assert_eq!(num("=SUM(SEQUENCE(10001))"), 50_015_001.0);
+    }
+
+    #[test]
+    fn countif_empty_reference_criterion_reads_as_zero() {
+        // #130 (Excel/LibreOffice): a criteria argument that *references*
+        // an empty cell is read as 0, while a literal "" counts blanks.
+        let mut sheet = Sheet::new("t");
+        sheet.set_str("M1", "=COUNTIF(K1:K3,K1)");
+        sheet.set_str("M2", "=COUNTIF(K1:K3,\"\")");
+        let vals = evaluate(&sheet);
+        let at = |a1: &str| vals.get(&CellRef::parse(a1).unwrap()).cloned();
+        assert_eq!(at("M1"), Some(Value::Number(0.0)));
+        assert_eq!(at("M2"), Some(Value::Number(3.0)));
+        let mut sheet = Sheet::new("t");
+        sheet.set_str("K2", "0");
+        sheet.set_str("M1", "=COUNTIF(K1:K3,K1)");
+        let vals = evaluate(&sheet);
+        assert_eq!(
+            vals.get(&CellRef::parse("M1").unwrap()).cloned(),
+            Some(Value::Number(1.0))
+        );
+    }
+
+    #[test]
+    fn sum_over_huge_offset_range_is_sparse() {
+        // #130: SUM(OFFSET(...)) over a sheet-sized rectangle sums the
+        // occupied cells instead of failing the dense-materialization cap.
+        let mut sheet = Sheet::new("t");
+        sheet.set_str("A1", "=SUM(OFFSET(B1,0,0,1048576,16383))");
+        let vals = evaluate(&sheet);
+        assert_eq!(
+            vals.get(&CellRef::parse("A1").unwrap()).cloned(),
+            Some(Value::Number(0.0))
+        );
+        let mut sheet = Sheet::new("t");
+        sheet.set_str("B2", "5");
+        sheet.set_str("A1", "=SUM(OFFSET(B1,0,0,1048576,16383))");
+        let vals = evaluate(&sheet);
+        assert_eq!(
+            vals.get(&CellRef::parse("A1").unwrap()).cloned(),
+            Some(Value::Number(5.0))
+        );
+    }
+
+    #[test]
+    fn let_names_allow_underscores_dots_and_leading_underscore() {
+        // #130: Excel LET names may contain `_` and `.`.
+        assert_eq!(num("=LET(tax_rate,0.2,100*tax_rate)"), 20.0);
+        assert_eq!(num("=LET(_x,2,_x*3)"), 6.0);
+        assert_eq!(num("=LET(x.y,2,x.y)"), 2.0);
+    }
+
+    #[test]
+    fn non_ascii_sheet_names_parse_unquoted_and_via_indirect() {
+        // #130: Excel writes `日本!A1` / `Données!A1` unquoted.
+        let mut jp = Sheet::new("日本");
+        jp.set_str("A1", "9");
+        let mut fr = Sheet::new("Données");
+        fr.set_str("A1", "7");
+        let mut main = Sheet::new("Main");
+        main.set_str("A1", "=日本!A1");
+        main.set_str("A2", "='日本'!A1");
+        main.set_str("A3", "=Données!A1");
+        main.set_str("A4", "=INDIRECT(\"日本!A1\")");
+        main.set_str("A5", "=ROWS(日本!A10:A20)");
+        let results = crate::workbook::evaluate_workbook(&[jp, fr, main]);
+        let main_vals = &results[2];
+        let at = |a1: &str| main_vals.get(&CellRef::parse(a1).unwrap()).cloned();
+        assert_eq!(at("A1"), Some(Value::Number(9.0)));
+        assert_eq!(at("A2"), Some(Value::Number(9.0)));
+        assert_eq!(at("A3"), Some(Value::Number(7.0)));
+        assert_eq!(at("A4"), Some(Value::Number(9.0)));
+        assert_eq!(at("A5"), Some(Value::Number(11.0)));
     }
 
     #[test]

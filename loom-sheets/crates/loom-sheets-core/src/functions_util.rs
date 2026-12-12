@@ -108,9 +108,12 @@ pub(crate) fn opt_number(
 
 /// Whether the argument is a reference or array rather than a scalar.
 /// `INDIRECT` counts: it denotes a reference, so aggregations must see its
-/// cells (sparsely), not a top-left scalar or a dense array.
+/// cells (sparsely), not a top-left scalar or a dense array. OFFSET counts
+/// for the same reason (#130, surgical in this parallel-owned file).
 fn is_reference(expr: &Expr) -> bool {
-    matches!(expr, Expr::Range { .. } | Expr::Cell(_)) || is_indirect(expr)
+    matches!(expr, Expr::Range { .. } | Expr::Cell(_))
+        || is_indirect(expr)
+        || matches!(expr, Expr::Func { name, .. } if name == "OFFSET")
 }
 
 /// A resolved `INDIRECT` target on the active sheet.
@@ -202,6 +205,14 @@ pub(crate) fn flatten(expr: &Expr, lookup: &dyn Fn(CellRef) -> Value) -> Vec<Val
             Some(Err(e)) => vec![Value::Error(e)],
             None => unreachable!("is_indirect checked above"),
         },
+        // #130 (surgical): a sheet-sized OFFSET range aggregates over its
+        // occupied cells instead of failing the dense budget in OFFSET.
+        Expr::Func { name, args } if name == "OFFSET" => {
+            match crate::functions::offset_target_range(args, lookup) {
+                Ok((start, end)) => flatten_range(start, end, lookup),
+                Err(e) => vec![Value::Error(e)],
+            }
+        }
         other => {
             let mut values = Vec::new();
             push_flat(eval_expr(other, lookup), &mut values);

@@ -182,9 +182,21 @@ fn row_fn(args: &[Expr]) -> Value {
         return Value::Error(CalcError::Value);
     }
     match &args[0] {
-        Expr::Cell(c) | Expr::SheetCell { cell: c, .. } => Value::Number((c.row + 1) as f64),
-        Expr::Range { start, .. } | Expr::SheetRange { start, .. } => {
-            Value::Number((start.row + 1) as f64)
+        Expr::Cell(c) => Value::Number((c.row + 1) as f64),
+        Expr::SheetCell { sheet, cell: c } => {
+            if eval_context::sheet_exists(sheet) {
+                Value::Number((c.row + 1) as f64)
+            } else {
+                Value::Error(CalcError::Ref)
+            }
+        }
+        Expr::Range { start, .. } => Value::Number((start.row + 1) as f64),
+        Expr::SheetRange { sheet, start, .. } => {
+            if eval_context::sheet_exists(sheet) {
+                Value::Number((start.row + 1) as f64)
+            } else {
+                Value::Error(CalcError::Ref)
+            }
         }
         _ => Value::Error(CalcError::Value),
     }
@@ -200,34 +212,53 @@ fn column_fn(args: &[Expr]) -> Value {
         return Value::Error(CalcError::Value);
     }
     match &args[0] {
-        Expr::Cell(c) | Expr::SheetCell { cell: c, .. } => Value::Number((c.col + 1) as f64),
-        Expr::Range { start, .. } | Expr::SheetRange { start, .. } => {
-            Value::Number((start.col + 1) as f64)
+        Expr::Cell(c) => Value::Number((c.col + 1) as f64),
+        Expr::SheetCell { sheet, cell: c } => {
+            if eval_context::sheet_exists(sheet) {
+                Value::Number((c.col + 1) as f64)
+            } else {
+                Value::Error(CalcError::Ref)
+            }
+        }
+        Expr::Range { start, .. } => Value::Number((start.col + 1) as f64),
+        Expr::SheetRange { sheet, start, .. } => {
+            if eval_context::sheet_exists(sheet) {
+                Value::Number((start.col + 1) as f64)
+            } else {
+                Value::Error(CalcError::Ref)
+            }
         }
         _ => Value::Error(CalcError::Value),
     }
 }
 
-fn offset_fn(args: &[Expr], lookup: Lookup) -> Value {
+/// The `(start, end)` rectangle an OFFSET call denotes, without reading
+/// any cell in it — aggregations over a sheet-sized OFFSET range iterate
+/// its occupied cells sparsely through this (#130), while the function
+/// itself keeps the dense materialization budget below.
+pub(crate) fn offset_target_range(
+    args: &[Expr],
+    lookup: Lookup,
+) -> Result<(CellRef, CellRef), CalcError> {
     if args.len() < 3 || args.len() > 5 {
-        return Value::Error(CalcError::Value);
+        return Err(CalcError::Value);
     }
     let (base_start, base_end) = match &args[0] {
         Expr::Cell(c) => (*c, *c),
         Expr::Range { start, end } => (*start, *end),
-        _ => return Value::Error(CalcError::Value),
+        _ => return Err(CalcError::Value),
     };
     // Bound offsets in f64 before casting: a shift larger than the sheet is
     // necessarily out of bounds (`#REF!`), and unbounded casts/adds overflowed.
     let d_rows = match arg_number(args, 1, lookup) {
         Ok(n) if n.abs() <= crate::MAX_ROWS as f64 => n.trunc() as i64,
-        Ok(_) => return Value::Error(CalcError::Ref),
-        Err(e) => return Value::Error(e),
+        Ok(_) => return Err(CalcError::Ref),
+        Err(e) => return Err(e),
     };
     let d_cols = match arg_number(args, 2, lookup) {
         Ok(n) if n.abs() <= crate::MAX_COLUMNS as f64 => n.trunc() as i64,
-        Ok(_) => return Value::Error(CalcError::Ref),
-        Err(e) => return Value::Error(e),
+        Ok(_) => return Err(CalcError::Ref),
+        Err(e) => return Err(e),
     };
     let default_h =
         (base_end.row.max(base_start.row) - base_start.row.min(base_end.row) + 1) as f64;
@@ -235,41 +266,54 @@ fn offset_fn(args: &[Expr], lookup: Lookup) -> Value {
         (base_end.col.max(base_start.col) - base_start.col.min(base_end.col) + 1) as f64;
     let height = match opt_number(args, 3, default_h, lookup) {
         Ok(n) if n.trunc() >= 1.0 && n.trunc() <= crate::MAX_ROWS as f64 => n.trunc() as i64,
-        Ok(_) => return Value::Error(CalcError::Ref),
-        Err(e) => return Value::Error(e),
+        Ok(_) => return Err(CalcError::Ref),
+        Err(e) => return Err(e),
     };
     let width = match opt_number(args, 4, default_w, lookup) {
         Ok(n) if n.trunc() >= 1.0 && n.trunc() <= crate::MAX_COLUMNS as f64 => n.trunc() as i64,
-        Ok(_) => return Value::Error(CalcError::Ref),
-        Err(e) => return Value::Error(e),
+        Ok(_) => return Err(CalcError::Ref),
+        Err(e) => return Err(e),
     };
     let r0 = base_start.row.min(base_end.row) as i64 + d_rows;
     let c0 = base_start.col.min(base_end.col) as i64 + d_cols;
     let r1 = r0 + height - 1;
     let c1 = c0 + width - 1;
     if r0 < 0 || c0 < 0 || r1 >= crate::MAX_ROWS as i64 || c1 >= crate::MAX_COLUMNS as i64 {
-        return Value::Error(CalcError::Ref);
+        return Err(CalcError::Ref);
     }
-    let area = (height as usize).saturating_mul(width as usize);
+    Ok((
+        CellRef {
+            row: r0 as u32,
+            col: c0 as u32,
+        },
+        CellRef {
+            row: r1 as u32,
+            col: c1 as u32,
+        },
+    ))
+}
+
+fn offset_fn(args: &[Expr], lookup: Lookup) -> Value {
+    let (start, end) = match offset_target_range(args, lookup) {
+        Ok(range) => range,
+        Err(e) => return Value::Error(e),
+    };
+    let height = (end.row - start.row + 1) as usize;
+    let width = (end.col - start.col + 1) as usize;
+    let area = height.saturating_mul(width);
     if area > eval_context::MAX_DENSE_RANGE_CELLS {
         return Value::Error(CalcError::Num);
     }
     if height == 1 && width == 1 {
-        return lookup(CellRef {
-            row: r0 as u32,
-            col: c0 as u32,
-        });
+        return lookup(start);
     }
     let mut items = Vec::with_capacity(area);
-    for r in r0..=r1 {
-        for c in c0..=c1 {
-            items.push(lookup(CellRef {
-                row: r as u32,
-                col: c as u32,
-            }));
+    for row in start.row..=end.row {
+        for col in start.col..=end.col {
+            items.push(lookup(CellRef { row, col }));
         }
     }
-    Value::Array(items, height as usize, width as usize)
+    Value::Array(items, height, width)
 }
 
 fn indirect_fn(args: &[Expr], lookup: Lookup) -> Value {
@@ -562,7 +606,7 @@ fn t_fn(args: &[Expr], lookup: Lookup) -> Value {
         return Value::Error(CalcError::Value);
     }
     match eval_expr(&args[0], lookup) {
-        Value::Text(s) => Value::Text(s),
+        Value::Text(s) => eval_context::capped_text_value(s),
         Value::Error(e) => Value::Error(e),
         _ => Value::Text(String::new()),
     }

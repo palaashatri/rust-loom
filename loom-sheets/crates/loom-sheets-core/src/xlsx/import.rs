@@ -163,6 +163,7 @@ fn fill_sheet(
         }
     }
     let mut calculated = Vec::new();
+    let default_xf = super::style_import::XfDef::default();
     for cell in &parsed.cells {
         let formula_text = cell.formula.as_ref().and_then(|formula| {
             if formula.kind == FormulaKind::Array
@@ -223,9 +224,11 @@ fn fill_sheet(
                 },
             );
         }
-        let xf = styles.xfs.get(cell.style).cloned().unwrap_or_default();
+        // Borrowed, not cloned per cell (#131): a million-cell sheet
+        // otherwise clones the style record a million times.
+        let xf = styles.xfs.get(cell.style).unwrap_or(&default_xf);
         if !xf.style.is_default() {
-            sheet.set_cell_style(cell.at, xf.style);
+            sheet.set_cell_style(cell.at, xf.style.clone());
         }
         if xf.alignment != crate::CellAlignment::General {
             sheet.set_cell_alignment(cell.at, xf.alignment);

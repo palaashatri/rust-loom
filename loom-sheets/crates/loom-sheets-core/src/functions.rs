@@ -6,6 +6,8 @@ use crate::{eval_expr, CalcError, CellRef, Value};
 mod date_more;
 mod dynamic_arrays;
 mod excel_more;
+
+pub(crate) use excel_more::offset_target_range;
 mod finance_more;
 mod inventory;
 pub(crate) mod let_binding;
@@ -236,7 +238,9 @@ fn eval_upper_fn(raw_args: &[crate::Expr], lookup: &dyn Fn(CellRef) -> Value) ->
         return Some(Value::Error(CalcError::Value));
     }
     Some(match crate::functions_util::arg_text(raw_args, 0, lookup) {
-        Ok(text) => Value::Text(crate::functions_util::excel_upper(&text)),
+        Ok(text) => {
+            crate::eval_context::capped_text_value(crate::functions_util::excel_upper(&text))
+        }
         Err(error) => Value::Error(error),
     })
 }
@@ -248,7 +252,8 @@ fn eval_lower_fn(raw_args: &[crate::Expr], lookup: &dyn Fn(CellRef) -> Value) ->
         return Some(Value::Error(CalcError::Value));
     }
     Some(match crate::functions_util::arg_text(raw_args, 0, lookup) {
-        Ok(text) => Value::Text(text.to_lowercase()),
+        // to_lowercase can expand a character into several (#128 cap).
+        Ok(text) => crate::eval_context::capped_text_value(text.to_lowercase()),
         Err(error) => Value::Error(error),
     })
 }
@@ -279,6 +284,114 @@ fn eval_iferror_fn(raw_args: &[crate::Expr], lookup: &dyn Fn(CellRef) -> Value) 
     }
 }
 
+/// Canonical `f64` bits for histogram keys (`-0.0` folds into `0.0`, as
+/// `==` treats them equal in `criteria_matches`).
+fn criteria_number_bits(n: f64) -> u64 {
+    if n == 0.0 {
+        0.0f64.to_bits()
+    } else {
+        n.to_bits()
+    }
+}
+
+/// Equality-criteria `COUNTIF` over one range via the session histogram
+/// (#131). `Some` only for `=` criteria (explicit or implicit) without
+/// wildcards over a local range with an occupied-range session;
+/// everything else returns `None` and the caller scans, preserving the
+/// exact `criteria_matches` semantics for ordering/wildcard criteria.
+pub(crate) fn countif_histogram_count(
+    range_expr: &crate::Expr,
+    criteria_text: &str,
+    lookup: &dyn Fn(CellRef) -> Value,
+) -> Option<Value> {
+    let (op, operand) = if let Some(rest) = criteria_text.strip_prefix('=') {
+        ("=", rest)
+    } else if criteria_text.starts_with(['>', '<']) {
+        return None;
+    } else {
+        ("=", criteria_text)
+    };
+    if op != "=" || operand.contains(['*', '?', '~']) {
+        return None;
+    }
+    let crate::Expr::Range { start, end } = range_expr else {
+        return None;
+    };
+    let (start, end) = (*start, *end);
+    let ops_failed = std::cell::Cell::new(false);
+    let histogram = crate::eval_context::criteria_histogram_cached(start, end, || {
+        let occupied = crate::eval_context::occupied_in_range(start, end)?;
+        if crate::eval_context::consume_ops(occupied.len()).is_err() {
+            ops_failed.set(true);
+            return None;
+        }
+        let mut histogram = crate::eval_context::CriteriaHistogram {
+            numeric: std::collections::HashMap::new(),
+            text: std::collections::HashMap::new(),
+            number_display: std::collections::HashMap::new(),
+            area: crate::eval_context::range_area(start, end) as u64,
+            occupied_count: occupied.len() as u64,
+        };
+        for cell in occupied {
+            let value = lookup(cell);
+            match &value {
+                Value::Number(n) => {
+                    *histogram
+                        .numeric
+                        .entry(criteria_number_bits(*n))
+                        .or_insert(0) += 1;
+                    *histogram
+                        .number_display
+                        .entry(value.display().to_ascii_lowercase())
+                        .or_insert(0) += 1;
+                }
+                Value::Sparkline(..) => {}
+                _ => {
+                    *histogram
+                        .text
+                        .entry(value.display().to_ascii_lowercase())
+                        .or_insert(0) += 1;
+                }
+            }
+        }
+        Some(histogram)
+    });
+    let histogram = match histogram {
+        Some(histogram) => histogram,
+        None if ops_failed.get() => return Some(Value::Error(CalcError::Num)),
+        None => return None,
+    };
+    if crate::eval_context::consume_ops(1).is_err() {
+        return Some(Value::Error(CalcError::Num));
+    }
+    let operand_lower = operand.to_ascii_lowercase();
+    let mut count: u64 = 0;
+    match crate::number_text::parse_finite_number(operand) {
+        Some(target) => {
+            count += histogram
+                .numeric
+                .get(&criteria_number_bits(target))
+                .copied()
+                .unwrap_or(0) as u64;
+            count += histogram.text.get(&operand_lower).copied().unwrap_or(0) as u64;
+        }
+        None => {
+            count += histogram.text.get(&operand_lower).copied().unwrap_or(0) as u64;
+            count += histogram
+                .number_display
+                .get(&operand_lower)
+                .copied()
+                .unwrap_or(0) as u64;
+        }
+    }
+    if operand_lower.is_empty() {
+        // Unoccupied positions are empty cells, which `=` against ""
+        // matches; occupied empties are already in the text bucket.
+        count += histogram.area.saturating_sub(histogram.occupied_count);
+    }
+    Some(Value::Number(count as f64))
+}
+
 #[inline(never)]
 /// SUMIF/COUNTIF/AVERAGEIF(range, criteria[, sum_range]).
 /// Extracted from the dispatcher so its locals do not inflate every
@@ -296,7 +409,15 @@ fn eval_sumif_fn(
     if let Value::Error(e) = criteria {
         return Some(Value::Error(e));
     }
-    let criteria_text = criteria.display();
+    let criteria_text = criteria_text(&criteria);
+    // Equality COUNTIF over a range shares one histogram per evaluation
+    // session (#131): a column of COUNTIFs is O(range + cells), not
+    // O(cells * range). Non-equality criteria fall through to the scans.
+    if name == "COUNTIF" && raw_args.len() == 2 {
+        if let Some(value) = countif_histogram_count(&raw_args[0], &criteria_text, lookup) {
+            return Some(value);
+        }
+    }
     if let crate::Expr::Range { start, end } = &raw_args[0] {
         if crate::eval_context::range_area(*start, *end)
             > crate::eval_context::MAX_DENSE_RANGE_CELLS
@@ -407,6 +528,36 @@ fn eval_sumif_fn(
             }
         }
     }
+    // Two-argument COUNTIF that reached the scan (non-equality criteria,
+    // or no histogram session): count directly over the coordinates
+    // without materializing the range twice (cells + clone + mask).
+    if name == "COUNTIF" && raw_args.len() == 2 {
+        match &raw_args[0] {
+            crate::Expr::Range { start, end } => {
+                let area = crate::eval_context::range_area(*start, *end);
+                if area > crate::eval_context::MAX_DENSE_RANGE_CELLS {
+                    return Some(Value::Error(CalcError::Num));
+                }
+                if crate::eval_context::consume_ops(area).is_err() {
+                    return Some(Value::Error(CalcError::Num));
+                }
+                let mut count = 0usize;
+                for row in start.row.min(end.row)..=start.row.max(end.row) {
+                    for col in start.col.min(end.col)..=start.col.max(end.col) {
+                        if criteria_matches(&lookup(CellRef { row, col }), &criteria_text) {
+                            count += 1;
+                        }
+                    }
+                }
+                return Some(Value::Number(count as f64));
+            }
+            crate::Expr::Cell(cell) => {
+                let count = usize::from(criteria_matches(&lookup(*cell), &criteria_text));
+                return Some(Value::Number(count as f64));
+            }
+            _ => {}
+        }
+    }
     let range_cells = match expand_cells(&raw_args[0]) {
         Some(cells) if !cells.is_empty() => cells,
         _ => return Some(Value::Error(CalcError::Num)),
@@ -506,24 +657,114 @@ fn eval_textjoin_fn(raw_args: &[crate::Expr], lookup: &dyn Fn(CellRef) -> Value)
         Value::Empty => false,
         _ => return Some(Value::Error(CalcError::Value)),
     };
-    let mut parts = Vec::new();
+    // Build into one string under the cell-text cap (#128): the result
+    // errors with #VALUE! as soon as it would pass 32,767 chars, instead
+    // of materializing an unbounded join (issue repro: a 5,005,013-char
+    // cell from TEXTJOIN over 1,000-char cells).
+    let cap = crate::eval_context::MAX_TEXT_CHARS;
+    let delimiter_chars = delimiter.chars().take(cap + 1).count();
+    let mut out = String::new();
+    let mut out_chars = 0usize;
+    let mut pieces = 0usize;
+    // Returns false when the next piece would pass the cap.
+    let push_piece =
+        |out: &mut String, out_chars: &mut usize, pieces: &mut usize, text: &str| -> bool {
+            let extra = if *pieces > 0 { delimiter_chars } else { 0 };
+            let text_chars = text.chars().take(cap + 1).count();
+            if *out_chars + extra + text_chars > cap {
+                return false;
+            }
+            if *pieces > 0 {
+                out.push_str(&delimiter);
+            }
+            out.push_str(text);
+            *out_chars += extra + text_chars;
+            *pieces += 1;
+            true
+        };
     for arg in &raw_args[2..] {
         match arg {
             crate::Expr::Range { start, end } => {
-                let min_row = start.row.min(end.row);
-                let max_row = start.row.max(end.row);
-                let min_col = start.col.min(end.col);
-                let max_col = start.col.max(end.col);
-                for row in min_row..=max_row {
-                    for col in min_col..=max_col {
-                        match lookup(CellRef { row, col }) {
-                            Value::Error(e) => {
-                                return Some(Value::Error(e));
+                let (min_row, max_row) = (start.row.min(end.row), start.row.max(end.row));
+                let (min_col, max_col) = (start.col.min(end.col), start.col.max(end.col));
+                if ignore_empty || delimiter.is_empty() {
+                    // Empty slots contribute nothing (no text, and either
+                    // skipped or an empty delimiter), so iterate only
+                    // occupied cells when a session is available.
+                    match crate::eval_context::occupied_in_range(*start, *end) {
+                        Some(occupied) => {
+                            if crate::eval_context::consume_ops(occupied.len()).is_err() {
+                                return Some(Value::Error(CalcError::Num));
                             }
-                            v => {
-                                let text = v.display();
-                                if !ignore_empty || !text.is_empty() {
-                                    parts.push(text);
+                            for cell in occupied {
+                                match lookup(cell) {
+                                    Value::Error(e) => return Some(Value::Error(e)),
+                                    v => {
+                                        let text = v.display();
+                                        if (!ignore_empty || !text.is_empty())
+                                            && !push_piece(
+                                                &mut out,
+                                                &mut out_chars,
+                                                &mut pieces,
+                                                &text,
+                                            )
+                                        {
+                                            return Some(Value::Error(CalcError::Value));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        None => {
+                            let area = crate::eval_context::range_area(*start, *end);
+                            if area > crate::eval_context::MAX_DENSE_RANGE_CELLS {
+                                return Some(Value::Error(CalcError::Num));
+                            }
+                            for row in min_row..=max_row {
+                                for col in min_col..=max_col {
+                                    match lookup(CellRef { row, col }) {
+                                        Value::Error(e) => return Some(Value::Error(e)),
+                                        v => {
+                                            let text = v.display();
+                                            if (!ignore_empty || !text.is_empty())
+                                                && !push_piece(
+                                                    &mut out,
+                                                    &mut out_chars,
+                                                    &mut pieces,
+                                                    &text,
+                                                )
+                                            {
+                                                return Some(Value::Error(CalcError::Value));
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    // Every slot contributes a delimiter: the delimiters
+                    // alone pass the cap on huge ranges, check that
+                    // before iterating (#128).
+                    let area =
+                        ((max_row - min_row) as u128 + 1) * ((max_col - min_col) as u128 + 1);
+                    if area > 1
+                        && (area - 1) * (delimiter_chars as u128).min(cap as u128 + 1) > cap as u128
+                    {
+                        return Some(Value::Error(CalcError::Value));
+                    }
+                    if crate::eval_context::consume_ops(area as usize).is_err() {
+                        return Some(Value::Error(CalcError::Num));
+                    }
+                    for row in min_row..=max_row {
+                        for col in min_col..=max_col {
+                            match lookup(CellRef { row, col }) {
+                                Value::Error(e) => return Some(Value::Error(e)),
+                                v => {
+                                    let text = v.display();
+                                    if !push_piece(&mut out, &mut out_chars, &mut pieces, &text) {
+                                        return Some(Value::Error(CalcError::Value));
+                                    }
                                 }
                             }
                         }
@@ -540,8 +781,10 @@ fn eval_textjoin_fn(raw_args: &[crate::Expr], lookup: &dyn Fn(CellRef) -> Value)
                             }
                             v => {
                                 let text = v.display();
-                                if !ignore_empty || !text.is_empty() {
-                                    parts.push(text);
+                                if (!ignore_empty || !text.is_empty())
+                                    && !push_piece(&mut out, &mut out_chars, &mut pieces, &text)
+                                {
+                                    return Some(Value::Error(CalcError::Value));
                                 }
                             }
                         }
@@ -549,14 +792,16 @@ fn eval_textjoin_fn(raw_args: &[crate::Expr], lookup: &dyn Fn(CellRef) -> Value)
                 }
                 v => {
                     let text = v.display();
-                    if !ignore_empty || !text.is_empty() {
-                        parts.push(text);
+                    if (!ignore_empty || !text.is_empty())
+                        && !push_piece(&mut out, &mut out_chars, &mut pieces, &text)
+                    {
+                        return Some(Value::Error(CalcError::Value));
                     }
                 }
             },
         }
     }
-    Some(Value::Text(parts.join(&delimiter)))
+    Some(Value::Text(out))
 }
 
 #[inline(never)]
@@ -593,18 +838,26 @@ fn eval_pmt_fn(
     }
 }
 
-#[inline(never)]
-/// SEQUENCE(rows, [cols], [start], [step]). Extracted from the dispatcher.
-fn eval_sequence_fn(raw_args: &[crate::Expr], lookup: &dyn Fn(CellRef) -> Value) -> Option<Value> {
+/// SEQUENCE's validated `(rows, cols, start, step)` without materializing
+/// the array, so ROWS/COLUMNS can report the dimensions of a sequence too
+/// large to build (#130). Limits follow Excel's sheet size (1,048,576
+/// rows, 16,384 columns); materialization keeps its own dense budget in
+/// [`eval_sequence_fn`]. A zero dimension stays `#CALC!` (the empty-array
+/// result), other out-of-range dimensions are `#VALUE!`, and argument
+/// errors propagate unchanged.
+pub(crate) fn sequence_dimensions(
+    raw_args: &[crate::Expr],
+    lookup: &dyn Fn(CellRef) -> Value,
+) -> Result<(usize, usize, f64, f64), CalcError> {
     if raw_args.is_empty() || raw_args.len() > 4 {
-        return Some(Value::Error(CalcError::Value));
+        return Err(CalcError::Value);
     }
     let mut dims = Vec::with_capacity(raw_args.len());
     for arg in raw_args {
         match eval_expr(arg, lookup) {
             Value::Number(n) => dims.push(n),
-            Value::Error(e) => return Some(Value::Error(e)),
-            _ => return Some(Value::Error(CalcError::Value)),
+            Value::Error(e) => return Err(e),
+            _ => return Err(CalcError::Value),
         }
     }
     let rows = dims[0].floor() as i64;
@@ -612,12 +865,26 @@ fn eval_sequence_fn(raw_args: &[crate::Expr], lookup: &dyn Fn(CellRef) -> Value)
     let start = dims.get(2).copied().unwrap_or(1.0);
     let step = dims.get(3).copied().unwrap_or(1.0);
     if rows == 0 || cols == 0 {
-        return Some(Value::Error(CalcError::Calc));
+        return Err(CalcError::Calc);
     }
-    if rows < 1 || cols < 1 || rows > 10_000 || cols > 10_000 || rows * cols > 100_000 {
+    if rows < 1 || cols < 1 || rows > crate::MAX_ROWS as i64 || cols > crate::MAX_COLUMNS as i64 {
+        return Err(CalcError::Value);
+    }
+    Ok((rows as usize, cols as usize, start, step))
+}
+
+#[inline(never)]
+/// SEQUENCE(rows, [cols], [start], [step]). Extracted from the dispatcher.
+fn eval_sequence_fn(raw_args: &[crate::Expr], lookup: &dyn Fn(CellRef) -> Value) -> Option<Value> {
+    let (rows, cols, start, step) = match sequence_dimensions(raw_args, lookup) {
+        Ok(dims) => dims,
+        Err(e) => return Some(Value::Error(e)),
+    };
+    // Materializing budget: the same dense cap every other array producer
+    // obeys. ROWS(SEQUENCE(...)) past this cap still reads its dimensions.
+    if rows.saturating_mul(cols) > crate::eval_context::MAX_DENSE_RANGE_CELLS {
         return Some(Value::Error(CalcError::Value));
     }
-    let (rows, cols) = (rows as usize, cols as usize);
     let mut flat = Vec::with_capacity(rows * cols);
     for index in 0..rows * cols {
         flat.push(Value::Number(start + index as f64 * step));
@@ -827,6 +1094,18 @@ pub(crate) fn expand_cells(expr: &crate::Expr) -> Option<Vec<CellRef>> {
         }
         crate::Expr::Cell(cell) => Some(vec![*cell]),
         _ => None,
+    }
+}
+
+/// The criteria string for a *IF-family criteria value: an empty cell
+/// *referenced* as the criterion reads as the number 0 in Excel (and
+/// LibreOffice), so `COUNTIF(K1:K3,K1)` over blanks counts zeroes —
+/// while a literal `""` criterion still counts blank cells (#130).
+pub(crate) fn criteria_text(value: &Value) -> String {
+    if matches!(value, Value::Empty) {
+        "0".to_string()
+    } else {
+        value.display()
     }
 }
 

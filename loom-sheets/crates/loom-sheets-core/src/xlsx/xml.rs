@@ -13,12 +13,34 @@ pub(super) struct XmlNode {
 }
 
 impl XmlNode {
+    /// Attribute by local name (#136): `r:id`, `rel:id` and a bare `id`
+    /// all answer to `id` (and to each other's spelled-out form), so
+    /// renaming a namespace prefix changes nothing.
     pub(super) fn attribute(&self, name: &str) -> Option<&str> {
-        self.attributes.get(name).map(String::as_str)
+        let wanted = local_name(name);
+        self.attributes
+            .iter()
+            .find(|(key, _)| local_name(key) == wanted)
+            .map(|(_, value)| value.as_str())
     }
 }
 
 pub(super) fn parse_xml_nodes(path: &str, xml: &str) -> Result<Vec<XmlNode>, String> {
+    parse_xml_nodes_filtered(path, xml, None)
+}
+
+/// Like [`parse_xml_nodes`] but only materializes nodes whose local
+/// name is in `wanted` (all names when `None`). Namespace resolution
+/// still runs for every element (undeclared prefixes still error), but
+/// unwanted elements cost no string or attribute allocations — the
+/// warning scan over a million-row sheet only needs a handful of
+/// feature elements, and materializing every row/cell node there cost
+/// ~2 KB per cell (#131).
+pub(super) fn parse_xml_nodes_filtered(
+    path: &str,
+    xml: &str,
+    wanted: Option<&[&str]>,
+) -> Result<Vec<XmlNode>, String> {
     let mut reader = NsReader::from_str(xml);
     reader.config_mut().trim_text(true);
     let mut nodes = Vec::new();
@@ -31,17 +53,28 @@ pub(super) fn parse_xml_nodes(path: &str, xml: &str) -> Result<Vec<XmlNode>, Str
             Event::Eof => break,
             _ => continue,
         };
+        // Undeclared prefixes error even for filtered-out elements
+        // (unchanged semantics), but unwanted elements allocate nothing.
+        if let ResolveResult::Unknown(prefix) = &resolved_namespace {
+            return Err(format!(
+                "parse {path}: XML element uses undeclared namespace prefix {}",
+                String::from_utf8_lossy(prefix.as_ref())
+            ));
+        }
+        if let Some(wanted) = wanted {
+            if !wanted
+                .iter()
+                .any(|name| start.local_name().as_ref() == name.as_bytes())
+            {
+                continue;
+            }
+        }
         let namespace = match resolved_namespace {
             ResolveResult::Bound(namespace) => {
                 String::from_utf8_lossy(namespace.as_ref()).into_owned()
             }
             ResolveResult::Unbound => String::new(),
-            ResolveResult::Unknown(prefix) => {
-                return Err(format!(
-                    "parse {path}: XML element uses undeclared namespace prefix {}",
-                    String::from_utf8_lossy(&prefix)
-                ));
-            }
+            ResolveResult::Unknown(_) => unreachable!("rejected above"),
         };
         let name = String::from_utf8_lossy(start.local_name().as_ref()).into_owned();
         let mut attributes = BTreeMap::new();
@@ -187,7 +220,9 @@ pub(super) fn attr(attrs: &str, wanted: &str) -> Option<String> {
             cursor += 1;
         }
         let value = attrs[value_start..cursor].to_string();
-        if key == wanted {
+        // Local-name match (#136): any prefix spelling of the wanted
+        // attribute (or none) answers, e.g. `zz:id` for `r:id`.
+        if local_name(key) == local_name(wanted) {
             return Some(value);
         }
         cursor = cursor.saturating_add(1);

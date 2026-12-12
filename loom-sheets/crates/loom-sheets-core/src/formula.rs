@@ -279,20 +279,30 @@ fn lex(input: &str) -> Result<Vec<Token>, CalcError> {
                 // A name with digits, dots or underscores is a function when a
                 // `(` follows (`LOG10(`, `STDEV.S(`) and a sheet qualifier when
                 // a `!` does (`Sheet2!A1`); otherwise it may still be a cell.
-                let mut word_end = i;
-                while word_end < bytes.len()
-                    && (bytes[word_end].is_ascii_alphanumeric()
-                        || bytes[word_end] == b'_'
-                        || bytes[word_end] == b'.')
-                {
-                    word_end += 1;
-                }
+                // The word scan is character-based so non-ASCII sheet names
+                // Excel writes unquoted (`日本!A1`, `Données!A1`) lex as one
+                // qualifier (#130).
+                let word_end = scan_name_end(input, letters_start);
                 if word_end > i {
+                    let word = &input[letters_start..word_end];
+                    if input[word_end..].starts_with('!') {
+                        // Sheet qualifier: keep the name as written; lookups
+                        // lower-case it (see the workbook name map).
+                        tokens.push(Token::Ident(word.to_string()));
+                        i = word_end;
+                        continue;
+                    }
                     let after = input[word_end..].trim_start();
-                    if after.starts_with('(') || input[word_end..].starts_with('!') {
-                        tokens.push(Token::Ident(
-                            input[letters_start..word_end].to_ascii_uppercase(),
-                        ));
+                    if after.starts_with('(') {
+                        tokens.push(Token::Ident(word.to_uppercase()));
+                        i = word_end;
+                        continue;
+                    }
+                    if word.contains(['_', '.']) || !word.is_ascii() {
+                        // A LET-style name (`tax_rate`, `x.y`, `café`): never
+                        // a cell reference, stored upper-case like function
+                        // names so bindings compare case-insensitively.
+                        tokens.push(Token::Ident(word.to_uppercase()));
                         i = word_end;
                         continue;
                     }
@@ -320,10 +330,40 @@ fn lex(input: &str) -> Result<Vec<Token>, CalcError> {
                     tokens.push(Token::Ident(letters.to_ascii_uppercase()));
                 }
             }
+            // Names starting with `_` (LET: `_x`) or a non-ASCII letter:
+            // scan the whole name word, then apply the same
+            // sheet-qualifier / function / bare-name rules as above.
+            c if c == '_' || !c.is_ascii() => {
+                let word_end = scan_name_end(input, i);
+                if word_end == i {
+                    return Err(CalcError::Parse);
+                }
+                let word = &input[i..word_end];
+                if input[word_end..].starts_with('!') {
+                    tokens.push(Token::Ident(word.to_string()));
+                } else {
+                    tokens.push(Token::Ident(word.to_uppercase()));
+                }
+                i = word_end;
+            }
             _ => return Err(CalcError::Parse),
         }
     }
     Ok(tokens)
+}
+
+/// End of the name word starting at `start`: alphanumeric (Unicode),
+/// `_` and `.` characters. A zero-length scan means `start` is no name.
+fn scan_name_end(input: &str, start: usize) -> usize {
+    let mut end = start;
+    for ch in input[start..].chars() {
+        if ch.is_alphanumeric() || ch == '_' || ch == '.' {
+            end += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    end
 }
 
 /// Extend a number token over an exponent (`E3`, `e-7`) when one follows.

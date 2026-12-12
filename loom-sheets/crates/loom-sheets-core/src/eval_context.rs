@@ -4,6 +4,7 @@
 
 use std::cell::{Cell as StdCell, RefCell};
 use std::collections::{BTreeSet, HashMap};
+use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::{BandedMap, CalcError, Cell, CellRef, Sheet};
@@ -14,6 +15,47 @@ pub(crate) const MAX_DENSE_RANGE_CELLS: usize = 250_000;
 
 /// Hard per-evaluation operation budget to prevent CPU/memory exhaustion.
 pub(crate) const MAX_EVAL_OPS: usize = 2_000_000;
+
+/// Excel's longest allowed cell text, in characters (#128). Enforced at
+/// every text-producing operation (`&`, CONCATENATE/CONCAT, TEXTJOIN,
+/// SUBSTITUTE, UPPER/LOWER, ...) and on final formula results, so a
+/// doubling text chain errors at `#VALUE!` instead of growing without
+/// bound. REPT already enforced this limit; the producers now share it.
+pub(crate) const MAX_TEXT_CHARS: usize = 32_767;
+
+/// Whether `text` has more than [`MAX_TEXT_CHARS`] characters. Stops
+/// counting one past the cap, so hostile inputs stay cheap to reject.
+pub(crate) fn text_exceeds_cap(text: &str) -> bool {
+    text.chars().take(MAX_TEXT_CHARS + 1).count() > MAX_TEXT_CHARS
+}
+
+/// A text value, or `#VALUE!` when it exceeds the cell-text cap.
+pub(crate) fn capped_text_value(text: String) -> crate::Value {
+    if text_exceeds_cap(&text) {
+        crate::Value::Error(crate::CalcError::Value)
+    } else {
+        crate::Value::Text(text)
+    }
+}
+
+/// Per-range value histogram for equality `COUNTIF` (#131), built once
+/// per evaluation session and shared by every matching criteria cell:
+/// a "duplicates" column then costs one range scan plus O(1) lookups
+/// instead of one scan per cell. Buckets mirror `criteria_matches`
+/// exactly for `=` criteria without wildcards: numeric cells count
+/// under their exact value and separately under their display text
+/// (numeric operands never double-count them), every other value
+/// (text/bool/empty/error) under its ASCII-lowercased display text,
+/// and sparklines under nothing (they never match `=`).
+pub(crate) struct CriteriaHistogram {
+    pub(crate) numeric: HashMap<u64, usize>,
+    pub(crate) text: HashMap<String, usize>,
+    pub(crate) number_display: HashMap<String, usize>,
+    /// Positions in the range, occupied or not.
+    pub(crate) area: u64,
+    /// Stored/spilled positions inside the range.
+    pub(crate) occupied_count: u64,
+}
 
 pub(crate) struct EvalSession {
     active_sheet: usize,
@@ -26,6 +68,8 @@ pub(crate) struct EvalSession {
     volatile_now_serial: f64,
     volatile_today_serial: f64,
     ops_used: StdCell<usize>,
+    criteria_cache: HashMap<(usize, u32, u32, u32, u32), Rc<CriteriaHistogram>>,
+    criteria_cache_enabled: bool,
 }
 
 thread_local! {
@@ -69,6 +113,8 @@ pub(crate) fn enter_session(sheets: &[Sheet], active_sheet: usize) -> EvalGuard 
         volatile_now_serial: now_serial,
         volatile_today_serial: today_serial,
         ops_used: StdCell::new(0),
+        criteria_cache: HashMap::new(),
+        criteria_cache_enabled: true,
     };
     let prev = SESSION.with(|cell| cell.borrow_mut().replace(session));
     EvalGuard { prev }
@@ -89,6 +135,8 @@ pub(crate) fn record_spilled_cell(sheet_idx: usize, cell: CellRef) {
             if let Some(set) = session.extra_occupied.get_mut(sheet_idx) {
                 set.insert(cell);
             }
+            // A placement can change values a cached histogram counted.
+            session.criteria_cache.clear();
         }
     });
 }
@@ -97,6 +145,9 @@ pub(crate) fn set_temp_overlay(cells: impl IntoIterator<Item = CellRef>) {
     SESSION.with(|s| {
         if let Some(session) = s.borrow_mut().as_mut() {
             session.temp_overlay = cells.into_iter().collect();
+            // Synthetic overlay cells reuse local coordinates; a cached
+            // histogram must never leak across overlays.
+            session.criteria_cache.clear();
         }
     });
 }
@@ -105,6 +156,7 @@ pub(crate) fn clear_temp_overlay() {
     SESSION.with(|s| {
         if let Some(session) = s.borrow_mut().as_mut() {
             session.temp_overlay.clear();
+            session.criteria_cache.clear();
         }
     });
 }
@@ -157,6 +209,17 @@ pub(crate) fn is_active_sheet(name: &str) -> bool {
                 .get(&name.to_ascii_lowercase())
                 .is_some_and(|&idx| idx == sess.active_sheet)
         })
+    })
+}
+
+/// Whether `name` names any sheet in the active evaluation session
+/// (for ROW/ROWS-style position reads of a sheet-qualified reference,
+/// which are `#REF!` for an unknown sheet, as in Excel).
+pub(crate) fn sheet_exists(name: &str) -> bool {
+    SESSION.with(|s| {
+        s.borrow()
+            .as_ref()
+            .is_some_and(|sess| sess.sheets_names.contains_key(&name.to_ascii_lowercase()))
     })
 }
 
@@ -265,10 +328,78 @@ pub(crate) fn consume_ops(n: usize) -> Result<(), CalcError> {
 /// rewrite passes each get the same budget a fresh evaluation would have.
 pub(crate) fn reset_ops() {
     SESSION.with(|s| {
-        if let Some(sess) = s.borrow().as_ref() {
+        if let Some(sess) = s.borrow_mut().as_mut() {
             sess.ops_used.set(0);
+            // A fresh pass re-evaluates against a fresh literal snapshot.
+            sess.criteria_cache.clear();
         }
     });
+}
+
+/// Enable or disable the per-session criteria histogram cache. The
+/// workbook driver disables it while spill tracking is active (spill
+/// rereads must see every cell through the tracking lookup) and the
+/// incremental cache disables it (its ordering is dependency-driven,
+/// not phase-driven).
+pub(crate) fn set_criteria_cache_enabled(enabled: bool) {
+    SESSION.with(|s| {
+        if let Some(sess) = s.borrow_mut().as_mut() {
+            sess.criteria_cache_enabled = enabled;
+            if !enabled {
+                sess.criteria_cache.clear();
+            }
+        }
+    });
+}
+
+/// The cached histogram for one local range on the active sheet, built
+/// once via `build` on first use. `None` when the cache is disabled, no
+/// session is active, or `build` declines (no occupied-range session);
+/// `build` runs outside any session borrow so it may use lookups and
+/// occupied-range queries freely.
+pub(crate) fn criteria_histogram_cached(
+    start: CellRef,
+    end: CellRef,
+    build: impl FnOnce() -> Option<CriteriaHistogram>,
+) -> Option<Rc<CriteriaHistogram>> {
+    enum Lookup {
+        Hit(Rc<CriteriaHistogram>),
+        Miss((usize, u32, u32, u32, u32)),
+        Disabled,
+    }
+    let key = match SESSION.with(|s| {
+        let borrow = s.borrow();
+        let Some(sess) = borrow.as_ref() else {
+            return Lookup::Disabled;
+        };
+        if !sess.criteria_cache_enabled {
+            return Lookup::Disabled;
+        }
+        let key = (
+            sess.active_sheet,
+            start.row.min(end.row),
+            start.col.min(end.col),
+            start.row.max(end.row),
+            start.col.max(end.col),
+        );
+        match sess.criteria_cache.get(&key) {
+            Some(hit) => Lookup::Hit(Rc::clone(hit)),
+            None => Lookup::Miss(key),
+        }
+    }) {
+        Lookup::Hit(hit) => return Some(hit),
+        Lookup::Disabled => return None,
+        Lookup::Miss(key) => key,
+    };
+    let histogram = Rc::new(build()?);
+    SESSION.with(|s| {
+        if let Some(sess) = s.borrow_mut().as_mut() {
+            if sess.criteria_cache_enabled {
+                sess.criteria_cache.insert(key, Rc::clone(&histogram));
+            }
+        }
+    });
+    Some(histogram)
 }
 
 /// Forget spill placements recorded in the session. Called when a workbook
@@ -281,6 +412,7 @@ pub(crate) fn clear_spilled_cells() {
                 set.clear();
             }
             sess.temp_overlay.clear();
+            sess.criteria_cache.clear();
         }
     });
 }

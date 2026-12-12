@@ -2,7 +2,7 @@
 //! STDEV.P, VAR, VAR.S, VAR.P, MODE, MODE.SNGL, COUNTBLANK, SUMIFS, COUNTIFS,
 //! AVERAGEIFS.
 
-use crate::functions::{criteria_matches, expand_cells};
+use crate::functions::{criteria_matches, criteria_text, expand_cells};
 use crate::functions_util::{arg_number, numbers, opt_number};
 use crate::{eval_expr, CalcError, CellRef, Expr, Value};
 
@@ -173,6 +173,20 @@ fn ifs(args: &[Expr], lookup: Lookup, kind: IfsKind) -> Calc {
     if pairs.is_empty() || pairs.len() % 2 != 0 || (kind != IfsKind::Count && target.is_none()) {
         return Err(CalcError::Value);
     }
+    // Single-pair COUNTIFS is COUNTIF (#131): share the session
+    // histogram so a column of them stays linear. Multi-pair criteria
+    // keep the mask scan below.
+    if kind == IfsKind::Count && pairs.len() == 2 {
+        let criteria = match eval_expr(&pairs[1], lookup) {
+            Value::Error(error) => return Err(error),
+            other => other.display(),
+        };
+        match crate::functions::countif_histogram_count(&pairs[0], &criteria, lookup) {
+            Some(Value::Number(count)) => return Ok(count),
+            Some(Value::Error(error)) => return Err(error),
+            _ => {}
+        }
+    }
     if let Some(result) = ifs_sparse(target, pairs, lookup, kind) {
         return result;
     }
@@ -190,7 +204,7 @@ fn ifs(args: &[Expr], lookup: Lookup, kind: IfsKind) -> Calc {
         }
         let criteria = match eval_expr(&pair[1], lookup) {
             Value::Error(error) => return Err(error),
-            other => other.display(),
+            other => criteria_text(&other),
         };
         for (hit, cell) in mask.iter_mut().zip(&cells) {
             *hit = *hit && criteria_matches(&lookup(*cell), &criteria);
@@ -275,7 +289,7 @@ fn ifs_sparse(
     for pair in pairs.chunks(2) {
         match eval_expr(&pair[1], lookup) {
             Value::Error(error) => return Some(Err(error)),
-            other => criteria_texts.push(other.display()),
+            other => criteria_texts.push(criteria_text(&other)),
         }
     }
     let shifted = |origin: CellRef, dr: u32, dc: u32| -> Option<CellRef> {

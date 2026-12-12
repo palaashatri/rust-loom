@@ -1,8 +1,11 @@
 //! Locale-aware user input recognition for typed values and CSV import.
 //!
 //! Recognizes percentages (`12%`), currency (`$5`, `($5.00)`, `€10`, `£25`),
-//! ISO & common dates (`2026-01-02`, `01/02/2026`), times (`14:30`, `1:30 PM`),
-//! fractions (`1/2`, `1 1/2`), and forced text via leading apostrophe (`'12%`).
+//! en-US thousands grouping (`1,234`) and parenthesized accounting
+//! negatives (`(5)`), ISO & common dates (`2026-01-02`, `01/02/2026`), times
+//! (`14:30`, `1:30 PM`), fractions (`1/2`, `1 1/2`), and forced text via
+//! leading apostrophe (`'12%`). This is the typed-input path only; the
+//! formula parser is unaffected (commas stay argument separators there).
 
 use crate::dates::ymd_to_serial;
 use crate::number_text::parse_finite_number;
@@ -53,6 +56,9 @@ pub fn parse_user_input(input: &str) -> ParsedUserInput {
     if let Some(parsed) = try_currency(trimmed) {
         return parsed;
     }
+    if let Some(val) = parse_grouped_or_parenthesized(trimmed) {
+        return ParsedUserInput::plain(val.to_string());
+    }
     if let Some(parsed) = try_date(trimmed) {
         return parsed;
     }
@@ -70,9 +76,56 @@ fn decimal_count(s: &str) -> u8 {
         .map_or(0, |(_, frac)| frac.trim().len().min(6) as u8)
 }
 
+/// A typed number with en-US thousands grouping (`1,234`, `-1,234.5`) or
+/// as a parenthesized accounting negative (`(5)`, `(1,234.50)`). Grouping
+/// is strict — first group 1–3 digits, later groups exactly 3 — so `1,2`
+/// and `12,34` stay text. A parenthesized body carries no sign of its own.
+fn parse_grouped_or_parenthesized(s: &str) -> Option<f64> {
+    if let Some(inner) = s.strip_prefix('(').and_then(|t| t.strip_suffix(')')) {
+        let inner = inner.trim();
+        if inner.starts_with(['-', '+']) {
+            return None;
+        }
+        return parse_grouped_or_parenthesized(inner).map(|v| -v);
+    }
+    if s.contains(',') {
+        return parse_grouped_number(s);
+    }
+    parse_finite_number(s)
+}
+
+fn parse_grouped_number(s: &str) -> Option<f64> {
+    let (sign, body) = if let Some(rest) = s.strip_prefix('-') {
+        ("-", rest)
+    } else if let Some(rest) = s.strip_prefix('+') {
+        ("+", rest)
+    } else {
+        ("", s)
+    };
+    let (int_part, frac_part) = match body.split_once('.') {
+        Some((i, f)) => (i, Some(f)),
+        None => (body, None),
+    };
+    if frac_part.is_some_and(|f| !f.bytes().all(|b| b.is_ascii_digit())) {
+        return None;
+    }
+    let mut groups = int_part.split(',');
+    let first = groups.next()?;
+    if first.is_empty() || first.len() > 3 || !first.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    for group in groups {
+        if group.len() != 3 || !group.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+    }
+    let cleaned = format!("{sign}{}", body.replace(',', ""));
+    parse_finite_number(&cleaned)
+}
+
 fn try_percentage(s: &str) -> Option<ParsedUserInput> {
     let body = s.strip_suffix('%')?.trim();
-    let val = parse_finite_number(body)?;
+    let val = parse_grouped_or_parenthesized(body).or_else(|| parse_finite_number(body))?;
     let dec = decimal_count(body);
     Some(ParsedUserInput {
         raw: (val / 100.0).to_string(),
@@ -222,4 +275,71 @@ fn try_fraction(s: &str) -> Option<ParsedUserInput> {
     let sign = if whole < 0.0 { -1.0 } else { 1.0 };
     let val = whole + sign * (num as f64 / den as f64);
     Some(ParsedUserInput::plain(val.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{evaluate, CellRef, Sheet, Value};
+
+    fn raw_of(input: &str) -> String {
+        parse_user_input(input).raw
+    }
+
+    #[test]
+    fn thousands_separator_and_accounting_negatives_parse_as_numbers() {
+        // #132: en-US grouping and parenthesized negatives are numbers.
+        assert_eq!(raw_of("1,234"), "1234");
+        assert_eq!(raw_of("1,234,567.89"), "1234567.89");
+        assert_eq!(raw_of("-1,234"), "-1234");
+        assert_eq!(raw_of("(5)"), "-5");
+        assert_eq!(raw_of("(1,234.50)"), "-1234.5");
+        assert!(!parse_user_input("1,234").text);
+        assert_eq!(
+            parse_user_input("1,234%").number_format,
+            Some(NumberFormat::Percentage)
+        );
+        assert_eq!(raw_of("1,234%"), "12.34");
+    }
+
+    #[test]
+    fn malformed_grouping_stays_text() {
+        // `1,2` is not en-US grouping (and not a decimal comma here).
+        for input in ["1,2", "12,34", ",234", "1,2345", "(-5)", "(5"] {
+            assert_eq!(raw_of(input), input, "{input:?} must stay text");
+            assert_eq!(parse_user_input(input).number_format, None);
+        }
+    }
+
+    #[test]
+    fn typed_values_evaluate_as_numbers() {
+        let mut sheet = Sheet::new("t");
+        sheet.set_user_input(CellRef::parse("A1").unwrap(), "1,234");
+        sheet.set_user_input(CellRef::parse("A2").unwrap(), "(5)");
+        let vals = evaluate(&sheet);
+        assert_eq!(
+            vals.get(&CellRef::parse("A1").unwrap()),
+            Some(&Value::Number(1234.0))
+        );
+        assert_eq!(
+            vals.get(&CellRef::parse("A2").unwrap()),
+            Some(&Value::Number(-5.0))
+        );
+    }
+
+    #[test]
+    fn iso_date_text_reparses_to_the_same_serial() {
+        // The formula bar shows the formatted date for a typed date cell
+        // (#132); committing that text must round-trip to the same serial.
+        let parsed = parse_user_input("2026-01-02");
+        assert_eq!(parsed.raw, "46024");
+        assert_eq!(parsed.number_format, Some(NumberFormat::DateIso));
+        let shown = crate::style::CellStyle {
+            number_format: NumberFormat::DateIso,
+            ..crate::style::CellStyle::default()
+        }
+        .format_value(&parsed.raw);
+        assert_eq!(shown, "2026-01-02");
+        assert_eq!(raw_of(&shown), "46024");
+    }
 }
