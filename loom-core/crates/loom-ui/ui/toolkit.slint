@@ -7,6 +7,7 @@
 import { Theme, ResponsivePolicy } from "theme.slint";
 import { Icon } from "icons.slint";
 import { IconOverLabelToolbarItem } from "toolbar_item.slint";
+import { ToolbarButton } from "toolbar_button.slint";
 import { RangeSlider } from "foundation/range_slider.slint";
 
 /// Horizontal flow that follows the product's writing direction.
@@ -208,66 +209,7 @@ export component Overflow inherits Rectangle {
 export component ToolbarOverflowButton inherits Overflow { }
 export component OverflowMenuButton inherits Overflow { }
 
-export component ToolbarButton inherits Rectangle {
-    in property <string> icon: "";
-    // `text` is the only painted caption (empty means icon-only). `label`
-    // is the accessible name only and is never painted (#140): callers
-    // with a shortened visible caption set both, and the accessible name
-    // falls back to `text`, then the icon name, for icon-only controls.
-    in property <string> text: "";
-    in property <string> label: "";
-    in property <bool> enabled: true;
-    in property <bool> primary: false;
-    in property <bool> checked: false;
-    callback clicked;
-    private property <string> resolved-accessible-name: root.label != "" ? root.label
-        : root.text != "" ? root.text
-        : root.icon != "" ? root.icon
-        : "Action";
-    height: Theme.tokens.metrics.control-height;
-    // Keep the visible text's intrinsic width as the lower bound. Without
-    // this, a crowded toolbar can shrink a text button to the 28px icon
-    // target while its text continues painting into neighbouring controls.
-    // With `text` empty the preferred width carries no caption width.
-    min-width: max(Theme.tokens.metrics.control-height,
-        label-content.preferred-width + (root.icon != "" ? Theme.tokens.metrics.icon-size + 6px : 0px) + 20px);
-    preferred-width: max(Theme.tokens.metrics.control-height,
-        label-content.preferred-width + (root.icon != "" ? Theme.tokens.metrics.icon-size + 6px : 0px) + 20px);
-    border-radius: Theme.tokens.metrics.radius-medium;
-    border-width: focus.has-focus ? 2px : root.primary || root.checked ? 1px : 0px;
-    border-color: focus.has-focus ? Theme.palette().focus
-        : root.primary ? Theme.palette().accent-hover
-        : root.checked ? Theme.palette().border-strong : transparent;
-    background: !root.enabled ? transparent
-        : root.primary ? (touch.pressed ? Theme.palette().accent-pressed : touch.has-hover ? Theme.palette().accent-hover : Theme.palette().accent)
-        : touch.pressed ? Theme.palette().surface-sunken
-        : root.checked ? Theme.palette().selection-soft
-        : touch.has-hover ? Theme.palette().surface-raised : transparent;
-    accessible-role: button;
-    accessible-label: root.resolved-accessible-name;
-    accessible-action-default => { if (root.enabled) { root.clicked(); } }
-    HorizontalLayout {
-        spacing: 6px; padding-left: 10px; padding-right: 10px; alignment: center; cross-axis-alignment: center;
-        if root.icon != "" : Icon {
-            size: 16px; icon: root.icon;
-            tint: !root.enabled ? Theme.palette().ink-disabled : root.primary ? Theme.palette().accent-ink
-                : root.checked ? Theme.palette().accent : Theme.palette().ink-secondary;
-        }
-        label-content := Text {
-            text: root.text; font-size: Theme.tokens.typography.body; font-weight: 500;
-            color: !root.enabled ? Theme.palette().ink-disabled : root.primary ? Theme.palette().accent-ink : Theme.palette().ink;
-            vertical-alignment: center; overflow: elide;
-        }
-    }
-    focus := FocusScope {
-        enabled: root.enabled;
-        key-pressed(event) => {
-            if (event.text == Key.Space || event.text == Key.Return) { root.clicked(); return accept; }
-            return reject;
-        }
-    }
-    touch := TouchArea { enabled: root.enabled; clicked => { focus.focus(); root.clicked(); } }
-}
+export { ToolbarButton }
 
 export component PanelHeader inherits Rectangle {
     in property <string> title: "Panel";
