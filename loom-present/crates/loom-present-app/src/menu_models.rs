@@ -12,8 +12,8 @@ use loom_desktop::{
 
 use crate::model_sync::synced;
 use crate::{
-    appearance, local_menu, rebuild_palette, set_status, slide_order, view_state, GuiState,
-    LocalMenuEntry, PresentApp,
+    appearance, local_menu, rebuild_palette, slide_order, view_state, GuiState, LocalMenuEntry,
+    PresentApp,
 };
 
 /// Same result as `local_menu::sync`, applied to the existing models.
@@ -126,6 +126,6 @@ pub(crate) fn sync_menu_state_result(
 
 pub(crate) fn sync_menu_state(menu_service: &NativeMenuBar, app: &PresentApp, state: &GuiState) {
     if let Err(error) = sync_menu_state_result(menu_service, app, state) {
-        set_status(app, format!("Menu update failed: {error}"));
+        crate::set_failure_status(app, format!("Menu update failed: {error}"));
     }
 }

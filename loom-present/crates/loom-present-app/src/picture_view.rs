@@ -368,7 +368,9 @@ pub(crate) fn sync(app: &PresentApp, document: &PresentationDocument) {
                         .and_then(|g| g.stops.last())
                         .map(|s| crate::object_parts::color(&s.color))
                         .unwrap_or_else(|| crate::object_parts::color("#1d4ed8"));
-                    let custom_fill = e.style.fill.as_deref().filter(|s| !s.is_empty());
+                    let custom_fill = (!e.style.no_fill)
+                        .then(|| e.style.fill.as_deref().filter(|s| !s.is_empty()))
+                        .flatten();
                     crate::ElementVisualMeta {
                         opacity: eff.map_or(1.0, |x| x.opacity),
                         corner_radius: eff.map_or(0.0, |x| x.corner_radius),
@@ -395,6 +397,7 @@ pub(crate) fn sync(app: &PresentApp, document: &PresentationDocument) {
                         grad_end,
                         grad_angle: grad.map_or(180.0, |g| g.angle_deg),
                         has_custom_fill: custom_fill.is_some(),
+                        no_fill: e.style.no_fill,
                         fill_color: custom_fill
                             .map(crate::object_parts::color)
                             .unwrap_or_else(|| slint::Color::from_argb_encoded(0)),
@@ -497,11 +500,15 @@ pub(crate) fn insert_from_picker(app: &PresentApp, state: &GuiState) {
     let path = match state.dialogs.open_file(&image_request(state)) {
         Ok(Some(path)) => path,
         Ok(None) => return crate::set_status(app, "Insert image cancelled"),
-        Err(error) => return crate::set_status(app, format!("Image dialog failed: {error}")),
+        Err(error) => {
+            return crate::set_failure_status(app, format!("Image dialog failed: {error}"))
+        }
     };
     let asset = match load_asset(&path) {
         Ok(asset) => asset,
-        Err(error) => return crate::set_status(app, format!("Could not insert image: {error}")),
+        Err(error) => {
+            return crate::set_failure_status(app, format!("Could not insert image: {error}"))
+        }
     };
     let name = asset.name.clone();
     let inserted = state.session.borrow_mut().insert_picture(asset);
@@ -510,7 +517,7 @@ pub(crate) fn insert_from_picker(app: &PresentApp, state: &GuiState) {
             crate::refresh(app, state);
             crate::set_status(app, format!("Inserted {name}"));
         }
-        Err(error) => crate::set_status(app, format!("Could not insert image: {error}")),
+        Err(error) => crate::set_failure_status(app, format!("Could not insert image: {error}")),
     }
 }
 

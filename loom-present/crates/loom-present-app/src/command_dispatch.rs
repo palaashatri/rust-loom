@@ -1,7 +1,7 @@
 //! Centralized command and keyboard-shortcut dispatch for Loom Present.
 
 use crate::{
-    appearance, element_style_ui, find_replace_ui, set_status, slide_order, start_hub, view_state,
+    appearance, element_style_ui, find_replace_ui, slide_order, start_hub, view_state,
     welcome_guide, window_chrome, ElementInk, PresentApp,
 };
 use loom_desktop::{CommandAction, DesktopError};
@@ -386,6 +386,6 @@ pub(crate) fn schedule_menu_action(
 
 pub(crate) fn dispatch_scheduled_menu_action(app: &PresentApp, id: &str) {
     if !dispatch_command(app, id) {
-        set_status(app, format!("Unsupported menu command: {id}"));
+        crate::set_failure_status(app, format!("Unsupported menu command: {id}"));
     }
 }
