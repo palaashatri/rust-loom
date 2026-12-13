@@ -408,6 +408,29 @@ impl PackageArchive {
         Ok(())
     }
 
+    /// Replace an existing entry in place, enforcing size limits.
+    pub fn replace(&mut self, path: &str, data: Vec<u8>) -> Result<(), ArchiveError> {
+        let path = normalize_path(path)?;
+        let Some(existing) = self.entries.get(&path) else {
+            return Err(ArchiveError::Io(format!("missing archive entry {path}")));
+        };
+        if data.len() as u64 > self.limits.max_entry_size {
+            return Err(ArchiveError::EntryTooLarge(path, data.len() as u64));
+        }
+        let other_bytes: u64 = self
+            .entries
+            .values()
+            .map(|v| v.len() as u64)
+            .sum::<u64>()
+            .saturating_sub(existing.len() as u64);
+        let total = other_bytes + data.len() as u64;
+        if total > self.limits.max_total_size {
+            return Err(ArchiveError::TotalTooLarge(total));
+        }
+        self.entries.insert(path, data);
+        Ok(())
+    }
+
     /// Get a single entry.
     pub fn get(&self, path: &str) -> Option<&[u8]> {
         self.entries.get(path).map(|v| v.as_slice())

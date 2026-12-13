@@ -33,8 +33,11 @@ pub(super) fn degradation_warnings(
         })
         || document.as_ref().is_some_and(|doc| {
             doc.descendants().any(|node| {
-                (node.has_tag_name((W_NS, "headerReference"))
-                    || node.has_tag_name((W_NS, "footerReference")))
+                !node
+                    .ancestors()
+                    .any(|a| a.has_tag_name((W_NS, "sectPrChange")))
+                    && (node.has_tag_name((W_NS, "headerReference"))
+                        || node.has_tag_name((W_NS, "footerReference")))
                     && node.attribute((W_NS, "type")) == Some("even")
             })
         });
@@ -48,7 +51,12 @@ pub(super) fn degradation_warnings(
     if let Some(doc) = document.as_ref() {
         let section_count = doc
             .descendants()
-            .filter(|node| node.has_tag_name((W_NS, "sectPr")))
+            .filter(|node| {
+                node.has_tag_name((W_NS, "sectPr"))
+                    && !node
+                        .ancestors()
+                        .any(|a| a.has_tag_name((W_NS, "sectPrChange")))
+            })
             .count();
         if section_count > 1 {
             warn_once(
@@ -77,8 +85,11 @@ pub(super) fn degradation_warnings(
                 .unwrap_or_default();
             let rel_map = parse_rels(&rels);
             doc.descendants().any(|node| {
-                (node.has_tag_name((W_NS, "headerReference"))
-                    || node.has_tag_name((W_NS, "footerReference")))
+                !node
+                    .ancestors()
+                    .any(|a| a.has_tag_name((W_NS, "sectPrChange")))
+                    && (node.has_tag_name((W_NS, "headerReference"))
+                        || node.has_tag_name((W_NS, "footerReference")))
                     && node.attribute((W_NS, "type")) == Some("first")
                     && node
                         .attribute((
@@ -118,7 +129,7 @@ pub(super) fn degradation_warnings(
         // changes and empty table/numbering markers keep the current
         // structure and lose only their revision history.
         let dropped_revision = doc.descendants().any(|node| {
-            matches!(
+            (matches!(
                 node.tag_name().name(),
                 "sectPrChange"
                     | "tblPrChange"
@@ -129,7 +140,8 @@ pub(super) fn degradation_warnings(
                     | "cellIns"
                     | "cellDel"
                     | "cellMerge"
-            ) && node.tag_name().namespace() == Some(W_NS)
+            ) && node.tag_name().namespace() == Some(W_NS))
+                || super::revision_markup::is_empty_structure_revision_marker(node)
         });
         if dropped_revision {
             warn_once(

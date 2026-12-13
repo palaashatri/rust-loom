@@ -90,10 +90,7 @@ pub(super) fn validate_revision_markup_scope(xml: &str) -> Result<(), String> {
             // Empty revision markers in table-row properties (`w:trPr`)
             // and numbering properties (`w:numPr`) accept the structure
             // they mark: the row/list paragraph imports as written.
-            let parent_is_marker_home = node.parent().is_some_and(|parent| {
-                parent.has_tag_name((W_NS, "trPr")) || parent.has_tag_name((W_NS, "numPr"))
-            });
-            if parent_is_marker_home && !node.children().any(|child| child.is_element()) {
+            if is_empty_structure_revision_marker(node) {
                 continue;
             }
             if has_ancestor("pPr") {
@@ -157,6 +154,36 @@ pub(super) fn validate_revision_markup_scope(xml: &str) -> Result<(), String> {
     Ok(())
 }
 
+pub(super) fn is_empty_structure_revision_marker(node: Node<'_, '_>) -> bool {
+    node.tag_name().namespace() == Some(W_NS)
+        && matches!(node.tag_name().name(), "ins" | "del")
+        && node.parent().is_some_and(|parent| {
+            parent.has_tag_name((W_NS, "trPr")) || parent.has_tag_name((W_NS, "numPr"))
+        })
+        && !node.children().any(|child| child.is_element())
+}
+
+pub(super) fn is_ignorable_extension_attribute(
+    node: Node<'_, '_>,
+    attribute: roxmltree::Attribute<'_, '_>,
+) -> bool {
+    let Some(attr_ns) = attribute.namespace() else {
+        return false;
+    };
+    if attr_ns == W_NS {
+        return false;
+    }
+    node.ancestors().any(|ancestor| {
+        ancestor
+            .attribute((super::super::xml::MC_NS, "Ignorable"))
+            .is_some_and(|ignorable| {
+                ignorable
+                    .split_whitespace()
+                    .any(|prefix| ancestor.lookup_namespace_uri(Some(prefix)) == Some(attr_ns))
+            })
+    })
+}
+
 pub(super) fn revision_markup(
     node: Node<'_, '_>,
     kind: RevisionKind,
@@ -164,9 +191,9 @@ pub(super) fn revision_markup(
     // The revision attribute set Word/LibreOffice write is
     // `w:id`/`w:author`/`w:date`; `w:date` is accepted and dropped.
     for attribute in node.attributes() {
-        if attribute.namespace() != Some(W_NS)
-            || !matches!(attribute.name(), "id" | "author" | "date")
-        {
+        let is_word_attr = attribute.namespace() == Some(W_NS)
+            && matches!(attribute.name(), "id" | "author" | "date");
+        if !is_word_attr && !is_ignorable_extension_attribute(node, attribute) {
             return Err(format!(
                 "DOCX tracked change w:{} has an unsupported attribute",
                 node.tag_name().name()

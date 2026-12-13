@@ -67,6 +67,7 @@ mod macos_window_evidence;
 mod reading_time;
 mod recovery;
 mod recovery_draft;
+mod status_notice;
 mod table_actions;
 mod templates;
 mod toolbar_commands;
@@ -162,7 +163,7 @@ fn open_quick_start_sample(app: &WriterApp, state: &GuiState) {
     *state.save_path.borrow_mut() = None;
     state.compatibility_save.set(false);
     *state.history.borrow_mut() = EditorHistory::new();
-    set_startup_open_error(None);
+    status_notice::set_startup_open_error(None);
     apply_state(app, state);
     app.set_status_left("Opened the Quick Start sample".into());
     recovery::end_replaced_session(app);
@@ -1143,8 +1144,8 @@ pub(crate) fn replace_opened_document(
     *state.save_path.borrow_mut() = Some(path);
     state.compatibility_save.set(false);
     *state.history.borrow_mut() = EditorHistory::new();
-    set_recovery_notice(None);
-    set_startup_open_error(None);
+    status_notice::set_recovery_notice(None);
+    status_notice::set_startup_open_error(None);
     apply_state(app, state);
     recovery::end_replaced_session(app);
 }
@@ -1213,50 +1214,10 @@ fn apply_document_with_viewport(app: &WriterApp, doc: &WriterDocument, viewport:
     projection_sync::sync_vec_model(&app.get_comment_entries(), comment_entries, |m| {
         app.set_comment_entries(m)
     });
-    let counts = status_left_text(word_count, char_count, block_count);
-    // Persistent notices prefix the counts so a later state projection
-    // (the async font catalogue, the first settle, …) cannot overwrite
-    // the explanation away: a launch file that failed to open stays
-    // explained until a document is actually replaced (issue #135).
-    let mut notices: Vec<String> = Vec::new();
-    if let Some(notice) = get_recovery_notice() {
-        notices.push(notice);
-    }
-    if let Some(error) = get_startup_open_error() {
-        notices.push(error);
-    }
-    let status_text = if notices.is_empty() {
-        counts
-    } else {
-        format!("{} · {counts}", notices.join(" · "))
-    };
+    let status_text = status_notice::projected_status_left(word_count, char_count, block_count);
     app.set_status_left(SharedString::from(status_text));
     app.set_status_right(SharedString::from(announcement));
     revision_actions::sync_state(app, doc, viewport);
-}
-
-/// The left status text: the document's counts, with paragraphs named as
-/// writers name them (the model's block is an implementation term). Text that
-/// has words also says how long it takes to read, so the estimate stays on
-/// screen without a card that could cover the inspector's controls.
-fn status_left_text(word_count: usize, char_count: usize, paragraph_count: usize) -> String {
-    let counts = format!(
-        "{} {} · {} {} · {} {}",
-        word_count,
-        if word_count == 1 { "word" } else { "words" },
-        char_count,
-        if char_count == 1 { "char" } else { "chars" },
-        paragraph_count,
-        if paragraph_count == 1 {
-            "paragraph"
-        } else {
-            "paragraphs"
-        }
-    );
-    match reading_time::minutes_for_words(word_count) {
-        minutes if minutes > 0 => format!("{counts} · ~{minutes} min read"),
-        _ => counts,
-    }
 }
 
 /// Recompute only the page display projection.  This is intentionally
@@ -1921,27 +1882,6 @@ fn apply_typing_transaction(
 
 std::thread_local! {
     static RECOVERY_TIMER: slint::Timer = slint::Timer::default();
-    static RECOVERY_NOTICE: RefCell<Option<String>> = const { RefCell::new(None) };
-    /// Why the launch-requested file is not the document on screen
-    /// (issue #135). Set once at startup; cleared when a document is
-    /// opened or created in its place.
-    static STARTUP_OPEN_ERROR: RefCell<Option<String>> = const { RefCell::new(None) };
-}
-
-pub(crate) fn set_startup_open_error(error: Option<String>) {
-    STARTUP_OPEN_ERROR.with(|cell| *cell.borrow_mut() = error);
-}
-
-pub(crate) fn get_startup_open_error() -> Option<String> {
-    STARTUP_OPEN_ERROR.with(|cell| cell.borrow().clone())
-}
-
-pub(crate) fn set_recovery_notice(notice: Option<String>) {
-    RECOVERY_NOTICE.with(|cell| *cell.borrow_mut() = notice);
-}
-
-pub(crate) fn get_recovery_notice() -> Option<String> {
-    RECOVERY_NOTICE.with(|cell| cell.borrow().clone())
 }
 
 /// Write the recovery draft now if typing left it stale.
@@ -3536,7 +3476,7 @@ fn initialize_recovery_for_gui(
     match recovery::initialize_editing_session(open) {
         Ok(startup) => {
             if let Some(notice) = startup.notice.as_deref() {
-                set_recovery_notice(Some(notice.to_string()));
+                status_notice::set_recovery_notice(Some(notice.to_string()));
                 app.set_status_left(SharedString::from(notice));
             }
             Some(startup)
@@ -3544,7 +3484,7 @@ fn initialize_recovery_for_gui(
         Err(error) => {
             eprintln!("Writer recovery initialization failed: {error}");
             let msg = "Recovery unavailable. Save regularly; crash recovery may be out of date.";
-            set_recovery_notice(Some(msg.to_string()));
+            status_notice::set_recovery_notice(Some(msg.to_string()));
             app.set_status_left(SharedString::from(msg));
             None
         }
