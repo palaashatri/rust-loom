@@ -54,7 +54,7 @@ fn subtotal(args: &[Expr], lookup: Lookup) -> Value {
     let mut all_values: Vec<Value> = Vec::new();
     for arg in &args[1..] {
         match arg {
-            Expr::Range { start, end } => {
+            Expr::Range { start, end } | Expr::IndirectRange { start, end } => {
                 let coords: Vec<CellRef> =
                     if let Some(occ) = eval_context::occupied_in_range(*start, *end) {
                         occ
@@ -190,7 +190,9 @@ fn row_fn(args: &[Expr]) -> Value {
                 Value::Error(CalcError::Ref)
             }
         }
-        Expr::Range { start, .. } => Value::Number((start.row + 1) as f64),
+        Expr::Range { start, .. } | Expr::IndirectRange { start, .. } => {
+            Value::Number((start.row + 1) as f64)
+        }
         Expr::SheetRange { sheet, start, .. } => {
             if eval_context::sheet_exists(sheet) {
                 Value::Number((start.row + 1) as f64)
@@ -220,7 +222,9 @@ fn column_fn(args: &[Expr]) -> Value {
                 Value::Error(CalcError::Ref)
             }
         }
-        Expr::Range { start, .. } => Value::Number((start.col + 1) as f64),
+        Expr::Range { start, .. } | Expr::IndirectRange { start, .. } => {
+            Value::Number((start.col + 1) as f64)
+        }
         Expr::SheetRange { sheet, start, .. } => {
             if eval_context::sheet_exists(sheet) {
                 Value::Number((start.col + 1) as f64)
@@ -245,7 +249,7 @@ pub(crate) fn offset_target_range(
     }
     let (base_start, base_end) = match &args[0] {
         Expr::Cell(c) => (*c, *c),
-        Expr::Range { start, end } => (*start, *end),
+        Expr::Range { start, end } | Expr::IndirectRange { start, end } => (*start, *end),
         _ => return Err(CalcError::Value),
     };
     // Bound offsets in f64 before casting: a shift larger than the sheet is
@@ -367,7 +371,9 @@ fn indirect_fn(args: &[Expr], lookup: Lookup) -> Value {
     match parse_formula(trimmed) {
         Ok(f) => match &f.root {
             Expr::Cell(r) => lookup(*r),
-            Expr::Range { start, end } => range_value(*start, *end, lookup),
+            Expr::Range { start, end } | Expr::IndirectRange { start, end } => {
+                range_value(*start, *end, lookup)
+            }
             Expr::SheetCell { sheet, cell } if eval_context::is_active_sheet(sheet) => {
                 lookup(*cell)
             }

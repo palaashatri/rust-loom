@@ -310,8 +310,9 @@ pub(super) fn parse_sheet_tables(
     let rels = relationship_map(rels_xml);
     let base_dir = parent_path(sheet_path);
 
+    let sheet_rel_prefixes = super::xml::rel_prefixes(sheet_xml);
     for part_tag in elements(sheet_xml, "tablePart") {
-        let Some(rid) = attr(part_tag.attrs, "r:id").or_else(|| attr(part_tag.attrs, "id")) else {
+        let Some(rid) = super::xml::rel_attr(part_tag.attrs, &sheet_rel_prefixes, "id") else {
             continue;
         };
         let Some(target) = rels.get(&rid) else {

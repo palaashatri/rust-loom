@@ -18,7 +18,7 @@ pub(crate) fn collect_dep_targets(
         Expr::Cell(r) => {
             cells.insert(*r);
         }
-        Expr::Range { start, end } => {
+        Expr::Range { start, end } | Expr::IndirectRange { start, end } => {
             ranges.push(CellRange::new(*start, *end));
         }
         Expr::Unary(x) => collect_dep_targets(x, cells, ranges),
@@ -45,6 +45,19 @@ pub(crate) fn collect_dep_targets(
             {
                 return;
             }
+            if name == "OFFSET" {
+                if let Some((start, end)) = static_offset_range(args) {
+                    if start == end {
+                        cells.insert(start);
+                    } else {
+                        ranges.push(CellRange::new(start, end));
+                    }
+                    for a in args.iter().skip(1) {
+                        collect_dep_targets(a, cells, ranges);
+                    }
+                    return;
+                }
+            }
             for a in args {
                 collect_dep_targets(a, cells, ranges);
             }
@@ -53,12 +66,81 @@ pub(crate) fn collect_dep_targets(
     }
 }
 
+fn static_offset_range(args: &[Expr]) -> Option<(CellRef, CellRef)> {
+    if !(3..=5).contains(&args.len()) {
+        return None;
+    }
+    let (base_start, base_end) = match &args[0] {
+        Expr::Cell(c) => (*c, *c),
+        Expr::Range { start, end } | Expr::IndirectRange { start, end } => (*start, *end),
+        _ => return None,
+    };
+    let literal_int = |e: &Expr| -> Option<i64> {
+        match e {
+            Expr::Number(n) if n.is_finite() => Some(n.trunc() as i64),
+            Expr::Unary(inner) => match inner.as_ref() {
+                Expr::Number(n) if n.is_finite() => Some(-(n.trunc() as i64)),
+                _ => None,
+            },
+            _ => None,
+        }
+    };
+    let r_off = literal_int(&args[1])?;
+    let c_off = literal_int(&args[2])?;
+    let base_rows =
+        (base_end.row.max(base_start.row) - base_start.row.min(base_end.row)) as i64 + 1;
+    let base_cols =
+        (base_end.col.max(base_start.col) - base_start.col.min(base_end.col)) as i64 + 1;
+    let height = if let Some(h_expr) = args.get(3) {
+        if matches!(h_expr, Expr::Missing) {
+            base_rows
+        } else {
+            literal_int(h_expr)?
+        }
+    } else {
+        base_rows
+    };
+    let width = if let Some(w_expr) = args.get(4) {
+        if matches!(w_expr, Expr::Missing) {
+            base_cols
+        } else {
+            literal_int(w_expr)?
+        }
+    } else {
+        base_cols
+    };
+    if height <= 0 || width <= 0 {
+        return None;
+    }
+    let r0 = base_start.row.min(base_end.row) as i64 + r_off;
+    let c0 = base_start.col.min(base_end.col) as i64 + c_off;
+    let r1 = r0 + height - 1;
+    let c1 = c0 + width - 1;
+    if r0 < 0 || c0 < 0 || r1 >= crate::MAX_ROWS as i64 || c1 >= crate::MAX_COLUMNS as i64 {
+        return None;
+    }
+    Some((
+        CellRef {
+            row: r0 as u32,
+            col: c0 as u32,
+        },
+        CellRef {
+            row: r1 as u32,
+            col: c1 as u32,
+        },
+    ))
+}
+
 /// Whether an expression is a plain reference node (cell or range, local
 /// or sheet-qualified), whose position/dimensions need no value read.
 fn is_direct_reference(expr: &Expr) -> bool {
     matches!(
         expr,
-        Expr::Cell(_) | Expr::Range { .. } | Expr::SheetCell { .. } | Expr::SheetRange { .. }
+        Expr::Cell(_)
+            | Expr::Range { .. }
+            | Expr::IndirectRange { .. }
+            | Expr::SheetCell { .. }
+            | Expr::SheetRange { .. }
     )
 }
 
@@ -72,6 +154,28 @@ pub(crate) fn eval_expr(e: &Expr, lookup: &dyn Fn(CellRef) -> Value) -> Value {
         Expr::Cell(r) => lookup(*r),
         Expr::SheetCell { .. } | Expr::SheetRange { .. } => Value::Error(CalcError::Ref),
         Expr::Range { start, end: _ } => lookup(*start),
+        Expr::IndirectRange { start, end } => {
+            let area = eval_context::range_area(*start, *end);
+            if area > eval_context::MAX_DENSE_RANGE_CELLS {
+                return Value::Error(CalcError::Num);
+            }
+            let r0 = start.row.min(end.row);
+            let r1 = start.row.max(end.row);
+            let c0 = start.col.min(end.col);
+            let c1 = start.col.max(end.col);
+            let rows = (r1 - r0) as usize + 1;
+            let cols = (c1 - c0) as usize + 1;
+            if rows == 1 && cols == 1 {
+                return lookup(CellRef { row: r0, col: c0 });
+            }
+            let mut items = Vec::with_capacity(area);
+            for row in r0..=r1 {
+                for col in c0..=c1 {
+                    items.push(lookup(CellRef { row, col }));
+                }
+            }
+            Value::Array(items, rows, cols)
+        }
         Expr::Unary(x) => match operand_value(x, lookup) {
             Value::Array(items, rows, cols) => {
                 let negated = items.into_iter().map(negate).collect();
@@ -138,7 +242,7 @@ fn eval_iferror(args: &[Expr], lookup: &dyn Fn(CellRef) -> Value) -> Value {
 
 fn operand_value(expr: &Expr, lookup: &dyn Fn(CellRef) -> Value) -> Value {
     match expr {
-        Expr::Range { start, end } => {
+        Expr::Range { start, end } | Expr::IndirectRange { start, end } => {
             let area = eval_context::range_area(*start, *end);
             if area > eval_context::MAX_DENSE_RANGE_CELLS
                 || eval_context::consume_ops(area).is_err()
@@ -205,23 +309,47 @@ fn broadcast(left: &Value, op: BinOp, right: &Value) -> Value {
     if area > eval_context::MAX_DENSE_RANGE_CELLS || eval_context::consume_ops(area).is_err() {
         return Value::Error(CalcError::Num);
     }
-    let pick = |items: &[Value], r: usize, c: usize, nrows: usize, ncols: usize| {
+    fn pick(items: &[Value], r: usize, c: usize, nrows: usize, ncols: usize) -> Option<&Value> {
         let (r, c) = (
             if nrows == 1 { 0 } else { r },
             if ncols == 1 { 0 } else { c },
         );
         if r < nrows && c < ncols {
-            items[r * ncols + c].clone()
+            items.get(r * ncols + c)
         } else {
-            Value::Error(CalcError::NA)
+            None
+        }
+    }
+    let val_text_bytes = |v: &Value| -> usize {
+        match v {
+            Value::Text(s) => s.len(),
+            Value::Number(_) => 24,
+            Value::Bool(_) => 5,
+            Value::Empty | Value::Sparkline(_, _) | Value::Error(_) => 0,
+            Value::Array { .. } => 0,
         }
     };
-    let mut out = Vec::with_capacity(rows * cols);
+    let mut out = Vec::with_capacity(area.min(4096));
+    let mut text_bytes = 0usize;
+    let na = Value::Error(CalcError::NA);
     for r in 0..rows {
         for c in 0..cols {
-            let l = pick(litems, r, c, lrows, lcols);
-            let rt = pick(ritems, r, c, rrows, rcols);
-            out.push(eval_binary(&l, op, &rt));
+            let l = pick(litems, r, c, lrows, lcols).unwrap_or(&na);
+            let rt = pick(ritems, r, c, rrows, rcols).unwrap_or(&na);
+            if op == BinOp::Concat {
+                let est = val_text_bytes(l).saturating_add(val_text_bytes(rt));
+                if text_bytes.saturating_add(est) > eval_context::MAX_BROADCAST_TEXT_BYTES {
+                    return Value::Error(CalcError::Num);
+                }
+            }
+            let res = eval_binary(l, op, rt);
+            if let Value::Text(ref s) = res {
+                text_bytes = text_bytes.saturating_add(s.len());
+                if text_bytes > eval_context::MAX_BROADCAST_TEXT_BYTES {
+                    return Value::Error(CalcError::Num);
+                }
+            }
+            out.push(res);
         }
     }
     collapse_array(out, rows, cols)
@@ -384,7 +512,7 @@ fn eval_function(name: &str, args: &[Expr], lookup: &dyn Fn(CellRef) -> Value) -
     let mut values: Vec<Value> = Vec::new();
     for a in args {
         match a {
-            Expr::Range { start, end } => {
+            Expr::Range { start, end } | Expr::IndirectRange { start, end } => {
                 if let Some(occupied) = eval_context::occupied_in_range(*start, *end) {
                     if eval_context::consume_ops(occupied.len()).is_err() {
                         return Value::Error(CalcError::Num);
@@ -437,6 +565,9 @@ fn eval_function(name: &str, args: &[Expr], lookup: &dyn Fn(CellRef) -> Value) -
             // range sparse-iterate its occupied cells, like INDIRECT.
             Expr::Func { name, args } if name == "OFFSET" => {
                 match functions::offset_target_range(args, lookup) {
+                    Ok((start, end)) if start == end => {
+                        values.push(lookup(start));
+                    }
                     Ok((start, end)) => {
                         if let Some(occupied) = eval_context::occupied_in_range(start, end) {
                             if eval_context::consume_ops(occupied.len()).is_err() {
@@ -778,6 +909,20 @@ fn dependency_graph(sheet: &Sheet) -> DepGraph {
             // handles them in full evaluations, this keeps recalculate
             // ordering and affected-set reachability correct.
             collect_literal_indirect_targets(&formula.root, &sheet.name, &mut refs, &mut ranges);
+            let mut inv_cells = HashSet::new();
+            let mut inv_ranges = Vec::new();
+            collect_invalidation_only_targets(
+                &formula.root,
+                &sheet.name,
+                &mut inv_cells,
+                &mut inv_ranges,
+            );
+            for dependency in inv_cells {
+                dependents.entry(dependency).or_default().insert(*cell_ref);
+            }
+            for range in inv_ranges {
+                range_dependents.push((range, *cell_ref));
+            }
         }
         for dependency in &refs {
             dependents.entry(*dependency).or_default().insert(*cell_ref);
@@ -832,16 +977,37 @@ fn collect_literal_indirect_targets(
             }
         }
         Expr::Func { name, args } => {
+            if matches!(
+                name.as_str(),
+                "ROW" | "COLUMN" | "FORMULATEXT" | "ISFORMULA"
+            ) {
+                return;
+            }
+            if matches!(name.as_str(), "ROWS" | "COLUMNS")
+                && args.len() == 1
+                && matches!(
+                    &args[0],
+                    Expr::Func { name: inner, .. } if inner == "INDIRECT"
+                )
+            {
+                return;
+            }
+            if name == "IF" && (args.len() == 2 || args.len() == 3) {
+                if let Some(taken) = literal_bool(&args[0]) {
+                    collect_literal_indirect_targets(&args[0], sheet_name, cells, ranges);
+                    if taken {
+                        collect_literal_indirect_targets(&args[1], sheet_name, cells, ranges);
+                    } else if let Some(false_branch) = args.get(2) {
+                        collect_literal_indirect_targets(false_branch, sheet_name, cells, ranges);
+                    }
+                    return;
+                }
+            }
             if name == "INDIRECT"
                 && !args.is_empty()
                 && args.len() <= 2
-                && matches!(args.get(1), None | Some(Expr::Missing))
-                    .then_some(())
-                    .or_else(|| match literal_bool(&args[1]) {
-                        Some(true) => Some(()),
-                        _ => None,
-                    })
-                    .is_some()
+                && (matches!(args.get(1), None | Some(Expr::Missing))
+                    || matches!(args.get(1).and_then(literal_bool), Some(true)))
             {
                 if let Some(text) = literal_text(&args[0]) {
                     if let Ok(parsed) = parse_formula(text.trim()) {
@@ -849,7 +1015,7 @@ fn collect_literal_indirect_targets(
                             Expr::Cell(cell) => {
                                 cells.insert(*cell);
                             }
-                            Expr::Range { start, end } => {
+                            Expr::Range { start, end } | Expr::IndirectRange { start, end } => {
                                 ranges.push(CellRange::new(*start, *end));
                             }
                             Expr::SheetCell { sheet, cell }
@@ -869,6 +1035,51 @@ fn collect_literal_indirect_targets(
             }
             for arg in args {
                 collect_literal_indirect_targets(arg, sheet_name, cells, ranges);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn collect_invalidation_only_targets(
+    e: &Expr,
+    sheet_name: &str,
+    cells: &mut HashSet<CellRef>,
+    ranges: &mut Vec<CellRange>,
+) {
+    match e {
+        Expr::Unary(inner) => collect_invalidation_only_targets(inner, sheet_name, cells, ranges),
+        Expr::Binary { lhs, rhs, .. } => {
+            collect_invalidation_only_targets(lhs, sheet_name, cells, ranges);
+            collect_invalidation_only_targets(rhs, sheet_name, cells, ranges);
+        }
+        Expr::ArrayConst { rows } => {
+            for row in rows {
+                for elem in row {
+                    collect_invalidation_only_targets(elem, sheet_name, cells, ranges);
+                }
+            }
+        }
+        Expr::Func { name, args } if matches!(name.as_str(), "ISFORMULA" | "FORMULATEXT") => {
+            for arg in args {
+                match arg {
+                    Expr::Cell(c) => {
+                        cells.insert(*c);
+                    }
+                    Expr::Range { start, end } | Expr::IndirectRange { start, end } => {
+                        ranges.push(CellRange::new(*start, *end));
+                    }
+                    Expr::Func { .. } => {
+                        collect_literal_indirect_targets(arg, sheet_name, cells, ranges);
+                        collect_dep_targets(arg, cells, ranges);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Expr::Func { args, .. } => {
+            for arg in args {
+                collect_invalidation_only_targets(arg, sheet_name, cells, ranges);
             }
         }
         _ => {}

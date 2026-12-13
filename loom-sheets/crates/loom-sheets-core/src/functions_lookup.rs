@@ -108,7 +108,7 @@ fn eval_rows(raw_args: &[Expr], lookup: &dyn Fn(CellRef) -> Value) -> Option<Val
     }
 
     match &raw_args[0] {
-        Expr::Range { start, end } => Some(Value::Number(
+        Expr::Range { start, end } | Expr::IndirectRange { start, end } => Some(Value::Number(
             (start.row.max(end.row) - start.row.min(end.row) + 1) as f64,
         )),
         Expr::SheetRange { sheet, start, end } => {
@@ -150,7 +150,7 @@ fn eval_columns(raw_args: &[Expr], lookup: &dyn Fn(CellRef) -> Value) -> Option<
     }
 
     match &raw_args[0] {
-        Expr::Range { start, end } => Some(Value::Number(
+        Expr::Range { start, end } | Expr::IndirectRange { start, end } => Some(Value::Number(
             (start.col.max(end.col) - start.col.min(end.col) + 1) as f64,
         )),
         Expr::SheetRange { sheet, start, end } => {

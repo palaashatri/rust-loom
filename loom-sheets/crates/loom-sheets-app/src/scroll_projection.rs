@@ -132,6 +132,7 @@ fn scrolled_viewport(
     app: &SheetsApp,
     sheet: &Sheet,
     zoom: f32,
+    fitted_cols: &std::collections::BTreeMap<u32, f32>,
 ) -> (SheetViewport, SheetDimensions, bool) {
     let text = text_scale(app);
     let mut dimensions = SheetDimensions::new(
@@ -150,7 +151,7 @@ fn scrolled_viewport(
     };
     let default_col_width = valid_dimension(app.get_grid_col_width(), GRID_COL_WIDTH * zoom);
     let default_row_height = GRID_ROW_HEIGHT * zoom;
-    let scaled_cols: std::collections::BTreeMap<u32, f32> = if sheet.col_widths.is_empty() {
+    let mut scaled_cols: std::collections::BTreeMap<u32, f32> = if sheet.col_widths.is_empty() {
         std::collections::BTreeMap::new()
     } else {
         sheet
@@ -159,6 +160,9 @@ fn scrolled_viewport(
             .map(|(&col, &width)| (col, width * zoom))
             .collect()
     };
+    for (&col, &width) in fitted_cols {
+        scaled_cols.insert(col, width * zoom);
+    }
     let scaled_rows = crate::scaled_row_heights(sheet, zoom);
     let window_at = |dimensions| {
         viewport_from_dimensions(
@@ -222,7 +226,19 @@ pub(crate) fn project_scroll(app: &SheetsApp, state: &GuiState) {
     let perf_started = crate::macos_window_sync::perf_frame_start();
     let sheet = state.current.borrow();
     let zoom = grid_zoom(app);
-    let (viewport, dimensions, grew) = scrolled_viewport(app, &sheet, zoom);
+    let active_sheet = *state.active_sheet_index.borrow();
+    let values = state
+        .evaluation_cache
+        .borrow_mut()
+        .cached_or_empty(active_sheet);
+    let fitted_cols =
+        state
+            .evaluation_cache
+            .borrow_mut()
+            .fitted_cols_for(active_sheet, &sheet, &values, || {
+                crate::grid_projection::fitted_col_widths(&sheet, Some(&values))
+            });
+    let (viewport, dimensions, grew) = scrolled_viewport(app, &sheet, zoom, &fitted_cols);
     // New rows change the scrollable extent, which only a full grid update
     // publishes.
     let mat_rows = crate::materialized_rows(&sheet, viewport);
@@ -240,7 +256,14 @@ pub(crate) fn project_scroll(app: &SheetsApp, state: &GuiState) {
         return;
     }
     let fit_col_width = valid_dimension(app.get_grid_col_width() / zoom, GRID_COL_WIDTH);
-    let geometry = grid_geometry_fit(&sheet, dimensions, viewport, fit_col_width, zoom);
+    let geometry = grid_geometry_fit_with_cols(
+        &sheet,
+        dimensions,
+        viewport,
+        fit_col_width,
+        zoom,
+        &fitted_cols,
+    );
     let reusable = existing.row_count() == sheet.objects.len();
     let objects = project_sheet_objects(
         &sheet,

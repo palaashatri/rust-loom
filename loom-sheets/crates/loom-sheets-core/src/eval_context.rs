@@ -3,7 +3,7 @@
 //! hidden-row checks (`SUBTOTAL`), and hard evaluation-budget enforcement.
 
 use std::cell::{Cell as StdCell, RefCell};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -22,6 +22,9 @@ pub(crate) const MAX_EVAL_OPS: usize = 2_000_000;
 /// doubling text chain errors at `#VALUE!` instead of growing without
 /// bound. REPT already enforced this limit; the producers now share it.
 pub(crate) const MAX_TEXT_CHARS: usize = 32_767;
+pub(crate) const MAX_BROADCAST_TEXT_BYTES: usize = 16 * 1024 * 1024;
+const MAX_CRITERIA_CACHE_BYTES: usize = 16 * 1024 * 1024;
+const MAX_CRITERIA_CACHE_ENTRIES: usize = 256;
 
 /// Whether `text` has more than [`MAX_TEXT_CHARS`] characters. Stops
 /// counting one past the cap, so hostile inputs stay cheap to reject.
@@ -57,6 +60,30 @@ pub(crate) struct CriteriaHistogram {
     pub(crate) occupied_count: u64,
 }
 
+impl CriteriaHistogram {
+    pub(crate) fn estimated_bytes(&self) -> usize {
+        let num_bytes =
+            self.numeric.len() * (std::mem::size_of::<u64>() + std::mem::size_of::<usize>() + 16);
+        let text_bytes: usize = self
+            .text
+            .keys()
+            .map(|k| {
+                k.capacity() + std::mem::size_of::<String>() + std::mem::size_of::<usize>() + 16
+            })
+            .sum();
+        let disp_bytes: usize = self
+            .number_display
+            .keys()
+            .map(|k| {
+                k.capacity() + std::mem::size_of::<String>() + std::mem::size_of::<usize>() + 16
+            })
+            .sum();
+        std::mem::size_of::<Self>() + num_bytes + text_bytes + disp_bytes
+    }
+}
+
+type CriteriaCacheKey = (usize, u32, u32, u32, u32);
+
 pub(crate) struct EvalSession {
     active_sheet: usize,
     current_cell: Option<CellRef>,
@@ -68,8 +95,18 @@ pub(crate) struct EvalSession {
     volatile_now_serial: f64,
     volatile_today_serial: f64,
     ops_used: StdCell<usize>,
-    criteria_cache: HashMap<(usize, u32, u32, u32, u32), Rc<CriteriaHistogram>>,
+    criteria_cache: HashMap<CriteriaCacheKey, Rc<CriteriaHistogram>>,
+    criteria_cache_order: VecDeque<CriteriaCacheKey>,
+    criteria_cache_bytes: usize,
     criteria_cache_enabled: bool,
+}
+
+impl EvalSession {
+    fn clear_criteria_cache(&mut self) {
+        self.criteria_cache.clear();
+        self.criteria_cache_order.clear();
+        self.criteria_cache_bytes = 0;
+    }
 }
 
 thread_local! {
@@ -114,6 +151,8 @@ pub(crate) fn enter_session(sheets: &[Sheet], active_sheet: usize) -> EvalGuard 
         volatile_today_serial: today_serial,
         ops_used: StdCell::new(0),
         criteria_cache: HashMap::new(),
+        criteria_cache_order: VecDeque::new(),
+        criteria_cache_bytes: 0,
         criteria_cache_enabled: true,
     };
     let prev = SESSION.with(|cell| cell.borrow_mut().replace(session));
@@ -331,7 +370,7 @@ pub(crate) fn reset_ops() {
         if let Some(sess) = s.borrow_mut().as_mut() {
             sess.ops_used.set(0);
             // A fresh pass re-evaluates against a fresh literal snapshot.
-            sess.criteria_cache.clear();
+            sess.clear_criteria_cache();
         }
     });
 }
@@ -346,7 +385,7 @@ pub(crate) fn set_criteria_cache_enabled(enabled: bool) {
         if let Some(sess) = s.borrow_mut().as_mut() {
             sess.criteria_cache_enabled = enabled;
             if !enabled {
-                sess.criteria_cache.clear();
+                sess.clear_criteria_cache();
             }
         }
     });
@@ -392,13 +431,30 @@ pub(crate) fn criteria_histogram_cached(
         Lookup::Miss(key) => key,
     };
     let histogram = Rc::new(build()?);
-    SESSION.with(|s| {
-        if let Some(sess) = s.borrow_mut().as_mut() {
-            if sess.criteria_cache_enabled {
-                sess.criteria_cache.insert(key, Rc::clone(&histogram));
+    let entry_bytes = histogram.estimated_bytes();
+    if entry_bytes <= MAX_CRITERIA_CACHE_BYTES {
+        SESSION.with(|s| {
+            if let Some(sess) = s.borrow_mut().as_mut() {
+                if sess.criteria_cache_enabled {
+                    while (sess.criteria_cache_bytes + entry_bytes > MAX_CRITERIA_CACHE_BYTES
+                        || sess.criteria_cache.len() >= MAX_CRITERIA_CACHE_ENTRIES)
+                        && !sess.criteria_cache_order.is_empty()
+                    {
+                        if let Some(old_key) = sess.criteria_cache_order.pop_front() {
+                            if let Some(old) = sess.criteria_cache.remove(&old_key) {
+                                sess.criteria_cache_bytes = sess
+                                    .criteria_cache_bytes
+                                    .saturating_sub(old.estimated_bytes());
+                            }
+                        }
+                    }
+                    sess.criteria_cache.insert(key, Rc::clone(&histogram));
+                    sess.criteria_cache_order.push_back(key);
+                    sess.criteria_cache_bytes += entry_bytes;
+                }
             }
-        }
-    });
+        });
+    }
     Some(histogram)
 }
 
@@ -412,7 +468,7 @@ pub(crate) fn clear_spilled_cells() {
                 set.clear();
             }
             sess.temp_overlay.clear();
-            sess.criteria_cache.clear();
+            sess.clear_criteria_cache();
         }
     });
 }

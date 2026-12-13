@@ -385,6 +385,7 @@ impl RecoveryJournal {
         };
 
         preflight(&projection)?;
+        self.cached_journal = None;
 
         // Every mutation follows the callback. Keep the previous valid
         // checkpoint and journal until all projected bounds have passed.

@@ -367,7 +367,7 @@ fn text(args: &[Expr], lookup: Lookup) -> Text {
         Value::Bool(b) => Ok(if b { "TRUE" } else { "FALSE" }.to_string()),
         Value::Text(text) => match parse_numeric_text(&text) {
             Ok(n) if !text.trim().is_empty() => format_number(n, &code),
-            _ => Ok(format_text(&text, &code)),
+            _ => format_text(&text, &code),
         },
         other => format_number(to_number(other)?, &code),
     }

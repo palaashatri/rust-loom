@@ -1,4 +1,4 @@
-//! Loom Sheets desktop application.
+//! Loom Sheets.
 #![cfg_attr(
     all(windows, not(test), not(debug_assertions)),
     windows_subsystem = "windows"
@@ -545,7 +545,7 @@ fn project_sheet_inner_with_preview(
         "{}%",
         (zoom_factor(app) * 100.0).round() as i32
     )));
-    let geometry = grid_geometry(sheet, editor_dimensions, viewport, zoom);
+    let geometry = grid_geometry_for(sheet, editor_dimensions, viewport, zoom, vals);
     // Flickable coordinates are negative because its content is translated
     // opposite to the positive worksheet scroll offset. Preserve fractional
     // wheel/touchpad offsets while snapping only when selection auto-reveal

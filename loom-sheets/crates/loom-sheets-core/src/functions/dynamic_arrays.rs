@@ -31,7 +31,10 @@ impl Block {
 fn block(expr: &Expr, lookup: Lookup) -> Result<Block, CalcError> {
     // Shape is output here, so over-budget ranges error instead of truncating.
     let (cells, rows, cols) = grid_strict(expr, lookup);
-    let is_reference = matches!(expr, Expr::Range { .. } | Expr::Cell(_));
+    let is_reference = matches!(
+        expr,
+        Expr::Range { .. } | Expr::IndirectRange { .. } | Expr::Cell(_)
+    );
     if !is_reference {
         if let [Value::Error(error)] = cells.as_slice() {
             return Err(*error);
@@ -81,7 +84,7 @@ pub(crate) fn eval_dynamic_array_function(
 /// rather than a sort order. A single cell is read as an order.
 fn is_key(expr: &Expr, lookup: Lookup) -> bool {
     match expr {
-        Expr::Range { .. } => true,
+        Expr::Range { .. } | Expr::IndirectRange { .. } => true,
         Expr::Cell(_) => false,
         other => matches!(eval_expr(other, lookup), Value::Array(..)),
     }

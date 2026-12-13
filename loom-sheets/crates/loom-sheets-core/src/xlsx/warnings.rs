@@ -321,8 +321,8 @@ pub(super) fn detect_import_warnings(
             continue;
         };
         let Some(drawing_id) = drawing
-            .attribute("id")
-            .or_else(|| drawing.attribute("r:id"))
+            .rel_attribute("id")
+            .or_else(|| drawing.attribute("id"))
         else {
             warnings.insert(XlsxImportWarning::MissingDrawingParts);
             continue;
@@ -535,7 +535,10 @@ fn drawing_has_unpreserved_absolute_anchor(path: &str, xml: &str) -> Result<bool
         Ok(true)
     }
 
-    fn object_identity(anchor_xml: &str) -> Option<DrawingObjectIdentity> {
+    fn object_identity(
+        anchor_xml: &str,
+        drawing_rel_prefixes: &[String],
+    ) -> Option<DrawingObjectIdentity> {
         let (kind, object_body) = ["graphicFrame", "pic", "sp"].into_iter().find_map(|kind| {
             elements(anchor_xml, kind)
                 .next()
@@ -551,11 +554,11 @@ fn drawing_has_unpreserved_absolute_anchor(path: &str, xml: &str) -> Result<bool
         let imported_payload = match kind {
             "graphicFrame" => vec![elements(object_body, "chart")
                 .next()
-                .and_then(|chart| attr(chart.attrs, "r:id").or_else(|| attr(chart.attrs, "id")))?],
+                .and_then(|chart| super::xml::rel_attr(chart.attrs, drawing_rel_prefixes, "id"))?],
             "pic" => vec![
                 description.clone().unwrap_or_else(|| name.clone()),
                 elements(object_body, "blip").next().and_then(|blip| {
-                    attr(blip.attrs, "r:embed").or_else(|| attr(blip.attrs, "embed"))
+                    super::xml::rel_attr(blip.attrs, drawing_rel_prefixes, "embed")
                 })?,
             ],
             "sp" => vec![
@@ -688,7 +691,8 @@ fn drawing_has_unpreserved_absolute_anchor(path: &str, xml: &str) -> Result<bool
                         .ok_or_else(|| {
                             format!("parse {path}: invalid drawing anchor byte range")
                         })?;
-                    let identity = object_identity(anchor_xml);
+                    let drawing_rel_prefixes = super::xml::rel_prefixes(xml);
+                    let identity = object_identity(anchor_xml, &drawing_rel_prefixes);
                     match anchor.kind {
                         AnchorKind::Absolute => absolute_anchors.push(AbsoluteCandidate {
                             choices: anchor.choices.clone(),
@@ -906,7 +910,7 @@ fn is_spreadsheet_namespace(namespace: &str) -> bool {
 
 fn drawing_target_exists(
     relationships: &[OoxmlRelationship],
-    attributes: &BTreeMap<String, String>,
+    attributes: &BTreeMap<(String, String), String>,
     expected_kind: &str,
     drawing_path: &str,
     archive: &PackageArchive,
@@ -917,25 +921,17 @@ fn drawing_target_exists(
 
 fn drawing_target_path(
     relationships: &[OoxmlRelationship],
-    attributes: &BTreeMap<String, String>,
+    attributes: &BTreeMap<(String, String), String>,
     expected_kind: &str,
     drawing_path: &str,
 ) -> Option<String> {
-    // Exact spellings first (historical priority), then any prefixed
-    // spelling by local name (#136).
-    let by_local = |local: &str| {
+    let rel_or_unqualified = |local: &str| {
         attributes
-            .iter()
-            .find(|(key, _)| key.rsplit(':').next().unwrap_or(key.as_str()) == local)
-            .map(|(_, value)| value)
+            .get(&(super::xml::OFFICE_REL_NS.to_string(), local.to_string()))
+            .or_else(|| attributes.get(&(super::xml::STRICT_REL_NS.to_string(), local.to_string())))
+            .or_else(|| attributes.get(&(String::new(), local.to_string())))
     };
-    let relationship_id = attributes
-        .get("r:id")
-        .or_else(|| attributes.get("r:embed"))
-        .or_else(|| attributes.get("id"))
-        .or_else(|| attributes.get("embed"))
-        .or_else(|| by_local("id"))
-        .or_else(|| by_local("embed"));
+    let relationship_id = rel_or_unqualified("id").or_else(|| rel_or_unqualified("embed"));
     let relationship_id = relationship_id?;
     relationships
         .iter()

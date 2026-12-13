@@ -62,6 +62,7 @@ impl RecoveryJournal {
         Ok(Self {
             directory,
             next_sequence,
+            cached_journal: None,
         })
     }
 }
