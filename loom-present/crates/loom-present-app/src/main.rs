@@ -1275,13 +1275,48 @@ pub(crate) fn open_deck_at_path(
 /// The slide editor takes keyboard focus once the window exists, unless a
 /// startup overlay owns it, so arrows, Delete and Ctrl+Z work without a click.
 fn focus_editor_at_launch(app: &PresentApp) {
-    if !(app.get_theme_chooser_open()
-        || app.get_palette_open()
-        || app.get_save_changes_open()
+    if app.get_save_changes_open()
         || app.get_pptx_import_warning_open()
-        || app.global::<WelcomeGuideState>().get_open()
-        || app.global::<StartHubState>().get_open())
+        || app.get_theme_chooser_open()
+        || app.get_palette_open()
     {
+        return;
+    }
+    if app.global::<WelcomeGuideState>().get_open() {
+        let guide = app.global::<WelcomeGuideState>();
+        guide.set_focus_request(!guide.get_focus_request());
+        let app_ref = app.as_weak();
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(app) = app_ref.upgrade() {
+                if app.global::<WelcomeGuideState>().get_open()
+                    && !app.get_save_changes_open()
+                    && !app.get_pptx_import_warning_open()
+                    && !app.get_theme_chooser_open()
+                    && !app.get_palette_open()
+                {
+                    let guide = app.global::<WelcomeGuideState>();
+                    guide.set_focus_request(!guide.get_focus_request());
+                }
+            }
+        });
+    } else if app.global::<StartHubState>().get_open() {
+        let hub = app.global::<StartHubState>();
+        hub.set_focus_request(!hub.get_focus_request());
+        let app_ref = app.as_weak();
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(app) = app_ref.upgrade() {
+                if app.global::<StartHubState>().get_open()
+                    && !app.get_save_changes_open()
+                    && !app.get_pptx_import_warning_open()
+                    && !app.get_theme_chooser_open()
+                    && !app.get_palette_open()
+                {
+                    let hub = app.global::<StartHubState>();
+                    hub.set_focus_request(!hub.get_focus_request());
+                }
+            }
+        });
+    } else {
         app.invoke_focus_editor();
     }
 }

@@ -311,6 +311,10 @@ export component PresentApp inherits Window {
     public function open-palette() {
         root.palette-open = true;
         root.palette-query = "";
+        WelcomeGuideState.open = false;
+        StartHubState.open = false;
+        PrintPreviewState.open = false;
+        FindReplaceState.open = false;
         overlays.grab-palette-focus();
     }
     callback notes-edited(string);

@@ -138,6 +138,9 @@ fn hostile_magnitudes_do_not_panic() {
     sheet.set_str("A6", "=1e400");
     sheet.set_str("A7", "=EVEN(3)");
     sheet.set_str("A8", "=OFFSET(A7,0,0,1,1)");
+    sheet.set_str("A9", "=OFFSET(A1,-1E19,0)");
+    sheet.set_str("A10", "=OFFSET(A1,0,-1E19)");
+    sheet.set_str("A11", "=OFFSET(A1,0,0,-1E19,1)");
 
     let vals = evaluate(&sheet);
     let get = |a1: &str| vals.get(&CellRef::parse(a1).unwrap()).cloned();
@@ -164,6 +167,21 @@ fn hostile_magnitudes_do_not_panic() {
         "=1e400 literal"
     );
     assert_eq!(get("A7"), Some(Value::Number(4.0)), "EVEN(3) unaffected");
+    assert_eq!(
+        get("A9"),
+        Some(Value::Error(CalcError::Ref)),
+        "OFFSET negative huge row shift"
+    );
+    assert_eq!(
+        get("A10"),
+        Some(Value::Error(CalcError::Ref)),
+        "OFFSET negative huge col shift"
+    );
+    assert_eq!(
+        get("A11"),
+        Some(Value::Error(CalcError::Ref)),
+        "OFFSET negative huge height"
+    );
 }
 
 #[test]

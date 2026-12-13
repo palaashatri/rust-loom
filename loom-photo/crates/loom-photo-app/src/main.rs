@@ -1351,6 +1351,7 @@ fn main() -> Result<(), String> {
         return run_journey(&args, out_dir);
     }
     loom_desktop::windows_platform::init_backend_if_needed()?;
+    loom_desktop::macos_menu::init_backend_without_default_menu()?;
     let app = PhotoApp::new().map_err(|error| error.to_string())?;
     macos_chrome::install_macos_app_icon();
     app.set_local_menu_visible(!cfg!(target_os = "macos"));
@@ -1479,13 +1480,6 @@ fn main() -> Result<(), String> {
         let weak = app.as_weak();
         let initial_dirty = photo_is_dirty(&state);
         let initial_path = state.save_path.borrow().clone();
-        let menu_app = app.as_weak();
-        let menu_svc = menu_service.clone();
-        slint::Timer::single_shot(std::time::Duration::from_millis(50), move || {
-            if let Some(app) = menu_app.upgrade() {
-                let _ = menu_svc.install_menu_bar(&build_photo_menu_bar(&app));
-            }
-        });
         slint::invoke_from_event_loop(move || {
             macos_chrome::install_macos_app_icon();
             if let Some(app) = weak.upgrade() {

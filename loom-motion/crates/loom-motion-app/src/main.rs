@@ -12,9 +12,8 @@ use std::time::Instant;
 #[cfg(test)]
 use loom_desktop::{build_standard_menu_bar, Menu, MenuItem, MenuShortcut};
 use loom_desktop::{
-    CommandAction, DesktopError, FileDialogService, FileFilter,
-    MenuActionSink, MenuBarService, NativeFileDialogs, NativeMenuBar,
-    OpenFileRequest, SaveFileRequest,
+    CommandAction, DesktopError, FileDialogService, FileFilter, MenuActionSink, MenuBarService,
+    NativeFileDialogs, NativeMenuBar, OpenFileRequest, SaveFileRequest,
 };
 use loom_motion_core::{
     load_motion, save_motion, CompositionClock, CompositionDocument, MotionLayer,
@@ -662,6 +661,7 @@ fn wire_responsive_layout(app: &MotionApp) {
 
 fn render_headless(args: &Args, out: &str) -> Result<(), String> {
     set_platform();
+    loom_desktop::macos_menu::init_backend_without_default_menu()?;
     let app = MotionApp::new().map_err(|e| e.to_string())?;
     configure_direction(&app, args.rtl);
     configure_responsive_layout(&app, args.size.0);
@@ -1030,6 +1030,7 @@ fn main() -> Result<(), String> {
         return run_journey(&args, out_dir);
     }
 
+    loom_desktop::macos_menu::init_backend_without_default_menu()?;
     let app = MotionApp::new().map_err(|e| e.to_string())?;
     configure_direction(&app, args.rtl);
     configure_responsive_layout(&app, args.size.0);

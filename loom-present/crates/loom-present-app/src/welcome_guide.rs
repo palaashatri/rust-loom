@@ -42,6 +42,7 @@ pub(crate) fn platform_mod_key() -> &'static str {
 
 /// Opens the 7-step Loom Present Welcome Guide at Step 1 and syncs platform shortcut labels.
 pub(crate) fn open(app: &PresentApp) {
+    app.set_palette_open(false);
     app.global::<crate::StartHubState>().set_open(false);
     app.global::<crate::PrintPreviewState>().set_open(false);
     app.global::<crate::FindReplaceState>().set_open(false);

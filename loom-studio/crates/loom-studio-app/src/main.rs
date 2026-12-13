@@ -1147,6 +1147,7 @@ fn apply_theme(app: &StudioApp, theme: &str) {
 
 fn render_headless(args: &Args, output: &str) -> Result<(), String> {
     set_platform();
+    loom_desktop::macos_menu::init_backend_without_default_menu()?;
     let app = StudioApp::new().map_err(|error| error.to_string())?;
     configure_direction(&app, args.rtl);
     configure_responsive_layout(&app, args.size.0);
@@ -1235,6 +1236,7 @@ fn run_journey(args: &Args, out_dir: &str) -> Result<(), String> {
     set_platform();
     let out_dir = PathBuf::from(out_dir);
     std::fs::create_dir_all(&out_dir).map_err(|error| error.to_string())?;
+    loom_desktop::macos_menu::init_backend_without_default_menu()?;
     let app = StudioApp::new().map_err(|error| error.to_string())?;
     configure_direction(&app, args.rtl);
     configure_responsive_layout(&app, args.size.0);
@@ -2619,6 +2621,7 @@ fn main() -> Result<(), String> {
         return run_journey(&args, out_dir);
     }
 
+    loom_desktop::macos_menu::init_backend_without_default_menu()?;
     let app = StudioApp::new().map_err(|error| error.to_string())?;
     configure_direction(&app, args.rtl);
     configure_responsive_layout(&app, args.size.0);

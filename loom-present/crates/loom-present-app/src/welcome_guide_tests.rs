@@ -61,4 +61,30 @@ fn opening_other_modals_closes_welcome_guide() {
     welcome_guide::open(&app);
     assert!(app.global::<WelcomeGuideState>().get_open());
     assert!(!app.global::<FindReplaceState>().get_open());
+
+    app.invoke_open_palette();
+    assert!(app.get_palette_open());
+    assert!(!app.global::<WelcomeGuideState>().get_open());
+
+    welcome_guide::open(&app);
+    assert!(app.global::<WelcomeGuideState>().get_open());
+    assert!(!app.get_palette_open());
+}
+
+#[test]
+fn welcome_guide_dismisses_on_escape_after_open() {
+    set_platform();
+    let app = PresentApp::new().expect("create PresentApp");
+    welcome_guide::wire(&app, std::rc::Rc::new(|_, _| {}));
+    let _ = snapshot_component(&app, 1280.0, 800.0, 1.0).expect("render initial frame");
+    welcome_guide::open(&app);
+    assert!(app.global::<WelcomeGuideState>().get_open());
+    let _ = snapshot_component(&app, 1280.0, 800.0, 1.0).expect("render welcome guide");
+
+    let esc: SharedString = slint::platform::Key::Escape.into();
+    app.window()
+        .dispatch_event(slint::platform::WindowEvent::KeyPressed { text: esc.clone() });
+    app.window()
+        .dispatch_event(slint::platform::WindowEvent::KeyReleased { text: esc });
+    assert!(!app.global::<WelcomeGuideState>().get_open());
 }

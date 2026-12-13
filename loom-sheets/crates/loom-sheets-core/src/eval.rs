@@ -75,18 +75,26 @@ fn static_offset_range(args: &[Expr]) -> Option<(CellRef, CellRef)> {
         Expr::Range { start, end } | Expr::IndirectRange { start, end } => (*start, *end),
         _ => return None,
     };
-    let literal_int = |e: &Expr| -> Option<i64> {
+    let literal_num = |e: &Expr| -> Option<f64> {
         match e {
-            Expr::Number(n) if n.is_finite() => Some(n.trunc() as i64),
+            Expr::Number(n) if n.is_finite() => Some(*n),
             Expr::Unary(inner) => match inner.as_ref() {
-                Expr::Number(n) if n.is_finite() => Some(-(n.trunc() as i64)),
+                Expr::Number(n) if n.is_finite() => Some(-*n),
                 _ => None,
             },
             _ => None,
         }
     };
-    let r_off = literal_int(&args[1])?;
-    let c_off = literal_int(&args[2])?;
+    let r_off_f = literal_num(&args[1])?;
+    if r_off_f.abs() > crate::MAX_ROWS as f64 {
+        return None;
+    }
+    let r_off = r_off_f.trunc() as i64;
+    let c_off_f = literal_num(&args[2])?;
+    if c_off_f.abs() > crate::MAX_COLUMNS as f64 {
+        return None;
+    }
+    let c_off = c_off_f.trunc() as i64;
     let base_rows =
         (base_end.row.max(base_start.row) - base_start.row.min(base_end.row)) as i64 + 1;
     let base_cols =
@@ -95,7 +103,11 @@ fn static_offset_range(args: &[Expr]) -> Option<(CellRef, CellRef)> {
         if matches!(h_expr, Expr::Missing) {
             base_rows
         } else {
-            literal_int(h_expr)?
+            let h = literal_num(h_expr)?.trunc();
+            if !(1.0..=crate::MAX_ROWS as f64).contains(&h) {
+                return None;
+            }
+            h as i64
         }
     } else {
         base_rows
@@ -104,18 +116,19 @@ fn static_offset_range(args: &[Expr]) -> Option<(CellRef, CellRef)> {
         if matches!(w_expr, Expr::Missing) {
             base_cols
         } else {
-            literal_int(w_expr)?
+            let w = literal_num(w_expr)?.trunc();
+            if !(1.0..=crate::MAX_COLUMNS as f64).contains(&w) {
+                return None;
+            }
+            w as i64
         }
     } else {
         base_cols
     };
-    if height <= 0 || width <= 0 {
-        return None;
-    }
-    let r0 = base_start.row.min(base_end.row) as i64 + r_off;
-    let c0 = base_start.col.min(base_end.col) as i64 + c_off;
-    let r1 = r0 + height - 1;
-    let c1 = c0 + width - 1;
+    let r0 = (base_start.row.min(base_end.row) as i64).checked_add(r_off)?;
+    let c0 = (base_start.col.min(base_end.col) as i64).checked_add(c_off)?;
+    let r1 = r0.checked_add(height)?.checked_sub(1)?;
+    let c1 = c0.checked_add(width)?.checked_sub(1)?;
     if r0 < 0 || c0 < 0 || r1 >= crate::MAX_ROWS as i64 || c1 >= crate::MAX_COLUMNS as i64 {
         return None;
     }
