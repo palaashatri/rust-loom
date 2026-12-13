@@ -22,6 +22,8 @@ pub(crate) const SUPPORTED_COMMANDS: &[&str] = &[
     "edit.redo",
     "app.palette",
     "app.quit",
+    "help.shortcuts",
+    "help.about",
     "comp.new_layer",
     "comp.new_particle_emitter",
     "comp.generate_audio_keyframes",
@@ -42,7 +44,11 @@ pub(crate) fn dispatch_motion_command(app: &MotionApp, id: &str) -> bool {
         "file.export_video" => app.invoke_export_video(),
         "edit.undo" => app.invoke_undo(),
         "edit.redo" => app.invoke_redo(),
-        "app.palette" => app.invoke_open_palette(),
+        "app.palette" | "help.shortcuts" => app.invoke_open_palette(),
+        "help.about" => {
+            app.set_about_version(env!("CARGO_PKG_VERSION").into());
+            app.set_about_open(true);
+        }
         "comp.new_layer" => app.invoke_add_layer(),
         "comp.new_particle_emitter" => app.invoke_add_particle_emitter(),
         "comp.generate_audio_keyframes" => app.invoke_generate_audio_keyframes(),
@@ -57,6 +63,66 @@ pub(crate) fn dispatch_motion_command(app: &MotionApp, id: &str) -> bool {
         _ => return false,
     }
     true
+}
+
+pub(crate) fn standard_menu_bar() -> loom_desktop::MenuBar {
+    let mut menu_bar = loom_desktop::build_standard_menu_bar(
+        "Loom Motion",
+        vec![
+            loom_desktop::MenuItem::action_with_shortcut(
+                "file.export_frame",
+                "Export Frame as SVG...",
+                loom_desktop::MenuShortcut::primary("E"),
+            ),
+            loom_desktop::MenuItem::action("file.export_png_sequence", "Export PNG Sequence..."),
+            loom_desktop::MenuItem::action("file.export_video", "Export Video (MP4)..."),
+        ],
+        vec![],
+        vec![loom_desktop::MenuItem::check(
+            "view.inspector",
+            "Inspector",
+            true,
+        )],
+        vec![loom_desktop::Menu::new(
+            "Composition",
+            vec![
+                loom_desktop::MenuItem::action_with_shortcut(
+                    "comp.new_layer",
+                    "New Motion Layer",
+                    loom_desktop::MenuShortcut::primary_shift("N"),
+                ),
+                loom_desktop::MenuItem::action(
+                    "comp.new_particle_emitter",
+                    "New Particle Emitter Layer",
+                ),
+                loom_desktop::MenuItem::action("comp.duplicate_layer", "Duplicate Layer"),
+                loom_desktop::MenuItem::action("comp.delete_layer", "Delete Layer"),
+                loom_desktop::MenuItem::action(
+                    "comp.generate_audio_keyframes",
+                    "Generate Audio-Driven Keyframes...",
+                ),
+            ],
+        )],
+    );
+    if let Some(help) = menu_bar.menus.iter_mut().find(|m| m.title == "Help") {
+        if let Some(item) = help
+            .items
+            .iter_mut()
+            .find(|i| i.id() == Some("help.shortcuts"))
+        {
+            *item = loom_desktop::MenuItem::action_with_shortcut(
+                "help.shortcuts",
+                "Keyboard Shortcuts",
+                loom_desktop::MenuShortcut::primary_shift("P"),
+            );
+        }
+        help.items.push(loom_desktop::MenuItem::Separator);
+        help.items.push(loom_desktop::MenuItem::action(
+            "help.about",
+            "About Loom Motion",
+        ));
+    }
+    menu_bar
 }
 
 pub(crate) fn sync_motion_menu_state(app: &MotionApp, service: &NativeMenuBar) {

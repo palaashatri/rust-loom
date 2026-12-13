@@ -104,7 +104,7 @@ export component VideoToolbarBody inherits DirectionalLayout {
         }
     }
 
-    if root.labeled || !root.overflow : ToolbarSpacer { }
+    ToolbarSpacer { }
 
     if root.labeled : ToolbarGroup { labeled-slot: true;
         IconOverLabelToolbarItem {

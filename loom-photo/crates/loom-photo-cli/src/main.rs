@@ -126,6 +126,7 @@ fn main() -> Result<(), String> {
                 let layer_id = format!("layer-imported-{digest:016x}");
                 let mut document =
                     PhotoDocument::new("imported-photo", name, image.width, image.height);
+                document.dpi = loom_photo_core::imported_raster_dpi(&bytes);
                 document.layers[0] =
                     Layer::new_pixel(layer_id.clone(), format!("Imported · {name}"));
                 document.layers[0].source_digest = Some(digest);
