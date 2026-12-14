@@ -661,7 +661,6 @@ fn wire_responsive_layout(app: &MotionApp) {
 
 fn render_headless(args: &Args, out: &str) -> Result<(), String> {
     set_platform();
-    loom_desktop::macos_menu::init_backend_without_default_menu()?;
     let app = MotionApp::new().map_err(|e| e.to_string())?;
     configure_direction(&app, args.rtl);
     configure_responsive_layout(&app, args.size.0);

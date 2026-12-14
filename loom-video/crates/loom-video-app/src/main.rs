@@ -1279,7 +1279,6 @@ fn apply_theme(app: &VideoApp, theme: &str) {
 
 fn render_headless(args: &Args, output: &str) -> Result<(), String> {
     set_platform();
-    loom_desktop::macos_menu::init_backend_without_default_menu()?;
     let app = VideoApp::new().map_err(|error| error.to_string())?;
     configure_direction(&app, args.rtl);
     configure_responsive_layout(&app, args.size.0);
@@ -1430,7 +1429,6 @@ fn run_journey(args: &Args, out_dir: &str) -> Result<(), String> {
     let _ = std::fs::remove_file(&export_path);
     let _ = std::fs::remove_file(&cancel_path);
 
-    loom_desktop::macos_menu::init_backend_without_default_menu()?;
     let app = VideoApp::new().map_err(|error| error.to_string())?;
     configure_direction(&app, args.rtl);
     configure_responsive_layout(&app, args.size.0);
