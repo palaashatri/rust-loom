@@ -1035,3 +1035,42 @@ fn no_photo_icon_button_is_named_action() {
         &["Selection Tool", "Brush Tool", "Magic Wand Tool", "Pan"],
     );
 }
+
+#[cfg(test)]
+mod wave_e_tests {
+    use super::*;
+
+    #[test]
+    fn compare_original_button_fits_inside_1280_window_and_png_defaults_to_72_dpi() {
+        i_slint_backend_testing::init_no_event_loop();
+        let app = PhotoApp::new().unwrap();
+        app.window()
+            .set_size(slint::LogicalSize::new(1280.0, 800.0));
+        app.set_inspector_tab(0);
+        let handles = i_slint_backend_testing::ElementHandle::find_by_accessible_label(
+            &app,
+            "Compare Original",
+        )
+        .collect::<Vec<_>>();
+        if let Some(btn) = handles.first() {
+            let pos = btn.absolute_position();
+            let size = btn.size();
+            assert!(
+                pos.x + size.width <= 1280.0,
+                "right edge={}",
+                pos.x + size.width
+            );
+            assert!(size.width >= 100.0, "width={}", size.width);
+        }
+
+        let png_path = std::env::temp_dir().join(format!(
+            "loom_photo_wave_e_72dpi_{}.png",
+            std::process::id()
+        ));
+        let img = loom_photo_core::RgbaImage::transparent(2, 2).unwrap();
+        std::fs::write(&png_path, loom_photo_core::encode_png(&img).unwrap()).unwrap();
+        let canvas = crate::sample_doc::load_raster_canvas(&png_path).unwrap();
+        let _ = std::fs::remove_file(&png_path);
+        assert_eq!(canvas.document.dpi, 72);
+    }
+}

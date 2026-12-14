@@ -3334,6 +3334,7 @@ fn main() -> Result<(), String> {
     if let Some(out_dir) = &args.journey {
         return run_journey(&args, out_dir);
     }
+    loom_desktop::macos_menu::init_backend_without_default_menu()?;
     let app = VideoApp::new().map_err(|error| error.to_string())?;
     configure_direction(&app, args.rtl);
     configure_responsive_layout(&app, args.size.0);

@@ -13,14 +13,12 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver};
-use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use audio_io::AudioIo;
 use loom_desktop::{
-    build_standard_menu_bar, FileDialogService, FileFilter, Menu, MenuActionSink, MenuBarService,
-    MenuItem, MenuShortcut, NativeFileDialogs, NativeMenuBar, OpenFileRequest, SaveFileRequest,
+    FileDialogService, FileFilter, NativeFileDialogs, OpenFileRequest, SaveFileRequest,
 };
 use loom_studio_core::{
     bounce_mix_with_cancel, decode_wav, load_studio_bundle, save_studio_bundle, synthesize_notes,
@@ -2621,6 +2619,7 @@ fn main() -> Result<(), String> {
         return run_journey(&args, out_dir);
     }
 
+    loom_desktop::macos_menu::init_backend_without_default_menu()?;
     let app = StudioApp::new().map_err(|error| error.to_string())?;
     configure_direction(&app, args.rtl);
     configure_responsive_layout(&app, args.size.0);
@@ -2699,60 +2698,7 @@ fn main() -> Result<(), String> {
         });
     }
 
-    let mut menu_bar = build_standard_menu_bar(
-        "Loom Studio",
-        vec![MenuItem::action_with_shortcut(
-            "file.export_wav",
-            "Export Mix as WAV...",
-            MenuShortcut::primary("E"),
-        )],
-        vec![],
-        vec![MenuItem::check("view.inspector", "Inspector", true)],
-        vec![
-            Menu::new(
-                "Track",
-                vec![
-                    MenuItem::action_with_shortcut(
-                        "track.new",
-                        "New Audio Track",
-                        MenuShortcut::primary_shift("N"),
-                    ),
-                    MenuItem::action("track.duplicate", "Duplicate Track"),
-                    MenuItem::action("track.delete", "Delete Track"),
-                ],
-            ),
-            Menu::new(
-                "Transport",
-                vec![
-                    MenuItem::action_with_shortcut(
-                        "transport.play_pause",
-                        "Play / Pause",
-                        MenuShortcut::primary("Space"),
-                    ),
-                    MenuItem::action("transport.record", "Record"),
-                    MenuItem::action("transport.metronome", "Toggle Metronome"),
-                ],
-            ),
-        ],
-    );
-    // Keep unsupported standard/extra entries visibly disabled until a real
-    // controller callback exists.  Every enabled entry below is routed to an
-    // existing Studio callback through the registered native-menu sink.
-    menu_bar.disable_items_except(menus::SUPPORTED_COMMANDS.iter().copied());
-    let menu_service = Arc::new(NativeMenuBar::new());
-    menu_service
-        .install_menu_bar(&menu_bar)
-        .map_err(|error| error.to_string())?;
-    let app_ref = app.as_weak();
-    let sink: MenuActionSink =
-        Arc::new(move |action| menus::schedule_studio_menu_action(&app_ref, action));
-    menu_service
-        .register_action_sink(sink)
-        .map_err(|error| error.to_string())?;
-    app.set_local_menu_visible(!cfg!(target_os = "macos"));
-    menus::wire_action(&app, menu_service.clone());
-    let _ = menus::sync(&app, &menu_service);
-    menus::wire_close_guard(&app, &state);
+    let _menu_service = menus::install_studio_menu(&app, &state)?;
 
     wire_palette(&app);
     refresh(&app, &state);

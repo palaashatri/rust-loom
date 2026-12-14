@@ -766,7 +766,7 @@ fn parse_shape_style(
         }
     }
     // The shape's own fill is the solid fill in its shape properties, before any outline.
-    if let Some(start) = sp_xml.find("<p:spPr>") {
+    if let Some(start) = find_tag_start(sp_xml, "p:spPr") {
         let end = sp_xml[start..]
             .find("</p:spPr>")
             .map_or(sp_xml.len(), |e| start + e);
@@ -792,6 +792,18 @@ fn parse_shape_style(
                     }
                 }
             }
+        } else if find_tag_start(before_outline, "a:noFill").is_some()
+            && matches!(
+                kind,
+                ElementType::ShapeRectangle
+                    | ElementType::ShapeCircle
+                    | ElementType::StatCard
+                    | ElementType::ShapeRoundedRect
+                    | ElementType::ShapeArrowRight
+                    | ElementType::ShapeCallout
+            )
+        {
+            style.no_fill = true;
         }
     }
     style

@@ -24,6 +24,8 @@
 #[allow(unsafe_code)]
 mod windows_replace;
 
+mod in_place;
+
 use loom_package::zip::sha256;
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
@@ -192,7 +194,7 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {
     // crash-safety trade-off in the crate docs).
     if let Some(existing) = &existing {
         if existing.hard_links > 1 {
-            return write_in_place(&final_path, data);
+            return in_place::write_in_place(&final_path, parent, data, existing);
         }
     }
 
@@ -340,6 +342,12 @@ struct ExistingDest {
     mode: Option<u32>,
     /// Number of hard links to the destination inode.
     hard_links: u64,
+    #[cfg(unix)]
+    dev: u64,
+    #[cfg(unix)]
+    ino: u64,
+    #[cfg(windows)]
+    win_id: windows_replace::WindowsFileIdentity,
 }
 
 /// Inspect the resolved destination: `Ok(None)` if it does not exist yet,
@@ -362,9 +370,27 @@ fn existing_destination(final_path: &Path, display_path: &Path) -> Result<Option
             final_path.display()
         )));
     }
+    #[cfg(unix)]
+    let (dev, ino, hard_links) = {
+        use std::os::unix::fs::MetadataExt;
+        (meta.dev(), meta.ino(), meta.nlink())
+    };
+    #[cfg(windows)]
+    let (win_id, hard_links) = {
+        let id = windows_replace::inspect_file(final_path)?;
+        (id, u64::from(id.hard_links))
+    };
+    #[cfg(not(any(unix, windows)))]
+    let hard_links = 1_u64;
     Ok(Some(ExistingDest {
         mode: dest_mode(&meta),
-        hard_links: existing_hard_link_count(final_path, &meta),
+        hard_links,
+        #[cfg(unix)]
+        dev,
+        #[cfg(unix)]
+        ino,
+        #[cfg(windows)]
+        win_id,
     }))
 }
 
@@ -379,22 +405,6 @@ fn dest_mode(_meta: &fs::Metadata) -> Option<u32> {
     None
 }
 
-#[cfg(unix)]
-fn existing_hard_link_count(_path: &Path, meta: &fs::Metadata) -> u64 {
-    use std::os::unix::fs::MetadataExt;
-    meta.nlink()
-}
-
-#[cfg(windows)]
-fn existing_hard_link_count(path: &Path, _meta: &fs::Metadata) -> u64 {
-    u64::from(windows_replace::hard_link_count(path).unwrap_or(1))
-}
-
-#[cfg(not(any(unix, windows)))]
-fn existing_hard_link_count(_path: &Path, _meta: &fs::Metadata) -> u64 {
-    1
-}
-
 /// Copy preserved mode bits onto the staged file (Unix only; on Windows the
 /// destination is replaced via `ReplaceFileW` and read-only destinations are
 /// refused by [`existing_destination`] before staging).
@@ -407,23 +417,6 @@ fn apply_mode(file: &File, mode: u32) -> Result<()> {
 
 #[cfg(not(unix))]
 fn apply_mode(_file: &File, _mode: u32) -> Result<()> {
-    Ok(())
-}
-
-/// Rewrite a hard-linked destination in place so every name sharing its inode
-/// sees the new content. Injected failures are still checked before any
-/// mutation, but a real crash/power loss mid-write may leave the file empty
-/// or partial — the documented trade-off versus the staged rename path.
-fn write_in_place(path: &Path, data: &[u8]) -> Result<()> {
-    let mut file = OpenOptions::new().write(true).open(path)?;
-    check_fail_point(FailPoint::DuringWrite)?;
-    check_fail_point(FailPoint::BeforeRename)?;
-    file.set_len(0)?;
-    file.seek(SeekFrom::Start(0))?;
-    file.write_all(data)?;
-    file.flush()?;
-    check_fail_point(FailPoint::BeforeSync)?;
-    file.sync_all()?;
     Ok(())
 }
 

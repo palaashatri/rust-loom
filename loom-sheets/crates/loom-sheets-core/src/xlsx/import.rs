@@ -396,11 +396,17 @@ pub(super) fn workbook_sheet_parts(archive: &PackageArchive) -> Result<Vec<Sheet
         .map_err(|_| "xl/_rels/workbook.xml.rels is not valid UTF-8".to_string())?;
     let relationships = relationship_map(rels_xml);
     let mut parts = Vec::new();
-    for tag in elements(workbook_xml, "sheet") {
-        let Some(name) = attr(tag.attrs, "name").map(|value| xml_unescape(&value)) else {
+    for node in
+        super::xml::parse_xml_nodes_filtered("xl/workbook.xml", workbook_xml, Some(&["sheet"]))?
+    {
+        let Some(name) = node.attribute("name").map(str::to_string) else {
             continue;
         };
-        let Some(rel_id) = attr(tag.attrs, "r:id").or_else(|| attr(tag.attrs, "id")) else {
+        let Some(rel_id) = node
+            .rel_attribute("id")
+            .or_else(|| node.attribute("id"))
+            .map(str::to_string)
+        else {
             continue;
         };
         let Some(target) = relationships.get(&rel_id) else {
@@ -416,10 +422,7 @@ pub(super) fn workbook_sheet_parts(archive: &PackageArchive) -> Result<Vec<Sheet
             name,
             path,
             xml: xml.to_string(),
-            hidden: matches!(
-                attr(tag.attrs, "state").as_deref(),
-                Some("hidden") | Some("veryHidden")
-            ),
+            hidden: matches!(node.attribute("state"), Some("hidden") | Some("veryHidden")),
         });
     }
     Ok(parts)
@@ -431,11 +434,15 @@ fn import_drawings(
     sheet_path: &str,
     archive: &PackageArchive,
 ) -> Result<(), String> {
-    let Some(drawing_tag) = elements(sheet_xml, "drawing").next() else {
-        return Ok(());
-    };
     let Some(drawing_rel_id) =
-        attr(drawing_tag.attrs, "r:id").or_else(|| attr(drawing_tag.attrs, "id"))
+        super::xml::parse_xml_nodes_filtered(sheet_path, sheet_xml, Some(&["drawing"]))?
+            .into_iter()
+            .next()
+            .and_then(|node| {
+                node.rel_attribute("id")
+                    .or_else(|| node.attribute("id"))
+                    .map(str::to_string)
+            })
     else {
         return Ok(());
     };
@@ -462,6 +469,8 @@ fn import_drawings(
         .map(relationship_map)
         .unwrap_or_default();
 
+    let drawing_rel_prefixes = super::xml::rel_prefixes(drawing_xml);
+
     for anchor_tag in
         elements(drawing_xml, "oneCellAnchor").chain(elements(drawing_xml, "twoCellAnchor"))
     {
@@ -469,7 +478,7 @@ fn import_drawings(
         if let Some(graphic) = elements(anchor_tag.body, "graphicFrame").next() {
             if let Some(chart_rel_id) = elements(graphic.body, "chart")
                 .next()
-                .and_then(|tag| attr(tag.attrs, "r:id").or_else(|| attr(tag.attrs, "id")))
+                .and_then(|tag| super::xml::rel_attr(tag.attrs, &drawing_rel_prefixes, "id"))
             {
                 if let Some(target) = drawing_relationships.get(&chart_rel_id) {
                     let chart_path = resolve_target(parent_path(&drawing_path), target);
@@ -487,7 +496,7 @@ fn import_drawings(
         if let Some(pic) = elements(anchor_tag.body, "pic").next() {
             let Some(embed) = elements(pic.body, "blip")
                 .next()
-                .and_then(|tag| attr(tag.attrs, "r:embed").or_else(|| attr(tag.attrs, "embed")))
+                .and_then(|tag| super::xml::rel_attr(tag.attrs, &drawing_rel_prefixes, "embed"))
             else {
                 continue;
             };

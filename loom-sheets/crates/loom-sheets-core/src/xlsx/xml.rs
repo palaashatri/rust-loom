@@ -6,22 +6,34 @@ use quick_xml::events::Event;
 use quick_xml::name::ResolveResult;
 use quick_xml::NsReader;
 
+pub(super) const OFFICE_REL_NS: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+pub(super) const STRICT_REL_NS: &str = "http://purl.oclc.org/ooxml/officeDocument/relationships";
+
 pub(super) struct XmlNode {
     pub(super) namespace: String,
     pub(super) name: String,
-    pub(super) attributes: BTreeMap<String, String>,
+    pub(super) attributes: BTreeMap<(String, String), String>,
 }
 
 impl XmlNode {
-    /// Attribute by local name (#136): `r:id`, `rel:id` and a bare `id`
-    /// all answer to `id` (and to each other's spelled-out form), so
-    /// renaming a namespace prefix changes nothing.
+    /// Unqualified attribute by exact local name.
     pub(super) fn attribute(&self, name: &str) -> Option<&str> {
-        let wanted = local_name(name);
         self.attributes
-            .iter()
-            .find(|(key, _)| local_name(key) == wanted)
-            .map(|(_, value)| value.as_str())
+            .get(&(String::new(), name.to_string()))
+            .map(String::as_str)
+    }
+
+    /// Relationship attribute (`r:id`, `r:embed`, ...) matched by OOXML
+    /// relationship namespace URI and local name.
+    pub(super) fn rel_attribute(&self, local: &str) -> Option<&str> {
+        self.attributes
+            .get(&(OFFICE_REL_NS.to_string(), local.to_string()))
+            .or_else(|| {
+                self.attributes
+                    .get(&(STRICT_REL_NS.to_string(), local.to_string()))
+            })
+            .map(String::as_str)
     }
 }
 
@@ -80,12 +92,24 @@ pub(super) fn parse_xml_nodes_filtered(
         let mut attributes = BTreeMap::new();
         for attribute in start.attributes().with_checks(false) {
             let attribute = attribute.map_err(|error| format!("parse {path}: {error}"))?;
-            let key = String::from_utf8_lossy(attribute.key.as_ref()).into_owned();
+            let raw_key = attribute.key.as_ref();
+            if raw_key == b"xmlns" || raw_key.starts_with(b"xmlns:") {
+                continue;
+            }
+            let local = String::from_utf8_lossy(attribute.key.local_name().as_ref()).into_owned();
+            let (attr_ns, _) = reader.resolver().resolve_attribute(attribute.key);
+            let ns = match attr_ns {
+                ResolveResult::Bound(ns) => String::from_utf8_lossy(ns.as_ref()).into_owned(),
+                ResolveResult::Unbound => String::new(),
+                ResolveResult::Unknown(p) => {
+                    format!("__unknown__:{}", String::from_utf8_lossy(p.as_ref()))
+                }
+            };
             let value = attribute
                 .normalized_value(quick_xml::XmlVersion::Implicit1_0)
                 .map_err(|error| format!("parse {path}: {error}"))?
                 .into_owned();
-            attributes.insert(key, value);
+            attributes.insert((ns, local), value);
         }
         nodes.push(XmlNode {
             namespace,
@@ -184,6 +208,43 @@ pub(super) fn contains_element(xml: &str, wanted: &str) -> bool {
     elements(xml, wanted).next().is_some()
 }
 
+pub(super) fn rel_prefixes(xml: &str) -> Vec<String> {
+    let mut reader = quick_xml::Reader::from_str(xml);
+    let mut prefixes = Vec::new();
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(element) | Event::Empty(element)) => {
+                for attribute in element.attributes().with_checks(false).flatten() {
+                    if let Some(prefix) = attribute.key.as_ref().strip_prefix(b"xmlns:") {
+                        if let Ok(value) =
+                            attribute.normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                        {
+                            if value == OFFICE_REL_NS || value == STRICT_REL_NS {
+                                let prefix = String::from_utf8_lossy(prefix).into_owned();
+                                if !prefixes.contains(&prefix) {
+                                    prefixes.push(prefix);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Ok(Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+    }
+    prefixes
+}
+
+pub(super) fn rel_attr(attrs: &str, prefixes: &[String], local: &str) -> Option<String> {
+    for prefix in prefixes {
+        if let Some(value) = attr(attrs, &format!("{prefix}:{local}")) {
+            return Some(value);
+        }
+    }
+    attr(attrs, local)
+}
+
 pub(super) fn attr(attrs: &str, wanted: &str) -> Option<String> {
     let mut cursor = 0;
     let bytes = attrs.as_bytes();
@@ -220,9 +281,7 @@ pub(super) fn attr(attrs: &str, wanted: &str) -> Option<String> {
             cursor += 1;
         }
         let value = attrs[value_start..cursor].to_string();
-        // Local-name match (#136): any prefix spelling of the wanted
-        // attribute (or none) answers, e.g. `zz:id` for `r:id`.
-        if local_name(key) == local_name(wanted) {
+        if key != "xmlns" && !key.starts_with("xmlns:") && key == wanted {
             return Some(value);
         }
         cursor = cursor.saturating_add(1);
@@ -298,5 +357,28 @@ mod tests {
         assert_eq!(xml_unescape(&amps).len(), 50_000);
         let amps_semi = format!("{};", "&".repeat(50_000));
         assert_eq!(xml_unescape(&amps_semi).len(), 50_001);
+    }
+}
+
+#[cfg(test)]
+mod wave_c3_xml_tests {
+    use super::*;
+
+    #[test]
+    fn rel_attribute_ignores_xmlns_id_and_supports_renamed_prefix() {
+        let xml = r#"<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet xmlns:id="urn:unused" r:id="rId1" name="S1"/></sheets></workbook>"#;
+        let nodes = parse_xml_nodes_filtered("xl/workbook.xml", xml, Some(&["sheet"])).unwrap();
+        assert_eq!(nodes.len(), 1);
+        assert_eq!(nodes[0].rel_attribute("id"), Some("rId1"));
+        assert_eq!(nodes[0].attribute("id"), None);
+
+        let renamed = r#"<workbook xmlns:rel="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet xmlns:id="urn:unused" rel:id="rId2" name="S2"/></sheets></workbook>"#;
+        let prefixes = rel_prefixes(renamed);
+        assert_eq!(prefixes, vec!["rel".to_string()]);
+        let tag = elements(renamed, "sheet").next().unwrap();
+        assert_eq!(
+            rel_attr(tag.attrs, &prefixes, "id").as_deref(),
+            Some("rId2")
+        );
     }
 }

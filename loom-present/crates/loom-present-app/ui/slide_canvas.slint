@@ -5,7 +5,7 @@ import { RotatedSelectionOverlay } from "slide_handles.slint";
 
 import { ObjectPart, ElementVisualMeta, ObjectPartView, ElementInk, DocumentInk } from "object_part.slint";
 import { SlidePlaceholderText } from "slide_placeholder.slint";
-import { SpacingGuide, SlideGuideOverlays, SlidePathLayer, SlideFooterBar, SlideCursorHud, SlideLockedBadge, SlideTooSmallBars } from "slide_overlays.slint";
+import { SpacingGuide, SlideGuideOverlays, SlideElementPath, SlideFooterBar, SlideCursorHud, SlideLockedBadge, SlideTooSmallBars } from "slide_overlays.slint";
 export { ObjectPart, ElementVisualMeta, ElementInk, SpacingGuide }
 
 /// The editor canvas's table and chart parts, one list per element.
@@ -199,19 +199,22 @@ export component PresentSlideCanvas inherits Rectangle {
                 marquee-height: root.marquee-height;
             }
 
-            // Software-safe rotated / dashed / boolean SVG paths rendered cleanly inside the slide clip.
-            SlidePathLayer {
+            for element_x[idx] in root.element-xs : Rectangle {
+                property <bool> has-meta: !root.miniature && ObjectParts.element-meta.length > idx;
+                property <bool> uses-path: self.has-meta && ObjectParts.element-meta[idx].uses-path;
                 width: 100%;
                 height: 100%;
-                miniature: root.miniature;
-                editing-enabled: root.editing-enabled;
-                element-types: root.element-types;
-                element-selected: root.element-selected;
-                element-meta: ObjectParts.element-meta;
-                slide-height: slide.height;
-            }
-
-            for element_x[idx] in root.element-xs : Rectangle {
+                background: transparent;
+                accessible-role: none;
+                if self.uses-path : SlideElementPath {
+                    editing-enabled: root.editing-enabled;
+                    element-type: root.element-types[idx];
+                    selected: root.element-selected.length > idx && root.element-selected[idx];
+                    meta: ObjectParts.element-meta[idx];
+                    slide-width: slide.width;
+                    slide-height: slide.height;
+                }
+                Rectangle {
                 property <bool> has-meta: !root.miniature && ObjectParts.element-meta.length > idx;
                 property <bool> uses-path: self.has-meta && ObjectParts.element-meta[idx].uses-path;
                 property <float> anim-dx: self.has-meta ? ObjectParts.element-meta[idx].anim-dx : 0.0;
@@ -238,7 +241,7 @@ export component PresentSlideCanvas inherits Rectangle {
                 border-color: (root.editing-enabled && (element-focus.has-focus || (root.element-selected.length > idx && root.element-selected[idx])))
                     ? (element-focus.has-focus ? Theme.palette().focus : Theme.palette().accent)
                     : (self.has-meta && ObjectParts.element-meta[idx].has-stroke ? ObjectParts.element-meta[idx].stroke-color : transparent);
-                background: self.uses-path ? transparent
+                background: (self.uses-path || (self.has-meta && ObjectParts.element-meta[idx].no-fill && !ObjectParts.element-meta[idx].has-gradient)) ? transparent
                     : (self.has-meta && ObjectParts.element-meta[idx].has-gradient) ? @linear-gradient(180deg, ObjectParts.element-meta[idx].grad-start 0%, ObjectParts.element-meta[idx].grad-end 100%)
                     : (self.has-meta && ObjectParts.element-meta[idx].has-custom-fill) ? ObjectParts.element-meta[idx].fill-color
                     : root.element-types[idx] == 3 ? DocumentInk.shape-fill
@@ -247,12 +250,9 @@ export component PresentSlideCanvas inherits Rectangle {
                     : root.element-types[idx] == 7 ? DocumentInk.paper
                     : root.element-types[idx] == 8 ? DocumentInk.paper
                     : transparent;
-                // Each object is a Tab stop of its own. Focus selects it. The keys the object
-                // does not take (Enter, Delete, the arrows) bubble up to the slide.
+                // Each object is a Tab stop; focus selects it.
                 element-focus := FocusScope {
                     enabled: root.editing-enabled;
-                    // Focus selects the object unless it is already selected, so a press (which
-                    // selects first) and a multi-selection are never reset by the focus move.
                     changed has-focus => {
                         if (self.has-focus && !(root.element-selected.length > idx && root.element-selected[idx])) { root.select-element(idx); }
                     }
@@ -459,6 +459,7 @@ export component PresentSlideCanvas inherits Rectangle {
                 if root.editing-enabled && root.element-selected.length > idx && root.element-selected[idx] && ObjectParts.element-meta.length > idx && ObjectParts.element-meta[idx].locked : SlideLockedBadge {
                     x: max(2px, parent.width - 54px);
                     y: 4px;
+                }
                 }
             }
 

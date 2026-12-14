@@ -78,66 +78,58 @@ export component SlideGuideOverlays inherits Rectangle {
     }
 }
 
-export component SlidePathLayer inherits Rectangle {
-    in property <bool> miniature: false;
+export component SlideElementPath inherits Rectangle {
     in property <bool> editing-enabled: true;
-    in property <[int]> element-types: [];
-    in property <[bool]> element-selected: [];
-    in property <[ElementVisualMeta]> element-meta: [];
+    in property <int> element-type: 0;
+    in property <bool> selected: false;
+    in property <ElementVisualMeta> meta;
+    in property <length> slide-width: 1000px;
     in property <length> slide-height: 562.5px;
 
+    x: (root.meta.aabb-x + root.meta.anim-dx) * root.slide-width / 1000.0;
+    y: (root.meta.aabb-y + root.meta.anim-dy) * root.slide-height / 562.5;
+    width: max(1px, root.meta.aabb-w * root.slide-width / 1000.0);
+    height: max(1px, root.meta.aabb-h * root.slide-height / 562.5);
+    opacity: root.meta.opacity * root.meta.anim-opacity;
     background: transparent;
     accessible-role: none;
 
-    for meta[idx] in root.element-meta : Rectangle {
-        visible: !root.miniature && meta.uses-path && idx < root.element-types.length;
-        x: meta.aabb-x * parent.width / 1000.0;
-        y: meta.aabb-y * parent.height / 562.5;
-        width: max(1px, meta.aabb-w * parent.width / 1000.0);
-        height: max(1px, meta.aabb-h * parent.height / 562.5);
-        opacity: meta.opacity * meta.anim-opacity;
+    if root.meta.fill-commands != "" && (!root.meta.no-fill || root.meta.has-gradient) && (root.element-type == 3 || root.element-type == 4 || root.element-type == 5 || root.element-type >= 9 || root.meta.has-custom-fill || root.meta.has-gradient) : Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: max(1.0, root.meta.aabb-w);
+        viewbox-height: max(1.0, root.meta.aabb-h);
+        commands: root.meta.fill-commands;
+        fill: root.meta.has-gradient ? @linear-gradient(180deg, root.meta.grad-start 0%, root.meta.grad-end 100%)
+            : root.meta.has-custom-fill ? root.meta.fill-color
+            : (root.element-type == 3 ? DocumentInk.shape-fill
+            : root.element-type == 4 ? DocumentInk.circle-fill
+            : root.element-type == 5 ? DocumentInk.stat-fill
+            : root.element-type == 11 ? DocumentInk.shape-line-fill
+            : root.element-type >= 9 ? DocumentInk.shape-alt-fill : transparent);
         accessible-role: none;
-
-        // Types 9-12 (rounded rect, arrow, line, callout) fill here too: with
-        // no custom fill they previously drew only their outline when rotated,
-        // because their unrotated part fill is hidden behind `uses-path` (#137).
-        if !root.miniature && meta.fill-commands != "" && (idx < root.element-types.length && (root.element-types[idx] == 3 || root.element-types[idx] == 4 || root.element-types[idx] == 5 || root.element-types[idx] >= 9 || meta.has-custom-fill || meta.has-gradient)) : Path {
-            width: 100%;
-            height: 100%;
-            viewbox-width: max(1.0, meta.aabb-w);
-            viewbox-height: max(1.0, meta.aabb-h);
-            commands: meta.fill-commands;
-            fill: meta.has-gradient ? @linear-gradient(180deg, meta.grad-start 0%, meta.grad-end 100%)
-                : meta.has-custom-fill ? meta.fill-color
-                : (root.element-types[idx] == 3 ? DocumentInk.shape-fill
-                : root.element-types[idx] == 4 ? DocumentInk.circle-fill
-                : root.element-types[idx] == 5 ? DocumentInk.stat-fill
-                : root.element-types[idx] == 11 ? DocumentInk.shape-line-fill
-                : root.element-types[idx] >= 9 ? DocumentInk.shape-alt-fill : transparent);
-            accessible-role: none;
-        }
-        if !root.miniature && meta.has-stroke && meta.stroke-commands != "" : Path {
-            width: 100%;
-            height: 100%;
-            viewbox-width: max(1.0, meta.aabb-w);
-            viewbox-height: max(1.0, meta.aabb-h);
-            commands: meta.stroke-commands;
-            fill: transparent;
-            stroke: meta.stroke-color;
-            stroke-width: max(1px, meta.stroke-width * root.slide-height / 562.5);
-            accessible-role: none;
-        }
-        if !root.miniature && root.editing-enabled && root.element-selected.length > idx && root.element-selected[idx] && meta.selection-commands != "" : Path {
-            width: 100%;
-            height: 100%;
-            viewbox-width: max(1.0, meta.aabb-w);
-            viewbox-height: max(1.0, meta.aabb-h);
-            commands: meta.selection-commands;
-            fill: transparent;
-            stroke: Theme.palette().accent;
-            stroke-width: 2px;
-            accessible-role: none;
-        }
+    }
+    if root.meta.has-stroke && root.meta.stroke-commands != "" : Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: max(1.0, root.meta.aabb-w);
+        viewbox-height: max(1.0, root.meta.aabb-h);
+        commands: root.meta.stroke-commands;
+        fill: transparent;
+        stroke: root.meta.stroke-color;
+        stroke-width: max(1px, root.meta.stroke-width * root.slide-height / 562.5);
+        accessible-role: none;
+    }
+    if root.editing-enabled && root.selected && root.meta.selection-commands != "" : Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: max(1.0, root.meta.aabb-w);
+        viewbox-height: max(1.0, root.meta.aabb-h);
+        commands: root.meta.selection-commands;
+        fill: transparent;
+        stroke: Theme.palette().accent;
+        stroke-width: 2px;
+        accessible-role: none;
     }
 }
 

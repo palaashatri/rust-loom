@@ -80,18 +80,27 @@ fn decimal_count(s: &str) -> u8 {
 /// as a parenthesized accounting negative (`(5)`, `(1,234.50)`). Grouping
 /// is strict — first group 1–3 digits, later groups exactly 3 — so `1,2`
 /// and `12,34` stay text. A parenthesized body carries no sign of its own.
-fn parse_grouped_or_parenthesized(s: &str) -> Option<f64> {
-    if let Some(inner) = s.strip_prefix('(').and_then(|t| t.strip_suffix(')')) {
-        let inner = inner.trim();
-        if inner.starts_with(['-', '+']) {
-            return None;
+fn parse_grouped_or_parenthesized_with_body(s: &str) -> Option<(f64, &str)> {
+    let (neg, body) = match s.strip_prefix('(').and_then(|t| t.strip_suffix(')')) {
+        Some(inner) => {
+            let inner = inner.trim();
+            if inner.starts_with(['-', '+', '(']) {
+                return None;
+            }
+            (true, inner)
         }
-        return parse_grouped_or_parenthesized(inner).map(|v| -v);
-    }
-    if s.contains(',') {
-        return parse_grouped_number(s);
-    }
-    parse_finite_number(s)
+        None => (false, s),
+    };
+    let val = if body.contains(',') {
+        parse_grouped_number(body)?
+    } else {
+        parse_finite_number(body)?
+    };
+    Some((if neg { -val } else { val }, body))
+}
+
+fn parse_grouped_or_parenthesized(s: &str) -> Option<f64> {
+    parse_grouped_or_parenthesized_with_body(s).map(|(v, _)| v)
 }
 
 fn parse_grouped_number(s: &str) -> Option<f64> {
@@ -125,8 +134,8 @@ fn parse_grouped_number(s: &str) -> Option<f64> {
 
 fn try_percentage(s: &str) -> Option<ParsedUserInput> {
     let body = s.strip_suffix('%')?.trim();
-    let val = parse_grouped_or_parenthesized(body).or_else(|| parse_finite_number(body))?;
-    let dec = decimal_count(body);
+    let (val, num_body) = parse_grouped_or_parenthesized_with_body(body)?;
+    let dec = decimal_count(num_body);
     Some(ParsedUserInput {
         raw: (val / 100.0).to_string(),
         text: false,
@@ -341,5 +350,22 @@ mod tests {
         .format_value(&parsed.raw);
         assert_eq!(shown, "2026-01-02");
         assert_eq!(raw_of(&shown), "46024");
+    }
+}
+
+#[cfg(test)]
+mod wave_c3_input_parse_tests {
+    use super::*;
+
+    #[test]
+    fn deeply_nested_parens_do_not_overflow_stack_and_accounting_pct_keeps_precision() {
+        let deep = format!("{}5{}", "(".repeat(15_000), ")".repeat(15_000));
+        let parsed = parse_user_input(&deep);
+        assert!(!parsed.raw.is_empty());
+
+        let pct = parse_user_input("(1.25)%");
+        assert_eq!(pct.raw, "-0.0125");
+        assert_eq!(pct.number_format, Some(crate::NumberFormat::Percentage));
+        assert_eq!(pct.decimal_places, Some(2));
     }
 }

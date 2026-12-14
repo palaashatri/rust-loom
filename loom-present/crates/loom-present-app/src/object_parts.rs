@@ -397,7 +397,7 @@ fn styled_parts(element: &SlideElement) -> Vec<ObjectPart> {
     let mut out = Vec::new();
     if let Some(tag) = custom_shape {
         let mut fill = part(0.0, 0.0, 1.0, 1.0);
-        fill.has_bg = true;
+        fill.has_bg = !element.style.no_fill;
         fill.shape_kind = SharedString::from(tag);
         // DocumentInk.shape-line-fill / shape-alt-fill mirror these defaults
         // for the rotated-path layer (slide_overlays.slint).
@@ -406,14 +406,20 @@ fn styled_parts(element: &SlideElement) -> Vec<ObjectPart> {
         } else {
             "#d6e0f5"
         };
-        fill.bg = color(element.style.fill.as_deref().unwrap_or(default_hex));
+        fill.bg = if element.style.no_fill {
+            Color::from_argb_encoded(0)
+        } else {
+            color(element.style.fill.as_deref().unwrap_or(default_hex))
+        };
         out.push(fill);
-    } else if let Some(hex) = element.style.fill.as_deref() {
-        let mut fill = part(0.0, 0.0, 1.0, 1.0);
-        fill.has_bg = true;
-        fill.bg = color(hex);
-        fill.round = element.element_type == ElementType::ShapeCircle;
-        out.push(fill);
+    } else if !element.style.no_fill {
+        if let Some(hex) = element.style.fill.as_deref() {
+            let mut fill = part(0.0, 0.0, 1.0, 1.0);
+            fill.has_bg = true;
+            fill.bg = color(hex);
+            fill.round = element.element_type == ElementType::ShapeCircle;
+            out.push(fill);
+        }
     }
     if !element.runs.is_empty() {
         out.extend(rich_run_parts(element));

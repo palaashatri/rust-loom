@@ -82,7 +82,9 @@ pub(crate) fn format_number(n: f64, code: &str) -> Result<String, CalcError> {
 }
 
 /// Format text with a format code: its text section (or `@` placeholder).
-pub(crate) fn format_text(text: &str, code: &str) -> String {
+pub(crate) fn format_text(text: &str, code: &str) -> Result<String, crate::CalcError> {
+    let cap = crate::eval_context::MAX_TEXT_CHARS;
+    let text_chars = text.chars().take(cap + 1).count();
     let sections = split_sections(code);
     let section = if sections.len() >= 4 {
         &sections[3]
@@ -90,17 +92,34 @@ pub(crate) fn format_text(text: &str, code: &str) -> String {
         &sections[0]
     };
     if !section.contains('@') {
-        return text.to_string();
+        if text_chars > cap {
+            return Err(crate::CalcError::Value);
+        }
+        return Ok(text.to_string());
     }
     let mut out = String::new();
+    let mut out_chars = 0usize;
     for token in tokenize(section) {
         match token {
-            Tok::Text => out.push_str(text),
-            Tok::Lit(lit) => out.push_str(&lit),
+            Tok::Text => {
+                if out_chars + text_chars > cap {
+                    return Err(crate::CalcError::Value);
+                }
+                out_chars += text_chars;
+                out.push_str(text);
+            }
+            Tok::Lit(lit) => {
+                let lit_chars = lit.chars().take(cap + 1).count();
+                if out_chars + lit_chars > cap {
+                    return Err(crate::CalcError::Value);
+                }
+                out_chars += lit_chars;
+                out.push_str(&lit);
+            }
             _ => {}
         }
     }
-    out
+    Ok(out)
 }
 
 /// Split on `;` outside quotes and brackets.
@@ -693,9 +712,9 @@ mod tests {
 
     #[test]
     fn text_sections_and_unsupported_codes() {
-        assert_eq!(format_text("abc", "@"), "abc");
-        assert_eq!(format_text("abc", "\"<\"@\">\""), "<abc>");
-        assert_eq!(format_text("abc", "0.00"), "abc");
+        assert_eq!(format_text("abc", "@").unwrap(), "abc");
+        assert_eq!(format_text("abc", "\"<\"@\">\"").unwrap(), "<abc>");
+        assert_eq!(format_text("abc", "0.00").unwrap(), "abc");
         assert_eq!(n(0.5, "# ?/?"), " 1/2");
         assert_eq!(format_number(-1.0, "yyyy"), Err(CalcError::Value));
     }

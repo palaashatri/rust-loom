@@ -206,10 +206,46 @@ pub struct RecoveryState {
 /// returns. Checkpoints are written to sibling temporary files, synced, and
 /// atomically renamed. Corrupt records are rejected rather than silently
 /// replayed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FileIdentity {
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+    #[cfg(unix)]
+    dev: u64,
+    #[cfg(unix)]
+    ino: u64,
+}
+
+impl FileIdentity {
+    fn from_path(path: &Path) -> Result<Option<Self>, ProductionError> {
+        match fs::metadata(path) {
+            Ok(meta) => Ok(Some(Self {
+                len: meta.len(),
+                modified: meta.modified().ok(),
+                #[cfg(unix)]
+                dev: std::os::unix::fs::MetadataExt::dev(&meta),
+                #[cfg(unix)]
+                ino: std::os::unix::fs::MetadataExt::ino(&meta),
+            })),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CachedJournalState {
+    file_id: Option<FileIdentity>,
+    record_count: usize,
+    last_journal_sequence: Option<u64>,
+    checkpoint_sequence: Option<u64>,
+}
+
 #[derive(Debug)]
 pub struct RecoveryJournal {
     directory: PathBuf,
     next_sequence: u64,
+    cached_journal: Option<CachedJournalState>,
 }
 
 impl RecoveryJournal {
@@ -258,9 +294,17 @@ impl RecoveryJournal {
             Some(sequence) => checked_next_sequence(sequence)?,
             None => 1,
         };
+        let journal_path = directory.join(JOURNAL_FILE);
+        let file_id = FileIdentity::from_path(&journal_path)?;
         Ok(Self {
             directory,
             next_sequence,
+            cached_journal: Some(CachedJournalState {
+                file_id,
+                record_count: read.records.len(),
+                last_journal_sequence: journal_sequence,
+                checkpoint_sequence,
+            }),
         })
     }
 
@@ -364,12 +408,29 @@ impl RecoveryJournal {
         } else {
             None
         };
-        let read = read_records_at(&path, true)?;
-        if read.skipped_tail && limits.is_none() {
-            repair_journal(&self.directory, &read.records)?;
-        }
-        let journal_sequence = read.records.last().map(|record| record.sequence);
+        let disk_file_id = FileIdentity::from_path(&path)?;
         let checkpoint_sequence = read_checkpoint_sequence(&self.directory)?;
+        let cache_hit = self.cached_journal.as_ref().filter(|cached| {
+            cached.file_id == disk_file_id && cached.checkpoint_sequence == checkpoint_sequence
+        });
+        let (record_count, journal_sequence, skipped_tail, repaired_prefix_bytes) =
+            if let Some(cached) = cache_hit {
+                (
+                    cached.record_count,
+                    cached.last_journal_sequence,
+                    false,
+                    None,
+                )
+            } else {
+                let read = read_records_at(&path, true)?;
+                if read.skipped_tail && limits.is_none() {
+                    repair_journal(&self.directory, &read.records)?;
+                }
+                let count = read.records.len();
+                let last_seq = read.records.last().map(|record| record.sequence);
+                let repaired = (read.skipped_tail && limits.is_some()).then_some(read.records);
+                (count, last_seq, read.skipped_tail, repaired)
+            };
         let disk_next_sequence = match journal_sequence
             .into_iter()
             .chain(checkpoint_sequence)
@@ -414,7 +475,7 @@ impl RecoveryJournal {
                     limits.max_journal_bytes
                 )));
             }
-            let resulting_records = read.records.len().checked_add(1).ok_or_else(|| {
+            let resulting_records = record_count.checked_add(1).ok_or_else(|| {
                 ProductionError::InvalidData("journal record count overflowed".into())
             })?;
             if resulting_records > limits.max_records {
@@ -427,9 +488,9 @@ impl RecoveryJournal {
         if let Some(preflight) = preflight.as_mut() {
             let current_journal_bytes = current_bytes
                 .unwrap_or_else(|| fs::metadata(&path).map_or(0, |metadata| metadata.len()));
-            let repaired_prefix_bytes = read
-                .skipped_tail
-                .then(|| recovery_checkpoint::encoded_records_bytes(&read.records))
+            let repaired_prefix_bytes = repaired_prefix_bytes
+                .as_ref()
+                .map(|records| recovery_checkpoint::encoded_records_bytes(records))
                 .transpose()?;
             let projection = JournalAppendProjection::new(
                 current_journal_bytes,
@@ -441,14 +502,17 @@ impl RecoveryJournal {
             )?;
             preflight(&projection)?;
         }
-        if read.skipped_tail && limits.is_some() {
-            repair_journal(&self.directory, &read.records)?;
+        self.cached_journal = None;
+        if let Some(records) = repaired_prefix_bytes.as_ref() {
+            if skipped_tail && limits.is_some() {
+                repair_journal(&self.directory, records)?;
+            }
         }
         #[cfg(feature = "fault-injection")]
         fault_injection::check(&path, fault_injection::FaultStep::JournalAppend)?;
         let existed = path.exists();
         if existed {
-            let mut file = OpenOptions::new().append(true).open(path)?;
+            let mut file = OpenOptions::new().append(true).open(&path)?;
             file.write_all(&encoded)?;
             file.write_all(b"\n")?;
             file.flush()?;
@@ -462,6 +526,12 @@ impl RecoveryJournal {
             atomic_write(&path, &first_record)?;
         }
         self.next_sequence = next_sequence;
+        self.cached_journal = Some(CachedJournalState {
+            file_id: FileIdentity::from_path(&path)?,
+            record_count: record_count + 1,
+            last_journal_sequence: Some(sequence),
+            checkpoint_sequence,
+        });
         Ok(record)
     }
 

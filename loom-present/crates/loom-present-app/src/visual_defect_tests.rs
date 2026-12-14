@@ -940,6 +940,89 @@ fn rotated_rounded_rect_draws_its_rotated_fill_on_the_canvas() {
     );
 }
 
+#[test]
+fn rotated_no_fill_rounded_rect_stays_transparent_and_foreground_rotated_shape_covers_earlier_rect()
+{
+    let make_shape =
+        |id: &str, kind: ElementType, rot: f32, no_fill: bool, fill: Option<&str>| SlideElement {
+            id: id.into(),
+            element_type: kind,
+            content: String::new(),
+            x: 300.0,
+            y: 200.0,
+            width: 400.0,
+            height: 160.0,
+            rotation_deg: rot,
+            action: None,
+            style: loom_present_core::ElementStyle {
+                fill: fill.map(str::to_string),
+                no_fill,
+                ..Default::default()
+            },
+            runs: Vec::new(),
+            effects: None,
+            group_id: None,
+            locked: false,
+            flip_h: false,
+            flip_v: false,
+            paragraphs: Vec::new(),
+        };
+    let s = launched();
+    let mut doc = PresentationDocument::new("doc-1", "Test");
+    doc.slides[0].elements.push(make_shape(
+        "nofill",
+        ElementType::ShapeRoundedRect,
+        30.0,
+        true,
+        None,
+    ));
+    *s.state.session.borrow_mut() = PresentationSession::new(doc);
+    refresh(&s.app, &s.state);
+    show_unselected_slide(&s);
+    apply_theme(&s.app, "light");
+    let image = snapshot_component(&s.app, 1280.0, 800.0, 1.0).unwrap();
+    let (sx, sy, sw, sh) = paper_stage(&image, editor_canvas(&s.app));
+    let to_px = |ux: f32, uy: f32| {
+        (
+            (sx as f32 + ux / 1000.0 * sw as f32).round() as u32,
+            (sy as f32 + uy / 562.5 * sh as f32).round() as u32,
+        )
+    };
+    let (cx, cy) = to_px(500.0, 280.0);
+    assert_eq!(
+        image.get_pixel(cx, cy).0,
+        PAPER,
+        "rotated no_fill shape must stay transparent (paper) inside"
+    );
+
+    let mut doc2 = PresentationDocument::new("doc-2", "Test");
+    doc2.slides[0].elements = vec![
+        make_shape(
+            "back",
+            ElementType::ShapeRectangle,
+            0.0,
+            false,
+            Some("#E53935"),
+        ),
+        make_shape(
+            "front",
+            ElementType::ShapeRoundedRect,
+            30.0,
+            false,
+            Some("#1565C0"),
+        ),
+    ];
+    *s.state.session.borrow_mut() = PresentationSession::new(doc2);
+    refresh(&s.app, &s.state);
+    show_unselected_slide(&s);
+    let image = snapshot_component(&s.app, 1280.0, 800.0, 1.0).unwrap();
+    let px = image.get_pixel(cx, cy).0;
+    assert!(
+        px[2] > 170 && px[0] < 60,
+        "foreground rotated shape must paint blue (#1565C0) over earlier red rectangle, got {px:?}"
+    );
+}
+
 /// #137: a long failure status was cut off mid-word in the one-line status
 /// bar. The leading text now wraps (the bar grows to a second line) and the
 /// full message is mirrored into a toast.
@@ -952,12 +1035,20 @@ fn long_failure_status_wraps_and_toasts_instead_of_clipping() {
     snapshot_component(app, 800.0, 600.0, 1.0).unwrap();
     let short_height = element(app, "PresentStatusBar").size().height;
 
-    let long = "Save failed: file dialog unavailable: the dialog could not be shown \
+    let benign_long = format!("Saved failed-{}.loomdeck", "a".repeat(90));
+    set_status(app, benign_long);
+    assert_eq!(
+        app.global::<crate::LoomToasts>().get_items().row_count(),
+        0,
+        "non-failure status containing 'failed' must not push a danger toast"
+    );
+
+    let long = "Save error: file dialog unavailable: the dialog could not be shown \
         (install xdg-desktop-portal with a backend such as xdg-desktop-portal-gtk, or zenity); \
         the dialog could not be shown because no portal backend is running and the desktop \
         portal frontend reported that no application-confined file chooser is available \
         to this process right now, so the save was not attempted";
-    set_status(app, long);
+    crate::set_failure_status(app, long);
     snapshot_component(app, 800.0, 600.0, 1.0).unwrap();
     let long_height = element(app, "PresentStatusBar").size().height;
     assert!(

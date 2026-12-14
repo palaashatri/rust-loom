@@ -51,11 +51,6 @@ pub(crate) fn project_sheet_objects(
     preview: Option<(usize, CellRef, u32, u32, i16)>,
     image_for: &dyn Fn(usize, &loom_sheets_core::SheetObject) -> Image,
 ) -> ProjectedSheetObjects {
-    let scaled_cols: std::collections::BTreeMap<u32, f32> = sheet
-        .col_widths
-        .iter()
-        .map(|(&col, &width)| (col, width * zoom))
-        .collect();
     let scaled_rows: std::collections::BTreeMap<u32, f32> = sheet
         .row_heights
         .iter()
@@ -74,7 +69,11 @@ pub(crate) fn project_sheet_objects(
                 object.height,
                 object.rotation_deg,
             ));
-        let absolute_x = dimension_offset(anchor.col, geometry.default_col_width, &scaled_cols);
+        let absolute_x = dimension_offset(
+            anchor.col,
+            geometry.default_col_width,
+            &geometry.scaled_cols,
+        );
         let absolute_y = dimension_offset(anchor.row, GRID_ROW_HEIGHT * zoom, &scaled_rows);
         let x = absolute_x + scroll_x;
         let y = absolute_y + scroll_y;

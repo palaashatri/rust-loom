@@ -723,3 +723,136 @@ mod tests {
         assert_eq!(canvas.document.layers.len(), 1);
     }
 }
+
+/// Inspect PNG `pHYs` or JPEG JFIF APP0 resolution metadata, returning `None`
+/// when absent, aspect-only, or malformed.
+pub fn raster_dpi(bytes: &[u8]) -> Option<u32> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        let mut pos = 8usize;
+        while pos + 12 <= bytes.len() {
+            let len = u32::from_be_bytes(bytes[pos..pos + 4].try_into().ok()?) as usize;
+            let chunk_type = &bytes[pos + 4..pos + 8];
+            let data_start = pos + 8;
+            let data_end = data_start.checked_add(len)?;
+            let crc_end = data_end.checked_add(4)?;
+            if crc_end > bytes.len() {
+                break;
+            }
+            if chunk_type == b"pHYs" && len == 9 {
+                let stored_crc = u32::from_be_bytes(bytes[data_end..crc_end].try_into().ok()?);
+                if crc32_ieee_local(&bytes[pos + 4..data_end]) != stored_crc {
+                    return None;
+                }
+                let ppu_x = u32::from_be_bytes(bytes[data_start..data_start + 4].try_into().ok()?);
+                let unit = bytes[data_start + 8];
+                if unit == 1 && ppu_x > 0 {
+                    return Some(((ppu_x as f64) * 0.0254).round().clamp(1.0, 65535.0) as u32);
+                }
+                return None;
+            }
+            if chunk_type == b"IEND" {
+                break;
+            }
+            pos = crc_end;
+        }
+        return None;
+    }
+    if bytes.starts_with(&[0xFF, 0xD8]) {
+        let mut pos = 2usize;
+        while pos + 4 <= bytes.len() {
+            if bytes[pos] != 0xFF {
+                break;
+            }
+            let marker = bytes[pos + 1];
+            if marker == 0xD9 || marker == 0xDA {
+                break;
+            }
+            if marker == 0x00 || (0xD0..=0xD7).contains(&marker) {
+                pos += 2;
+                continue;
+            }
+            let seg_len = u16::from_be_bytes(bytes[pos + 2..pos + 4].try_into().ok()?) as usize;
+            if seg_len < 2 || pos + 2 + seg_len > bytes.len() {
+                break;
+            }
+            if marker == 0xE0 && seg_len >= 16 && &bytes[pos + 4..pos + 9] == b"JFIF\0" {
+                let units = bytes[pos + 11];
+                let x_density =
+                    u16::from_be_bytes(bytes[pos + 12..pos + 14].try_into().ok()?) as u32;
+                if units == 1 && x_density > 0 {
+                    return Some(x_density);
+                }
+                if units == 2 && x_density > 0 {
+                    return Some(((x_density as f64) * 2.54).round().clamp(1.0, 65535.0) as u32);
+                }
+                return None;
+            }
+            pos += 2 + seg_len;
+        }
+    }
+    None
+}
+
+/// Resolution in DPI for an imported raster image, defaulting to `72` when
+/// no physical resolution metadata is present.
+pub fn imported_raster_dpi(bytes: &[u8]) -> u32 {
+    raster_dpi(bytes).unwrap_or(72)
+}
+
+fn crc32_ieee_local(data: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFFu32;
+    for &byte in data {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+        }
+    }
+    !crc
+}
+
+#[cfg(test)]
+mod raster_dpi_tests {
+    use super::*;
+
+    fn png_with_phys(phys_data: Option<[u8; 9]>, corrupt_crc: bool) -> Vec<u8> {
+        let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+        if let Some(data) = phys_data {
+            out.extend_from_slice(&(9u32).to_be_bytes());
+            out.extend_from_slice(b"pHYs");
+            out.extend_from_slice(&data);
+            let mut crc_input = b"pHYs".to_vec();
+            crc_input.extend_from_slice(&data);
+            let mut crc = crc32_ieee_local(&crc_input);
+            if corrupt_crc {
+                crc ^= 1;
+            }
+            out.extend_from_slice(&crc.to_be_bytes());
+        }
+        out.extend_from_slice(&(0u32).to_be_bytes());
+        out.extend_from_slice(b"IEND");
+        out.extend_from_slice(&crc32_ieee_local(b"IEND").to_be_bytes());
+        out
+    }
+
+    #[test]
+    fn png_dpi_defaults_to_72_and_parses_phys() {
+        assert_eq!(raster_dpi(&png_with_phys(None, false)), None);
+        assert_eq!(imported_raster_dpi(&png_with_phys(None, false)), 72);
+
+        let mut d300 = [0u8; 9];
+        d300[0..4].copy_from_slice(&11811u32.to_be_bytes());
+        d300[4..8].copy_from_slice(&11811u32.to_be_bytes());
+        d300[8] = 1;
+        assert_eq!(raster_dpi(&png_with_phys(Some(d300), false)), Some(300));
+
+        let mut aspect_only = d300;
+        aspect_only[8] = 0;
+        assert_eq!(raster_dpi(&png_with_phys(Some(aspect_only), false)), None);
+        assert_eq!(
+            imported_raster_dpi(&png_with_phys(Some(aspect_only), false)),
+            72
+        );
+        assert_eq!(raster_dpi(&png_with_phys(Some(d300), true)), None);
+    }
+}

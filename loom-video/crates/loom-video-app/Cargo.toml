@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+slint-debug-info = []
+
 [[bin]]
 name = "loom-video"
 path = "src/main.rs"

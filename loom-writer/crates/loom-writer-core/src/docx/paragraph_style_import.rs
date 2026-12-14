@@ -71,8 +71,14 @@ pub(super) fn paragraph_style_from_docx(p_xml: &str) -> Result<ParagraphStyle, S
         // Logical start/end indents read as left/right (the dominant case
         // is left-to-right text); physical attributes below win when both
         // spellings are present.
-        let logical_left = twips_value(tag, "start");
-        let logical_right = twips_points(tag, "end");
+        let (logical_left, logical_right) = match style.direction {
+            ParagraphDirection::RightToLeft => {
+                (twips_value(tag, "end"), twips_points(tag, "start"))
+            }
+            ParagraphDirection::LeftToRight | ParagraphDirection::Auto => {
+                (twips_value(tag, "start"), twips_points(tag, "end"))
+            }
+        };
         let left = twips_value(tag, "left").or(logical_left);
         let right = twips_points(tag, "right").or(logical_right);
         let first_line = twips_points(tag, "firstLine");
@@ -279,8 +285,6 @@ pub(super) fn validate_tracked_paragraph_properties(
                     "lineRule",
                     "beforeLines",
                     "afterLines",
-                    "beforeAutospacing",
-                    "afterAutospacing",
                 ],
             ),
             "ind" => (

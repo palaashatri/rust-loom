@@ -40,10 +40,12 @@ pub(super) fn import_page_setup(xml: &str) -> Result<PageSetup, String> {
     let mut orientation = PageOrientation::Portrait;
     let mut imported = None;
 
-    for section in document
-        .descendants()
-        .filter(|node| node.has_tag_name((W_NS, "sectPr")))
-    {
+    for section in document.descendants().filter(|node| {
+        node.has_tag_name((W_NS, "sectPr"))
+            && !node
+                .ancestors()
+                .any(|ancestor| ancestor.has_tag_name((W_NS, "sectPrChange")))
+    }) {
         let size = section
             .children()
             .find(|node| node.has_tag_name((W_NS, "pgSz")));

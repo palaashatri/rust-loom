@@ -17,6 +17,8 @@ pub(crate) const SUPPORTED_COMMANDS: &[&str] = &[
     "edit.undo",
     "edit.redo",
     "app.palette",
+    "help.shortcuts",
+    "help.about",
     "file.export_wav",
     "track.new",
     "transport.play_pause",
@@ -27,9 +29,125 @@ pub(crate) const SUPPORTED_COMMANDS: &[&str] = &[
     "view.zoom_actual",
 ];
 
-/// Queue an accepted native-menu action on Slint's event-loop thread.  The
-/// native adapter may receive callbacks from a platform bridge thread, while
-/// every Studio callback and document mutation must stay on the UI thread.
+pub(crate) fn dispatch_studio_command(app: &StudioApp, id: &str) -> bool {
+    match id {
+        "file.new" => app.invoke_new_song(),
+        "file.open" => app.invoke_open_song(),
+        "file.save" => app.invoke_save_song(),
+        "file.save_as" => app.invoke_save_as_song(),
+        "edit.undo" => app.invoke_undo(),
+        "edit.redo" => app.invoke_redo(),
+        "app.palette" | "help.shortcuts" => app.invoke_open_palette(),
+        "help.about" => {
+            app.set_about_version(env!("CARGO_PKG_VERSION").into());
+            app.set_about_open(true);
+        }
+        "file.export_wav" => app.invoke_export_mix(app.get_export_path()),
+        "track.new" => app.invoke_add_track(),
+        "transport.play_pause" => app.invoke_play_pause(),
+        "transport.record" => app.invoke_toggle_record(),
+        "transport.metronome" => app.invoke_toggle_metronome(),
+        "view.zoom_in" => {
+            let next = (app.get_timeline_zoom() + 0.25).min(4.0);
+            app.set_timeline_zoom(next);
+        }
+        "view.zoom_out" => {
+            let next = (app.get_timeline_zoom() - 0.25).max(0.5);
+            app.set_timeline_zoom(next);
+        }
+        "view.zoom_actual" => app.set_timeline_zoom(1.0),
+        _ => return false,
+    }
+    true
+}
+
+pub(crate) fn standard_menu_bar() -> loom_desktop::MenuBar {
+    let mut menu_bar = loom_desktop::build_standard_menu_bar(
+        "Loom Studio",
+        vec![loom_desktop::MenuItem::action_with_shortcut(
+            "file.export_wav",
+            "Export Mix as WAV...",
+            loom_desktop::MenuShortcut::primary("E"),
+        )],
+        vec![],
+        vec![loom_desktop::MenuItem::check(
+            "view.inspector",
+            "Inspector",
+            true,
+        )],
+        vec![
+            loom_desktop::Menu::new(
+                "Track",
+                vec![
+                    loom_desktop::MenuItem::action_with_shortcut(
+                        "track.new",
+                        "New Audio Track",
+                        loom_desktop::MenuShortcut::primary_shift("N"),
+                    ),
+                    loom_desktop::MenuItem::action("track.duplicate", "Duplicate Track"),
+                    loom_desktop::MenuItem::action("track.delete", "Delete Track"),
+                ],
+            ),
+            loom_desktop::Menu::new(
+                "Transport",
+                vec![
+                    loom_desktop::MenuItem::action_with_shortcut(
+                        "transport.play_pause",
+                        "Play / Pause",
+                        loom_desktop::MenuShortcut::primary("Space"),
+                    ),
+                    loom_desktop::MenuItem::action("transport.record", "Record"),
+                    loom_desktop::MenuItem::action("transport.metronome", "Toggle Metronome"),
+                ],
+            ),
+        ],
+    );
+    if let Some(help) = menu_bar.menus.iter_mut().find(|m| m.title == "Help") {
+        if let Some(item) = help
+            .items
+            .iter_mut()
+            .find(|i| i.id() == Some("help.shortcuts"))
+        {
+            *item = loom_desktop::MenuItem::action_with_shortcut(
+                "help.shortcuts",
+                "Keyboard Shortcuts",
+                loom_desktop::MenuShortcut::primary_shift("P"),
+            );
+        }
+        help.items.push(loom_desktop::MenuItem::Separator);
+        help.items.push(loom_desktop::MenuItem::action(
+            "help.about",
+            "About Loom Studio",
+        ));
+    }
+    menu_bar
+}
+
+pub(crate) fn install_studio_menu(
+    app: &StudioApp,
+    state: &Rc<GuiState>,
+) -> Result<std::sync::Arc<loom_desktop::NativeMenuBar>, String> {
+    use loom_desktop::{MenuActionSink, MenuBarService as _, NativeMenuBar};
+    let mut menu_bar = standard_menu_bar();
+    menu_bar.disable_items_except(SUPPORTED_COMMANDS.iter().copied());
+    let menu_service = std::sync::Arc::new(NativeMenuBar::new());
+    menu_service
+        .install_menu_bar(&menu_bar)
+        .map_err(|error| error.to_string())?;
+    let app_ref = app.as_weak();
+    let sink: MenuActionSink =
+        std::sync::Arc::new(move |action| schedule_studio_menu_action(&app_ref, action));
+    menu_service
+        .register_action_sink(sink)
+        .map_err(|error| error.to_string())?;
+    app.set_local_menu_visible(!cfg!(target_os = "macos"));
+    wire_action(app, menu_service.clone());
+    let _ = sync(app, &menu_service);
+    wire_close_guard(app, state);
+    Ok(menu_service)
+}
+
+/// Queue an accepted native-menu action on Slint's event-loop thread.
 pub(crate) fn schedule_studio_menu_action(
     app_ref: &slint::Weak<StudioApp>,
     action: CommandAction,
@@ -38,70 +156,7 @@ pub(crate) fn schedule_studio_menu_action(
     let error_id = id.clone();
     app_ref
         .upgrade_in_event_loop(move |app| {
-            let handled = match id.as_str() {
-                "file.new" => {
-                    app.invoke_new_song();
-                    true
-                }
-                "file.open" => {
-                    app.invoke_open_song();
-                    true
-                }
-                "file.save" => {
-                    app.invoke_save_song();
-                    true
-                }
-                "file.save_as" => {
-                    app.invoke_save_as_song();
-                    true
-                }
-                "edit.undo" => {
-                    app.invoke_undo();
-                    true
-                }
-                "edit.redo" => {
-                    app.invoke_redo();
-                    true
-                }
-                "app.palette" => {
-                    app.invoke_open_palette();
-                    true
-                }
-                "file.export_wav" => {
-                    app.invoke_export_mix(app.get_export_path());
-                    true
-                }
-                "track.new" => {
-                    app.invoke_add_track();
-                    true
-                }
-                "transport.play_pause" => {
-                    app.invoke_play_pause();
-                    true
-                }
-                "transport.record" => {
-                    app.invoke_toggle_record();
-                    true
-                }
-                "transport.metronome" => {
-                    app.invoke_toggle_metronome();
-                    true
-                }
-                "view.zoom_in" => {
-                    app.set_timeline_zoom((app.get_timeline_zoom() + 0.25).min(4.0));
-                    true
-                }
-                "view.zoom_out" => {
-                    app.set_timeline_zoom((app.get_timeline_zoom() - 0.25).max(0.5));
-                    true
-                }
-                "view.zoom_actual" => {
-                    app.set_timeline_zoom(1.0);
-                    true
-                }
-                _ => false,
-            };
-            if !handled {
+            if !dispatch_studio_command(&app, &id) {
                 app.set_status_right(format!("Unsupported menu command: {id}").into());
             }
         })

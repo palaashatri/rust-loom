@@ -180,7 +180,7 @@ export component PresentOverlays inherits Rectangle {
         insert-table-dialog-cols <=> root.insert-table-dialog-cols;
         insert-table-size(r, c) => { root.insert-table-size(r, c); }
         restore-editor-focus => {
-            if (!root.pptx-import-warning-open && !root.save-changes-open && !root.theme-chooser-open && !root.insert-table-dialog-open) {
+            if (!root.palette-open && !root.pptx-import-warning-open && !root.save-changes-open && !root.theme-chooser-open && !root.insert-table-dialog-open) {
                 root.focus-editor();
             }
         }

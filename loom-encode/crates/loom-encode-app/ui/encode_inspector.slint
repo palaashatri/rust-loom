@@ -55,21 +55,15 @@ export component EncodeInspector inherits InspectorSurface {
         // row at the inspector's minimum width.
         VerticalLayout {
             spacing: Theme.tokens.space.xs;
-            HorizontalLayout {
-                spacing: Theme.tokens.space.xs;
-                ToolbarButton { text: "Source"; checked: root.inspector-tab == 0; horizontal-stretch: 1; clicked => { root.inspector-tab = 0; } }
-                ToolbarButton { text: "Video"; checked: root.inspector-tab == 1; horizontal-stretch: 1; clicked => { root.inspector-tab = 1; } }
-                ToolbarButton { text: "Audio"; checked: root.inspector-tab == 2; horizontal-stretch: 1; clicked => { root.inspector-tab = 2; } }
+            SegmentedControl {
+                items: ["Source", "Video", "Audio", "Subtitles"];
+                current: root.inspector-tab < 4 ? root.inspector-tab : -1;
+                selected(i) => { root.inspector-tab = i; }
             }
-            HorizontalLayout {
-                spacing: Theme.tokens.space.xs;
-                ToolbarButton { text: "Subtitles"; checked: root.inspector-tab == 3; horizontal-stretch: 1; clicked => { root.inspector-tab = 3; } }
-                ToolbarButton { text: "Metadata"; checked: root.inspector-tab == 4; horizontal-stretch: 1; clicked => { root.inspector-tab = 4; } }
-            }
-            HorizontalLayout {
-                spacing: Theme.tokens.space.xs;
-                ToolbarButton { text: "Destination"; checked: root.inspector-tab == 5; horizontal-stretch: 1; clicked => { root.inspector-tab = 5; } }
-                ToolbarButton { text: "Activity"; checked: root.inspector-tab == 6; horizontal-stretch: 1; clicked => { root.inspector-tab = 6; } }
+            SegmentedControl {
+                items: ["Metadata", "Destination", "Activity"];
+                current: root.inspector-tab >= 4 ? root.inspector-tab - 4 : -1;
+                selected(i) => { root.inspector-tab = i + 4; }
             }
         }
         Rectangle { height: 1px; background: Theme.palette().border; }

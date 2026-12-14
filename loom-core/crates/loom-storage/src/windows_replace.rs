@@ -10,12 +10,15 @@ use std::ffi::c_void;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Read, Write};
 use std::os::windows::ffi::OsStrExt;
+use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const MOVEFILE_WRITE_THROUGH: u32 = 0x0000_0008;
+const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
 static BACKUP_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 #[link(name = "kernel32")]
@@ -65,20 +68,72 @@ struct FileTime {
     dw_high_date_time: u32,
 }
 
-/// Number of hard links to `path`, via `nNumberOfLinks`. Used to route
-/// hard-linked destinations to the in-place rewrite path instead of a
-/// rename that would split the link group.
-pub(super) fn hard_link_count(path: &Path) -> io::Result<u32> {
-    let file = File::open(path)?;
+/// Identity and link count of an inspected Windows file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct WindowsFileIdentity {
+    pub(super) volume_serial: u32,
+    pub(super) file_index_high: u32,
+    pub(super) file_index_low: u32,
+    pub(super) hard_links: u32,
+}
+
+/// Inspect `path` without following reparse points/symlinks.
+pub(super) fn inspect_file(path: &Path) -> io::Result<WindowsFileIdentity> {
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    file_identity(&file)
+}
+
+/// Open `path` without following reparse points/symlinks and verify it matches `expected`.
+pub(super) fn open_pinned_regular_file(
+    path: &Path,
+    expected: WindowsFileIdentity,
+) -> io::Result<File> {
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    let actual = file_identity(&file)?;
+    if (
+        actual.volume_serial,
+        actual.file_index_high,
+        actual.file_index_low,
+    ) != (
+        expected.volume_serial,
+        expected.file_index_high,
+        expected.file_index_low,
+    ) {
+        return Err(io::Error::new(
+            ErrorKind::InvalidInput,
+            "destination file identity changed before open",
+        ));
+    }
+    Ok(file)
+}
+
+fn file_identity(file: &File) -> io::Result<WindowsFileIdentity> {
     let mut information = ByHandleFileInformation::default();
     // SAFETY: `file` is alive for the call and its raw handle is a valid file
     // handle; `information` is a valid, zero-initialised output buffer.
     let result = unsafe { get_file_information_by_handle(file.as_raw_handle(), &mut information) };
     if result == 0 {
-        Err(io::Error::last_os_error())
-    } else {
-        Ok(information.n_number_of_links)
+        return Err(io::Error::last_os_error());
     }
+    if (information.dw_file_attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+        return Err(io::Error::new(
+            ErrorKind::InvalidInput,
+            "destination is a reparse point",
+        ));
+    }
+    Ok(WindowsFileIdentity {
+        volume_serial: information.dw_volume_serial_number,
+        file_index_high: information.dw_file_index_high,
+        file_index_low: information.dw_file_index_low,
+        hard_links: information.n_number_of_links,
+    })
 }
 
 /// Replace an existing destination while retaining its previous bytes on any

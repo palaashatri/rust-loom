@@ -103,6 +103,7 @@ fn fixture_session() -> PresentationSession {
         italic: true,
         color: Some("#1565C0".to_string()),
         fill: Some("#E65100".to_string()),
+        no_fill: false,
         align: Some(loom_present_core::TextAlign::Right),
         vertical_anchor: loom_present_core::VerticalAnchor::Middle,
         font_family: None,

@@ -80,7 +80,11 @@ fn bound_names_repeat(args: &[Expr]) -> bool {
 fn is_reference(expr: &Expr) -> bool {
     matches!(
         expr,
-        Expr::Range { .. } | Expr::Cell(_) | Expr::SheetRange { .. } | Expr::SheetCell { .. }
+        Expr::Range { .. }
+            | Expr::IndirectRange { .. }
+            | Expr::Cell(_)
+            | Expr::SheetRange { .. }
+            | Expr::SheetCell { .. }
     )
 }
 

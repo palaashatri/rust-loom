@@ -185,7 +185,7 @@ pub(crate) fn wire(app: &PresentApp, state: &Rc<GuiState>) {
             on_open_deck: Rc::new(move |app, path| {
                 let p = PathBuf::from(path);
                 if !p.exists() {
-                    set_status(app, format!("File not found: {}", p.display()));
+                    crate::set_failure_status(app, format!("File not found: {}", p.display()));
                     return;
                 }
                 if crate::deck_guard::deck_is_dirty(&sh_state) {
@@ -232,12 +232,12 @@ pub(crate) fn wire(app: &PresentApp, state: &Rc<GuiState>) {
                         }
                         Err(err) => {
                             let msg = format!("Export failed: {err}");
-                            set_status(app, msg.as_str());
+                            crate::set_failure_status(app, msg.as_str());
                         }
                     }
                 }
                 Ok(None) => set_status(app, "Export cancelled"),
-                Err(err) => set_status(app, format!("Export dialog failed: {err}")),
+                Err(err) => crate::set_failure_status(app, format!("Export dialog failed: {err}")),
             }
         }),
         Rc::new(move |app| {

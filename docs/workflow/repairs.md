@@ -20,7 +20,7 @@ Full card text (original finding, steps, evidence) lives in [docs/archive/AGENTS
 - **CODE-12** Keep imported shared formulas live — FIXED
 - **CODE-13** Turn on Writer recovery when opening a file at launch — FIXED
 - **CODE-14** Give every Photo layer a unique ID — FIXED (`next_unique_layer_id` in `loom-photo-app/src/layer_ops.rs` + `paint_tools` / `photo_features` verified in `cargo test`)
-- **CODE-15** Enforce plugin timeouts while sending input — OPEN
+- **CODE-15** Enforce plugin timeouts while sending input — FIXED (`f9d90d06`, `loom-plugin-sdk/crates/loom-plugin-host/src/runtime.rs`, 77/77 `loom-plugin-sdk` tests PASS)
 - **CODE-16** Give every Present slide a unique ID — FIXED
 - **CODE-17** Move Writer comments with the text they describe — FIXED (2026-10-04, anchors rebase from the edit position; a paste over a selection falls back to a text diff)
 - **CODE-18** Do not consume a storage sequence when append fails — FIXED (2026-10-28; storage-journal open, write, rollback, and reopen recovery tests pass)

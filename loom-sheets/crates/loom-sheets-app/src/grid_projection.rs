@@ -555,8 +555,59 @@ pub(crate) struct GridGeometry {
     pub(crate) visible_height: f32,
     pub(crate) content_width: f32,
     pub(crate) content_height: f32,
+    pub(crate) scaled_cols: BTreeMap<u32, f32>,
 }
 
+pub(crate) fn fitted_col_widths(
+    sheet: &Sheet,
+    values: Option<&HashMap<CellRef, Value>>,
+) -> BTreeMap<u32, f32> {
+    if sheet.styles.is_empty() {
+        return BTreeMap::new();
+    }
+    let mut fitted = BTreeMap::new();
+    for (&cell, style) in &sheet.styles {
+        if style.number_format != NumberFormat::DateIso || sheet.hidden_cols.contains(&cell.col) {
+            continue;
+        }
+        let val = values
+            .and_then(|v| v.get(&cell))
+            .filter(|val| **val != Value::Empty)
+            .map(Value::display)
+            .or_else(|| {
+                sheet
+                    .raw(cell)
+                    .filter(|r| !r.is_empty())
+                    .map(str::to_string)
+            });
+        let Some(val) = val else {
+            continue;
+        };
+        let base_w = sheet.col_width(cell.col);
+        let font = formatting::effective_font_size(style) as f32;
+        let needed = style.fitted_min_width(&val, base_w, font);
+        if needed > base_w {
+            let entry = fitted.entry(cell.col).or_insert(base_w);
+            if needed > *entry {
+                *entry = needed;
+            }
+        }
+    }
+    fitted
+}
+
+pub(crate) fn grid_geometry_for(
+    sheet: &Sheet,
+    dimensions: SheetDimensions,
+    viewport: SheetViewport,
+    zoom: f32,
+    values: &HashMap<CellRef, Value>,
+) -> GridGeometry {
+    let fitted = fitted_col_widths(sheet, Some(values));
+    grid_geometry_fit_with_cols(sheet, dimensions, viewport, GRID_COL_WIDTH, zoom, &fitted)
+}
+
+#[cfg(test)]
 pub(crate) fn grid_geometry(
     sheet: &Sheet,
     dimensions: SheetDimensions,
@@ -568,12 +619,25 @@ pub(crate) fn grid_geometry(
 
 /// Geometry for a known unscaled default column width. Scrolling reuses the
 /// width from the last full projection instead of rescanning the sheet.
+#[cfg(test)]
 pub(crate) fn grid_geometry_fit(
     sheet: &Sheet,
     dimensions: SheetDimensions,
     viewport: SheetViewport,
     fit_col_width: f32,
     zoom: f32,
+) -> GridGeometry {
+    let fitted = fitted_col_widths(sheet, None);
+    grid_geometry_fit_with_cols(sheet, dimensions, viewport, fit_col_width, zoom, &fitted)
+}
+
+pub(crate) fn grid_geometry_fit_with_cols(
+    sheet: &Sheet,
+    dimensions: SheetDimensions,
+    viewport: SheetViewport,
+    fit_col_width: f32,
+    zoom: f32,
+    fitted_cols: &BTreeMap<u32, f32>,
 ) -> GridGeometry {
     // Zoom scales rendered pixels uniformly; the persisted model keeps
     // unscaled pixels (see `viewport_from_app`).
@@ -584,37 +648,23 @@ pub(crate) fn grid_geometry_fit(
         .iter()
         .map(|(&col, &width)| (col, width * zoom))
         .collect();
+    for (&col, &width) in fitted_cols {
+        if !sheet.hidden_cols.contains(&col) {
+            let scaled = width * zoom;
+            let entry = scaled_cols
+                .entry(col)
+                .or_insert_with(|| sheet.col_width(col) * zoom);
+            if scaled > *entry {
+                *entry = scaled;
+            }
+        }
+    }
     for &col in &sheet.hidden_cols {
         scaled_cols.insert(col, 0.0);
     }
     let scaled_rows = scaled_row_heights(sheet, zoom);
     let mat_cols = materialized_cols(sheet, viewport);
     let mat_rows = materialized_rows(sheet, viewport);
-    // #132: a visible ISO-date cell renders at a width that fits the
-    // formatted date (the persisted width is untouched; only this
-    // projection's scaled map widens, so offsets/content stay coherent
-    // for the materialized window).
-    for &col in &mat_cols {
-        if sheet.hidden_cols.contains(&col) {
-            continue;
-        }
-        let mut needed = dimension_size(col, default_col_width, &scaled_cols);
-        for &row in &mat_rows {
-            let cell = CellRef { row, col };
-            let style = sheet.cell_style(cell);
-            if style.number_format != NumberFormat::DateIso {
-                continue;
-            }
-            let Some(raw) = sheet.raw(cell).filter(|raw| !raw.is_empty()) else {
-                continue;
-            };
-            let font = formatting::effective_font_size(&style) as f32;
-            needed = needed.max(style.fitted_min_width(raw, sheet.col_width(col), font) * zoom);
-        }
-        if needed > dimension_size(col, default_col_width, &scaled_cols) {
-            scaled_cols.insert(col, needed);
-        }
-    }
     let column_widths: Vec<f32> = mat_cols
         .iter()
         .map(|&col| dimension_size(col, default_col_width, &scaled_cols))
@@ -641,6 +691,7 @@ pub(crate) fn grid_geometry_fit(
         visible_height,
         content_width,
         content_height,
+        scaled_cols,
     }
 }
 

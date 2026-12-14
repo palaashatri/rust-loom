@@ -9,10 +9,11 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Instant;
 
+#[cfg(test)]
+use loom_desktop::{build_standard_menu_bar, Menu, MenuItem, MenuShortcut};
 use loom_desktop::{
-    build_standard_menu_bar, CommandAction, DesktopError, FileDialogService, FileFilter, Menu,
-    MenuActionSink, MenuBarService, MenuItem, MenuShortcut, NativeFileDialogs, NativeMenuBar,
-    OpenFileRequest, SaveFileRequest,
+    CommandAction, DesktopError, FileDialogService, FileFilter, MenuActionSink, MenuBarService,
+    NativeFileDialogs, NativeMenuBar, OpenFileRequest, SaveFileRequest,
 };
 use loom_motion_core::{
     load_motion, save_motion, CompositionClock, CompositionDocument, MotionLayer,
@@ -1028,6 +1029,7 @@ fn main() -> Result<(), String> {
         return run_journey(&args, out_dir);
     }
 
+    loom_desktop::macos_menu::init_backend_without_default_menu()?;
     let app = MotionApp::new().map_err(|e| e.to_string())?;
     configure_direction(&app, args.rtl);
     configure_responsive_layout(&app, args.size.0);
@@ -1487,37 +1489,7 @@ fn main() -> Result<(), String> {
         });
     }
 
-    let mut menu_bar = build_standard_menu_bar(
-        "Loom Motion",
-        vec![
-            MenuItem::action_with_shortcut(
-                "file.export_frame",
-                "Export Frame as SVG...",
-                MenuShortcut::primary("E"),
-            ),
-            MenuItem::action("file.export_png_sequence", "Export PNG Sequence..."),
-            MenuItem::action("file.export_video", "Export Video (MP4)..."),
-        ],
-        vec![],
-        vec![MenuItem::check("view.inspector", "Inspector", true)],
-        vec![Menu::new(
-            "Composition",
-            vec![
-                MenuItem::action_with_shortcut(
-                    "comp.new_layer",
-                    "New Motion Layer",
-                    MenuShortcut::primary_shift("N"),
-                ),
-                MenuItem::action("comp.new_particle_emitter", "New Particle Emitter Layer"),
-                MenuItem::action("comp.duplicate_layer", "Duplicate Layer"),
-                MenuItem::action("comp.delete_layer", "Delete Layer"),
-                MenuItem::action(
-                    "comp.generate_audio_keyframes",
-                    "Generate Audio-Driven Keyframes...",
-                ),
-            ],
-        )],
-    );
+    let mut menu_bar = menus::standard_menu_bar();
     // Duplicate/Delete Layer have no wired callback yet, so they stay
     // disabled instead of appearing as working commands.
     menu_bar.disable_items_except(menus::SUPPORTED_COMMANDS.iter().copied());

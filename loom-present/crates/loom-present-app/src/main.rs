@@ -707,16 +707,9 @@ fn wire_responsive_layout_with_state(app: &PresentApp, state: Rc<GuiState>) {
     });
 }
 
-fn set_status(app: &PresentApp, value: impl Into<SharedString>) {
-    let value = value.into();
-    // A long failure message can exceed even the two-line status bar; mirror
-    // it into a toast (which wraps in full) so the whole text stays readable
-    // (#137). Export-failure callers rely on this instead of toasting twice.
-    if value.as_str().len() > 80 && value.as_str().contains("failed") {
-        element_style_ui::parity_ui::push_toast(app, value.as_str().to_string(), "danger");
-    }
-    recovery_deferred::project_status(app, value);
-}
+pub(crate) use recovery_deferred::{
+    project_failure_status as set_failure_status, project_status as set_status,
+};
 
 fn initial_directory(path: Option<&Path>) -> Option<PathBuf> {
     path.and_then(Path::parent)
@@ -916,7 +909,7 @@ fn open_deck_from_picker(app: &PresentApp, state: &GuiState) {
             let _ = open_deck_at_path(app, state, path);
         }
         Ok(None) => set_status(app, "Open cancelled"),
-        Err(error) => set_status(app, format!("Open dialog failed: {error}")),
+        Err(error) => set_failure_status(app, format!("Open dialog failed: {error}")),
     }
 }
 
@@ -1258,7 +1251,7 @@ pub(crate) fn open_deck_at_path(
                 OpenPathOutcome::Opened
             }
             Err(error) => {
-                set_status(app, format!("Open failed: {error}"));
+                set_failure_status(app, format!("Open failed: {error}"));
                 OpenPathOutcome::Failed
             }
         };
@@ -1282,13 +1275,48 @@ pub(crate) fn open_deck_at_path(
 /// The slide editor takes keyboard focus once the window exists, unless a
 /// startup overlay owns it, so arrows, Delete and Ctrl+Z work without a click.
 fn focus_editor_at_launch(app: &PresentApp) {
-    if !(app.get_theme_chooser_open()
-        || app.get_palette_open()
-        || app.get_save_changes_open()
+    if app.get_save_changes_open()
         || app.get_pptx_import_warning_open()
-        || app.global::<WelcomeGuideState>().get_open()
-        || app.global::<StartHubState>().get_open())
+        || app.get_theme_chooser_open()
+        || app.get_palette_open()
     {
+        return;
+    }
+    if app.global::<WelcomeGuideState>().get_open() {
+        let guide = app.global::<WelcomeGuideState>();
+        guide.set_focus_request(!guide.get_focus_request());
+        let app_ref = app.as_weak();
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(app) = app_ref.upgrade() {
+                if app.global::<WelcomeGuideState>().get_open()
+                    && !app.get_save_changes_open()
+                    && !app.get_pptx_import_warning_open()
+                    && !app.get_theme_chooser_open()
+                    && !app.get_palette_open()
+                {
+                    let guide = app.global::<WelcomeGuideState>();
+                    guide.set_focus_request(!guide.get_focus_request());
+                }
+            }
+        });
+    } else if app.global::<StartHubState>().get_open() {
+        let hub = app.global::<StartHubState>();
+        hub.set_focus_request(!hub.get_focus_request());
+        let app_ref = app.as_weak();
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(app) = app_ref.upgrade() {
+                if app.global::<StartHubState>().get_open()
+                    && !app.get_save_changes_open()
+                    && !app.get_pptx_import_warning_open()
+                    && !app.get_theme_chooser_open()
+                    && !app.get_palette_open()
+                {
+                    let hub = app.global::<StartHubState>();
+                    hub.set_focus_request(!hub.get_focus_request());
+                }
+            }
+        });
+    } else {
         app.invoke_focus_editor();
     }
 }
@@ -1327,7 +1355,7 @@ fn close_blocked_by_pending_import_recovery(app: &PresentApp) -> bool {
             .is_some_and(|pending| pending.cancel_must_checkpoint_visible_session)
     });
     if must_resolve {
-        set_status(
+        set_failure_status(
             app,
             "Cannot close yet: import recovery is incomplete. Choose Cancel to keep this presentation or Continue to retry.",
         );
@@ -1454,7 +1482,7 @@ fn wire_app_callbacks(app: &PresentApp, state: &Rc<GuiState>) {
                     Ok(false) => state.pending_replacement.set(pending),
                     Err(error) => {
                         state.pending_replacement.set(pending);
-                        set_status(&app, format!("Save failed: {error}"));
+                        set_failure_status(&app, format!("Save failed: {error}"));
                     }
                 }
             }
@@ -1498,7 +1526,7 @@ fn wire_app_callbacks(app: &PresentApp, state: &Rc<GuiState>) {
         app.on_save_as_deck(move || {
             if let Some(app) = app_ref.upgrade() {
                 if let Err(error) = save_current_deck(&app, &state, true) {
-                    set_status(&app, format!("Save As failed: {error}"));
+                    set_failure_status(&app, format!("Save As failed: {error}"));
                 }
             }
         });
@@ -2299,11 +2327,15 @@ fn wire_app_callbacks(app: &PresentApp, state: &Rc<GuiState>) {
                                 };
                                 set_status(&app, status);
                             }
-                            Err(error) => set_status(&app, format!("Export failed: {error}")),
+                            Err(error) => {
+                                set_failure_status(&app, format!("Export failed: {error}"))
+                            }
                         }
                     }
                     Ok(None) => set_status(&app, "Export cancelled"),
-                    Err(error) => set_status(&app, format!("Export dialog failed: {error}")),
+                    Err(error) => {
+                        set_failure_status(&app, format!("Export dialog failed: {error}"))
+                    }
                 }
             }
         });
@@ -2324,12 +2356,14 @@ fn wire_app_callbacks(app: &PresentApp, state: &Rc<GuiState>) {
                             }
                             Err(error) => {
                                 let msg = format!("Export failed: {error}");
-                                set_status(&app, msg.as_str());
+                                set_failure_status(&app, msg.as_str());
                             }
                         }
                     }
                     Ok(None) => set_status(&app, "Export cancelled"),
-                    Err(error) => set_status(&app, format!("Export dialog failed: {error}")),
+                    Err(error) => {
+                        set_failure_status(&app, format!("Export dialog failed: {error}"))
+                    }
                 }
             }
         });

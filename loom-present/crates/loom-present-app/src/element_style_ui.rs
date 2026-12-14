@@ -198,9 +198,10 @@ pub(crate) fn publish(
     let text_color_mixed = selected_looks
         .split_first()
         .is_some_and(|(f, rest)| rest.iter().any(|(e, _)| e.style.color != f.0.style.color));
-    let fill_color_mixed = selected_looks
-        .split_first()
-        .is_some_and(|(f, rest)| rest.iter().any(|(e, _)| e.style.fill != f.0.style.fill));
+    let fill_color_mixed = selected_looks.split_first().is_some_and(|(f, rest)| {
+        rest.iter()
+            .any(|(e, _)| e.style.fill != f.0.style.fill || e.style.no_fill != f.0.style.no_fill)
+    });
 
     ink.set_size_mixed(size_mixed);
     ink.set_bold_mixed(bold_mixed);
@@ -762,7 +763,10 @@ pub(crate) fn apply(state: &GuiState, kind: &str, value: i32) -> Option<String> 
         "fill" => {
             let hex = slot.map(|hex| (*hex).to_string());
             (
-                session.restyle_elements(&ids, |style| style.fill = hex.clone()),
+                session.restyle_elements(&ids, |style| {
+                    style.fill = hex.clone();
+                    style.no_fill = false;
+                }),
                 if slot.is_some() {
                     "Fill set"
                 } else {
@@ -1047,7 +1051,10 @@ pub(crate) fn wire(app: &PresentApp, state: &Rc<GuiState>) {
                 }
                 "fill" => {
                     let ids: Vec<String> = session.selected_elements.clone();
-                    session.restyle_elements(&ids, |s| s.fill = hex_val.clone())
+                    session.restyle_elements(&ids, |s| {
+                        s.fill = hex_val.clone();
+                        s.no_fill = false;
+                    })
                 }
                 "bg" => session.set_slide_background(hex_val.as_deref().unwrap_or("#ffffff")),
                 _ => false,
@@ -1092,7 +1099,7 @@ pub(crate) fn wire(app: &PresentApp, state: &Rc<GuiState>) {
             // Whatever happened, the fields show the object's real values again.
             refresh(&app, &state);
             if let Some(message) = message {
-                set_status(&app, &message);
+                crate::set_failure_status(&app, &message);
             }
         });
     }
@@ -1111,7 +1118,7 @@ pub(crate) fn wire(app: &PresentApp, state: &Rc<GuiState>) {
                 Err(message) => {
                     // A rejected name changes nothing and the field shows the truth again.
                     refresh(&app, &state);
-                    set_status(&app, &message);
+                    crate::set_failure_status(&app, &message);
                 }
             }
         });

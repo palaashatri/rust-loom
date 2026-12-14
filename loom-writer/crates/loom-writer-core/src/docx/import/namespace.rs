@@ -7,7 +7,8 @@
 //! therefore rewritten once, up front, renaming element and attribute
 //! prefixes to the conventional prefix for their *namespace URI* taken
 //! from the in-scope `xmlns` bindings. Bindings to any other URI (decoy
-//! prefixes included) are left untouched, as are comments, CDATA, text
+//! prefixes included) are left untouched (or relocated to a fresh prefix
+//! if they shadow a canonical prefix), as are comments, CDATA, text,
 //! and attribute values.
 //!
 //! The same module owns the hostile-package bounds (issue #134): the
@@ -19,14 +20,10 @@ use loom_package::zip::{ArchiveLimits, PackageArchive};
 
 use super::super::xml::{MC_NS, R_NS, W_NS};
 
-/// Maximum inflated size of any single DOCX package entry. A crafted
-/// 400 MiB `word/document.xml` compressed to ~1 MiB is rejected from its
-/// declared size before a single inflated byte is allocated.
+/// Maximum inflated size of any single DOCX package entry.
 pub(super) const MAX_DOCX_ENTRY_BYTES: u64 = 64 * 1024 * 1024;
 
-/// Maximum element nesting depth in any imported XML part. Legitimate
-/// WordprocessingML nests a few dozen levels (tables in cells in
-/// sections); the recursive importer walks are bounded well under this.
+/// Maximum element nesting depth in any imported XML part.
 pub(super) const MAX_XML_DEPTH: usize = 512;
 
 const A_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
@@ -49,36 +46,47 @@ fn canonical_prefix(uri: &str) -> Option<&'static str> {
     }
 }
 
-/// Reads a DOCX archive under the import entry-size cap, then returns a
-/// copy whose XML parts are prefix-normalized and depth-bounded.
+fn is_canonical_prefix(prefix: &str) -> bool {
+    matches!(prefix, "w" | "r" | "mc" | "a" | "wp" | "pic" | "v" | "o")
+}
+
+/// Reads a DOCX archive under the import entry-size cap, then normalizes
+/// its XML parts in place without cloning unchanged media entries.
 pub(super) fn open_normalized_docx_archive(bytes: &[u8]) -> Result<PackageArchive, String> {
     let limits = ArchiveLimits {
         max_entry_size: MAX_DOCX_ENTRY_BYTES,
         ..ArchiveLimits::default()
     };
-    let archive = PackageArchive::from_bytes_with_limits(bytes, limits)
+    let mut archive = PackageArchive::from_bytes_with_limits(bytes, limits)
         .map_err(|error| format!("unreadable docx archive: {error}"))?;
-    let mut normalized = PackageArchive::new();
-    for path in archive.paths() {
-        let data = archive.get(path).expect("listed path exists");
-        let data = if is_xml_part(path) {
-            match std::str::from_utf8(data) {
-                Ok(xml) => {
-                    validate_nesting_depth(xml, path)?;
-                    normalize_xml_prefixes(xml).into_bytes()
+    let xml_paths: Vec<String> = archive
+        .paths()
+        .into_iter()
+        .filter(|path| is_xml_part(path))
+        .map(str::to_string)
+        .collect();
+    for path in xml_paths {
+        let data = archive.get(&path).expect("listed path exists");
+        match std::str::from_utf8(data) {
+            Ok(xml) => {
+                validate_nesting_depth(xml, &path)?;
+                let normalized = normalize_xml_prefixes(xml)?;
+                if normalized != xml {
+                    archive
+                        .replace(&path, normalized.into_bytes())
+                        .map_err(|error| format!("unreadable docx archive: {error}"))?;
                 }
-                // Non-UTF-8 parts keep their bytes; the consumers that
-                // require text reject them with their own errors.
-                Err(_) => data.to_vec(),
             }
-        } else {
-            data.to_vec()
-        };
-        normalized
-            .add(path, data)
-            .map_err(|error| format!("unreadable docx archive: {error}"))?;
+            Err(_) => {
+                if path == "word/document.xml" {
+                    return Err("document.xml is not valid UTF-8".to_string());
+                }
+                let lossy = String::from_utf8_lossy(data);
+                validate_nesting_depth(&lossy, &path)?;
+            }
+        }
     }
-    Ok(normalized)
+    Ok(archive)
 }
 
 fn is_xml_part(path: &str) -> bool {
@@ -86,17 +94,19 @@ fn is_xml_part(path: &str) -> bool {
     lower.ends_with(".xml") || lower.ends_with(".rels")
 }
 
-/// Rejects `xml` when element nesting exceeds [`MAX_XML_DEPTH`]. The scan
-/// is iterative and short-circuits at the bound, so hostile depth never
-/// reaches a recursive walk or the tree parser.
+/// Rejects `xml` when element nesting exceeds [`MAX_XML_DEPTH`].
 pub(super) fn validate_nesting_depth(xml: &str, part: &str) -> Result<(), String> {
     let mut depth = 0usize;
     let mut cursor = 0usize;
     while let Some(relative) = xml[cursor..].find('<') {
         let start = cursor + relative;
-        if let Some(end) = special_markup_end(xml, start) {
-            cursor = end;
-            continue;
+        match special_markup_end(xml, start) {
+            Ok(Some(end)) => {
+                cursor = end;
+                continue;
+            }
+            Ok(None) => {}
+            Err(()) => break,
         }
         let Some(tag_end) = scan_tag_end(xml, start) else {
             break;
@@ -126,29 +136,34 @@ pub(super) fn validate_nesting_depth(xml: &str, part: &str) -> Result<(), String
 }
 
 /// If the markup at `start` is a comment, CDATA section, processing
-/// instruction or other `<!…>`/`<?…>` construct, returns the index just
-/// past it. Its content is never renamed or counted.
-fn special_markup_end(xml: &str, start: usize) -> Option<usize> {
+/// instruction or other `<!…>`/`<?…>` construct, returns `Ok(Some(end))`
+/// just past it, `Err(())` if unterminated, or `Ok(None)` if not special markup.
+pub(super) fn special_markup_end(xml: &str, start: usize) -> Result<Option<usize>, ()> {
     let rest = &xml[start..];
-    if let Some(stripped) = rest.strip_prefix("<!--") {
-        let _ = stripped;
-        return rest.find("-->").map(|at| start + at + 3);
+    if let Some(body) = rest.strip_prefix("<!--") {
+        return body
+            .find("-->")
+            .map(|at| Some(start + 4 + at + 3))
+            .ok_or(());
     }
-    if rest.starts_with("<![CDATA[") {
-        return rest.find("]]>").map(|at| start + at + 3);
+    if let Some(body) = rest.strip_prefix("<![CDATA[") {
+        return body
+            .find("]]>")
+            .map(|at| Some(start + 9 + at + 3))
+            .ok_or(());
     }
-    if rest.starts_with("<?") {
-        return rest.find("?>").map(|at| start + at + 2);
+    if let Some(body) = rest.strip_prefix("<?") {
+        return body.find("?>").map(|at| Some(start + 2 + at + 2)).ok_or(());
     }
-    if rest.starts_with("<!") {
-        return rest.find('>').map(|at| start + at + 1);
+    if let Some(body) = rest.strip_prefix("<!") {
+        return body.find('>').map(|at| Some(start + 2 + at + 1)).ok_or(());
     }
-    None
+    Ok(None)
 }
 
 /// Index of the `>` closing the tag that opens at `start`, honoring
 /// quoted attribute values (which may themselves contain `>`).
-fn scan_tag_end(xml: &str, start: usize) -> Option<usize> {
+pub(super) fn scan_tag_end(xml: &str, start: usize) -> Option<usize> {
     let bytes = xml.as_bytes();
     let mut quote: Option<u8> = None;
     let mut at = start + 1;
@@ -165,18 +180,24 @@ fn scan_tag_end(xml: &str, start: usize) -> Option<usize> {
     None
 }
 
+struct Binding {
+    source_prefix: String,
+    uri: String,
+    output_prefix: String,
+}
+
 struct Frame {
-    qname: String,
-    bindings: Vec<(String, String)>,
+    source_qname: String,
+    output_qname: String,
+    bindings: Vec<Binding>,
 }
 
 /// Rewrites element and attribute prefixes in `xml` to the conventional
-/// prefix for their bound namespace URI. Well-formed input keeps its
-/// infoset; malformed tails are copied verbatim for the real parser to
-/// reject. Idempotent on already-canonical input.
-pub(super) fn normalize_xml_prefixes(xml: &str) -> String {
+/// prefix for their bound namespace URI.
+pub(super) fn normalize_xml_prefixes(xml: &str) -> Result<String, String> {
     let mut out = String::with_capacity(xml.len());
     let mut frames: Vec<Frame> = Vec::new();
+    let mut next_reloc_id = 1usize;
     let mut cursor = 0usize;
     while cursor < xml.len() {
         let Some(relative) = xml[cursor..].find('<') else {
@@ -185,48 +206,84 @@ pub(super) fn normalize_xml_prefixes(xml: &str) -> String {
         };
         let start = cursor + relative;
         out.push_str(&xml[cursor..start]);
-        if let Some(end) = special_markup_end(xml, start) {
-            out.push_str(&xml[start..end]);
-            cursor = end;
-            continue;
+        match special_markup_end(xml, start) {
+            Ok(Some(end)) => {
+                out.push_str(&xml[start..end]);
+                cursor = end;
+                continue;
+            }
+            Ok(None) => {}
+            Err(()) => {
+                out.push_str(&xml[start..]);
+                break;
+            }
         }
         let Some(tag_end) = scan_tag_end(xml, start) else {
             out.push_str(&xml[start..]);
             break;
         };
         let tag = &xml[start..=tag_end];
-        out.push_str(&rewrite_tag(tag, &mut frames));
+        out.push_str(&rewrite_tag(tag, xml, &mut frames, &mut next_reloc_id)?);
         cursor = tag_end + 1;
     }
-    out
+    Ok(out)
 }
 
-fn lookup<'a>(frames: &'a [Frame], own: &'a [(String, String)], prefix: &str) -> Option<&'a str> {
+fn lookup_binding<'a>(
+    frames: &'a [Frame],
+    own: &'a [Binding],
+    prefix: &str,
+) -> Option<&'a Binding> {
     own.iter()
         .rev()
-        .find(|(bound, _)| bound == prefix)
-        .map(|(_, uri)| uri.as_str())
+        .find(|b| b.source_prefix == prefix)
         .or_else(|| {
             frames.iter().rev().find_map(|frame| {
                 frame
                     .bindings
                     .iter()
                     .rev()
-                    .find(|(bound, _)| bound == prefix)
-                    .map(|(_, uri)| uri.as_str())
+                    .find(|b| b.source_prefix == prefix)
             })
         })
 }
 
-fn renamed_qname(frames: &[Frame], own: &[(String, String)], qname: &str) -> String {
+fn fresh_relocated_prefix(
+    xml: &str,
+    frames: &[Frame],
+    own: &[Binding],
+    next_reloc_id: &mut usize,
+) -> String {
+    loop {
+        let candidate = format!("loom_ns_{}", *next_reloc_id);
+        *next_reloc_id += 1;
+        let used_in_frames = frames.iter().any(|f| {
+            f.bindings
+                .iter()
+                .any(|b| b.output_prefix == candidate || b.source_prefix == candidate)
+        });
+        let used_in_own = own
+            .iter()
+            .any(|b| b.output_prefix == candidate || b.source_prefix == candidate);
+        if !used_in_frames && !used_in_own && !xml.contains(&candidate) {
+            return candidate;
+        }
+    }
+}
+
+fn renamed_qname(frames: &[Frame], own: &[Binding], qname: &str) -> String {
     match qname.split_once(':') {
-        Some((prefix, local)) => match lookup(frames, own, prefix).and_then(canonical_prefix) {
-            Some(canonical) => format!("{canonical}:{local}"),
-            None => qname.to_string(),
+        Some((prefix, local)) => match lookup_binding(frames, own, prefix) {
+            Some(binding) if !binding.output_prefix.is_empty() => {
+                format!("{}:{local}", binding.output_prefix)
+            }
+            _ => qname.to_string(),
         },
-        None => match lookup(frames, own, "").and_then(canonical_prefix) {
-            Some(canonical) => format!("{canonical}:{qname}"),
-            None => qname.to_string(),
+        None => match lookup_binding(frames, own, "") {
+            Some(binding) if !binding.output_prefix.is_empty() => {
+                format!("{}:{qname}", binding.output_prefix)
+            }
+            _ => qname.to_string(),
         },
     }
 }
@@ -250,22 +307,51 @@ fn attribute_value(rest: &str) -> &str {
     &rest[open + 1..close]
 }
 
-fn rewrite_tag(tag: &str, frames: &mut Vec<Frame>) -> String {
-    // End tag: rename with the bindings still in scope, then pop.
+fn rewrite_ignorable_rest(rest: &str, frames: &[Frame], own: &[Binding]) -> String {
+    let bytes = rest.as_bytes();
+    let Some(open) = bytes.iter().position(|b| *b == b'"' || *b == b'\'') else {
+        return rest.to_string();
+    };
+    let quote = bytes[open];
+    let Some(rel_close) = rest[open + 1..].find(quote as char) else {
+        return rest.to_string();
+    };
+    let close = open + 1 + rel_close;
+    let val = &rest[open + 1..close];
+    let remapped: Vec<String> = val
+        .split_whitespace()
+        .map(|tok| match lookup_binding(frames, own, tok) {
+            Some(b) if !b.output_prefix.is_empty() => b.output_prefix.clone(),
+            _ => tok.to_string(),
+        })
+        .collect();
+    format!("{}{}{}", &rest[..=open], remapped.join(" "), &rest[close..])
+}
+
+fn rewrite_tag(
+    tag: &str,
+    xml: &str,
+    frames: &mut Vec<Frame>,
+    next_reloc_id: &mut usize,
+) -> Result<String, String> {
     if let Some(after_slash) = tag.strip_prefix("</") {
         let name_len = after_slash
             .find(|c: char| c == '>' || c.is_whitespace())
             .unwrap_or(after_slash.len());
         let qname = &after_slash[..name_len];
-        let renamed = renamed_qname(frames, &[], qname);
-        if let Some(at) = frames.iter().rposition(|frame| frame.qname == qname) {
+        let renamed = if let Some(at) = frames.iter().rposition(|frame| frame.source_qname == qname)
+        {
+            let output_qname = frames[at].output_qname.clone();
             frames.truncate(at);
-        }
+            output_qname
+        } else {
+            renamed_qname(frames, &[], qname)
+        };
         let mut out = String::with_capacity(tag.len());
         out.push_str("</");
         out.push_str(&renamed);
         out.push_str(&after_slash[name_len..]);
-        return out;
+        return Ok(out);
     }
 
     let inner = &tag[1..tag.len() - 1];
@@ -280,8 +366,6 @@ fn rewrite_tag(tag: &str, frames: &mut Vec<Frame>) -> String {
         .unwrap_or(content.len());
     let qname = &content[..name_len];
 
-    // Parse attributes into verbatim segments so renaming a name never
-    // disturbs quoting or spacing elsewhere in the tag.
     let mut attributes: Vec<Attribute<'_>> = Vec::new();
     let mut pos = name_len;
     let bytes = content.as_bytes();
@@ -320,6 +404,9 @@ fn rewrite_tag(tag: &str, frames: &mut Vec<Frame>) -> String {
                 pos = (pos + 1).min(content.len());
             }
         }
+        if name.is_empty() || pos == name_start || pos == ws_start {
+            return Err(format!("malformed DOCX XML attribute in <{qname}>"));
+        }
         attributes.push(Attribute {
             leading_ws: &content[ws_start..name_start],
             name,
@@ -328,48 +415,74 @@ fn rewrite_tag(tag: &str, frames: &mut Vec<Frame>) -> String {
     }
     let tail = &content[pos..];
 
-    let mut own: Vec<(String, String)> = Vec::new();
+    let mut own: Vec<Binding> = Vec::new();
     for attribute in &attributes {
         if attribute.name == "xmlns" {
-            own.push((String::new(), attribute_value(attribute.rest).to_string()));
+            let uri = attribute_value(attribute.rest).to_string();
+            let output_prefix = canonical_prefix(&uri).unwrap_or("").to_string();
+            own.push(Binding {
+                source_prefix: String::new(),
+                uri,
+                output_prefix,
+            });
         } else if let Some(prefix) = attribute.name.strip_prefix("xmlns:") {
-            own.push((
-                prefix.to_string(),
-                attribute_value(attribute.rest).to_string(),
-            ));
+            let uri = attribute_value(attribute.rest).to_string();
+            let output_prefix = if let Some(canon) = canonical_prefix(&uri) {
+                canon.to_string()
+            } else if is_canonical_prefix(prefix) {
+                fresh_relocated_prefix(xml, frames, &own, next_reloc_id)
+            } else {
+                prefix.to_string()
+            };
+            own.push(Binding {
+                source_prefix: prefix.to_string(),
+                uri,
+                output_prefix,
+            });
         }
     }
 
+    let output_qname = renamed_qname(frames, &own, qname);
     let mut out = String::with_capacity(tag.len());
     out.push('<');
-    out.push_str(&renamed_qname(frames, &own, qname));
-    // An element named through the default namespace gains the
-    // canonical prefix above; it also needs the matching declaration,
-    // or the renamed name is an unbound prefix.
+    out.push_str(&output_qname);
+
+    let mut seen_source_names: Vec<&str> = Vec::new();
+    let mut seen_output_xmlns: Vec<String> = Vec::new();
+
     if !qname.contains(':') {
-        if let Some(uri) = lookup(frames, &own, "") {
-            if let Some(canonical) = canonical_prefix(uri) {
+        if let Some(binding) = lookup_binding(frames, &own, "") {
+            if let Some(canonical) = canonical_prefix(&binding.uri) {
                 let declaration = format!("xmlns:{canonical}");
-                if !own.iter().any(|(prefix, _)| prefix == canonical) {
-                    out.push_str(&format!(" {declaration}=\"{uri}\""));
+                if !own
+                    .iter()
+                    .any(|b| !b.source_prefix.is_empty() && b.output_prefix == canonical)
+                {
+                    out.push_str(&format!(" {declaration}=\"{}\"", binding.uri));
+                    seen_output_xmlns.push(declaration);
                 }
             }
         }
     }
-    let mut seen: Vec<String> = Vec::new();
+
     for attribute in &attributes {
         let out_name = renamed_attribute_name(frames, &own, attribute.name);
-        // Two distinct source prefixes bound to one URI would collide
-        // into a duplicate attribute when renamed; the first expanded
-        // name wins. Attributes already duplicated in the source keep
-        // both spellings so the XML parser still rejects them.
-        if out_name != attribute.name && seen.iter().any(|name| name == &out_name) {
+        let is_xmlns = attribute.name == "xmlns" || attribute.name.starts_with("xmlns:");
+        let already_in_source = seen_source_names.contains(&attribute.name);
+        if is_xmlns && !already_in_source && seen_output_xmlns.contains(&out_name) {
             continue;
         }
-        seen.push(out_name.clone());
+        seen_source_names.push(attribute.name);
+        if is_xmlns {
+            seen_output_xmlns.push(out_name.clone());
+        }
         out.push_str(attribute.leading_ws);
         out.push_str(&out_name);
-        out.push_str(attribute.rest);
+        if out_name == "mc:Ignorable" {
+            out.push_str(&rewrite_ignorable_rest(attribute.rest, frames, &own));
+        } else {
+            out.push_str(attribute.rest);
+        }
     }
     out.push_str(tail);
     if self_closing {
@@ -379,27 +492,32 @@ fn rewrite_tag(tag: &str, frames: &mut Vec<Frame>) -> String {
 
     if !self_closing {
         frames.push(Frame {
-            qname: qname.to_string(),
+            source_qname: qname.to_string(),
+            output_qname,
             bindings: own,
         });
     }
-    out
+    Ok(out)
 }
 
-fn renamed_attribute_name(frames: &[Frame], own: &[(String, String)], name: &str) -> String {
+fn renamed_attribute_name(frames: &[Frame], own: &[Binding], name: &str) -> String {
     if name == "xmlns" {
         return name.to_string();
     }
     if let Some(prefix) = name.strip_prefix("xmlns:") {
-        return match lookup(frames, own, prefix).and_then(canonical_prefix) {
-            Some(canonical) => format!("xmlns:{canonical}"),
-            None => name.to_string(),
+        return match lookup_binding(frames, own, prefix) {
+            Some(binding) if !binding.output_prefix.is_empty() => {
+                format!("xmlns:{}", binding.output_prefix)
+            }
+            _ => name.to_string(),
         };
     }
     match name.split_once(':') {
-        Some((prefix, local)) => match lookup(frames, own, prefix).and_then(canonical_prefix) {
-            Some(canonical) => format!("{canonical}:{local}"),
-            None => name.to_string(),
+        Some((prefix, local)) => match lookup_binding(frames, own, prefix) {
+            Some(binding) if !binding.output_prefix.is_empty() => {
+                format!("{}:{local}", binding.output_prefix)
+            }
+            _ => name.to_string(),
         },
         None => name.to_string(),
     }
@@ -412,7 +530,7 @@ mod tests {
     #[test]
     fn renames_prefixes_by_uri_and_leaves_decoys_text_and_comments_alone() {
         let xml = r#"<wml:document xmlns:wml="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:rel="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><!-- <wml:p> --><wml:p><wml:hyperlink rel:id="rId1"><wml:r><wml:t>wml:not-a-tag</wml:t></wml:r></wml:hyperlink><wml:color xmlns:xw="urn:decoy" xw:val="AABBCC" wml:val="112233"/></wml:p></wml:document>"#;
-        let out = normalize_xml_prefixes(xml);
+        let out = normalize_xml_prefixes(xml).unwrap();
         assert!(out.contains("<w:document"), "{out}");
         assert!(out.contains("r:id=\"rId1\""), "{out}");
         assert!(out.contains("xw:val=\"AABBCC\""), "{out}");
@@ -420,7 +538,7 @@ mod tests {
         assert!(out.contains("<!-- <wml:p> -->"), "{out}");
         assert!(out.contains("wml:not-a-tag"), "{out}");
         assert_eq!(
-            normalize_xml_prefixes(&out),
+            normalize_xml_prefixes(&out).unwrap(),
             out,
             "normalization is idempotent"
         );
@@ -429,7 +547,7 @@ mod tests {
     #[test]
     fn default_namespace_gains_the_canonical_prefix() {
         let xml = r#"<document xmlns="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><body><p/></body></document>"#;
-        let out = normalize_xml_prefixes(xml);
+        let out = normalize_xml_prefixes(xml).unwrap();
         assert!(out.contains("<w:document"), "{out}");
         assert!(out.contains("<w:p "), "{out}");
         assert!(out.contains("xmlns:w="), "{out}");
@@ -440,5 +558,34 @@ mod tests {
         let xml = format!("<w:p>{}</w:p>", "<w:hyperlink>".repeat(600));
         let error = validate_nesting_depth(&xml, "word/document.xml").unwrap_err();
         assert!(error.contains("nesting depth"), "{error}");
+    }
+
+    #[test]
+    fn rejects_malformed_attribute_without_looping() {
+        assert!(normalize_xml_prefixes("<w:p//>").is_err());
+        assert!(normalize_xml_prefixes("<w:p / a=\"1\">").is_err());
+    }
+
+    #[test]
+    fn relocates_shadowed_canonical_prefix_and_dedups_alias_declarations() {
+        let xml = format!(
+            r#"<alias:document xmlns:alias="{W_NS}" xmlns:w="urn:ext"><alias:p w:attr="1"><w:ext/></alias:p></alias:document>"#
+        );
+        let out = normalize_xml_prefixes(&xml).unwrap();
+        let doc = roxmltree::Document::parse(&out).unwrap();
+        let root = doc.root_element();
+        assert_eq!(root.tag_name().namespace(), Some(W_NS));
+        let ext = root
+            .descendants()
+            .find(|n| n.tag_name().name() == "ext")
+            .unwrap();
+        assert_eq!(ext.tag_name().namespace(), Some("urn:ext"));
+        assert_eq!(normalize_xml_prefixes(&out).unwrap(), out);
+
+        let dup_alias = format!(
+            r#"<alias:document xmlns:alias="{W_NS}" xmlns:w="{W_NS}"><alias:p/></alias:document>"#
+        );
+        let out_dup = normalize_xml_prefixes(&dup_alias).unwrap();
+        assert!(roxmltree::Document::parse(&out_dup).is_ok(), "{out_dup}");
     }
 }

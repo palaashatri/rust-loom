@@ -29,7 +29,7 @@ fn report_import_warning_error(app: &PresentApp, pending: &PendingPptxImport, st
     app.set_pptx_import_warning_message(
         crate::pptx_import::warning_message_with_error(&pending.warnings, &status).into(),
     );
-    set_status(app, status);
+    crate::set_failure_status(app, status);
 }
 
 pub fn is_table_editing_cell() -> bool {
@@ -218,7 +218,9 @@ pub fn wire(app: &PresentApp, state: &Rc<GuiState>) {
                         refresh(&app, &state);
                         set_status(&app, "Inserted table");
                     }
-                    Err(err) => set_status(&app, format!("Failed to insert table: {err}")),
+                    Err(err) => {
+                        crate::set_failure_status(&app, format!("Failed to insert table: {err}"))
+                    }
                 }
             }
         });
@@ -240,7 +242,9 @@ pub fn wire(app: &PresentApp, state: &Rc<GuiState>) {
                         refresh(&app, &state);
                         set_status(&app, format!("Inserted {r}x{c} table"));
                     }
-                    Err(err) => set_status(&app, format!("Failed to insert table: {err}")),
+                    Err(err) => {
+                        crate::set_failure_status(&app, format!("Failed to insert table: {err}"))
+                    }
                 }
             }
         });
@@ -267,7 +271,7 @@ pub fn wire(app: &PresentApp, state: &Rc<GuiState>) {
                         refresh(&app, &state);
                         set_status(&app, "Inserted chart");
                     }
-                    Err(err) => set_status(&app, format!("Failed to insert chart: {err}")),
+                    Err(err) => crate::set_failure_status(&app, format!("Failed to insert chart: {err}")),
                 }
             }
         });

@@ -98,27 +98,61 @@ fn section_xml(document_xml: &str) -> Result<String, String> {
     let mut reader = Reader::from_str(document_xml);
     let mut found = Vec::new();
     let mut section_start = None;
+    let mut sect_pr_change_depth = 0usize;
+    let mut skip_start: Option<usize> = None;
+    let mut skipped_ranges: Vec<(usize, usize)> = Vec::new();
     loop {
         let before = usize::try_from(reader.buffer_position())
             .map_err(|_| "invalid document XML position".to_string())?;
         match reader.read_event() {
+            Ok(Event::Start(tag)) if tag.name().as_ref() == b"w:sectPrChange" => {
+                if sect_pr_change_depth == 0 && section_start.is_some() {
+                    skip_start = Some(before);
+                }
+                sect_pr_change_depth += 1;
+            }
+            Ok(Event::End(tag)) if tag.name().as_ref() == b"w:sectPrChange" => {
+                if sect_pr_change_depth > 0 {
+                    sect_pr_change_depth -= 1;
+                    if sect_pr_change_depth == 0 {
+                        if let Some(s) = skip_start.take() {
+                            let end = usize::try_from(reader.buffer_position())
+                                .map_err(|_| "invalid document XML position".to_string())?;
+                            skipped_ranges.push((s, end));
+                        }
+                    }
+                }
+            }
             Ok(Event::Start(tag)) if tag.name().as_ref() == b"w:sectPr" => {
-                if section_start.replace(before).is_some() {
+                if sect_pr_change_depth == 0 && section_start.replace(before).is_some() {
                     return Err("nested document section properties are malformed".into());
                 }
             }
             Ok(Event::Empty(tag)) if tag.name().as_ref() == b"w:sectPr" => {
-                let end = usize::try_from(reader.buffer_position())
-                    .map_err(|_| "invalid document XML position".to_string())?;
-                found.push(document_xml[before..end].to_string());
+                if sect_pr_change_depth == 0 {
+                    let end = usize::try_from(reader.buffer_position())
+                        .map_err(|_| "invalid document XML position".to_string())?;
+                    found.push(document_xml[before..end].to_string());
+                }
             }
             Ok(Event::End(tag)) if tag.name().as_ref() == b"w:sectPr" => {
-                let start = section_start
-                    .take()
-                    .ok_or_else(|| "section properties end without a start".to_string())?;
-                let end = usize::try_from(reader.buffer_position())
-                    .map_err(|_| "invalid document XML position".to_string())?;
-                found.push(document_xml[start..end].to_string());
+                if sect_pr_change_depth == 0 {
+                    let start = section_start
+                        .take()
+                        .ok_or_else(|| "section properties end without a start".to_string())?;
+                    let end = usize::try_from(reader.buffer_position())
+                        .map_err(|_| "invalid document XML position".to_string())?;
+                    let mut live = String::with_capacity(end - start);
+                    let mut pos = start;
+                    for (rs, re) in skipped_ranges.drain(..) {
+                        if rs >= pos && re <= end {
+                            live.push_str(&document_xml[pos..rs]);
+                            pos = re;
+                        }
+                    }
+                    live.push_str(&document_xml[pos..end]);
+                    found.push(live);
+                }
             }
             Ok(Event::Eof) => break,
             Ok(_) => {}
