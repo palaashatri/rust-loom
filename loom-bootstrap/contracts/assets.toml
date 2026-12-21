@@ -61,7 +61,7 @@ attribution_required = false
 
 [[allow]]
 glob = "docs/screenshots/*.png"
-origin = "Loom project-generated macOS application screenshot (2026-11-24)"
+origin = "Loom project-generated Windows application screenshot (2026-12-21)"
 license = "Repository project license"
 commercial = true
 redistributable = true
