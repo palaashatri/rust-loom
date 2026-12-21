@@ -36,51 +36,261 @@ const CANONICAL_PREFIXES: [(&str, &str); 3] = [
 /// A part using only canonical prefixes (or none we recognise) is returned
 /// unchanged. Prefixes are assumed declared consistently, as producers do.
 pub(crate) fn normalize_pptx_prefixes(xml: &str) -> Cow<'_, str> {
-    let mut renames: Vec<(String, &'static str)> = Vec::new();
-    let mut cursor = 0usize;
-    while let Some(rel) = xml[cursor..].find("xmlns:") {
-        let after = cursor + rel + "xmlns:".len();
-        let Some(eq_rel) = xml[after..].find('=') else {
-            break;
-        };
-        let prefix = &xml[after..after + eq_rel];
-        let quote_at = after + eq_rel + 1;
-        let Some(&quote) = xml.as_bytes().get(quote_at) else {
-            break;
-        };
-        if quote != b'"' && quote != b'\'' {
-            cursor = quote_at;
-            continue;
-        }
-        let Some(end_rel) = xml[quote_at + 1..].find(quote as char) else {
-            break;
-        };
-        let uri = &xml[quote_at + 1..quote_at + 1 + end_rel];
-        if let Some((_, canonical)) = CANONICAL_PREFIXES.iter().find(|(u, _)| *u == uri) {
-            if prefix != *canonical && !renames.iter().any(|(seen, _)| seen.as_str() == prefix) {
-                renames.push((prefix.to_string(), canonical));
-            }
-        }
-        cursor = quote_at + 1 + end_rel + 1;
-    }
+    let renames = discover_prefix_renames(xml);
     if renames.is_empty() {
         return Cow::Borrowed(xml);
     }
-    let mut out = xml.to_string();
-    for (prefix, canonical) in &renames {
-        out = out.replace(&format!("<{prefix}:"), &format!("<{canonical}:"));
-        out = out.replace(&format!("</{prefix}:"), &format!("</{canonical}:"));
-        for attr in ["id", "embed", "link"] {
-            for ws in [' ', '\t', '\n', '\r'] {
-                out = out.replace(
-                    &format!("{ws}{prefix}:{attr}="),
-                    &format!("{ws}{canonical}:{attr}="),
-                );
+    Cow::Owned(rewrite_pptx_prefixes(xml, &renames))
+}
+
+fn find_special_markup_end(xml: &str, pos: usize) -> Option<usize> {
+    let rest = &xml[pos..];
+    if let Some(after) = rest.strip_prefix("<!--") {
+        after.find("-->").map(|e| pos + 4 + e + 3)
+    } else if let Some(after) = rest.strip_prefix("<![CDATA[") {
+        after.find("]]>").map(|e| pos + 9 + e + 3)
+    } else if let Some(after) = rest.strip_prefix("<?") {
+        after.find("?>").map(|e| pos + 2 + e + 2)
+    } else if let Some(after) = rest.strip_prefix("<!") {
+        after.find('>').map(|e| pos + 2 + e + 1)
+    } else {
+        None
+    }
+}
+
+fn find_tag_close(xml: &str, start: usize) -> Option<usize> {
+    let bytes = xml.as_bytes();
+    let mut i = start;
+    let mut quote: Option<u8> = None;
+    while i < bytes.len() {
+        let b = bytes[i];
+        match quote {
+            Some(q) if b == q => quote = None,
+            Some(_) => {}
+            None if b == b'"' || b == b'\'' => quote = Some(b),
+            None if b == b'>' => return Some(i),
+            None => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+fn discover_prefix_renames(xml: &str) -> Vec<(String, &'static str)> {
+    let mut renames: Vec<(String, &'static str)> = Vec::new();
+    let bytes = xml.as_bytes();
+    let mut i = 0usize;
+    while let Some(rel) = xml[i..].find('<') {
+        let pos = i + rel;
+        if xml[pos..].starts_with("<!--")
+            || xml[pos..].starts_with("<![CDATA[")
+            || xml[pos..].starts_with("<?")
+            || xml[pos..].starts_with("<!")
+        {
+            match find_special_markup_end(xml, pos) {
+                Some(end) => {
+                    i = end;
+                    continue;
+                }
+                None => break,
             }
         }
-        out = out.replace(&format!("xmlns:{prefix}="), &format!("xmlns:{canonical}="));
+        let Some(tag_end) = find_tag_close(xml, pos + 1) else {
+            break;
+        };
+        if bytes.get(pos + 1) == Some(&b'/') {
+            i = tag_end + 1;
+            continue;
+        }
+        let mut cursor = pos + 1;
+        while cursor < tag_end && !bytes[cursor].is_ascii_whitespace() && bytes[cursor] != b'/' {
+            cursor += xml[cursor..].chars().next().map_or(1, char::len_utf8);
+        }
+        while cursor < tag_end {
+            while cursor < tag_end && (bytes[cursor].is_ascii_whitespace() || bytes[cursor] == b'/')
+            {
+                cursor += xml[cursor..].chars().next().map_or(1, char::len_utf8);
+            }
+            if cursor >= tag_end {
+                break;
+            }
+            let name_start = cursor;
+            while cursor < tag_end
+                && !bytes[cursor].is_ascii_whitespace()
+                && bytes[cursor] != b'='
+                && bytes[cursor] != b'/'
+            {
+                cursor += xml[cursor..].chars().next().map_or(1, char::len_utf8);
+            }
+            let attr_name = &xml[name_start..cursor];
+            while cursor < tag_end && bytes[cursor].is_ascii_whitespace() {
+                cursor += xml[cursor..].chars().next().map_or(1, char::len_utf8);
+            }
+            if cursor < tag_end && bytes[cursor] == b'=' {
+                cursor += xml[cursor..].chars().next().map_or(1, char::len_utf8);
+                while cursor < tag_end && bytes[cursor].is_ascii_whitespace() {
+                    cursor += xml[cursor..].chars().next().map_or(1, char::len_utf8);
+                }
+                if cursor < tag_end && (bytes[cursor] == b'"' || bytes[cursor] == b'\'') {
+                    let q = bytes[cursor];
+                    let val_start = cursor + 1;
+                    if let Some(rel_end) = xml[val_start..tag_end].find(q as char) {
+                        let uri = &xml[val_start..val_start + rel_end];
+                        if let Some(prefix) = attr_name.strip_prefix("xmlns:") {
+                            if !prefix.is_empty() {
+                                if let Some((_, canonical)) =
+                                    CANONICAL_PREFIXES.iter().find(|(u, _)| *u == uri)
+                                {
+                                    if prefix != *canonical
+                                        && !renames.iter().any(|(seen, _)| seen.as_str() == prefix)
+                                    {
+                                        renames.push((prefix.to_string(), canonical));
+                                    }
+                                }
+                            }
+                        }
+                        cursor = val_start + rel_end + 1;
+                        continue;
+                    }
+                }
+            }
+            cursor += xml[cursor..].chars().next().map_or(1, char::len_utf8);
+        }
+        i = tag_end + 1;
     }
-    Cow::Owned(out)
+    renames
+}
+
+fn rewrite_qname<'a>(
+    qname: &'a str,
+    renames: &[(String, &'static str)],
+) -> Option<(&'static str, &'a str)> {
+    let (prefix, local) = qname.split_once(':')?;
+    let (_, canonical) = renames.iter().find(|(p, _)| p.as_str() == prefix)?;
+    Some((*canonical, local))
+}
+
+fn rewrite_pptx_prefixes(xml: &str, renames: &[(String, &'static str)]) -> String {
+    let mut out = String::with_capacity(xml.len());
+    let bytes = xml.as_bytes();
+    let mut i = 0usize;
+    while let Some(rel) = xml[i..].find('<') {
+        let pos = i + rel;
+        out.push_str(&xml[i..pos]);
+        if xml[pos..].starts_with("<!--")
+            || xml[pos..].starts_with("<![CDATA[")
+            || xml[pos..].starts_with("<?")
+            || xml[pos..].starts_with("<!")
+        {
+            match find_special_markup_end(xml, pos) {
+                Some(end) => {
+                    out.push_str(&xml[pos..end]);
+                    i = end;
+                    continue;
+                }
+                None => {
+                    out.push_str(&xml[pos..]);
+                    return out;
+                }
+            }
+        }
+        let Some(tag_end) = find_tag_close(xml, pos + 1) else {
+            out.push_str(&xml[pos..]);
+            return out;
+        };
+        if bytes.get(pos + 1) == Some(&b'/') {
+            out.push_str("</");
+            let mut cursor = pos + 2;
+            let name_start = cursor;
+            while cursor < tag_end && !bytes[cursor].is_ascii_whitespace() {
+                cursor += xml[cursor..].chars().next().map_or(1, char::len_utf8);
+            }
+            let qname = &xml[name_start..cursor];
+            if let Some((canonical, local)) = rewrite_qname(qname, renames) {
+                out.push_str(canonical);
+                out.push(':');
+                out.push_str(local);
+            } else {
+                out.push_str(qname);
+            }
+            out.push_str(&xml[cursor..=tag_end]);
+            i = tag_end + 1;
+            continue;
+        }
+        out.push('<');
+        let mut cursor = pos + 1;
+        let name_start = cursor;
+        while cursor < tag_end && !bytes[cursor].is_ascii_whitespace() && bytes[cursor] != b'/' {
+            cursor += xml[cursor..].chars().next().map_or(1, char::len_utf8);
+        }
+        let qname = &xml[name_start..cursor];
+        if let Some((canonical, local)) = rewrite_qname(qname, renames) {
+            out.push_str(canonical);
+            out.push(':');
+            out.push_str(local);
+        } else {
+            out.push_str(qname);
+        }
+        while cursor < tag_end {
+            let ws_start = cursor;
+            while cursor < tag_end && (bytes[cursor].is_ascii_whitespace() || bytes[cursor] == b'/')
+            {
+                cursor += xml[cursor..].chars().next().map_or(1, char::len_utf8);
+            }
+            out.push_str(&xml[ws_start..cursor]);
+            if cursor >= tag_end {
+                break;
+            }
+            let attr_start = cursor;
+            while cursor < tag_end
+                && !bytes[cursor].is_ascii_whitespace()
+                && bytes[cursor] != b'='
+                && bytes[cursor] != b'/'
+            {
+                cursor += xml[cursor..].chars().next().map_or(1, char::len_utf8);
+            }
+            let attr_name = &xml[attr_start..cursor];
+            if let Some(prefix) = attr_name.strip_prefix("xmlns:") {
+                if let Some((_, canonical)) = renames.iter().find(|(p, _)| p.as_str() == prefix) {
+                    out.push_str("xmlns:");
+                    out.push_str(canonical);
+                } else {
+                    out.push_str(attr_name);
+                }
+            } else if let Some((canonical, local)) = rewrite_qname(attr_name, renames) {
+                out.push_str(canonical);
+                out.push(':');
+                out.push_str(local);
+            } else {
+                out.push_str(attr_name);
+            }
+            let eq_start = cursor;
+            while cursor < tag_end && bytes[cursor].is_ascii_whitespace() {
+                cursor += xml[cursor..].chars().next().map_or(1, char::len_utf8);
+            }
+            if cursor < tag_end && bytes[cursor] == b'=' {
+                cursor += xml[cursor..].chars().next().map_or(1, char::len_utf8);
+                while cursor < tag_end && bytes[cursor].is_ascii_whitespace() {
+                    cursor += xml[cursor..].chars().next().map_or(1, char::len_utf8);
+                }
+                if cursor < tag_end && (bytes[cursor] == b'"' || bytes[cursor] == b'\'') {
+                    let q = bytes[cursor];
+                    let val_start = cursor + 1;
+                    if let Some(rel_end) = xml[val_start..tag_end].find(q as char) {
+                        let val_end = val_start + rel_end + 1;
+                        out.push_str(&xml[eq_start..val_end]);
+                        cursor = val_end;
+                        continue;
+                    }
+                }
+            }
+            out.push_str(&xml[eq_start..cursor]);
+        }
+        out.push('>');
+        i = tag_end + 1;
+    }
+    out.push_str(&xml[i..]);
+    out
 }
 
 /// Unescapes XML entities, including decimal and hexadecimal character
@@ -93,11 +303,19 @@ pub(crate) fn xml_unescape(value: &str) -> String {
     while let Some(amp) = rest.find('&') {
         out.push_str(&rest[..amp]);
         let tail = &rest[amp..];
-        let Some(end) = tail.find(';') else {
-            out.push('&');
-            rest = &tail[1..];
-            continue;
+        let Some(rel) = tail.as_bytes()[1..]
+            .iter()
+            .position(|&b| b == b';' || b == b'&')
+        else {
+            out.push_str(tail);
+            return out;
         };
+        let end = 1 + rel;
+        if tail.as_bytes()[end] == b'&' {
+            out.push_str(&tail[..end]);
+            rest = &tail[end..];
+            continue;
+        }
         let entity = &tail[1..end];
         let decoded = match entity {
             "lt" => Some('<'),
@@ -116,15 +334,10 @@ pub(crate) fn xml_unescape(value: &str) -> String {
             _ => None,
         };
         match decoded {
-            Some(ch) => {
-                out.push(ch);
-                rest = &tail[end + 1..];
-            }
-            None => {
-                out.push('&');
-                rest = &tail[1..];
-            }
+            Some(ch) => out.push(ch),
+            None => out.push_str(&tail[..=end]),
         }
+        rest = &tail[end + 1..];
     }
     out.push_str(rest);
     out
@@ -244,13 +457,27 @@ pub(crate) fn layout_placeholder_geometry(
                     .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
             })
         {
+            let layout_keys: Vec<PlaceholderKey> = geometry.keys().cloned().collect();
             for (key, value) in parse_placeholder_geometry(&master_path) {
-                geometry.entry(key).or_insert(value);
+                let shadowed = layout_keys.contains(&key)
+                    || title_alias_key(&key).is_some_and(|alias| layout_keys.contains(&alias));
+                if !shadowed {
+                    geometry.entry(key).or_insert(value);
+                }
             }
         }
     }
     cache.insert(layout_path, geometry.clone());
     geometry
+}
+
+fn title_alias_key(key: &PlaceholderKey) -> Option<PlaceholderKey> {
+    let alias = match key.0.as_str() {
+        "ctrTitle" => "title",
+        "title" => "ctrTitle",
+        _ => return None,
+    };
+    Some((alias.to_string(), key.1))
 }
 
 /// The layout/master box for a slide placeholder, if either part describes it.
@@ -261,12 +488,7 @@ pub(crate) fn layout_box_for(
     if let Some(found) = geometry.get(key) {
         return Some(*found);
     }
-    let alias = match key.0.as_str() {
-        "ctrTitle" => "title",
-        "title" => "ctrTitle",
-        other => other,
-    };
-    geometry.get(&(alias.to_string(), key.1)).copied()
+    title_alias_key(key).and_then(|alias| geometry.get(&alias).copied())
 }
 
 /// Layout paragraph alignments cache, keyed first by layout path, then placeholder.
@@ -300,17 +522,23 @@ fn first_algn(xml: &str) -> Option<TextAlign> {
 /// no alignment of their own and inherit this (a title slide's subtitle is
 /// centred by its layout, #137).
 fn placeholder_alignment(sp_xml: &str) -> Option<TextAlign> {
-    if let Some(pos) = find_tag_start(sp_xml, "a:lstStyle") {
-        let end = sp_xml[pos..]
-            .find("</a:lstStyle>")
-            .map_or(sp_xml.len(), |e| pos + e);
-        if let Some(align) = first_algn(&sp_xml[pos..end]) {
+    if let Some(pos) = find_tag_start(sp_xml, "a:pPr") {
+        let tag_end = sp_xml[pos..].find('>').map_or(sp_xml.len(), |e| pos + e);
+        if let Some(align) =
+            extract_attr(&sp_xml[pos..tag_end], "algn").and_then(|v| align_from_value(&v))
+        {
             return Some(align);
         }
     }
-    let pos = find_tag_start(sp_xml, "a:pPr")?;
+    let pos = find_tag_start(sp_xml, "a:lstStyle")?;
     let tag_end = sp_xml[pos..].find('>').map_or(sp_xml.len(), |e| pos + e);
-    extract_attr(&sp_xml[pos..tag_end], "algn").and_then(|v| align_from_value(&v))
+    if sp_xml[pos..=tag_end.min(sp_xml.len().saturating_sub(1))].ends_with("/>") {
+        return None;
+    }
+    let end = sp_xml[pos..]
+        .find("</a:lstStyle>")
+        .map_or(sp_xml.len(), |e| pos + e);
+    first_algn(&sp_xml[pos..end])
 }
 
 /// Placeholder alignments keyed by (type, idx), from a layout or master part.
@@ -375,8 +603,13 @@ pub(crate) fn layout_placeholder_alignments(
                     .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
             })
         {
+            let layout_keys: Vec<PlaceholderKey> = alignments.keys().cloned().collect();
             for (key, value) in parse_placeholder_alignments(&master_path) {
-                alignments.entry(key).or_insert(value);
+                let shadowed = layout_keys.contains(&key)
+                    || title_alias_key(&key).is_some_and(|alias| layout_keys.contains(&alias));
+                if !shadowed {
+                    alignments.entry(key).or_insert(value);
+                }
             }
         }
     }
@@ -393,12 +626,7 @@ pub(crate) fn inherited_alignment(
     if let Some(found) = alignments.get(key) {
         return Some(*found);
     }
-    let alias = match key.0.as_str() {
-        "ctrTitle" => "title",
-        "title" => "ctrTitle",
-        other => other,
-    };
-    alignments.get(&(alias.to_string(), key.1)).copied()
+    title_alias_key(key).and_then(|alias| alignments.get(&alias).copied())
 }
 
 #[cfg(test)]
@@ -467,5 +695,97 @@ mod normalize_tests {
             inherited_alignment(&alignments, &("title".to_string(), 0)),
             None
         );
+    }
+
+    #[test]
+    fn swapped_prefixes_and_text_nodes_are_preserved() {
+        let swapped = "<a:sld xmlns:a=\"http://schemas.openxmlformats.org/presentationml/2006/main\" \
+            xmlns:p=\"http://schemas.openxmlformats.org/drawingml/2006/main\" \
+            xmlns:rel=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">\
+            <a:sp name=\"a:id=1\"><p:txBody><p:p><p:r><p:t>use rel:id=example &lt;a:sp&gt;</p:t></p:r></p:p></p:txBody></a:sp>\
+            <!-- rel:embed=1 --><p:blip rel:embed=\"rId2\"/></a:sld>";
+        let normalized = normalize_pptx_prefixes(swapped);
+        assert!(
+            normalized.contains("<p:sp name=\"a:id=1\">"),
+            "{normalized}"
+        );
+        assert!(normalized.contains("</p:sp>"), "{normalized}");
+        assert!(
+            normalized.contains("<a:t>use rel:id=example &lt;a:sp&gt;</a:t>"),
+            "{normalized}"
+        );
+        assert!(normalized.contains("<!-- rel:embed=1 -->"), "{normalized}");
+        assert!(
+            normalized.contains("<a:blip r:embed=\"rId2\"/>"),
+            "{normalized}"
+        );
+    }
+
+    #[test]
+    fn paragraph_alignment_overrides_list_style_default() {
+        let layout =
+            "<p:sldLayout xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\" \
+            xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><p:cSld><p:spTree>\
+            <p:sp><p:nvSpPr><p:nvPr><p:ph type=\"subTitle\" idx=\"1\"/></p:nvPr></p:nvSpPr>\
+            <p:txBody><a:lstStyle><a:lvl1pPr algn=\"l\"/></a:lstStyle>\
+            <a:p><a:pPr algn=\"ctr\"/><a:r><a:t>Centered</a:t></a:r></a:p></p:txBody></p:sp>\
+            </p:spTree></p:cSld></p:sldLayout>";
+        let alignments = parse_placeholder_alignments(layout);
+        assert_eq!(
+            inherited_alignment(&alignments, &("subTitle".to_string(), 1)),
+            Some(TextAlign::Center)
+        );
+    }
+
+    #[test]
+    fn layout_title_alias_takes_priority_over_master_fallback() {
+        use super::{layout_placeholder_alignments, LayoutAlignmentCache};
+        use loom_package::PackageArchive;
+
+        let mut archive = PackageArchive::new();
+        archive
+            .add(
+                "ppt/slideLayouts/_rels/slideLayout1.xml.rels",
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="../slideMasters/slideMaster1.xml"/></Relationships>"#.to_vec(),
+            )
+            .unwrap();
+        archive
+            .add(
+                "ppt/slideLayouts/slideLayout1.xml",
+                br#"<p:sldLayout xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:nvPr><p:ph type="ctrTitle"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:pPr algn="ctr"/></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sldLayout>"#.to_vec(),
+            )
+            .unwrap();
+        archive
+            .add(
+                "ppt/slideMasters/slideMaster1.xml",
+                br#"<p:sldMaster xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:pPr algn="r"/></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sldMaster>"#.to_vec(),
+            )
+            .unwrap();
+
+        let mut slide_rels = std::collections::BTreeMap::new();
+        slide_rels.insert(
+            "rId1".to_string(),
+            (
+                "ppt/slideLayouts/slideLayout1.xml".to_string(),
+                "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout"
+                    .to_string(),
+            ),
+        );
+        let mut cache = LayoutAlignmentCache::new();
+        let alignments = layout_placeholder_alignments(&archive, &slide_rels, &mut cache);
+        assert_eq!(
+            inherited_alignment(&alignments, &("title".to_string(), 0)),
+            Some(TextAlign::Center)
+        );
+    }
+
+    #[test]
+    fn xml_unescape_handles_malformed_ampersands_linearly() {
+        use super::xml_unescape;
+        let amps = "&".repeat(100_000);
+        assert_eq!(xml_unescape(&amps), amps);
+        let amps_semi = format!("{amps};");
+        assert_eq!(xml_unescape(&amps_semi), amps_semi);
+        assert_eq!(xml_unescape("&bad&amp;"), "&bad&");
     }
 }

@@ -71,6 +71,9 @@ pub struct ElementStyle {
     /// Background fill as `#RRGGBB`; `None` follows the element type.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fill: Option<String>,
+    /// Explicit `<a:noFill/>` so filled shape types stay transparent.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub no_fill: bool,
     /// `None` follows the element type (titles are centred).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub align: Option<TextAlign>,
@@ -422,6 +425,7 @@ mod tests {
             strikethrough: false,
             color: Some("#1565C0".into()),
             fill: Some("#E65100".into()),
+            no_fill: false,
             align: Some(TextAlign::Right),
             vertical_anchor: VerticalAnchor::Bottom,
             font_family: Some("Aptos".into()),

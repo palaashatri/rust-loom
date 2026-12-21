@@ -612,11 +612,15 @@ fn element_shape(id: u32, element: &SlideElement, background: &str, title_ph: bo
         .font_family
         .as_deref()
         .and_then(|family| crate::normalize_font_family(family).ok());
-    let fill = style
-        .fill
-        .as_deref()
-        .map(|color| hex_color(color, fill.unwrap_or(RECT_FILL)))
-        .or(fill.map(str::to_string));
+    let fill = if style.no_fill {
+        None
+    } else {
+        style
+            .fill
+            .as_deref()
+            .map(|color| hex_color(color, fill.unwrap_or(RECT_FILL)))
+            .or(fill.map(str::to_string))
+    };
     let fill_xml = match &fill {
         Some(color) => format!("<a:solidFill><a:srgbClr val=\"{color}\"/></a:solidFill>"),
         None => "<a:noFill/>".to_string(),

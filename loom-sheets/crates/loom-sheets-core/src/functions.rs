@@ -314,7 +314,9 @@ pub(crate) fn countif_histogram_count(
     if op != "=" || operand.contains(['*', '?', '~']) {
         return None;
     }
-    let crate::Expr::Range { start, end } = range_expr else {
+    let (crate::Expr::Range { start, end } | crate::Expr::IndirectRange { start, end }) =
+        range_expr
+    else {
         return None;
     };
     let (start, end) = (*start, *end);
@@ -418,7 +420,9 @@ fn eval_sumif_fn(
             return Some(value);
         }
     }
-    if let crate::Expr::Range { start, end } = &raw_args[0] {
+    if let crate::Expr::Range { start, end } | crate::Expr::IndirectRange { start, end } =
+        &raw_args[0]
+    {
         if crate::eval_context::range_area(*start, *end)
             > crate::eval_context::MAX_DENSE_RANGE_CELLS
         {
@@ -427,7 +431,10 @@ fn eval_sumif_fn(
             // and resized to the criteria shape, as Excel does.
             let sum_origin = match raw_args.get(2) {
                 None => Some(*start),
-                Some(crate::Expr::Range { start: s, .. }) => Some(*s),
+                Some(
+                    crate::Expr::Range { start: s, .. }
+                    | crate::Expr::IndirectRange { start: s, .. },
+                ) => Some(*s),
                 Some(crate::Expr::Cell(c)) => Some(*c),
                 Some(_) => None,
             };
@@ -533,7 +540,24 @@ fn eval_sumif_fn(
     // without materializing the range twice (cells + clone + mask).
     if name == "COUNTIF" && raw_args.len() == 2 {
         match &raw_args[0] {
-            crate::Expr::Range { start, end } => {
+            crate::Expr::Range { start, end } | crate::Expr::IndirectRange { start, end } => {
+                if let Some(occupied) = crate::eval_context::occupied_in_range(*start, *end) {
+                    if crate::eval_context::consume_ops(occupied.len()).is_err() {
+                        return Some(Value::Error(CalcError::Num));
+                    }
+                    let mut count = occupied
+                        .iter()
+                        .filter(|&&cell| criteria_matches(&lookup(cell), &criteria_text))
+                        .count() as u64;
+                    if criteria_matches(&Value::Empty, &criteria_text) {
+                        let rows = (start.row.max(end.row) - start.row.min(end.row)) as u64 + 1;
+                        let cols = (start.col.max(end.col) - start.col.min(end.col)) as u64 + 1;
+                        let area_u64 = rows.saturating_mul(cols);
+                        count =
+                            count.saturating_add(area_u64.saturating_sub(occupied.len() as u64));
+                    }
+                    return Some(Value::Number(count as f64));
+                }
                 let area = crate::eval_context::range_area(*start, *end);
                 if area > crate::eval_context::MAX_DENSE_RANGE_CELLS {
                     return Some(Value::Error(CalcError::Num));
@@ -568,7 +592,10 @@ fn eval_sumif_fn(
     let sum_cells = if raw_args.len() == 3 {
         match (&raw_args[0], expand_cells(&raw_args[2])) {
             (_, Some(cells)) if cells.len() == range_cells.len() => cells,
-            (crate::Expr::Range { start, end }, Some(cells)) if !cells.is_empty() => {
+            (
+                crate::Expr::Range { start, end } | crate::Expr::IndirectRange { start, end },
+                Some(cells),
+            ) if !cells.is_empty() => {
                 let top = cells
                     .iter()
                     .map(|c| (c.row, c.col))
@@ -650,8 +677,12 @@ fn eval_textjoin_fn(raw_args: &[crate::Expr], lookup: &dyn Fn(CellRef) -> Value)
     if raw_args.len() < 3 {
         return Some(Value::Error(CalcError::Value));
     }
-    let delimiter = eval_expr(&raw_args[0], lookup).display();
+    let delimiter = match eval_expr(&raw_args[0], lookup) {
+        Value::Error(e) => return Some(Value::Error(e)),
+        other => other.display(),
+    };
     let ignore_empty = match eval_expr(&raw_args[1], lookup) {
+        Value::Error(e) => return Some(Value::Error(e)),
         Value::Bool(b) => b,
         Value::Number(n) => n != 0.0,
         Value::Empty => false,
@@ -684,7 +715,7 @@ fn eval_textjoin_fn(raw_args: &[crate::Expr], lookup: &dyn Fn(CellRef) -> Value)
         };
     for arg in &raw_args[2..] {
         match arg {
-            crate::Expr::Range { start, end } => {
+            crate::Expr::Range { start, end } | crate::Expr::IndirectRange { start, end } => {
                 let (min_row, max_row) = (start.row.min(end.row), start.row.max(end.row));
                 let (min_col, max_col) = (start.col.min(end.col), start.col.max(end.col));
                 if ignore_empty || delimiter.is_empty() {
@@ -751,6 +782,25 @@ fn eval_textjoin_fn(raw_args: &[crate::Expr], lookup: &dyn Fn(CellRef) -> Value)
                     if area > 1
                         && (area - 1) * (delimiter_chars as u128).min(cap as u128 + 1) > cap as u128
                     {
+                        if let Some(occupied) = crate::eval_context::occupied_in_range(*start, *end)
+                        {
+                            if crate::eval_context::consume_ops(occupied.len()).is_err() {
+                                return Some(Value::Error(CalcError::Num));
+                            }
+                            for cell in occupied {
+                                if let Value::Error(e) = lookup(cell) {
+                                    return Some(Value::Error(e));
+                                }
+                            }
+                        } else if area <= crate::eval_context::MAX_DENSE_RANGE_CELLS as u128 {
+                            for row in min_row..=max_row {
+                                for col in min_col..=max_col {
+                                    if let Value::Error(e) = lookup(CellRef { row, col }) {
+                                        return Some(Value::Error(e));
+                                    }
+                                }
+                            }
+                        }
                         return Some(Value::Error(CalcError::Value));
                     }
                     if crate::eval_context::consume_ops(area as usize).is_err() {
@@ -1079,7 +1129,7 @@ fn eval_filter_fn(raw_args: &[crate::Expr], lookup: &dyn Fn(CellRef) -> Value) -
 /// Cell coordinates of a Range or single-Cell argument, in row-major order.
 pub(crate) fn expand_cells(expr: &crate::Expr) -> Option<Vec<CellRef>> {
     match expr {
-        crate::Expr::Range { start, end } => {
+        crate::Expr::Range { start, end } | crate::Expr::IndirectRange { start, end } => {
             let area = crate::eval_context::range_area(*start, *end);
             if area > crate::eval_context::MAX_DENSE_RANGE_CELLS {
                 return None;
@@ -1222,7 +1272,7 @@ fn to_matrix(
     lookup: &dyn Fn(CellRef) -> Value,
 ) -> (Vec<Vec<Value>>, usize, usize) {
     match arg {
-        crate::Expr::Range { start, end } => {
+        crate::Expr::Range { start, end } | crate::Expr::IndirectRange { start, end } => {
             let area = crate::eval_context::range_area(*start, *end);
             if area > crate::eval_context::MAX_DENSE_RANGE_CELLS {
                 return (vec![vec![Value::Error(CalcError::Num)]], 1, 1);

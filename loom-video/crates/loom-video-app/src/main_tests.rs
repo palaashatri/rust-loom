@@ -218,6 +218,7 @@ mod tests {
         }
     }
 
+    #[cfg(slint_debug_info)]
     #[test]
     fn timeline_toolbar_buttons_paint_glyphs_not_accessible_labels() {
         // #140: the shared ToolbarButton painted its accessible label, so

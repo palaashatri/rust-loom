@@ -109,7 +109,7 @@ pub(crate) fn register_cell_edit_action(
                         project_current(&app, &state);
                         sync_menu_state(&menu_service, &app, &state);
                         match submitted {
-                            Ok(()) => {
+                            Ok(_durability) => {
                                 state.last_queued_worker_revision.set(revision);
                                 state.pending_cell_commit.set(Some((revision, cell)));
                                 app.set_formula_feedback("Calculating…".into());

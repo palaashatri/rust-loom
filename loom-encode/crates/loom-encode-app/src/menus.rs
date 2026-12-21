@@ -39,6 +39,8 @@ pub(crate) const SUPPORTED_COMMANDS: &[&str] = &[
     "edit.redo",
     "app.palette",
     "app.quit",
+    "help.shortcuts",
+    "help.about",
     "queue.add_job",
     "queue.remove_job",
     "queue.start",
@@ -53,7 +55,11 @@ pub(crate) fn dispatch_encode_command(app: &EncodeApp, id: &str) -> bool {
         "file.save_as" => app.invoke_save_as_queue(),
         "edit.undo" => app.invoke_undo(),
         "edit.redo" => app.invoke_redo(),
-        "app.palette" => app.invoke_open_palette(),
+        "app.palette" | "help.shortcuts" => app.invoke_open_palette(),
+        "help.about" => {
+            app.set_about_version(env!("CARGO_PKG_VERSION").into());
+            app.set_about_open(true);
+        }
         "queue.add_job" => app.invoke_add_job(),
         "queue.remove_job" => app.invoke_remove_job(),
         "queue.start" => app.invoke_start_queue(),
@@ -123,7 +129,7 @@ pub(crate) fn wire_close_guard(app: &EncodeApp, state: &Arc<AppState>) {
 /// The standard Encode menu bar shared by the interactive and journey
 /// entry points.
 pub(crate) fn standard_menu_bar() -> loom_desktop::MenuBar {
-    build_standard_menu_bar(
+    let mut menu_bar = build_standard_menu_bar(
         "Loom Encode",
         vec![],
         vec![],
@@ -145,7 +151,24 @@ pub(crate) fn standard_menu_bar() -> loom_desktop::MenuBar {
                 MenuItem::action("queue.cancel", "Cancel Queue"),
             ],
         )],
-    )
+    );
+    if let Some(help) = menu_bar.menus.iter_mut().find(|m| m.title == "Help") {
+        if let Some(item) = help
+            .items
+            .iter_mut()
+            .find(|i| i.id() == Some("help.shortcuts"))
+        {
+            *item = MenuItem::action_with_shortcut(
+                "help.shortcuts",
+                "Keyboard Shortcuts",
+                MenuShortcut::primary_shift("P"),
+            );
+        }
+        help.items.push(MenuItem::Separator);
+        help.items
+            .push(MenuItem::action("help.about", "About Loom Encode"));
+    }
+    menu_bar
 }
 
 /// Build and install the standard menu bar, register the action sink,

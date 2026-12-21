@@ -9,8 +9,8 @@ use loom_desktop::{FileFilter, NativeMenuBar, OpenFileRequest, SaveFileRequest};
 use slint::{ComponentHandle, SharedString};
 
 use crate::{
-    document_content_equal, document_is_dirty, file_title, recovery, set_recovery_notice,
-    DocxSaveWarningState, GuiState, WriterApp, WriterDocument,
+    document_content_equal, document_is_dirty, file_title, recovery, DocxSaveWarningState,
+    GuiState, WriterApp, WriterDocument,
 };
 
 const SAVE_FILENAME: &str = "loom-writer-document.docx";
@@ -503,7 +503,7 @@ fn write_and_commit(
     let checkpoint_result = recovery::checkpoint_document(&document, Some(path.as_path()));
     *state.last_saved.borrow_mut() = document;
     crate::start_hub::record_recent_document(&path);
-    set_recovery_notice(None);
+    crate::status_notice::set_recovery_notice(None);
     file_title::sync(app, state);
     app.set_document_dirty(document_is_dirty(state));
     let toast_intent = if checkpoint_result.is_ok() {

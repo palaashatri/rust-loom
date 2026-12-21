@@ -285,7 +285,7 @@ fn lex(input: &str) -> Result<Vec<Token>, CalcError> {
                 let word_end = scan_name_end(input, letters_start);
                 if word_end > i {
                     let word = &input[letters_start..word_end];
-                    if input[word_end..].starts_with('!') {
+                    if input[word_end..].trim_start().starts_with('!') {
                         // Sheet qualifier: keep the name as written; lookups
                         // lower-case it (see the workbook name map).
                         tokens.push(Token::Ident(word.to_string()));
@@ -326,6 +326,8 @@ fn lex(input: &str) -> Result<Vec<Token>, CalcError> {
                     } else {
                         return Err(CalcError::Name);
                     }
+                } else if input[i..].trim_start().starts_with('!') {
+                    tokens.push(Token::Ident(letters.to_string()));
                 } else {
                     tokens.push(Token::Ident(letters.to_ascii_uppercase()));
                 }
@@ -339,7 +341,7 @@ fn lex(input: &str) -> Result<Vec<Token>, CalcError> {
                     return Err(CalcError::Parse);
                 }
                 let word = &input[i..word_end];
-                if input[word_end..].starts_with('!') {
+                if input[word_end..].trim_start().starts_with('!') {
                     tokens.push(Token::Ident(word.to_string()));
                 } else {
                     tokens.push(Token::Ident(word.to_uppercase()));
@@ -412,6 +414,12 @@ pub(crate) enum Expr {
         args: Vec<Expr>,
     },
     Range {
+        start: CellRef,
+        end: CellRef,
+    },
+    /// Local range resolved from `INDIRECT(...)` — preserves dense array spill
+    /// semantics while keeping dependency edges intact.
+    IndirectRange {
         start: CellRef,
         end: CellRef,
     },

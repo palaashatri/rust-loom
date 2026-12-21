@@ -116,7 +116,7 @@ pub(crate) fn prepare_to_close(app: &PresentApp) -> bool {
             let message = format!(
                 "Could not close because recovery cleanup failed: {error}. The window remains open. Use Retry or Save As to preserve the current presentation, then close again."
             );
-            crate::set_status(app, message.clone());
+            crate::set_failure_status(app, message.clone());
             crate::recovery_deferred::report_checkpoint_failure(app, message);
             false
         }
@@ -153,12 +153,12 @@ pub(crate) fn clear_recovery_before_replacement(app: &PresentApp, state: &GuiSta
                     let message = format!(
                         "Could not reset recovery data: {error}. The current presentation could not be saved to recovery: {preserve_error}. Use Retry or Save As to preserve it, then reissue the replacement."
                     );
-                    crate::set_status(app, message.clone());
+                    crate::set_failure_status(app, message.clone());
                     crate::recovery_deferred::report_checkpoint_failure(app, message.clone());
                     return false;
                 }
             };
-            crate::set_status(app, message);
+            crate::set_failure_status(app, message);
             false
         }
     }

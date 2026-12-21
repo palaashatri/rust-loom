@@ -1,7 +1,7 @@
 use loom_sheets_core::{
     CellRef, ColorScaleRule, ConditionalVisualContext, DataBarRule, Sheet, Value,
 };
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
 type VisualCacheEntry = (
@@ -12,6 +12,15 @@ type VisualCacheEntry = (
     Rc<ConditionalVisualContext>,
 );
 
+type FittedColsEntry = (
+    usize,
+    Rc<HashMap<CellRef, Value>>,
+    usize,
+    BTreeMap<u32, f32>,
+    BTreeSet<u32>,
+    Rc<BTreeMap<u32, f32>>,
+);
+
 /// Calculated values for the active tab. Navigation can reuse them until an
 /// edit tells the app to calculate again.
 #[derive(Default)]
@@ -20,6 +29,7 @@ pub(crate) struct EvaluationCache {
     values: Option<Rc<HashMap<CellRef, Value>>>,
     #[allow(dead_code)]
     visuals: Option<VisualCacheEntry>,
+    fitted_cols: Option<FittedColsEntry>,
 }
 
 impl EvaluationCache {
@@ -43,6 +53,7 @@ impl EvaluationCache {
         let values = Rc::new(values);
         self.active_sheet = Some(active_sheet);
         self.values = Some(Rc::clone(&values));
+        self.fitted_cols = None;
         values
     }
 
@@ -69,6 +80,7 @@ impl EvaluationCache {
         let values = Rc::new(calculate());
         self.active_sheet = Some(active_sheet);
         self.values = Some(Rc::clone(&values));
+        self.fitted_cols = None;
         values
     }
 
@@ -98,5 +110,40 @@ impl EvaluationCache {
             Rc::clone(&ctx),
         ));
         ctx
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn fitted_cols_for(
+        &mut self,
+        active_sheet: usize,
+        sheet: &Sheet,
+        values: &Rc<HashMap<CellRef, Value>>,
+        compute: impl FnOnce() -> BTreeMap<u32, f32>,
+    ) -> Rc<BTreeMap<u32, f32>> {
+        if sheet.styles.is_empty() {
+            return Rc::new(BTreeMap::new());
+        }
+        if let Some((s_idx, cached_vals, styles_len, col_widths, hidden_cols, cols)) =
+            &self.fitted_cols
+        {
+            if *s_idx == active_sheet
+                && Rc::ptr_eq(cached_vals, values)
+                && *styles_len == sheet.styles.len()
+                && *col_widths == sheet.col_widths
+                && *hidden_cols == sheet.hidden_cols
+            {
+                return Rc::clone(cols);
+            }
+        }
+        let cols = Rc::new(compute());
+        self.fitted_cols = Some((
+            active_sheet,
+            Rc::clone(values),
+            sheet.styles.len(),
+            sheet.col_widths.clone(),
+            sheet.hidden_cols.clone(),
+            Rc::clone(&cols),
+        ));
+        cols
     }
 }

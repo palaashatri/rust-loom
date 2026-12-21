@@ -847,3 +847,70 @@ fn generated_wav_fixture_imports_decodes_and_reports_missing_truthfully() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[cfg(test)]
+mod wave_e_tests {
+    use super::*;
+    use loom_desktop::{MenuBarService as _, NativeMenuBar};
+
+    #[test]
+    fn studio_help_menu_is_enabled_and_projected_into_local_menu() {
+        let mut bar = crate::menus::standard_menu_bar();
+        bar.disable_items_except(crate::menus::SUPPORTED_COMMANDS.iter().copied());
+        let help = bar
+            .menus
+            .iter()
+            .find(|m| m.title == "Help")
+            .expect("Help menu");
+        assert!(help
+            .items
+            .iter()
+            .find(|i| i.id() == Some("help.shortcuts"))
+            .unwrap()
+            .is_enabled());
+        assert!(help
+            .items
+            .iter()
+            .find(|i| i.id() == Some("help.about"))
+            .unwrap()
+            .is_enabled());
+        assert!(!help
+            .items
+            .iter()
+            .find(|i| i.id() == Some("help.documentation"))
+            .unwrap()
+            .is_enabled());
+        assert!(!help
+            .items
+            .iter()
+            .find(|i| i.id() == Some("help.feedback"))
+            .unwrap()
+            .is_enabled());
+
+        let service = NativeMenuBar::new();
+        service.install_menu_bar(&bar).unwrap();
+        loom_test_support::capture::set_platform();
+        let app = StudioApp::new().unwrap();
+        let _ = crate::menus::sync(&app, &service);
+        let labels: Vec<String> = app
+            .get_local_menu_labels()
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert!(labels.iter().any(|l| l == "Help"), "{labels:?}");
+    }
+
+    #[test]
+    fn studio_help_dispatch_opens_shortcuts_palette_and_about_dialog() {
+        loom_test_support::capture::set_platform();
+        let app = StudioApp::new().unwrap();
+        assert!(crate::menus::dispatch_studio_command(
+            &app,
+            "help.shortcuts"
+        ));
+        assert!(app.get_palette_open());
+        assert!(crate::menus::dispatch_studio_command(&app, "help.about"));
+        assert!(app.get_about_open());
+        assert!(!app.get_about_version().is_empty());
+    }
+}

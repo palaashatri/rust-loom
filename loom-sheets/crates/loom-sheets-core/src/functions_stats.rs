@@ -112,7 +112,7 @@ fn countblank(args: &[Expr], lookup: Lookup) -> Calc {
         return Err(CalcError::Value);
     }
     match &args[0] {
-        Expr::Range { start, end } => {
+        Expr::Range { start, end } | Expr::IndirectRange { start, end } => {
             let rows = (start.row.max(end.row) - start.row.min(end.row)) as u64 + 1;
             let cols = (start.col.max(end.col) - start.col.min(end.col)) as u64 + 1;
             let total = rows.saturating_mul(cols);
@@ -179,7 +179,7 @@ fn ifs(args: &[Expr], lookup: Lookup, kind: IfsKind) -> Calc {
     if kind == IfsKind::Count && pairs.len() == 2 {
         let criteria = match eval_expr(&pairs[1], lookup) {
             Value::Error(error) => return Err(error),
-            other => other.display(),
+            other => crate::functions::criteria_text(&other),
         };
         match crate::functions::countif_histogram_count(&pairs[0], &criteria, lookup) {
             Some(Value::Number(count)) => return Ok(count),
@@ -253,7 +253,7 @@ fn ifs_sparse(
     kind: IfsKind,
 ) -> Option<Calc> {
     fn shape_of(expr: &Expr) -> Option<(CellRef, u32, u32)> {
-        let Expr::Range { start, end } = expr else {
+        let (Expr::Range { start, end } | Expr::IndirectRange { start, end }) = expr else {
             return None;
         };
         let origin = CellRef {

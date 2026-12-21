@@ -129,6 +129,8 @@ export component StudioMixer inherits InspectorSurface {
                 preferred-height: 4px;
                 background: Theme.palette().surface-sunken;
                 Rectangle {
+                    x: 0px;
+                    y: 0px;
                     width: clamp(parent.width * root.job-progress, 0px, parent.width);
                     height: parent.height;
                     background: Theme.palette().accent;

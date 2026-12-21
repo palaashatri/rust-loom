@@ -541,6 +541,15 @@ pub(crate) fn project_status(app: &PresentApp, value: impl Into<SharedString>) {
     render_status(app);
 }
 
+/// Projects an explicit failure status and mirrors long failure messages into a danger toast.
+pub(crate) fn project_failure_status(app: &PresentApp, value: impl Into<SharedString>) {
+    let value = value.into();
+    if value.as_str().chars().count() > 80 {
+        crate::element_style_ui::parity_ui::push_toast(app, value.as_str().to_string(), "danger");
+    }
+    project_status(app, value);
+}
+
 fn render_status(app: &PresentApp) {
     let base = BASE_STATUS.with(|status| status.borrow().clone().unwrap_or_default());
     let error = with_state(|state| state.recovery_error.clone());

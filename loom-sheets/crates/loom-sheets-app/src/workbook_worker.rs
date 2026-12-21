@@ -1,12 +1,17 @@
+#[path = "worker_recovery.rs"]
+mod worker_recovery;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 #[cfg(test)]
 use std::time::Duration;
 use std::time::Instant;
+pub(crate) use worker_recovery::SubmitDurability;
+use worker_recovery::{release_journal_gate_through, PendingBatch};
 
 use loom_sheets_core::persistence::workbook_states_match;
 use loom_sheets_core::workbook::evaluate_workbook;
@@ -20,7 +25,7 @@ use crate::save_operations::SaveCompletion;
 use crate::workbook_io::workbook_package_bytes;
 
 #[derive(Debug, Clone)]
-pub(crate) struct CellUpdate {
+pub(super) struct CellUpdate {
     pub(crate) revision: u64,
     pub(crate) active_sheet: usize,
     pub(crate) sheet: usize,
@@ -87,71 +92,7 @@ struct InitializationRequest {
     reply: SyncSender<WorkerModel>,
 }
 
-enum PendingUpdate {
-    Cell(CellUpdate),
-    Replace {
-        revision: u64,
-        active_sheet: usize,
-        sheets: Vec<Sheet>,
-        source: Option<PathBuf>,
-    },
-    Active {
-        revision: u64,
-        active_sheet: usize,
-    },
-}
-
-#[derive(Default)]
-struct PendingBatch {
-    revision: u64,
-    active_sheet: usize,
-    replacement: Option<Vec<Sheet>>,
-    replacement_source: Option<PathBuf>,
-    cells: HashMap<(usize, CellRef), Option<String>>,
-    /// The revision that produced each cell's current value, so the worker
-    /// can tell edits already journaled at submit time from ones it must
-    /// journal itself.
-    cell_revisions: HashMap<(usize, CellRef), u64>,
-}
-
-impl PendingBatch {
-    fn merge(&mut self, update: PendingUpdate) {
-        let revision = match &update {
-            PendingUpdate::Cell(update) => update.revision,
-            PendingUpdate::Replace { revision, .. } | PendingUpdate::Active { revision, .. } => {
-                *revision
-            }
-        };
-        if revision < self.revision {
-            return;
-        }
-        self.revision = revision;
-
-        match update {
-            PendingUpdate::Cell(update) => {
-                self.active_sheet = update.active_sheet;
-                self.cell_revisions
-                    .insert((update.sheet, update.cell), update.revision);
-                self.cells.insert((update.sheet, update.cell), update.raw);
-            }
-            PendingUpdate::Replace {
-                active_sheet,
-                sheets,
-                source,
-                ..
-            } => {
-                self.active_sheet = active_sheet;
-                self.replacement = Some(sheets);
-                self.replacement_source = source;
-                self.cells.clear();
-                self.cell_revisions.clear();
-            }
-            PendingUpdate::Active { active_sheet, .. } => {
-                self.active_sheet = active_sheet;
-            }
-        }
-    }
-}
+use self::worker_recovery::PendingUpdate;
 
 pub(crate) struct CheckpointRequest {
     pub(crate) operation_id: u64,
@@ -194,9 +135,9 @@ pub(super) struct Shared {
     /// The recovery writer, shared with the submit path, which journals an
     /// edit before queueing it; the worker never holds this while evaluating.
     pub(super) recovery: Mutex<Option<CellEditRecovery>>,
-    /// Set by `submit_replacement` until its checkpoint lands: submits queue
-    /// unjournaled rather than under the identity that checkpoint rotates.
-    pub(super) journal_gate: AtomicBool,
+    /// Set by `submit_replacement` to the latest queued replacement revision
+    /// until that replacement's checkpoint lands (0 = gate open).
+    pub(super) journal_gate_revision: AtomicU64,
     /// Whether the worker mirror is the workbook recovery protects.
     pub(super) mirror_recoverable: AtomicBool,
     /// Sheet count of the worker's last applied model, for submit validation.
@@ -284,15 +225,24 @@ impl WorkbookWorker {
         ))
     }
 
-    pub(crate) fn submit_cell(&self, update: CellUpdate) -> Result<(), String> {
-        // Journal before queueing: an Ok return shows the edit accepted, so
-        // it must be durable even if a long evaluation (or OOM) follows.
-        self.journal_at_submit(
+    pub(crate) fn submit_cell(&self, update: CellUpdate) -> Result<SubmitDurability, String> {
+        let mut mailbox = self
+            .shared
+            .mailbox
+            .lock()
+            .map_err(|_| "workbook worker mailbox is unavailable".to_string())?;
+        if mailbox.stopping {
+            return Err("workbook worker is stopping".to_string());
+        }
+        let durability = self.journal_at_submit(
             update.revision,
             update.active_sheet,
             Some((update.sheet, update.cell, update.raw.clone())),
         );
-        self.queue(PendingUpdate::Cell(update))
+        Self::push_to_mailbox(&mut mailbox, PendingUpdate::Cell(update));
+        drop(mailbox);
+        self.shared.work_available.notify_one();
+        Ok(durability)
     }
 
     /// Move the startup model to the worker and receive its UI-owned copy.
@@ -377,26 +327,6 @@ impl WorkbookWorker {
         sheets: Vec<Sheet>,
         source: Option<PathBuf>,
     ) -> Result<(), String> {
-        // Close the gate before queueing: submits until the replacement
-        // checkpoint lands queue unjournaled for the worker's fallback.
-        self.shared.journal_gate.store(true, Ordering::SeqCst);
-        self.queue(PendingUpdate::Replace {
-            revision,
-            active_sheet,
-            sheets,
-            source,
-        })
-    }
-
-    pub(crate) fn submit_active(&self, revision: u64, active_sheet: usize) -> Result<(), String> {
-        self.journal_at_submit(revision, active_sheet, None);
-        self.queue(PendingUpdate::Active {
-            revision,
-            active_sheet,
-        })
-    }
-
-    fn queue(&self, update: PendingUpdate) -> Result<(), String> {
         let mut mailbox = self
             .shared
             .mailbox
@@ -405,6 +335,50 @@ impl WorkbookWorker {
         if mailbox.stopping {
             return Err("workbook worker is stopping".to_string());
         }
+        self.shared
+            .journal_gate_revision
+            .fetch_max(revision, Ordering::SeqCst);
+        Self::push_to_mailbox(
+            &mut mailbox,
+            PendingUpdate::Replace {
+                revision,
+                active_sheet,
+                sheets,
+                source,
+            },
+        );
+        drop(mailbox);
+        self.shared.work_available.notify_one();
+        Ok(())
+    }
+
+    pub(crate) fn submit_active(
+        &self,
+        revision: u64,
+        active_sheet: usize,
+    ) -> Result<SubmitDurability, String> {
+        let mut mailbox = self
+            .shared
+            .mailbox
+            .lock()
+            .map_err(|_| "workbook worker mailbox is unavailable".to_string())?;
+        if mailbox.stopping {
+            return Err("workbook worker is stopping".to_string());
+        }
+        let durability = self.journal_at_submit(revision, active_sheet, None);
+        Self::push_to_mailbox(
+            &mut mailbox,
+            PendingUpdate::Active {
+                revision,
+                active_sheet,
+            },
+        );
+        drop(mailbox);
+        self.shared.work_available.notify_one();
+        Ok(durability)
+    }
+
+    fn push_to_mailbox(mailbox: &mut Mailbox, update: PendingUpdate) {
         if let Some(WorkerMessage::Batch(batch)) = mailbox.queue.back_mut() {
             batch.merge(update);
         } else {
@@ -412,9 +386,6 @@ impl WorkbookWorker {
             batch.merge(update);
             mailbox.queue.push_back(WorkerMessage::Batch(batch));
         }
-        drop(mailbox);
-        self.shared.work_available.notify_one();
-        Ok(())
     }
 
     pub(crate) fn take_latest_result(&self) -> Option<WorkbookResult> {
@@ -733,14 +704,14 @@ fn mark_recovery_failed(shared: &Shared, error: String) {
     let _ = with_recovery(shared, |recovery| recovery.mark_failed(error));
 }
 
-/// Checkpoint `package` covering `covered` records (frontier when `None`).
+/// Checkpoint `package` covering `covered` records.
 fn checkpoint_covered(
     shared: &Shared,
     startup_error: &Option<String>,
     package: Vec<u8>,
     new_workbook: bool,
     source: Option<&Path>,
-    covered: Option<u64>,
+    covered: u64,
 ) -> Result<u64, String> {
     let mut slot = lock_recovery(shared);
     let Some(recovery) = slot.as_mut() else {
@@ -748,7 +719,6 @@ fn checkpoint_covered(
             .clone()
             .unwrap_or_else(|| "recovery writer is unavailable".to_string()));
     };
-    let covered = covered.unwrap_or_else(|| recovery.last_sequence());
     recovery.checkpoint_package_covered(package, new_workbook, source, covered)?;
     Ok(covered)
 }
@@ -862,7 +832,7 @@ fn run_worker(
                                 package,
                                 false,
                                 source.as_deref(),
-                                Some(applied_through),
+                                applied_through,
                             );
                         }
                         Err(error) => mark_recovery_failed(&shared, error),
@@ -882,20 +852,11 @@ fn run_worker(
                     sheets.push(crate::workbook_io::blank_sheet());
                 }
                 mirror_is_recoverable = record_recovery;
-                shared
-                    .mirror_recoverable
-                    .store(record_recovery, Ordering::SeqCst);
                 active_sheet = initialization
                     .active_sheet
                     .min(sheets.len().saturating_sub(1));
-                shared.sheet_count.store(sheets.len(), Ordering::SeqCst);
                 baseline = Some((sheets.clone(), active_sheet));
                 clear_pending_input_failure(&shared);
-                let model = WorkerModel {
-                    sheets: sheets.clone(),
-                    active_sheet,
-                };
-                let _ = initialization.reply.send(model);
 
                 let mut recovery_error = startup_error.clone();
                 #[cfg(test)]
@@ -915,6 +876,9 @@ fn run_worker(
                         with_recovery(&shared, |recovery| recovery.needs_initial_checkpoint())
                             .unwrap_or(false);
                     if needs_initial {
+                        let init_covered =
+                            with_recovery(&shared, |recovery| recovery.last_sequence())
+                                .unwrap_or(0);
                         #[cfg(test)]
                         let package_started = Instant::now();
                         let package = workbook_package_bytes(&sheets, active_sheet);
@@ -934,7 +898,7 @@ fn run_worker(
                                     payload,
                                     false,
                                     None,
-                                    None,
+                                    init_covered,
                                 ) {
                                     recovery_error = Some(error);
                                 }
@@ -956,6 +920,15 @@ fn run_worker(
                 {
                     applied_through = sequence;
                 }
+                shared
+                    .mirror_recoverable
+                    .store(record_recovery, Ordering::SeqCst);
+                shared.sheet_count.store(sheets.len(), Ordering::SeqCst);
+                let model = WorkerModel {
+                    sheets: sheets.clone(),
+                    active_sheet,
+                };
+                let _ = initialization.reply.send(model);
                 let quarantined =
                     with_recovery(&shared, |recovery| recovery.is_crash_loop_quarantined())
                         .unwrap_or(false);
@@ -1031,7 +1004,10 @@ fn run_worker(
                 for batch in batches {
                     if batch.revision <= last_revision {
                         if batch.replacement.is_some() {
-                            shared.journal_gate.store(false, Ordering::SeqCst);
+                            release_journal_gate_through(
+                                &shared.journal_gate_revision,
+                                last_revision,
+                            );
                         }
                         continue;
                     }
@@ -1121,6 +1097,9 @@ fn run_worker(
                     let mut batch_recovery_error = startup_error.clone();
                     let mut journal_ok = true;
                     if is_replacement {
+                        let snapshot_covered =
+                            with_recovery(&shared, |recovery| recovery.last_sequence())
+                                .unwrap_or(applied_through);
                         #[cfg(test)]
                         let package_started = Instant::now();
                         let package = workbook_package_bytes(&sheets, active_sheet);
@@ -1133,7 +1112,7 @@ fn run_worker(
                                 package,
                                 true,
                                 replacement_source.as_deref(),
-                                None,
+                                snapshot_covered,
                             ),
                             Err(error) => {
                                 mark_recovery_failed(&shared, error.clone());
@@ -1157,19 +1136,20 @@ fn run_worker(
                                 journal_ok = false;
                             }
                         }
-                        shared.journal_gate.store(false, Ordering::SeqCst);
+                        release_journal_gate_through(&shared.journal_gate_revision, batch.revision);
                     } else {
                         #[cfg(test)]
                         let journal_started = Instant::now();
                         // Only edits not journaled at submit need an append.
                         let mut pending_edits: Vec<(usize, CellRef, Option<String>)> = Vec::new();
-                        let mut active_journaled = false;
-                        {
+                        let mut max_covered_cell_rev: u64 = 0;
+                        let active_needs_journal = {
                             let mut journaled = shared
                                 .journaled_revisions
                                 .lock()
                                 .expect("journaled revisions");
                             for (revision, sheet_index, cell, raw) in &accepted {
+                                max_covered_cell_rev = max_covered_cell_rev.max(*revision);
                                 match journaled.remove(revision) {
                                     Some(sequence) => {
                                         applied_through = applied_through.max(sequence);
@@ -1179,12 +1159,19 @@ fn run_worker(
                                     }
                                 }
                             }
-                            if let Some(sequence) = journaled.remove(&batch.revision) {
-                                applied_through = applied_through.max(sequence);
-                                active_journaled = true;
+                            if let Some(active_rev) = batch.active_revision {
+                                let active_journaled = journaled
+                                    .remove(&active_rev)
+                                    .map(|sequence| {
+                                        applied_through = applied_through.max(sequence);
+                                    })
+                                    .is_some();
+                                !active_journaled && max_covered_cell_rev < active_rev
+                            } else {
+                                false
                             }
-                        }
-                        if !pending_edits.is_empty() || (accepted.is_empty() && !active_journaled) {
+                        };
+                        if !pending_edits.is_empty() || active_needs_journal {
                             let outcome = {
                                 let mut slot = lock_recovery(&shared);
                                 slot.as_mut().map(|recovery| {
@@ -1212,7 +1199,7 @@ fn run_worker(
                                                 package,
                                                 false,
                                                 source.as_deref(),
-                                                Some(applied_through),
+                                                applied_through,
                                             );
                                             if let Err(error) = result {
                                                 batch_recovery_error = Some(error);
@@ -1288,7 +1275,7 @@ fn run_worker(
                                     package,
                                     false,
                                     source.as_deref(),
-                                    Some(applied_through),
+                                    applied_through,
                                 ) {
                                     recovery_error = Some(error);
                                 }
@@ -1431,7 +1418,7 @@ fn run_worker(
                                     payload,
                                     false,
                                     Some(checkpoint.path.as_path()),
-                                    Some(applied_through),
+                                    applied_through,
                                 )
                                 .map(|_| ()),
                             );

@@ -1497,7 +1497,7 @@ impl crate::workbook_worker::WorkbookWorker {
         revision: u64,
         active_sheet: usize,
         edit: Option<(usize, CellRef, Option<String>)>,
-    ) {
+    ) -> crate::workbook_worker::SubmitDurability {
         let sheet_count = self.shared.sheet_count.load(Ordering::SeqCst);
         let out_of_range = sheet_count == 0
             || active_sheet >= sheet_count
@@ -1505,11 +1505,11 @@ impl crate::workbook_worker::WorkbookWorker {
                 .as_ref()
                 .is_some_and(|(sheet, _, _)| *sheet >= sheet_count);
         if out_of_range
-            || self.shared.journal_gate.load(Ordering::SeqCst)
+            || self.shared.journal_gate_revision.load(Ordering::SeqCst) != 0
             || !self.shared.mirror_recoverable.load(Ordering::SeqCst)
         {
             self.mark_journal_gap(revision);
-            return;
+            return crate::workbook_worker::SubmitDurability::DeferredToWorker;
         }
         let mut gap = self
             .shared
@@ -1518,13 +1518,13 @@ impl crate::workbook_worker::WorkbookWorker {
             .expect("Sheets journal gap lock");
         if gap.open {
             gap.through_revision = gap.through_revision.max(revision);
-            return;
+            return crate::workbook_worker::SubmitDurability::DeferredToWorker;
         }
         let mut slot = lock_recovery(&self.shared);
         let Some(recovery) = slot.as_mut() else {
             gap.open = true;
             gap.through_revision = gap.through_revision.max(revision);
-            return;
+            return crate::workbook_worker::SubmitDurability::DeferredToWorker;
         };
         let edits: Vec<(usize, CellRef, Option<String>)> = edit.into_iter().collect();
         match recovery.record_cells_journal_only(active_sheet, edits) {
@@ -1534,6 +1534,7 @@ impl crate::workbook_worker::WorkbookWorker {
                 if let Ok(mut journaled) = self.shared.journaled_revisions.lock() {
                     journaled.insert(revision, sequence);
                 }
+                crate::workbook_worker::SubmitDurability::Journaled { sequence }
             }
             BatchAppend::Failed(_) => {
                 // The latch stays in the writer; the worker mirrors it into
@@ -1541,10 +1542,12 @@ impl crate::workbook_worker::WorkbookWorker {
                 // the admission timing edits already in flight rely on.
                 gap.open = true;
                 gap.through_revision = gap.through_revision.max(revision);
+                crate::workbook_worker::SubmitDurability::DeferredToWorker
             }
             BatchAppend::NeedsCheckpoint | BatchAppend::NoBaseline => {
                 gap.open = true;
                 gap.through_revision = gap.through_revision.max(revision);
+                crate::workbook_worker::SubmitDurability::DeferredToWorker
             }
         }
     }

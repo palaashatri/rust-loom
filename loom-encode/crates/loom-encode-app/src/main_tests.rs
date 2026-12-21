@@ -724,3 +724,83 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod wave_e_tests {
+    use super::*;
+    use loom_desktop::NativeMenuBar;
+
+    #[test]
+    fn encode_help_menu_is_enabled_and_projected_into_local_menu() {
+        let mut bar = crate::menus::standard_menu_bar();
+        bar.disable_items_except(crate::menus::SUPPORTED_COMMANDS.iter().copied());
+        let help = bar
+            .menus
+            .iter()
+            .find(|m| m.title == "Help")
+            .expect("Help menu");
+        assert!(help
+            .items
+            .iter()
+            .find(|i| i.id() == Some("help.shortcuts"))
+            .unwrap()
+            .is_enabled());
+        assert!(help
+            .items
+            .iter()
+            .find(|i| i.id() == Some("help.about"))
+            .unwrap()
+            .is_enabled());
+        assert!(!help
+            .items
+            .iter()
+            .find(|i| i.id() == Some("help.documentation"))
+            .unwrap()
+            .is_enabled());
+        assert!(!help
+            .items
+            .iter()
+            .find(|i| i.id() == Some("help.feedback"))
+            .unwrap()
+            .is_enabled());
+
+        let service = NativeMenuBar::new();
+        service.install_menu_bar(&bar).unwrap();
+        loom_test_support::capture::set_platform();
+        let app = EncodeApp::new().unwrap();
+        let _ = crate::menus::sync(&app, &service);
+        let labels: Vec<String> = app
+            .get_local_menu_labels()
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert!(labels.iter().any(|l| l == "Help"), "{labels:?}");
+    }
+
+    #[test]
+    fn encode_help_dispatch_opens_shortcuts_palette_and_about_dialog() {
+        loom_test_support::capture::set_platform();
+        let app = EncodeApp::new().unwrap();
+        assert!(crate::menus::dispatch_encode_command(
+            &app,
+            "help.shortcuts"
+        ));
+        assert!(app.get_palette_open());
+        assert!(crate::menus::dispatch_encode_command(&app, "help.about"));
+        assert!(app.get_about_open());
+        assert!(!app.get_about_version().is_empty());
+    }
+
+    #[test]
+    fn encode_inspector_tabs_fit_and_switch_at_1280_and_900() {
+        loom_test_support::capture::set_platform();
+        let app = EncodeApp::new().unwrap();
+        for (w, h) in [(1280.0_f32, 800.0_f32), (900.0_f32, 680.0_f32)] {
+            app.window().set_size(slint::LogicalSize::new(w, h));
+            for tab in 0..=6 {
+                app.set_inspector_tab(tab);
+                assert_eq!(app.get_inspector_tab(), tab);
+            }
+        }
+    }
+}

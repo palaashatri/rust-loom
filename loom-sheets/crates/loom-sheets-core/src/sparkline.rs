@@ -176,7 +176,7 @@ pub(crate) fn eval_sparkline_function(
         return Some(Value::Error(CalcError::Value));
     }
     let values = match &raw_args[0] {
-        Expr::Range { start: a, end: b } => {
+        Expr::Range { start: a, end: b } | Expr::IndirectRange { start: a, end: b } => {
             let mut nums = Vec::new();
             let r0 = a.row.min(b.row);
             let r1 = a.row.max(b.row);

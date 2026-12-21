@@ -37,6 +37,16 @@ pub(crate) fn rewrite_literal_indirect(
                     .collect(),
             }
         }
+        Expr::Func { name, args } if matches!(name.as_str(), "IF" | "IFS" | "IFERROR") => {
+            let mut new_args = args.clone();
+            if let Some(first) = new_args.first_mut() {
+                *first = rewrite_literal_indirect(first, names, active);
+            }
+            Expr::Func {
+                name: name.clone(),
+                args: new_args,
+            }
+        }
         Expr::Func { name, args } => Expr::Func {
             name: name.clone(),
             args: args
@@ -92,7 +102,7 @@ fn literal_indirect(call: &Expr, names: &HashMap<String, usize>, active: usize) 
     match parse_formula(trimmed) {
         Ok(parsed) => match &parsed.root {
             Expr::Cell(cell) => Some(Expr::Cell(*cell)),
-            Expr::Range { start, end } => Some(Expr::Range {
+            Expr::Range { start, end } => Some(Expr::IndirectRange {
                 start: *start,
                 end: *end,
             }),
@@ -111,7 +121,7 @@ fn literal_indirect(call: &Expr, names: &HashMap<String, usize>, active: usize) 
                         start: *start,
                         end: *end,
                     }),
-                    Some(_) => Some(Expr::Range {
+                    Some(_) => Some(Expr::IndirectRange {
                         start: *start,
                         end: *end,
                     }),
@@ -152,5 +162,596 @@ pub(crate) fn literal_bool(expr: &Expr) -> Option<bool> {
             _ => None,
         },
         _ => None,
+    }
+}
+
+/// Rewrite every dynamic `INDIRECT` call in `parsed` whose argument now
+/// resolves (against the just-completed pass's `results`) to a
+/// sheet-qualified target, returning how many calls were rewritten.
+pub(crate) fn rewrite_dynamic_indirect_targets(
+    parsed: &mut HashMap<super::Node, crate::Formula>,
+    sheets: &[crate::Sheet],
+    names: &HashMap<String, usize>,
+    results: &[HashMap<crate::CellRef, Value>],
+) -> usize {
+    let mut nodes: Vec<super::Node> = parsed.keys().cloned().collect();
+    nodes.sort();
+    let mut rewritten = 0usize;
+    let mut rewritten_this_pass: std::collections::HashSet<super::Node> =
+        std::collections::HashSet::new();
+    for node in nodes {
+        crate::eval_context::set_active_cell(node.0, Some(node.1));
+        let (new_root, changed) = {
+            let Some(formula) = parsed.get(&node) else {
+                continue;
+            };
+            let root = formula.root.clone();
+            rewrite_dynamic_indirect_expr(
+                &root,
+                node,
+                sheets,
+                names,
+                results,
+                parsed,
+                &rewritten_this_pass,
+            )
+        };
+        if changed > 0 {
+            if let Some(formula) = parsed.get_mut(&node) {
+                formula.root = new_root;
+            }
+            rewritten_this_pass.insert(node);
+            rewritten += changed;
+        }
+    }
+    rewritten
+}
+
+fn reads_depend_on_pending_indirect(
+    seen: Option<&HashMap<super::Node, Value>>,
+    sheets: &[crate::Sheet],
+    names: &HashMap<String, usize>,
+    results: &[HashMap<crate::CellRef, Value>],
+    parsed: &HashMap<super::Node, crate::Formula>,
+    rewritten_this_pass: &std::collections::HashSet<super::Node>,
+) -> bool {
+    seen.is_some_and(|seen| {
+        seen.keys().any(|read| {
+            depends_on_pending_indirect(*read, sheets, names, results, parsed, rewritten_this_pass)
+        })
+    })
+}
+
+fn rewrite_dynamic_indirect_expr(
+    expr: &Expr,
+    node: super::Node,
+    sheets: &[crate::Sheet],
+    names: &HashMap<String, usize>,
+    results: &[HashMap<crate::CellRef, Value>],
+    parsed: &HashMap<super::Node, crate::Formula>,
+    rewritten_this_pass: &std::collections::HashSet<super::Node>,
+) -> (Expr, usize) {
+    let rw = |e: &Expr| {
+        rewrite_dynamic_indirect_expr(e, node, sheets, names, results, parsed, rewritten_this_pass)
+    };
+    match expr {
+        Expr::Func { name, args } if name == "LET" && args.len() >= 3 && args.len() % 2 == 1 => {
+            rewrite_let_indirect(
+                args,
+                node,
+                sheets,
+                names,
+                results,
+                parsed,
+                rewritten_this_pass,
+            )
+        }
+        Expr::Func { name, args } if name == "IF" && (args.len() == 2 || args.len() == 3) => {
+            let (cond, cond_changed) = rw(&args[0]);
+            let (value, seen) =
+                super::eval_workbook_node(sheets, names, results, node.0, &cond, true);
+            let defer = cond_changed > 0
+                || has_active_pending_indirect(&cond, node.0, sheets, names, results)
+                || reads_depend_on_pending_indirect(
+                    seen.as_ref(),
+                    sheets,
+                    names,
+                    results,
+                    parsed,
+                    rewritten_this_pass,
+                );
+            let selected = if defer {
+                None
+            } else {
+                match crate::functions_util::to_bool(value) {
+                    Ok(true) => Some(1),
+                    Ok(false) if args.len() == 3 => Some(2),
+                    Ok(false) | Err(_) => None,
+                }
+            };
+            let mut changed = cond_changed;
+            let mut new_args = vec![cond, args[1].clone()];
+            if args.len() == 3 {
+                new_args.push(args[2].clone());
+            }
+            if let Some(index) = selected {
+                let (rewritten, count) = rw(&args[index]);
+                changed += count;
+                new_args[index] = rewritten;
+            }
+            (
+                Expr::Func {
+                    name: name.clone(),
+                    args: new_args,
+                },
+                changed,
+            )
+        }
+        Expr::Func { name, args } if name == "IFS" && args.len() >= 2 => {
+            let mut changed = 0usize;
+            let mut new_args: Vec<Expr> = Vec::with_capacity(args.len());
+            let mut decided = false;
+            let mut index = 0usize;
+            while index < args.len() {
+                if decided || index + 1 >= args.len() {
+                    new_args.push(args[index].clone());
+                    index += 1;
+                    continue;
+                }
+                let (cond, cond_changed) = rw(&args[index]);
+                changed += cond_changed;
+                let (value, seen) =
+                    super::eval_workbook_node(sheets, names, results, node.0, &cond, true);
+                let defer = cond_changed > 0
+                    || has_active_pending_indirect(&cond, node.0, sheets, names, results)
+                    || reads_depend_on_pending_indirect(
+                        seen.as_ref(),
+                        sheets,
+                        names,
+                        results,
+                        parsed,
+                        rewritten_this_pass,
+                    );
+                new_args.push(cond);
+                if defer {
+                    new_args.push(args[index + 1].clone());
+                    decided = true;
+                } else {
+                    match crate::functions_util::to_bool(value) {
+                        Ok(true) => {
+                            let (rewritten, count) = rw(&args[index + 1]);
+                            changed += count;
+                            new_args.push(rewritten);
+                            decided = true;
+                        }
+                        Ok(false) => new_args.push(args[index + 1].clone()),
+                        Err(_) => {
+                            new_args.push(args[index + 1].clone());
+                            decided = true;
+                        }
+                    }
+                }
+                index += 2;
+            }
+            (
+                Expr::Func {
+                    name: name.clone(),
+                    args: new_args,
+                },
+                changed,
+            )
+        }
+        Expr::Func { name, args } if name == "IFERROR" && args.len() == 2 => {
+            let (head, head_changed) = rw(&args[0]);
+            let (value, seen) =
+                super::eval_workbook_node(sheets, names, results, node.0, &head, true);
+            let defer = head_changed > 0
+                || has_active_pending_indirect(&head, node.0, sheets, names, results)
+                || reads_depend_on_pending_indirect(
+                    seen.as_ref(),
+                    sheets,
+                    names,
+                    results,
+                    parsed,
+                    rewritten_this_pass,
+                );
+            let mut changed = head_changed;
+            let tail = if matches!(value, Value::Error(_)) && !defer {
+                let (rewritten, count) = rw(&args[1]);
+                changed += count;
+                rewritten
+            } else {
+                args[1].clone()
+            };
+            (
+                Expr::Func {
+                    name: name.clone(),
+                    args: vec![head, tail],
+                },
+                changed,
+            )
+        }
+        Expr::Func { name, args } if name == "INDIRECT" => {
+            let mut changed = 0usize;
+            let mut new_args = Vec::with_capacity(args.len());
+            for arg in args {
+                let (rewritten, count) = rw(arg);
+                changed += count;
+                new_args.push(rewritten);
+            }
+            let call = Expr::Func {
+                name: name.clone(),
+                args: new_args,
+            };
+            if let Some(replacement) = dynamic_indirect_replacement(
+                &call,
+                node,
+                sheets,
+                names,
+                results,
+                parsed,
+                rewritten_this_pass,
+            ) {
+                return (replacement, changed + 1);
+            }
+            (call, changed)
+        }
+        Expr::Func { name, args } => {
+            let mut changed = 0usize;
+            let mut new_args = Vec::with_capacity(args.len());
+            for arg in args {
+                let (rewritten, count) = rw(arg);
+                changed += count;
+                new_args.push(rewritten);
+            }
+            (
+                Expr::Func {
+                    name: name.clone(),
+                    args: new_args,
+                },
+                changed,
+            )
+        }
+        Expr::Unary(inner) => {
+            let (rewritten, changed) = rw(inner);
+            (Expr::Unary(Box::new(rewritten)), changed)
+        }
+        Expr::Binary { lhs, op, rhs } => {
+            let (l, lc) = rw(lhs);
+            let (r, rc) = rw(rhs);
+            (
+                Expr::Binary {
+                    lhs: Box::new(l),
+                    op: *op,
+                    rhs: Box::new(r),
+                },
+                lc + rc,
+            )
+        }
+        Expr::ArrayConst { rows } => {
+            let mut changed = 0usize;
+            let new_rows = rows
+                .iter()
+                .map(|row| {
+                    row.iter()
+                        .map(|elem| {
+                            let (rewritten, count) = rw(elem);
+                            changed += count;
+                            rewritten
+                        })
+                        .collect()
+                })
+                .collect();
+            (Expr::ArrayConst { rows: new_rows }, changed)
+        }
+        other => (other.clone(), 0),
+    }
+}
+
+fn rewrite_let_indirect(
+    args: &[Expr],
+    node: super::Node,
+    sheets: &[crate::Sheet],
+    names: &HashMap<String, usize>,
+    results: &[HashMap<crate::CellRef, Value>],
+    parsed: &HashMap<super::Node, crate::Formula>,
+    rewritten_this_pass: &std::collections::HashSet<super::Node>,
+) -> (Expr, usize) {
+    let rw = |e: &Expr| {
+        rewrite_dynamic_indirect_expr(e, node, sheets, names, results, parsed, rewritten_this_pass)
+    };
+    let Some((calculation, pairs)) = args.split_last() else {
+        return (
+            Expr::Func {
+                name: "LET".to_string(),
+                args: args.to_vec(),
+            },
+            0,
+        );
+    };
+    let mut bindings: Vec<(String, Expr)> = Vec::new();
+    let mut changed = 0usize;
+    let mut new_args: Vec<Expr> = Vec::with_capacity(args.len());
+    for pair in pairs.chunks(2) {
+        let substituted = substitute_let_names(&pair[1], &bindings);
+        let (rewritten, count) = rw(&substituted);
+        changed += count;
+        if let Expr::Name(bound) = &pair[0] {
+            bindings.push((bound.clone(), rewritten.clone()));
+        }
+        new_args.push(pair[0].clone());
+        new_args.push(rewritten);
+    }
+    let substituted = substitute_let_names(calculation, &bindings);
+    let (rewritten, count) = rw(&substituted);
+    changed += count;
+    new_args.push(rewritten);
+    (
+        Expr::Func {
+            name: "LET".to_string(),
+            args: new_args,
+        },
+        changed,
+    )
+}
+
+fn substitute_let_names(expr: &Expr, bindings: &[(String, Expr)]) -> Expr {
+    match expr {
+        Expr::Name(name) => bindings
+            .iter()
+            .rev()
+            .find(|(bound, _)| bound == name)
+            .map_or_else(|| expr.clone(), |(_, replacement)| replacement.clone()),
+        Expr::Unary(inner) => Expr::Unary(Box::new(substitute_let_names(inner, bindings))),
+        Expr::Binary { lhs, op, rhs } => Expr::Binary {
+            lhs: Box::new(substitute_let_names(lhs, bindings)),
+            op: *op,
+            rhs: Box::new(substitute_let_names(rhs, bindings)),
+        },
+        Expr::Func { name, args } if name == "LET" => Expr::Func {
+            name: name.clone(),
+            args: substitute_nested_let_names(args, bindings),
+        },
+        Expr::Func { name, args } => Expr::Func {
+            name: name.clone(),
+            args: args
+                .iter()
+                .map(|arg| substitute_let_names(arg, bindings))
+                .collect(),
+        },
+        Expr::ArrayConst { rows } => Expr::ArrayConst {
+            rows: rows
+                .iter()
+                .map(|row| {
+                    row.iter()
+                        .map(|e| substitute_let_names(e, bindings))
+                        .collect()
+                })
+                .collect(),
+        },
+        other => other.clone(),
+    }
+}
+
+fn substitute_nested_let_names(args: &[Expr], bindings: &[(String, Expr)]) -> Vec<Expr> {
+    let Some((calculation, pairs)) = args.split_last() else {
+        return Vec::new();
+    };
+    let mut scope: Vec<(String, Expr)> = bindings.to_vec();
+    let mut out = Vec::with_capacity(args.len());
+    for pair in pairs.chunks(2) {
+        out.push(pair[0].clone());
+        if let [_, value] = pair {
+            out.push(substitute_let_names(value, &scope));
+        }
+        if let Expr::Name(bound) = &pair[0] {
+            scope.retain(|(earlier, _)| earlier != bound);
+        }
+    }
+    out.push(substitute_let_names(calculation, &scope));
+    out
+}
+
+/// Branch-aware check for whether `expr` can still evaluate an unrewritten
+/// `INDIRECT` call on its taken path.
+fn has_active_pending_indirect(
+    expr: &Expr,
+    sheet_idx: usize,
+    sheets: &[crate::Sheet],
+    names: &HashMap<String, usize>,
+    results: &[HashMap<crate::CellRef, Value>],
+) -> bool {
+    match expr {
+        Expr::Func { name, .. } if name == "INDIRECT" => true,
+        Expr::Func { name, args } if name == "IF" && (args.len() == 2 || args.len() == 3) => {
+            if has_active_pending_indirect(&args[0], sheet_idx, sheets, names, results) {
+                return true;
+            }
+            let (value, _) =
+                super::eval_workbook_node(sheets, names, results, sheet_idx, &args[0], false);
+            match crate::functions_util::to_bool(value) {
+                Ok(true) => {
+                    has_active_pending_indirect(&args[1], sheet_idx, sheets, names, results)
+                }
+                Ok(false) if args.len() == 3 => {
+                    has_active_pending_indirect(&args[2], sheet_idx, sheets, names, results)
+                }
+                _ => false,
+            }
+        }
+        Expr::Func { name, args } if name == "IFS" && args.len() >= 2 => {
+            let mut index = 0usize;
+            while index + 1 < args.len() {
+                if has_active_pending_indirect(&args[index], sheet_idx, sheets, names, results) {
+                    return true;
+                }
+                let (value, _) = super::eval_workbook_node(
+                    sheets,
+                    names,
+                    results,
+                    sheet_idx,
+                    &args[index],
+                    false,
+                );
+                match crate::functions_util::to_bool(value) {
+                    Ok(true) => {
+                        return has_active_pending_indirect(
+                            &args[index + 1],
+                            sheet_idx,
+                            sheets,
+                            names,
+                            results,
+                        );
+                    }
+                    Ok(false) => index += 2,
+                    Err(_) => return false,
+                }
+            }
+            false
+        }
+        Expr::Func { name, args } if name == "IFERROR" && args.len() == 2 => {
+            if has_active_pending_indirect(&args[0], sheet_idx, sheets, names, results) {
+                return true;
+            }
+            let (value, _) =
+                super::eval_workbook_node(sheets, names, results, sheet_idx, &args[0], false);
+            matches!(value, Value::Error(_))
+                && has_active_pending_indirect(&args[1], sheet_idx, sheets, names, results)
+        }
+        Expr::Func { args, .. } => args
+            .iter()
+            .any(|arg| has_active_pending_indirect(arg, sheet_idx, sheets, names, results)),
+        Expr::Unary(inner) => has_active_pending_indirect(inner, sheet_idx, sheets, names, results),
+        Expr::Binary { lhs, rhs, .. } => {
+            has_active_pending_indirect(lhs, sheet_idx, sheets, names, results)
+                || has_active_pending_indirect(rhs, sheet_idx, sheets, names, results)
+        }
+        Expr::ArrayConst { rows } => rows.iter().any(|row| {
+            row.iter()
+                .any(|elem| has_active_pending_indirect(elem, sheet_idx, sheets, names, results))
+        }),
+        _ => false,
+    }
+}
+
+fn depends_on_pending_indirect(
+    target: super::Node,
+    sheets: &[crate::Sheet],
+    names: &HashMap<String, usize>,
+    results: &[HashMap<crate::CellRef, Value>],
+    parsed: &HashMap<super::Node, crate::Formula>,
+    rewritten_this_pass: &std::collections::HashSet<super::Node>,
+) -> bool {
+    let mut visited: std::collections::HashSet<super::Node> = std::collections::HashSet::new();
+    let mut stack = vec![target];
+    let mut cache: super::RangeFormulaCache = HashMap::new();
+    while let Some(current) = stack.pop() {
+        if !visited.insert(current) {
+            continue;
+        }
+        if rewritten_this_pass.contains(&current) {
+            return true;
+        }
+        let Some(formula) = parsed.get(&current) else {
+            continue;
+        };
+        if has_active_pending_indirect(&formula.root, current.0, sheets, names, results) {
+            return true;
+        }
+        for dep in super::workbook_dep_edges(sheets, names, current.0, &formula.root, &mut cache) {
+            stack.push(dep);
+        }
+    }
+    false
+}
+
+fn dynamic_indirect_replacement(
+    call: &Expr,
+    node: super::Node,
+    sheets: &[crate::Sheet],
+    names: &HashMap<String, usize>,
+    results: &[HashMap<crate::CellRef, Value>],
+    parsed: &HashMap<super::Node, crate::Formula>,
+    rewritten_this_pass: &std::collections::HashSet<super::Node>,
+) -> Option<Expr> {
+    let Expr::Func { args, .. } = call else {
+        return None;
+    };
+    if args.is_empty() || args.len() > 2 {
+        return None;
+    }
+    if let Some(second) = args.get(1) {
+        if !matches!(second, Expr::Missing) {
+            let (value, seen) =
+                super::eval_workbook_node(sheets, names, results, node.0, second, true);
+            if has_active_pending_indirect(second, node.0, sheets, names, results)
+                || reads_depend_on_pending_indirect(
+                    seen.as_ref(),
+                    sheets,
+                    names,
+                    results,
+                    parsed,
+                    rewritten_this_pass,
+                )
+            {
+                return None;
+            }
+            match crate::functions_util::to_bool(value) {
+                Ok(true) => {}
+                Ok(false) => return Some(Expr::Error(CalcError::Ref)),
+                Err(_) => return None,
+            }
+        }
+    }
+    let (value, seen) = super::eval_workbook_node(sheets, names, results, node.0, &args[0], true);
+    if has_active_pending_indirect(&args[0], node.0, sheets, names, results)
+        || reads_depend_on_pending_indirect(
+            seen.as_ref(),
+            sheets,
+            names,
+            results,
+            parsed,
+            rewritten_this_pass,
+        )
+    {
+        return None;
+    }
+    let text = crate::functions_util::to_text(value).ok()?;
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Some(Expr::Error(CalcError::Ref));
+    }
+    match parse_formula(trimmed) {
+        Ok(parsed_ref) => match &parsed_ref.root {
+            Expr::Cell(cell) => Some(Expr::Cell(*cell)),
+            Expr::Range { start, end } => Some(Expr::IndirectRange {
+                start: *start,
+                end: *end,
+            }),
+            Expr::SheetCell { sheet, cell } => match names.get(&sheet.to_ascii_lowercase()) {
+                Some(&target) if target != node.0 => Some(Expr::SheetCell {
+                    sheet: sheet.clone(),
+                    cell: *cell,
+                }),
+                Some(_) => Some(Expr::Cell(*cell)),
+                None => Some(Expr::Error(CalcError::Ref)),
+            },
+            Expr::SheetRange { sheet, start, end } => {
+                match names.get(&sheet.to_ascii_lowercase()) {
+                    Some(&target) if target != node.0 => Some(Expr::SheetRange {
+                        sheet: sheet.clone(),
+                        start: *start,
+                        end: *end,
+                    }),
+                    Some(_) => Some(Expr::IndirectRange {
+                        start: *start,
+                        end: *end,
+                    }),
+                    None => Some(Expr::Error(CalcError::Ref)),
+                }
+            }
+            _ => Some(Expr::Error(CalcError::Ref)),
+        },
+        Err(_) => Some(Expr::Error(CalcError::Ref)),
     }
 }

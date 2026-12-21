@@ -34,6 +34,13 @@ pub(super) fn parse_table(
     // Merged-cell origins as `(row, column, row_span, column_span)`, the
     // same shape export writes back out as `w:gridSpan`/`w:vMerge`.
     let mut merges: Vec<(usize, usize, usize, usize)> = Vec::new();
+    let grid_columns = live_grid_columns(tbl_xml);
+    if grid_columns > MAX_TABLE_COLUMNS {
+        return Err(format!(
+            "DOCX table exceeds the {MAX_TABLE_COLUMNS}-column import limit"
+        ));
+    }
+    let mut max_columns = grid_columns;
     let mut header_row = false;
     let mut tr_cursor = 0usize;
 
@@ -46,7 +53,7 @@ pub(super) fn parse_table(
         let tr_xml = &tbl_xml[tr_start..tr_start + tr_close_rel + "</w:tr>".len()];
         tr_cursor = tr_start + tr_close_rel + "</w:tr>".len();
 
-        if tr_xml.contains("<w:tblHeader") {
+        if live_row_has_tbl_header(tr_xml) {
             header_row = true;
         }
 
@@ -147,34 +154,12 @@ pub(super) fn parse_table(
             // one column, a `w:vMerge` continuation belongs to the origin
             // above it, and a producer that omits a continuation cell
             // entirely (some do) leaves its column to be skipped.
-            #[derive(Clone, Copy, PartialEq, Eq)]
-            enum VMerge {
-                None,
-                Restart,
-                Continue,
-            }
-            let grid_span = tc_xml
-                .find("<w:gridSpan")
-                .and_then(|at| super::extract_attribute_value(&tc_xml[at..], "w:val"))
-                .and_then(|value| value.parse::<usize>().ok())
-                .filter(|span| *span > 0)
-                .unwrap_or(1);
+            let (grid_span, v_merge) = live_cell_layout(tc_xml);
             if grid_span > MAX_TABLE_COLUMNS {
                 return Err(format!(
                     "DOCX table cell gridSpan {grid_span} exceeds the {MAX_TABLE_COLUMNS}-column import limit"
                 ));
             }
-            let v_merge = match tc_xml.find("<w:vMerge") {
-                None => VMerge::None,
-                Some(at) => {
-                    let snippet = &tc_xml[at..];
-                    let tag_end = snippet.find('>').map_or(snippet.len(), |end| end + 1);
-                    match super::extract_attribute_value(&snippet[..tag_end], "w:val").as_deref() {
-                        Some(value) if value.eq_ignore_ascii_case("restart") => VMerge::Restart,
-                        _ => VMerge::Continue,
-                    }
-                }
-            };
             if v_merge != VMerge::Continue {
                 while merges
                     .iter()
@@ -192,6 +177,12 @@ pub(super) fn parse_table(
             if column + grid_span > MAX_TABLE_COLUMNS {
                 return Err(format!(
                     "DOCX table exceeds the {MAX_TABLE_COLUMNS}-column import limit"
+                ));
+            }
+            let prospective_cols = max_columns.max(column + grid_span);
+            if (rows.len() + 1).saturating_mul(prospective_cols) > MAX_TABLE_CELLS {
+                return Err(format!(
+                    "DOCX table exceeds the {MAX_TABLE_CELLS}-cell import limit"
                 ));
             }
             while row_cells.len() < column + grid_span {
@@ -227,6 +218,7 @@ pub(super) fn parse_table(
         }
 
         if !row_cells.is_empty() {
+            max_columns = max_columns.max(row_cells.len());
             rows.push(row_cells);
             row_references.push(row_cell_references);
             row_revisions.push(row_cell_revisions);
@@ -237,7 +229,6 @@ pub(super) fn parse_table(
         return Ok(None);
     }
 
-    let grid_columns = tbl_xml.matches("<w:gridCol").count();
     let columns = rows
         .iter()
         .map(Vec::len)
@@ -587,4 +578,142 @@ mod tests {
         };
         assert!(error.contains("paragraph-format revisions in table cells are not supported"));
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum VMerge {
+    None,
+    Restart,
+    Continue,
+}
+
+fn live_grid_columns(tbl_xml: &str) -> usize {
+    let mut reader = quick_xml::Reader::from_str(tbl_xml);
+    let mut depth = 0usize;
+    let mut in_live_grid = false;
+    let mut count = 0usize;
+    loop {
+        match reader.read_event() {
+            Ok(quick_xml::events::Event::Start(tag)) => {
+                let name = tag.name();
+                if depth == 1 && name.as_ref() == b"w:tblGrid" {
+                    in_live_grid = true;
+                } else if in_live_grid && depth == 2 && name.as_ref() == b"w:gridCol" {
+                    count += 1;
+                }
+                depth += 1;
+            }
+            Ok(quick_xml::events::Event::Empty(tag)) => {
+                if in_live_grid && depth == 2 && tag.name().as_ref() == b"w:gridCol" {
+                    count += 1;
+                }
+            }
+            Ok(quick_xml::events::Event::End(tag)) => {
+                depth = depth.saturating_sub(1);
+                if depth == 1 && tag.name().as_ref() == b"w:tblGrid" {
+                    in_live_grid = false;
+                }
+            }
+            Ok(quick_xml::events::Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+    }
+    count
+}
+
+fn live_cell_layout(tc_xml: &str) -> (usize, VMerge) {
+    let mut reader = quick_xml::Reader::from_str(tc_xml);
+    let mut depth = 0usize;
+    let mut in_live_tc_pr = false;
+    let mut grid_span = 1usize;
+    let mut v_merge = VMerge::None;
+    let mut read_attr = |tag: &quick_xml::events::BytesStart<'_>| {
+        if tag.name().as_ref() == b"w:gridSpan" {
+            for attr in tag.attributes().with_checks(false).flatten() {
+                if attr.key.as_ref() == b"w:val" {
+                    if let Ok(val) = attr.normalized_value(quick_xml::XmlVersion::Implicit1_0) {
+                        if let Ok(parsed) = val.parse::<usize>() {
+                            if parsed > 0 {
+                                grid_span = parsed;
+                            }
+                        }
+                    }
+                }
+            }
+        } else if tag.name().as_ref() == b"w:vMerge" {
+            let mut restart = false;
+            for attr in tag.attributes().with_checks(false).flatten() {
+                if attr.key.as_ref() == b"w:val" {
+                    if let Ok(val) = attr.normalized_value(quick_xml::XmlVersion::Implicit1_0) {
+                        if val.eq_ignore_ascii_case("restart") {
+                            restart = true;
+                        }
+                    }
+                }
+            }
+            v_merge = if restart {
+                VMerge::Restart
+            } else {
+                VMerge::Continue
+            };
+        }
+    };
+    loop {
+        match reader.read_event() {
+            Ok(quick_xml::events::Event::Start(tag)) => {
+                if depth == 1 && tag.name().as_ref() == b"w:tcPr" {
+                    in_live_tc_pr = true;
+                } else if in_live_tc_pr && depth == 2 {
+                    read_attr(&tag);
+                }
+                depth += 1;
+            }
+            Ok(quick_xml::events::Event::Empty(tag)) => {
+                if in_live_tc_pr && depth == 2 {
+                    read_attr(&tag);
+                }
+            }
+            Ok(quick_xml::events::Event::End(tag)) => {
+                depth = depth.saturating_sub(1);
+                if depth == 1 && tag.name().as_ref() == b"w:tcPr" {
+                    in_live_tc_pr = false;
+                }
+            }
+            Ok(quick_xml::events::Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+    }
+    (grid_span, v_merge)
+}
+
+fn live_row_has_tbl_header(tr_xml: &str) -> bool {
+    let mut reader = quick_xml::Reader::from_str(tr_xml);
+    let mut depth = 0usize;
+    let mut in_live_tr_pr = false;
+    loop {
+        match reader.read_event() {
+            Ok(quick_xml::events::Event::Start(tag)) => {
+                if depth == 1 && tag.name().as_ref() == b"w:trPr" {
+                    in_live_tr_pr = true;
+                } else if in_live_tr_pr && depth == 2 && tag.name().as_ref() == b"w:tblHeader" {
+                    return true;
+                }
+                depth += 1;
+            }
+            Ok(quick_xml::events::Event::Empty(tag)) => {
+                if in_live_tr_pr && depth == 2 && tag.name().as_ref() == b"w:tblHeader" {
+                    return true;
+                }
+            }
+            Ok(quick_xml::events::Event::End(tag)) => {
+                depth = depth.saturating_sub(1);
+                if depth == 1 && tag.name().as_ref() == b"w:trPr" {
+                    in_live_tr_pr = false;
+                }
+            }
+            Ok(quick_xml::events::Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+    }
+    false
 }

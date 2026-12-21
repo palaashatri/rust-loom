@@ -132,7 +132,7 @@ pub(crate) fn cut_action(app: &PresentApp, state: &GuiState) {
 
 pub(crate) fn paste_action(app: &PresentApp, state: &GuiState) {
     let Ok(clip) = read_clipboard() else {
-        crate::set_status(app, "Clipboard unavailable");
+        crate::set_failure_status(app, "Clipboard unavailable");
         return;
     };
 
@@ -146,7 +146,7 @@ pub(crate) fn paste_action(app: &PresentApp, state: &GuiState) {
                 return;
             }
             Err(e) => {
-                crate::set_status(app, format!("Paste chart failed: {e}"));
+                crate::set_failure_status(app, format!("Paste chart failed: {e}"));
                 return;
             }
         }
@@ -185,7 +185,7 @@ pub(crate) fn paste_action(app: &PresentApp, state: &GuiState) {
                     return;
                 }
                 Err(e) => {
-                    crate::set_status(app, format!("Paste table failed: {e}"));
+                    crate::set_failure_status(app, format!("Paste table failed: {e}"));
                     return;
                 }
             }
@@ -202,7 +202,10 @@ pub(crate) fn paste_action(app: &PresentApp, state: &GuiState) {
                     crate::refresh(app, state);
                     crate::set_status(app, "Pasted text");
                 } else {
-                    crate::set_status(app, "Paste text failed: no active slide to paste into");
+                    crate::set_failure_status(
+                        app,
+                        "Paste text failed: no active slide to paste into",
+                    );
                 }
                 return;
             }

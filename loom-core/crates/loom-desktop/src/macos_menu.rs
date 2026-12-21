@@ -34,6 +34,15 @@ pub fn show_native_context_menu_with_handler<W: raw_window_handle::HasWindowHand
     false
 }
 
+#[cfg(not(target_os = "macos"))]
+/// Configure Slint's winit backend on macOS without winit's default app-only
+/// menu bar so Loom's native `NSMenu` bar is not overwritten at launch.
+///
+/// On non-macOS platforms this is a no-op.
+pub fn init_backend_without_default_menu() -> Result<(), String> {
+    Ok(())
+}
+
 #[cfg(target_os = "macos")]
 #[allow(clippy::needless_borrow)]
 mod platform {
@@ -479,6 +488,19 @@ mod platform {
         Ok(native_menu)
     }
 
+    /// Configure Slint's winit backend on macOS without winit's default app-only
+    /// menu bar so Loom's native `NSMenu` bar is not overwritten when the event
+    /// loop starts.
+    ///
+    /// Must be called before creating the first Slint component.
+    pub fn init_backend_without_default_menu() -> Result<(), String> {
+        let backend = i_slint_backend_winit::Backend::builder()
+            .with_default_menu_bar(false)
+            .build()
+            .map_err(|error| error.to_string())?;
+        slint::platform::set_platform(Box::new(backend)).map_err(|error| error.to_string())
+    }
+
     /// Install the native macOS menu bar and report whether AppKit accepted its root.
     pub fn install_native_macos_menu(
         menu_bar: &MenuBar,
@@ -865,9 +887,10 @@ mod platform {
 
 #[cfg(target_os = "macos")]
 pub use platform::{
-    convert_shortcut, install_native_macos_menu, native_menu_installation_status,
-    show_native_context_menu, show_native_context_menu_with_handler, update_native_command_state,
-    update_native_item, MacosMenuState,
+    convert_shortcut, init_backend_without_default_menu, install_native_macos_menu,
+    native_menu_installation_status, show_native_context_menu,
+    show_native_context_menu_with_handler, update_native_command_state, update_native_item,
+    MacosMenuState,
 };
 
 #[cfg(all(test, not(target_os = "macos")))]
@@ -888,5 +911,10 @@ mod non_macos_tests {
         let win = DummyWindow;
         let item = crate::menu::MenuItem::action("edit.copy", "Copy");
         assert!(!show_native_context_menu(&win, &[item], 12.0, 24.0));
+    }
+
+    #[test]
+    fn non_macos_init_backend_without_default_menu_is_noop() {
+        assert!(init_backend_without_default_menu().is_ok());
     }
 }

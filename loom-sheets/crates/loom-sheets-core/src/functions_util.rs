@@ -111,8 +111,10 @@ pub(crate) fn opt_number(
 /// cells (sparsely), not a top-left scalar or a dense array. OFFSET counts
 /// for the same reason (#130, surgical in this parallel-owned file).
 fn is_reference(expr: &Expr) -> bool {
-    matches!(expr, Expr::Range { .. } | Expr::Cell(_))
-        || is_indirect(expr)
+    matches!(
+        expr,
+        Expr::Range { .. } | Expr::IndirectRange { .. } | Expr::Cell(_)
+    ) || is_indirect(expr)
         || matches!(expr, Expr::Func { name, .. } if name == "OFFSET")
 }
 
@@ -144,11 +146,13 @@ pub(crate) fn indirect_target(
         return Some(Err(CalcError::Value));
     }
     if let Some(second) = args.get(1) {
-        // Only A1 style is supported; R1C1 asks for `#REF!` here.
-        match to_bool(eval_expr(second, lookup)) {
-            Ok(true) => {}
-            Ok(false) => return Some(Err(CalcError::Ref)),
-            Err(e) => return Some(Err(e)),
+        if !matches!(second, Expr::Missing) {
+            // Only A1 style is supported; R1C1 asks for `#REF!` here.
+            match to_bool(eval_expr(second, lookup)) {
+                Ok(true) => {}
+                Ok(false) => return Some(Err(CalcError::Ref)),
+                Err(e) => return Some(Err(e)),
+            }
         }
     }
     let text = match to_text(eval_expr(&args[0], lookup)) {
@@ -178,7 +182,13 @@ pub(crate) fn indirect_target(
 }
 
 fn flatten_range(start: CellRef, end: CellRef, lookup: &dyn Fn(CellRef) -> Value) -> Vec<Value> {
+    if start == end {
+        return vec![lookup(start)];
+    }
     if let Some(occupied) = crate::eval_context::occupied_in_range(start, end) {
+        if crate::eval_context::consume_ops(occupied.len()).is_err() {
+            return vec![Value::Error(CalcError::Num)];
+        }
         return occupied.into_iter().map(lookup).collect();
     }
     let area = crate::eval_context::range_area(start, end);
@@ -198,7 +208,9 @@ fn flatten_range(start: CellRef, end: CellRef, lookup: &dyn Fn(CellRef) -> Value
 /// an array result to its elements, anything else to one value.
 pub(crate) fn flatten(expr: &Expr, lookup: &dyn Fn(CellRef) -> Value) -> Vec<Value> {
     match expr {
-        Expr::Range { start, end } => flatten_range(*start, *end, lookup),
+        Expr::Range { start, end } | Expr::IndirectRange { start, end } => {
+            flatten_range(*start, *end, lookup)
+        }
         Expr::Func { .. } if is_indirect(expr) => match indirect_target(expr, lookup) {
             Some(Ok(IndirectTarget::Cell(r))) => vec![lookup(r)],
             Some(Ok(IndirectTarget::Range(start, end))) => flatten_range(start, end, lookup),
@@ -291,7 +303,7 @@ fn grid_impl(
     strict: bool,
 ) -> (Vec<Value>, usize, usize) {
     match expr {
-        Expr::Range { start, end } => {
+        Expr::Range { start, end } | Expr::IndirectRange { start, end } => {
             let min_row = start.row.min(end.row);
             let mut max_row = start.row.max(end.row);
             let min_col = start.col.min(end.col);

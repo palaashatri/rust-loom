@@ -309,49 +309,61 @@ fn draw_element_with_transform(
 ) {
     match elem.element_type {
         ElementType::ShapeRectangle | ElementType::ShapeRoundedRect | ElementType::StatCard => {
-            let rgb = element_fill(elem).unwrap_or(if elem.element_type == ElementType::StatCard {
-                STAT_RGB
-            } else {
-                SHAPE_RGB
-            });
-            let (w, h) = (elem.width, elem.height);
-            pdf.draw_rect_with_transform(page, (0.0, 0.0, w, h), PathStyle::filled(rgb), transform);
-            draw_text_box(pdf, page, transform, elem);
-        }
-        ElementType::ShapeCircle => {
-            let rgb = element_fill(elem).unwrap_or(SHAPE_RGB);
-            let (rx, ry) = (elem.width * 0.5, elem.height * 0.5);
-            let slices = 36usize;
-            for i in 0..slices {
-                let y0 = (i as f32 / slices as f32) * elem.height;
-                let y1 = ((i + 1) as f32 / slices as f32) * elem.height;
-                let ym = (y0 + y1) * 0.5;
-                let dy = (ym - ry) / ry.max(1.0);
-                let half_w = rx * (1.0 - dy * dy).max(0.0).sqrt();
+            if !elem.style.no_fill {
+                let rgb =
+                    element_fill(elem).unwrap_or(if elem.element_type == ElementType::StatCard {
+                        STAT_RGB
+                    } else {
+                        SHAPE_RGB
+                    });
+                let (w, h) = (elem.width, elem.height);
                 pdf.draw_rect_with_transform(
                     page,
-                    (rx - half_w, y0, half_w * 2.0, (y1 - y0).max(0.5)),
+                    (0.0, 0.0, w, h),
                     PathStyle::filled(rgb),
                     transform,
                 );
             }
             draw_text_box(pdf, page, transform, elem);
         }
+        ElementType::ShapeCircle => {
+            if !elem.style.no_fill {
+                let rgb = element_fill(elem).unwrap_or(SHAPE_RGB);
+                let (rx, ry) = (elem.width * 0.5, elem.height * 0.5);
+                let slices = 36usize;
+                for i in 0..slices {
+                    let y0 = (i as f32 / slices as f32) * elem.height;
+                    let y1 = ((i + 1) as f32 / slices as f32) * elem.height;
+                    let ym = (y0 + y1) * 0.5;
+                    let dy = (ym - ry) / ry.max(1.0);
+                    let half_w = rx * (1.0 - dy * dy).max(0.0).sqrt();
+                    pdf.draw_rect_with_transform(
+                        page,
+                        (rx - half_w, y0, half_w * 2.0, (y1 - y0).max(0.5)),
+                        PathStyle::filled(rgb),
+                        transform,
+                    );
+                }
+            }
+            draw_text_box(pdf, page, transform, elem);
+        }
         ElementType::ShapeArrowRight => {
-            let rgb = element_fill(elem).unwrap_or(SHAPE_RGB);
-            let (w, h) = (elem.width, elem.height);
-            pdf.draw_rect_with_transform(
-                page,
-                (0.0, h * 0.25, w * 0.65, h * 0.5),
-                PathStyle::filled(rgb),
-                transform,
-            );
-            pdf.draw_rect_with_transform(
-                page,
-                (w * 0.65, 0.0, w * 0.35, h),
-                PathStyle::filled(rgb),
-                transform,
-            );
+            if !elem.style.no_fill {
+                let rgb = element_fill(elem).unwrap_or(SHAPE_RGB);
+                let (w, h) = (elem.width, elem.height);
+                pdf.draw_rect_with_transform(
+                    page,
+                    (0.0, h * 0.25, w * 0.65, h * 0.5),
+                    PathStyle::filled(rgb),
+                    transform,
+                );
+                pdf.draw_rect_with_transform(
+                    page,
+                    (w * 0.65, 0.0, w * 0.35, h),
+                    PathStyle::filled(rgb),
+                    transform,
+                );
+            }
             draw_text_box(pdf, page, transform, elem);
         }
         ElementType::ShapeLine => {
@@ -365,20 +377,22 @@ fn draw_element_with_transform(
             );
         }
         ElementType::ShapeCallout => {
-            let rgb = element_fill(elem).unwrap_or(SHAPE_RGB);
-            let (w, h) = (elem.width, elem.height);
-            pdf.draw_rect_with_transform(
-                page,
-                (0.0, 0.0, w, h * 0.8),
-                PathStyle::filled(rgb),
-                transform,
-            );
-            pdf.draw_rect_with_transform(
-                page,
-                (w * 0.25, h * 0.8, w * 0.15, h * 0.2),
-                PathStyle::filled(rgb),
-                transform,
-            );
+            if !elem.style.no_fill {
+                let rgb = element_fill(elem).unwrap_or(SHAPE_RGB);
+                let (w, h) = (elem.width, elem.height);
+                pdf.draw_rect_with_transform(
+                    page,
+                    (0.0, 0.0, w, h * 0.8),
+                    PathStyle::filled(rgb),
+                    transform,
+                );
+                pdf.draw_rect_with_transform(
+                    page,
+                    (w * 0.25, h * 0.8, w * 0.15, h * 0.2),
+                    PathStyle::filled(rgb),
+                    transform,
+                );
+            }
             draw_text_box(pdf, page, transform, elem);
         }
         ElementType::Title | ElementType::Subtitle | ElementType::BodyText => {

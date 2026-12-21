@@ -106,11 +106,18 @@ fn formula_bar_text(sheet: &Sheet, cell: CellRef) -> String {
         return String::new();
     };
     let is_text = sheet.cells.get(&cell).is_some_and(|c| c.text);
-    if !is_text
-        && !raw.starts_with('=')
-        && sheet.cell_style(cell).number_format == NumberFormat::DateIso
-    {
-        return sheet.cell_style(cell).format_value(raw);
+    if !is_text && !raw.starts_with('=') {
+        let style = sheet.cell_style(cell);
+        if style.number_format == NumberFormat::DateIso {
+            if let Ok(serial) = raw.trim().parse::<f64>() {
+                if serial.is_finite()
+                    && serial.fract() == 0.0
+                    && loom_sheets_core::dates::serial_to_iso(serial).is_some()
+                {
+                    return style.format_value(raw);
+                }
+            }
+        }
     }
     raw.to_string()
 }

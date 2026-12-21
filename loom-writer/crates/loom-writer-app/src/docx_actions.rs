@@ -132,7 +132,7 @@ pub(crate) fn fallback_startup_documents(
 /// (issue #135). Cleared by `replace_opened_document` when a real
 /// document takes the fallback's place.
 pub(crate) fn note_startup_open_error(app: &WriterApp, message: &str) {
-    crate::set_startup_open_error(Some(message.to_string()));
+    crate::status_notice::set_startup_open_error(Some(message.to_string()));
     app.set_status_left(SharedString::from(message));
 }
 

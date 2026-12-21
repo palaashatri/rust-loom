@@ -147,6 +147,12 @@ export component LoomWelcomeGuide inherits Rectangle {
         }
     }
 
+    init => {
+        if root.open {
+            key-handler.focus();
+        }
+    }
+
     changed step => {
         lesson-scroll.viewport-y = 0px;
     }

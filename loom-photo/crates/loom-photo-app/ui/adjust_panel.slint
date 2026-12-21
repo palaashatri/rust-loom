@@ -102,21 +102,23 @@ export component PhotoAdjustPanel inherits VerticalLayout {
                 label: "Auto Enhance";
                 size: "sm";
                 variant: "primary";
+                horizontal-stretch: 1;
                 enabled: root.active-layer-transform-enabled;
                 clicked => { root.auto-enhance(); }
             }
             LoomButton {
                 label: "Auto Levels";
                 size: "sm";
+                horizontal-stretch: 1;
                 enabled: root.active-layer-transform-enabled;
                 clicked => { root.auto-levels(); }
             }
-            LoomButton {
-                label: root.compare-original ? "Show Edited" : "Compare Original";
-                size: "sm";
-                selected: root.compare-original;
-                clicked => { root.toggle-compare(); }
-            }
+        }
+        LoomButton {
+            label: root.compare-original ? "Show Edited" : "Compare Original";
+            size: "sm";
+            selected: root.compare-original;
+            clicked => { root.toggle-compare(); }
         }
     }
 

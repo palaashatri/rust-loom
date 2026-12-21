@@ -182,7 +182,10 @@ fn xor(args: &[Expr], lookup: Lookup) -> Value {
     let mut odd = false;
     let mut counted = false;
     for arg in args {
-        let in_range = matches!(arg, Expr::Range { .. } | Expr::Cell(_));
+        let in_range = matches!(
+            arg,
+            Expr::Range { .. } | Expr::IndirectRange { .. } | Expr::Cell(_)
+        );
         for value in flatten(arg, lookup) {
             let truth = match value {
                 Value::Bool(b) => b,

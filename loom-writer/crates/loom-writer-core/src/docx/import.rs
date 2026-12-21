@@ -154,13 +154,15 @@ pub fn inspect_docx_unsupported(docx_bytes: &[u8]) -> Result<Vec<String>, String
         }
     }
 
-    let document_xml = archive
-        .get("word/document.xml")
-        .map(|doc_bytes| String::from_utf8_lossy(doc_bytes));
-    let document = document_xml
-        .as_deref()
-        .and_then(|xml| roxmltree::Document::parse(xml).ok());
-    if let Some(xml) = document_xml.as_deref() {
+    let document_xml = match archive.get("word/document.xml") {
+        Some(doc_bytes) => Some(
+            std::str::from_utf8(doc_bytes)
+                .map_err(|_| "document.xml is not valid UTF-8".to_string())?,
+        ),
+        None => None,
+    };
+    let document = document_xml.and_then(|xml| roxmltree::Document::parse(xml).ok());
+    if let Some(xml) = document_xml {
         let unsupported_background = document.as_ref().is_some_and(|document| {
             document
                 .root_element()
@@ -335,7 +337,7 @@ fn parse_document_body_and_references(
     // `import_docx` are already normalized; this keeps direct callers
     // of `parse_document_body` equally safe.
     namespace::validate_nesting_depth(xml, "word/document.xml")?;
-    let normalized = namespace::normalize_xml_prefixes(xml);
+    let normalized = namespace::normalize_xml_prefixes(xml)?;
     let xml = normalized.as_str();
     validate_revision_markup_scope(xml)?;
     let root_tag = document_root_tag(xml)?;
@@ -598,44 +600,50 @@ fn find_tag_start(xml: &str, tag_name: &str) -> Option<usize> {
 fn matching_paragraph_end(xml: &str, start: usize) -> Option<usize> {
     let mut depth = 0usize;
     let mut cursor = start;
-    loop {
-        let rest = &xml[cursor..];
-        let comment_at = rest.find("<!--");
-        let open_at = find_tag_start(rest, "w:p").map(|at| cursor + at);
-        let close_at = rest.find("</w:p>").map(|at| cursor + at);
-        let next = match (open_at, close_at) {
-            (Some(open), Some(close)) => open.min(close),
-            (Some(open), None) => open,
-            (None, Some(close)) => close,
-            (None, None) => return None,
-        };
-        if let Some(comment) = comment_at.map(|at| cursor + at) {
-            if comment < next {
-                cursor = xml[comment..]
-                    .find("-->")
-                    .map(|at| comment + at + 3)
-                    .unwrap_or(xml.len());
+    while let Some(relative) = xml[cursor..].find('<') {
+        let pos = cursor + relative;
+        match namespace::special_markup_end(xml, pos) {
+            Ok(Some(end)) => {
+                cursor = end;
                 continue;
             }
+            Ok(None) => {}
+            Err(()) => return None,
         }
-        if Some(next) == close_at {
-            let end = next + "</w:p>".len();
-            // `depth` counts opens seen beyond the paragraph itself: the
-            // outer open made it 1, so a close at depth 1 (or a stray
-            // close at depth 0) is the matching one.
-            if depth <= 1 {
-                return Some(end);
+        let tag_end = namespace::scan_tag_end(xml, pos)?;
+        let tag = &xml[pos..=tag_end];
+        if let Some(after_slash) = tag.strip_prefix("</") {
+            let inner = after_slash.strip_suffix('>')?;
+            let name_end = inner
+                .find(|c: char| c.is_ascii_whitespace())
+                .unwrap_or(inner.len());
+            if inner[name_end..].chars().all(|c| c.is_ascii_whitespace())
+                && &inner[..name_end] == "w:p"
+            {
+                if depth <= 1 {
+                    return Some(tag_end + 1);
+                }
+                depth -= 1;
             }
-            depth -= 1;
-            cursor = end;
         } else {
-            let tag_end = xml[next..].find('>').map(|at| next + at)?;
-            if !xml[next..=tag_end].ends_with("/>") {
-                depth += 1;
+            let inner = &tag[1..tag.len() - 1];
+            let self_closing = inner.ends_with('/');
+            let name_end = inner
+                .find(|c: char| c.is_ascii_whitespace() || c == '/')
+                .unwrap_or(inner.len());
+            if &inner[..name_end] == "w:p" {
+                if self_closing {
+                    if depth == 0 {
+                        return Some(tag_end + 1);
+                    }
+                } else {
+                    depth += 1;
+                }
             }
-            cursor = tag_end + 1;
         }
+        cursor = tag_end + 1;
     }
+    None
 }
 
 /// A paragraph holding one inline picture as a picture block. `None` when
@@ -1203,10 +1211,10 @@ fn parse_paragraph(
         comment_anchors,
         hyperlinks,
     } = output;
-    let Some(tag_open_end) = xml[start..].find('>') else {
+    let Some(tag_open_end) = namespace::scan_tag_end(xml, start) else {
         return Ok(None);
     };
-    let tag_open_end = tag_open_end + start + 1;
+    let tag_open_end = tag_open_end + 1;
     let tag_str = &xml[start..tag_open_end];
     if tag_str.ends_with("/>") {
         return Ok(Some((None, tag_open_end)));
@@ -1275,19 +1283,20 @@ fn parse_paragraph(
                             format!("word/{target}")
                         };
                         if let Some(chart_bytes) = archive.get(&chart_path) {
-                            let chart_xml = String::from_utf8_lossy(chart_bytes);
-                            if let Ok(chart) = loom_objects::chart_ooxml::c_chart_xml_to_chart(
-                                &chart_xml,
-                                format!("chart-{id}"),
-                            ) {
-                                if let Ok(json) = chart.to_json() {
-                                    let text = crate::images::picture_text(id as u32);
-                                    let mut block = RichBlock::chart_block(id, &text, json);
-                                    block.style = paragraph_style.clone();
-                                    if find_tag_start(p_xml, "w:footnoteReference").is_some() {
-                                        return Err("DOCX footnote reference on a chart paragraph is unsupported".into());
+                            if let Ok(chart_xml) = std::str::from_utf8(chart_bytes) {
+                                if let Ok(chart) = loom_objects::chart_ooxml::c_chart_xml_to_chart(
+                                    chart_xml,
+                                    format!("chart-{id}"),
+                                ) {
+                                    if let Ok(json) = chart.to_json() {
+                                        let text = crate::images::picture_text(id as u32);
+                                        let mut block = RichBlock::chart_block(id, &text, json);
+                                        block.style = paragraph_style.clone();
+                                        if find_tag_start(p_xml, "w:footnoteReference").is_some() {
+                                            return Err("DOCX footnote reference on a chart paragraph is unsupported".into());
+                                        }
+                                        return Ok(Some((Some(block), next_cursor)));
                                     }
-                                    return Ok(Some((Some(block), next_cursor)));
                                 }
                             }
                         }
