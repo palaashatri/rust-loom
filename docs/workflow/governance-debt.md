@@ -73,15 +73,15 @@ A dedicated Sheets CI job is defined in `.github/workflows/ci.yml` for formattin
 
 ### GOV-07 — Retire macOS x86-64 and pin the build toolchain
 
-**GOV · OPEN.** macOS 27 dropped Intel Macs, and GitHub retires `macos-15-intel`, its last Intel runner, in fall 2027. CI and `release.yml` still build `macos-x86_64`. Loom also has no `rust-toolchain.toml`, is on edition 2021, and declares Slint `1.7` in `loom-present-app` beside `1.17.1` everywhere else.
+**GOV · OPEN (macOS x86-64 retired 2026-12-22; toolchain pin and edition 2024 remain).** macOS 27 dropped Intel Macs, and GitHub retires `macos-15-intel`, its last Intel runner, in fall 2027. The owner removed macOS x86-64 from CI and release builds on 2026-12-22. Loom also has no `rust-toolchain.toml`, is on edition 2021, and declares Slint `1.7` in `loom-present-app` beside `1.17.1` everywhere else.
 
 **Scope:** `.github/workflows/{ci,cross-platform,release}.yml`, workspace manifests, an optional `rust-toolchain.toml`, and engineering §1 and platform-policy §18.
 
-1. Remove the `macos-15-intel` matrix entries when the runner retires or when the owner decides, and update §1 and the README in the same change.
+1. ~~Remove the `macos-15-intel` matrix entries when the runner retires or when the owner decides, and update §1 and the README in the same change.~~ **Done 2026-12-22** by owner decision; the workflows, §1, §18 and the README were updated together.
 2. Pin the release toolchain, and align the declared Slint minimums with the locked version.
 3. Migrate to edition 2024 as its own change, with format, Clippy and focused tests passing.
 
-**Done when:** the release matrix matches the supported targets, the toolchain is pinned, and the edition change passes CI on its own.
+**Done when:** the release matrix matches the supported targets (macOS x86-64 removed 2026-12-22), the toolchain is pinned, and the edition change passes CI on its own.
 
 ### GOV-08 — Make releases commercially shippable under the CRA
 

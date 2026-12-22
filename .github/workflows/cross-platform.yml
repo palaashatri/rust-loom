@@ -27,12 +27,9 @@ jobs:
           - runner: windows-2025
             platform: windows
             architecture: x86_64
-          - runner: macos-15
+          - runner: macos-26
             platform: macos
             architecture: aarch64
-          - runner: macos-15-intel
-            platform: macos
-            architecture: x86_64
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 240
     env:

@@ -85,7 +85,7 @@ Full card text (original finding, steps, evidence) lives in [docs/archive/AGENTS
 - **GOV-04** Bind visual acceptance to reviewable evidence — OPEN
 - **GOV-05** Decide whether Loom's palette is an original identity — DECIDED
 - **GOV-06** Meet WCAG 2.2 target-size and dragging criteria — OPEN
-- **GOV-07** Retire macOS x86-64 and pin the build toolchain — OPEN
+- **GOV-07** Retire macOS x86-64 and pin the build toolchain — OPEN (macOS x86-64 retired 2026-12-22; toolchain pin and edition 2024 remain)
 - **GOV-08** Make releases commercially shippable under the CRA — OPEN
 - **GOV-09** Define shared rich-text semantics across Writer, Sheets, and Present — IN_PROGRESS (`loom-text/src/capabilities.rs`, `loom-clipboard/src/rich_html.rs` implemented 2026-11-25)
 - **GOV-10** Make open OOXML formats the primary user-facing save formats — OPEN

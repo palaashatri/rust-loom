@@ -14,7 +14,7 @@ The product stack is locked to:
 - Slint for the application UI.
 - Original Loom visual identity and interaction language: layout, typography, iconography and behavior. Neutral chrome remains subordinate to content; the bounded 2026-10-27 owner grant permits icon-matched shared app accents (see [GOV-05](../workflow/governance-debt.md#gov-05--decide-whether-looms-palette-is-an-original-identity) and the [active scope](../workflow/current.md#owner-scope--2026-10-27)).
 - Local-first/offline-capable workflows; no mandatory account, telemetry, hidden upload, or remote inference.
-- Cross-platform desktop targets: Linux x86-64, Windows x86-64 and macOS arm64. macOS x86-64 is a **sunsetting** target: it is kept while the Intel CI runner exists, gets fixes only, and is removed by fall 2027 or earlier by owner decision (§18). Windows arm64 and Linux aarch64 are planned targets (`NOT_STARTED`).
+- Cross-platform desktop targets: Linux x86-64, Windows x86-64 and macOS arm64. macOS x86-64 was **retired** on 2026-12-22 by owner decision: CI and release builds no longer produce Intel macOS artifacts (§18, GOV-07). Windows arm64 and Linux aarch64 are planned targets (`NOT_STARTED`).
 - Commercially redistributable assets and dependencies only.
 
 Do **not** introduce Electron, Qt, GTK, web UI, Tauri, Flutter, another GUI toolkit, or a second application language without explicit owner instruction.

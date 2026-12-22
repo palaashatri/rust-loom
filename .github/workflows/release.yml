@@ -1,7 +1,7 @@
 name: Loom downloadable builds
 
-# Builds every Loom application for Linux, Windows, and macOS (Apple silicon and
-# Intel) and publishes unsigned archives that do not need a Loom installer.
+# Builds every Loom application for Linux, Windows, and macOS (Apple silicon)
+# and publishes unsigned archives that do not need a Loom installer.
 #
 #   - pushes to main (and a daily schedule) refresh the rolling "nightly" pre-release
 #   - a v* tag publishes a versioned release
@@ -89,16 +89,10 @@ jobs:
             arch: aarch64
             archive: zip
             exe: ".exe"
-          - runner: macos-15
+          - runner: macos-26
             label: macos-arm64
             platform: macos
             arch: aarch64
-            archive: tar.gz
-            exe: ""
-          - runner: macos-15-intel
-            label: macos-x86_64
-            platform: macos
-            arch: x86_64
             archive: tar.gz
             exe: ""
     runs-on: ${{ matrix.runner }}
@@ -714,7 +708,7 @@ jobs:
             mkdir -p "$remote_dir" "$candidate_dir" "$verify_dir"
             printf '%s\n' "$source_sha" > "$marker_source"
 
-            [ "${#archives[@]}" -eq 6 ] || { echo "expected six platform archives, found ${#archives[@]}" >&2; return 1; }
+            [ "${#archives[@]}" -eq 5 ] || { echo "expected five platform archives, found ${#archives[@]}" >&2; return 1; }
             asset_names_before_mutation="$(jq -r '.assets[].name' "$release_json" | LC_ALL=C sort)"
             for archive in "${archives[@]}"; do
               [ -f "$archive" ] || { echo "missing archive ${archive}" >&2; return 1; }
@@ -869,7 +863,7 @@ jobs:
             mkdir -p "$dmg_stage"
 
             mapfile -t found_dmgs < <(find assets -maxdepth 3 -type f -name 'Loom-Creator-Suite-*.dmg' | LC_ALL=C sort)
-            [ "${#found_dmgs[@]}" -eq 2 ] || { echo "expected two macOS .dmg installers, found ${#found_dmgs[@]}" >&2; return 1; }
+            [ "${#found_dmgs[@]}" -eq 1 ] || { echo "expected one macOS .dmg installer, found ${#found_dmgs[@]}" >&2; return 1; }
 
             for dmg in "${found_dmgs[@]}"; do
               [ -s "$dmg" ] || { echo "macOS installer ${dmg} is missing or empty" >&2; return 1; }
@@ -1025,7 +1019,7 @@ jobs:
             local title="Loom nightly (${GITHUB_SHA::7})"
             local notes="Portable, unsigned builds of every Loom app and macOS .dmg installers from commit ${GITHUB_SHA}. Unzip and run, or install from the macOS .dmg; see README.txt inside each archive."
 
-            [ "${#archives[@]}" -eq 6 ] || { echo "expected six current nightly archives, found ${#archives[@]}" >&2; return 1; }
+            [ "${#archives[@]}" -eq 5 ] || { echo "expected five current nightly archives, found ${#archives[@]}" >&2; return 1; }
             # A queued publisher may start after a newer push; reject an older
             # or divergent candidate before it mutates the rolling release.
             check_nightly_candidate_order "$tag" "$source_sha"
