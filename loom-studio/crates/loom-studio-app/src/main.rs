@@ -4,6 +4,7 @@
     windows_subsystem = "windows"
 )]
 
+mod window_chrome;
 mod assets;
 mod audio_io;
 mod menus;
@@ -2621,6 +2622,8 @@ fn main() -> Result<(), String> {
 
     loom_desktop::macos_menu::init_backend_without_default_menu()?;
     let app = StudioApp::new().map_err(|error| error.to_string())?;
+    #[cfg(target_os = "windows")]
+    window_chrome::apply(&app, loom_desktop::window_frame::WindowFrame::Loom);
     configure_direction(&app, args.rtl);
     configure_responsive_layout(&app, args.size.0);
     apply_theme(&app, &args.theme);

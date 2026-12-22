@@ -101,7 +101,12 @@ fn menu_items_for(supported: bool) -> Vec<MenuItem> {
         group: MENU_GROUP.to_string(),
         label: choice.label().to_string(),
         shortcut: None,
-        enabled: supported || choice == WindowFrame::System,
+        // Windows always uses the Loom title bar.
+        enabled: if choice == WindowFrame::System {
+            !cfg!(target_os = "windows")
+        } else {
+            supported
+        },
         selected: choice == WindowFrame::System,
     }));
     items

@@ -12,7 +12,7 @@ import { StudioTransport } from "studio_transport.slint";
 import { StudioLibrary } from "studio_library.slint";
 import { ArrangementRegion, StudioArrangement } from "studio_arrangement.slint";
 import { StudioMixer } from "studio_mixer.slint";
-import { LoomButton, LocalMenu, LocalMenuBar, LocalMenuEntry, LocalMenuPopup } from "foundation.slint";
+import { LoomTitleBar, LoomWindowResizeEdges, LocalMenuLabels, LoomButton, LocalMenu, LocalMenuBar, LocalMenuEntry, LocalMenuPopup } from "foundation.slint";
 export { Theme, ResponsivePolicy } from "theme.slint";
 export { LocalMenu, LocalMenuEntry } from "foundation.slint";
 
@@ -105,6 +105,14 @@ component StudioToolbarBody inherits DirectionalLayout {
 }
 
 export component StudioApp inherits Window {
+
+    // Windows: title bar and menu share one row (see window_chrome.rs).
+    in property <bool> custom-chrome: false;
+    no-frame: root.custom-chrome;
+    callback window-drag;
+    callback window-close;
+    callback window-resize(int);
+
     title: "Loom Studio";
     min-width: 920px;
     min-height: 720px;
@@ -262,7 +270,16 @@ export component StudioApp inherits Window {
         VerticalLayout {
         spacing: 0px;
 
-        if root.local-menu-visible : LocalMenuBar { labels: root.local-menu-labels; open-index <=> root.local-menu-open-index; }
+        if root.custom-chrome : LoomTitleBar {
+            title: root.title;
+            maximized: root.maximized;
+            drag-requested => { root.window-drag(); }
+            toggle-maximize => { root.maximized = !root.maximized; }
+            minimize => { root.minimized = true; }
+            close => { root.window-close(); }
+            if root.local-menu-visible : LocalMenuLabels { labels: root.local-menu-labels; open-index <=> root.local-menu-open-index; }
+        }
+        if root.local-menu-visible && !root.custom-chrome : LocalMenuBar { labels: root.local-menu-labels; open-index <=> root.local-menu-open-index; }
 
         DocumentChrome {
             title: root.song-title;
@@ -561,4 +578,10 @@ export component StudioApp inherits Window {
     }
     }
 
+    LoomWindowResizeEdges {
+        width: root.width;
+        height: root.height;
+        enabled: root.custom-chrome && !root.maximized;
+        resize(direction) => { root.window-resize(direction); }
+    }
 }

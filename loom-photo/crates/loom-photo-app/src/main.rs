@@ -19,6 +19,7 @@ use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 slint::include_modules!();
+mod window_chrome;
 mod canvas_tools;
 mod desktop_polish;
 mod effects;
@@ -1353,6 +1354,8 @@ fn main() -> Result<(), String> {
     loom_desktop::windows_platform::init_backend_if_needed()?;
     loom_desktop::macos_menu::init_backend_without_default_menu()?;
     let app = PhotoApp::new().map_err(|error| error.to_string())?;
+    #[cfg(target_os = "windows")]
+    window_chrome::apply(&app, loom_desktop::window_frame::WindowFrame::Loom);
     macos_chrome::install_macos_app_icon();
     app.set_local_menu_visible(!cfg!(target_os = "macos"));
     configure_direction(&app, args.rtl);

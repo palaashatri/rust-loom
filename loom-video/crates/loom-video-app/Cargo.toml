@@ -13,6 +13,7 @@ name = "loom-video"
 path = "src/main.rs"
 
 [dependencies]
+i-slint-backend-winit = { version = "=1.17.1", default-features = false }
 loom-video-core = { path = "../loom-video-core" }
 loom-desktop = { path = "../../../loom-core/crates/loom-desktop" }
 loom-production = { path = "../../../loom-core/crates/loom-production" }

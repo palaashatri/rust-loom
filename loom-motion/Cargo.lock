@@ -3057,6 +3057,7 @@ dependencies = [
 name = "loom-motion-app"
 version = "0.1.0"
 dependencies = [
+ "i-slint-backend-winit",
  "image",
  "loom-desktop",
  "loom-motion-core",

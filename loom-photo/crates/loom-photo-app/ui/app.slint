@@ -7,7 +7,7 @@ import { PhotoLayerItem } from "layers_sidebar.slint";
 import { PhotoWorkspacePane } from "canvas_pane.slint";
 import { PhotoOverlays } from "overlays.slint";
 import { PhotoStudioState } from "studio_state.slint";
-import { LoomButton, LocalMenu, LocalMenuBar, LocalMenuEntry } from "foundation.slint";
+import { LoomTitleBar, LoomWindowResizeEdges, LocalMenuLabels, LoomButton, LocalMenu, LocalMenuBar, LocalMenuEntry } from "foundation.slint";
 export { Theme, ResponsivePolicy } from "theme.slint";
 export { PhotoStudioState } from "studio_state.slint";
 export { PhotoStartHubState } from "start_hub.slint";
@@ -17,6 +17,14 @@ export { PhotoAboutState } from "about_dialog.slint";
 export { PhotoColorPickerState } from "color_picker_popover.slint";
 export { LocalMenu, LocalMenuEntry, LoomToasts, LoomToastItem, LoomPerfHudState, LoomPanelLayout } from "foundation.slint";
 export component PhotoApp inherits Window {
+
+    // Windows: title bar and menu share one row (see window_chrome.rs).
+    in property <bool> custom-chrome: false;
+    no-frame: root.custom-chrome;
+    callback window-drag;
+    callback window-close;
+    callback window-resize(int);
+
   title: "Loom Photo"; default-font-family: Theme.ui-font-family; init => { Theme.application = "photo"; }
   min-width: 1024px; min-height: 720px; preferred-width: 1280px; preferred-height: 800px; background: Theme.palette().canvas;
   in property <bool> rtl: false; changed rtl => { Theme.rtl = root.rtl; }
@@ -163,7 +171,16 @@ export component PhotoApp inherits Window {
       return reject;
     }
     VerticalLayout { width: root.width; height: root.height; spacing: 0px; padding: 0px;
-      if root.local-menu-visible : LocalMenuBar { labels: root.local-menu-labels; open-index <=> root.local-menu-open-index; }
+      if root.custom-chrome : LoomTitleBar {
+          title: root.title;
+          maximized: root.maximized;
+          drag-requested => { root.window-drag(); }
+          toggle-maximize => { root.maximized = !root.maximized; }
+          minimize => { root.minimized = true; }
+          close => { root.window-close(); }
+          if root.local-menu-visible : LocalMenuLabels { labels: root.local-menu-labels; open-index <=> root.local-menu-open-index; }
+      }
+      if root.local-menu-visible && !root.custom-chrome : LocalMenuBar { labels: root.local-menu-labels; open-index <=> root.local-menu-open-index; }
       PhotoActionToolbar {
         active-tool: root.active-tool;
         pan-mode: root.pan-mode;
@@ -403,4 +420,10 @@ export component PhotoApp inherits Window {
     move-selection(delta) => { root.palette-move(delta); } key-text(text) => { root.palette-key-text(text); }
     backspace => { root.palette-backspace(); } close-requested => { root.palette-open = false; root.palette-close(); }
   }
+    LoomWindowResizeEdges {
+        width: root.width;
+        height: root.height;
+        enabled: root.custom-chrome && !root.maximized;
+        resize(direction) => { root.window-resize(direction); }
+    }
 }

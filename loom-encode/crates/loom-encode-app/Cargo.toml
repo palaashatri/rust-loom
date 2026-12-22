@@ -10,6 +10,7 @@ name = "loom-encode"
 path = "src/main.rs"
 
 [dependencies]
+i-slint-backend-winit = { version = "=1.17.1", default-features = false }
 loom-encode-core = { path = "../loom-encode-core" }
 loom-desktop = { path = "../../../loom-core/crates/loom-desktop" }
 loom-production = { path = "../../../loom-core/crates/loom-production" }

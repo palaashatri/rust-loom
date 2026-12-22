@@ -24,6 +24,7 @@ use loom_test_support::journey::{record_keyboard_palette_journey, PaletteProbe};
 use slint::private_unstable_api::re_exports::DataTransfer;
 use slint::{ComponentHandle, Model, ModelRc, PhysicalSize, SharedString, VecModel};
 
+mod window_chrome;
 mod history;
 mod media_setup;
 mod menus;
@@ -2360,6 +2361,8 @@ fn main() -> Result<(), String> {
 
     loom_desktop::macos_menu::init_backend_without_default_menu()?;
     let app = EncodeApp::new().map_err(|error| error.to_string())?;
+    #[cfg(target_os = "windows")]
+    window_chrome::apply(&app, loom_desktop::window_frame::WindowFrame::Loom);
     configure_direction(&app, args.rtl);
     apply_theme(&app, &args.theme);
     app.window()

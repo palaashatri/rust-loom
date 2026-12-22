@@ -418,8 +418,9 @@ macro_rules! window_chrome_bindings {
         #[allow(dead_code)]
         pub(crate) fn apply(app: &$app, frame: $crate::window_frame::WindowFrame) {
             use ::slint::ComponentHandle as _;
-            let own_title_bar =
-                frame.draws_own_title_bar() && $crate::window_frame::SUPPORTED;
+            // Windows never shows a separate system title bar.
+            let own_title_bar = (::std::cfg!(target_os = "windows") || frame.draws_own_title_bar())
+                && $crate::window_frame::SUPPORTED;
             let shown = if own_title_bar {
                 $crate::window_frame::WindowFrame::Loom
             } else {

@@ -3057,6 +3057,7 @@ dependencies = [
 name = "loom-encode-app"
 version = "0.1.0"
 dependencies = [
+ "i-slint-backend-winit",
  "loom-desktop",
  "loom-encode-core",
  "loom-production",

@@ -23,6 +23,7 @@ use slint::{ComponentHandle, Image, Model, ModelRc, PhysicalSize, SharedString, 
 
 slint::include_modules!();
 
+mod window_chrome;
 mod audio_keyframes;
 mod journey;
 mod menus;
@@ -1031,6 +1032,8 @@ fn main() -> Result<(), String> {
 
     loom_desktop::macos_menu::init_backend_without_default_menu()?;
     let app = MotionApp::new().map_err(|e| e.to_string())?;
+    #[cfg(target_os = "windows")]
+    window_chrome::apply(&app, loom_desktop::window_frame::WindowFrame::Loom);
     configure_direction(&app, args.rtl);
     configure_responsive_layout(&app, args.size.0);
     apply_theme(&app, &args.theme);

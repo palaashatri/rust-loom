@@ -3298,6 +3298,7 @@ dependencies = [
  "arc-swap",
  "cpal",
  "crossbeam-queue",
+ "i-slint-backend-winit",
  "loom-desktop",
  "loom-production",
  "loom-storage",
