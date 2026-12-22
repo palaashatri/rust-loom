@@ -1,3 +1,4 @@
+import { ScrollView, Button } from "std-widgets.slint";
 import { Icon } from "icons.slint";
 import { Theme } from "theme.slint";
 import { SheetsTemplateOption, TemplateCardRow, TemplateChooserFooter } from "template_cards.slint";
@@ -168,7 +169,7 @@ export component TemplateChooserModal inherits Rectangle {
                             { name: "Personal", icon: "folder" },
                             { name: "Business", icon: "package" },
                             { name: "Education", icon: "document" },
-                        ] : Rectangle {
+                        ] : Rectangle { Button { width: 100%; height: 100%; accessible-role: none; clicked => { root.choose-template-category(i); } }
                             height: 30px * root.text-scale;
                             border-radius: Theme.tokens.metrics.radius-medium;
                             background: root.template-category == i ? Theme.palette().surface-raised : transparent;
@@ -213,7 +214,7 @@ export component TemplateChooserModal inherits Rectangle {
                                     tint: Theme.palette().success;
                                 }
                             }
-                            TouchArea { clicked => { root.choose-template-category(i); } }
+                            
                         }
 
                         Rectangle { vertical-stretch: 1; background: transparent; }
@@ -266,7 +267,7 @@ export component TemplateChooserModal inherits Rectangle {
                         height: min(520px, max(400px, root.height - 240px));
                         clip: true;
 
-                        template-scroll := Flickable {
+                        template-scroll := ScrollView {
                             width: parent.width;
                             height: parent.height;
                             viewport-height: max(template-scroll.height, root.template-content-height());

@@ -1831,7 +1831,7 @@ fn run_gui_with_dialogs(args: &Args, dialogs: Rc<dyn FileDialogService>) -> Resu
     windows_platform::init_backend_if_needed()?;
 
     let app = SheetsApp::new().map_err(|e| e.to_string())?;
-    app.set_local_menu_visible(!cfg!(target_os = "macos"));
+    app.set_local_menu_visible(false);
     window_chrome::start(&app, appearance::APPLICATION_ID);
     configure_direction(&app, args.rtl);
     // The saved appearance, unless `--theme` was given.

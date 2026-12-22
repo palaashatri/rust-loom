@@ -1,3 +1,4 @@
+import { Button } from "std-widgets.slint";
 import { Theme, ResponsivePolicy } from "../theme.slint";
 import { Icon } from "../icons.slint";
 import { LoomIconButton } from "controls.slint";
@@ -147,79 +148,37 @@ export component LoomTabStrip inherits Rectangle {
     in property <bool> enabled: true;
     callback selected(int);
 
-    private property <bool> is-pill: root.variant == "pill";
-    private property <bool> is-segmented: root.variant == "segmented";
-    private property <bool> is-folder: root.variant == "folder";
-
-    height: Theme.tokens.metrics.sheet-tab-height + (Theme.scaled-control-height - Theme.tokens.metrics.control-height);
-    border-radius: root.is-segmented ? Theme.tokens.metrics.radius-medium : 0px;
-    border-width: tabs-focus.has-focus ? 2px : 0px;
-    border-color: tabs-focus.has-focus ? Theme.palette().focus : transparent;
-    background: root.is-segmented ? Theme.palette().surface-sunken : Theme.palette().chrome;
+    height: max(Theme.tokens.metrics.sheet-tab-height, row.min-height);
     accessible-role: tab;
     accessible-label: root.label;
 
-    HorizontalLayout {
-        spacing: root.is-pill || root.is-segmented ? 2px : 0px;
-        padding: root.is-segmented ? 2px : 0px;
-        padding-left: root.is-segmented ? 2px : Theme.tokens.space.md;
-        padding-right: root.is-segmented ? 2px : Theme.tokens.space.md;
-        // Tabs start at the reading-start edge: left in LTR, right in RTL.
+    // std-widgets' TabWidget owns its pages; a strip is a row of buttons.
+    row := HorizontalLayout {
+        spacing: 2px;
+        padding-left: Theme.tokens.space.md;
+        padding-right: Theme.tokens.space.md;
         alignment: Theme.rtl ? end : start;
-        cross-axis-alignment: stretch;
         for item[idx] in root.items : Rectangle {
             property <int> rel: Theme.rtl ? root.items.length - 1 - idx : idx;
-            property <bool> is-active: rel == root.current;
-            min-width: max(64px, tab-label.preferred-width + Theme.tokens.space.xxl);
-            preferred-width: max(64px, tab-label.preferred-width + Theme.tokens.space.xxl);
-            border-radius: (root.is-pill || root.is-segmented) ? Theme.tokens.metrics.radius-small : 0px;
-            border-width: root.is-folder && is-active ? 1px : 0px;
-            border-color: root.is-folder && is-active ? Theme.palette().border : transparent;
-            background: tab-touch.pressed ? Theme.palette().surface-sunken
-                : (root.is-segmented && is-active) ? Theme.palette().surface-raised
-                : (root.is-pill && is-active) ? Theme.palette().selection-soft
-                : (root.is-folder && is-active) ? Theme.palette().surface
-                : tab-touch.has-hover ? Theme.palette().surface-raised
-                : transparent;
-            if !root.is-pill && !root.is-segmented : Rectangle {
-                x: root.is-folder ? 0px : Theme.tokens.space.sm;
-                y: root.is-folder ? 0px : parent.height - 2px;
-                width: root.is-folder ? parent.width : parent.width - Theme.tokens.space.md;
-                height: 2px;
-                border-radius: 1px;
-                background: is-active ? Theme.palette().accent : transparent;
-            }
-            tab-label := Text {
-                text: root.items[rel];
-                font-size: Theme.type.body;
-                font-weight: is-active ? 600 : 500;
-                color: !root.enabled ? Theme.palette().ink-disabled
-                    : (root.is-pill && is-active) ? Theme.control-accent
-                    : is-active ? Theme.palette().ink
-                    : Theme.palette().ink-secondary;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
-            tab-touch := TouchArea {
-                enabled: root.enabled;
-                clicked => { tabs-focus.focus(); root.current = rel; root.selected(rel); }
-            }
+            min-width: max(64px, native.min-width);
             accessible-role: tab;
             accessible-label: root.items[rel];
             accessible-action-default => {
                 if (root.enabled) { root.current = rel; root.selected(rel); }
             }
+            native := Button {
+                width: 100%;
+                height: 100%;
+                text: root.items[rel];
+                primary: rel == root.current;
+                enabled: root.enabled;
+                accessible-role: none;
+                clicked => { tabs-focus.focus(); root.current = rel; root.selected(rel); }
+            }
         }
-        if !Theme.rtl : Rectangle { horizontal-stretch: 1; background: transparent; }
-    }
-    Rectangle {
-        x: 0px;
-        y: root.height - 1px;
-        width: root.width;
-        height: 1px;
-        background: Theme.palette().border;
     }
     tabs-focus := FocusScope {
+        width: 0px;
         enabled: root.enabled;
         // Declared after the segments, so it is on top of their TouchAreas. Taking
         // focus on press would swallow the first click; each segment focuses the
@@ -246,7 +205,9 @@ export component LoomTabStrip inherits Rectangle {
     }
 }
 
-export component LoomListRow inherits Rectangle {
+export component LoomListRow inherits Rectangle { row-touch := Button { width: 100%; height: 100%; accessible-role: none;
+        enabled: root.enabled;
+        clicked => { row-focus.focus(); root.activated(); } }
     in property <string> label: "Item";
     in property <string> detail: "";
     in property <string> icon: "";
@@ -261,7 +222,7 @@ export component LoomListRow inherits Rectangle {
     border-color: row-focus.has-focus ? Theme.palette().focus : transparent;
     background: root.selected ? Theme.palette().selection-soft
         : row-touch.pressed ? Theme.palette().surface-sunken
-        : row-touch.has-hover ? Theme.palette().surface-raised
+        : false ? Theme.palette().surface-raised
         : transparent;
     accessible-role: list-item;
     accessible-label: root.label;
@@ -319,10 +280,7 @@ export component LoomListRow inherits Rectangle {
             return reject;
         }
     }
-    row-touch := TouchArea {
-        enabled: root.enabled;
-        clicked => { row-focus.focus(); root.activated(); }
-    }
+    
 }
 
 export component LoomStatusBar inherits Rectangle {

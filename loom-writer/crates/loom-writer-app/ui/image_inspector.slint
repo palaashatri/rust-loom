@@ -1,3 +1,4 @@
+import { Button } from "std-widgets.slint";
 import { LoomSectionHeader, LoomButton, LoomIconButton, LoomNumericField, LoomSegmentedControl } from "foundation.slint";
 import { Theme } from "theme.slint";
 
@@ -252,7 +253,7 @@ export component ImageWrapInspector inherits Rectangle {
                     { hex: "#2563EBFF", c: #2563EB, name: "Blue" },
                     { hex: "#16A34AFF", c: #16A34A, name: "Green" },
                     { hex: "#DC2626FF", c: #DC2626, name: "Red" },
-                ] : Rectangle {
+                ] : Rectangle { Button { width: 100%; height: 100%; accessible-role: none; clicked => { border-swatch-focus.focus(); root.set-image-border(root.border-width-index, swatch.hex); } }
                     horizontal-stretch: 1;
                     height: 22px;
                     border-radius: Theme.tokens.metrics.radius-small;
@@ -271,7 +272,7 @@ export component ImageWrapInspector inherits Rectangle {
                             return reject;
                         }
                     }
-                    TouchArea { clicked => { border-swatch-focus.focus(); root.set-image-border(root.border-width-index, swatch.hex); } }
+                    
                 }
             }
         }

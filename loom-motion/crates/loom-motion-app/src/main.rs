@@ -1495,7 +1495,7 @@ fn main() -> Result<(), String> {
     menu_bar.disable_items_except(menus::SUPPORTED_COMMANDS.iter().copied());
     let menu_service = std::sync::Arc::new(NativeMenuBar::new());
     let _ = menu_service.install_menu_bar(&menu_bar);
-    app.set_local_menu_visible(!cfg!(target_os = "macos"));
+    app.set_local_menu_visible(false);
     {
         let weak = app.as_weak();
         let service = menu_service.clone();

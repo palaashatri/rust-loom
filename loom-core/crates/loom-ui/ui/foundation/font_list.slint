@@ -1,3 +1,4 @@
+import { ScrollView, Button } from "std-widgets.slint";
 // Loom font picker primitive: searchable, scrollable, keyboard-accessible font selector.
 //
 // Pure visual primitive consuming Theme tokens exclusively (zero hardcoded hexes,
@@ -376,14 +377,21 @@ export component LoomFontList inherits Rectangle {
                                 accessible-role: text;
                             }
 
-                            if !font-row.is-heading : Rectangle {
+                            if !font-row.is-heading : Rectangle { row-touch := Button { width: 100%; height: 100%; accessible-role: none;
+                                    clicked => {
+                                        if (!root.external-control) {
+                                            root.highlighted-index = font-row.font-index;
+                                            if (root.rich-lines) { root.highlighted-line = font-row.idx; }
+                                        }
+                                        root.pick-row(font-row.font-index, font-row.row-value);
+                                    } }
                                 width: parent.width;
                                 height: parent.height;
                                 border-radius: Theme.tokens.metrics.radius-small;
                                 border-width: font-row.is-highlighted ? 1px : 0px;
                                 border-color: font-row.is-highlighted ? Theme.palette().focus : transparent;
                                 background: font-row.is-highlighted ? Theme.palette().selection-soft
-                                    : row-touch.has-hover ? Theme.palette().surface-sunken
+                                    : false ? Theme.palette().surface-sunken
                                     : transparent;
                                 accessible-role: list-item;
                                 accessible-label: font-row.row-label + (font-row.row-tag != "" ? ", " + font-row.row-tag : "");
@@ -397,17 +405,7 @@ export component LoomFontList inherits Rectangle {
                                     root.pick-row(font-row.font-index, font-row.row-value);
                                 }
 
-                                row-touch := TouchArea {
-                                    width: parent.width;
-                                    height: parent.height;
-                                    clicked => {
-                                        if (!root.external-control) {
-                                            root.highlighted-index = font-row.font-index;
-                                            if (root.rich-lines) { root.highlighted-line = font-row.idx; }
-                                        }
-                                        root.pick-row(font-row.font-index, font-row.row-value);
-                                    }
-                                }
+                                
 
                                 if !Theme.rtl : HorizontalLayout {
                                     padding-left: Theme.tokens.space.md;

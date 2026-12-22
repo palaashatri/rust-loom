@@ -1,3 +1,4 @@
+import { Button } from "std-widgets.slint";
 import { LoomIconButton, LoomToolbarSpacer } from "foundation.slint";
 import { PhotoToolIcon } from "photo_icons.slint";
 import { Theme } from "theme.slint";
@@ -10,33 +11,24 @@ component RailToolButton inherits Rectangle {
     callback clicked;
 
     width: 34px;
-    height: 30px;
-    border-radius: Theme.tokens.metrics.radius-small;
-    background: root.selected ? Theme.palette().selection-soft
-        : touch.has-hover ? Theme.palette().surface-raised : transparent;
-    border-width: focus.has-focus ? 2px : root.selected ? 1px : 0px;
-    border-color: focus.has-focus ? Theme.palette().focus : Theme.palette().selection;
+    height: 32px;
     accessible-role: button;
     accessible-label: root.tooltip;
     accessible-description: root.tooltip;
     accessible-action-default => { root.clicked(); }
-
-    focus := FocusScope {
-        key-pressed(event) => {
-            if (event.text == Key.Space || event.text == Key.Return) {
-                root.clicked();
-                return accept;
-            }
-            return reject;
-        }
+    native := Button {
+        width: 100%;
+        height: 100%;
+        primary: root.selected;
+        accessible-role: none;
+        clicked => { root.clicked(); }
     }
-    touch := TouchArea { clicked => { focus.focus(); root.clicked(); } }
     PhotoToolIcon {
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
         icon: root.icon;
         size: 18px;
-        tint: root.selected ? Theme.palette().accent : Theme.palette().ink;
+        tint: root.selected ? Theme.palette().accent-ink : Theme.palette().ink;
     }
 }
 
@@ -94,7 +86,7 @@ export component PhotoToolRail inherits Rectangle {
             height: 34px;
             background: transparent;
 
-            Rectangle {
+            Rectangle { Button { width: 100%; height: 100%; accessible-role: none; clicked => { swap-focus.focus(); root.swap-colors(); } }
                 x: 10px;
                 y: 10px;
                 width: 20px;
@@ -115,9 +107,9 @@ export component PhotoToolRail inherits Rectangle {
                         return reject;
                     }
                 }
-                TouchArea { clicked => { swap-focus.focus(); root.swap-colors(); } }
+                
             }
-            Rectangle {
+            Rectangle { Button { width: 100%; height: 100%; accessible-role: none; clicked => { fg-focus.focus(); PhotoColorPickerState.open = !PhotoColorPickerState.open; } }
                 x: 2px;
                 y: 2px;
                 width: 22px;
@@ -139,7 +131,7 @@ export component PhotoToolRail inherits Rectangle {
                         return reject;
                     }
                 }
-                TouchArea { clicked => { fg-focus.focus(); PhotoColorPickerState.open = !PhotoColorPickerState.open; } }
+                
             }
         }
 
@@ -148,7 +140,11 @@ export component PhotoToolRail inherits Rectangle {
             for hex in [
                 "#F8F7F4", "#18181B", "#E05A47", "#E69F3E",
                 "#1E9E76", "#2563EB", "#7C3AED", "#DB2777"
-            ] : Rectangle {
+            ] : Rectangle { Button { width: 100%; height: 100%; accessible-role: none;
+                    clicked => {
+                        root.brush-color-selected(hex);
+                        root.swatch-open = false;
+                    } }
                 width: 28px;
                 height: 14px;
                 border-radius: 3px;
@@ -162,12 +158,7 @@ export component PhotoToolRail inherits Rectangle {
                     : hex == "#2563EB" ? #2563eb
                     : hex == "#7C3AED" ? #7c3aed
                     : #db2777;
-                TouchArea {
-                    clicked => {
-                        root.brush-color-selected(hex);
-                        root.swatch-open = false;
-                    }
-                }
+                
             }
         }
 

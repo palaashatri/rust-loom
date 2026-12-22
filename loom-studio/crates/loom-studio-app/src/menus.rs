@@ -140,7 +140,7 @@ pub(crate) fn install_studio_menu(
     menu_service
         .register_action_sink(sink)
         .map_err(|error| error.to_string())?;
-    app.set_local_menu_visible(!cfg!(target_os = "macos"));
+    app.set_local_menu_visible(false);
     wire_action(app, menu_service.clone());
     let _ = sync(app, &menu_service);
     wire_close_guard(app, state);

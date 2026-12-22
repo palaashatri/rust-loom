@@ -1,3 +1,4 @@
+import { Button } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 
 export component SheetChartHeader inherits HorizontalLayout {
@@ -73,7 +74,12 @@ export component SheetChartHeader inherits HorizontalLayout {
             spacing: 2px;
             cross-axis-alignment: center;
 
-            kind-button := Rectangle {
+            kind-button := Rectangle { kind-touch := Button { width: 100%; height: 100%; accessible-role: none;
+                    clicked => {
+                        kind-focus.focus();
+                        root.select-chart();
+                        root.cycle-kind();
+                    } }
                 min-height: Theme.tokens.metrics.compact-control-height * max(1.0, root.text-scale);
                 min-width: max(
                     Theme.tokens.metrics.control-height * max(1.0, root.text-scale),
@@ -83,7 +89,7 @@ export component SheetChartHeader inherits HorizontalLayout {
                 border-width: kind-focus.has-focus ? 2px : 0px;
                 border-color: Theme.palette().accent;
                 background: kind-touch.pressed ? Theme.palette().border
-                    : kind-touch.has-hover ? Theme.palette().surface-sunken
+                    : false ? Theme.palette().surface-sunken
                     : Theme.palette().surface;
                 accessible-role: button;
                 accessible-label: root.kind-label;
@@ -115,22 +121,20 @@ export component SheetChartHeader inherits HorizontalLayout {
                     }
                 }
 
-                kind-touch := TouchArea {
-                    clicked => {
-                        kind-focus.focus();
-                        root.select-chart();
-                        root.cycle-kind();
-                    }
-                }
+                
             }
-            close-button := Rectangle {
+            close-button := Rectangle { close-touch := Button { width: 100%; height: 100%; accessible-role: none;
+                    clicked => {
+                        close-focus.focus();
+                        root.close-chart();
+                    } }
                 min-width: 24px;
                 min-height: 24px;
                 border-radius: Theme.tokens.metrics.radius-small;
                 border-width: close-focus.has-focus ? 2px : 0px;
                 border-color: Theme.palette().accent;
                 background: close-touch.pressed ? Theme.palette().border
-                    : close-touch.has-hover ? Theme.palette().surface-sunken
+                    : false ? Theme.palette().surface-sunken
                     : Theme.palette().surface;
                 accessible-role: button;
                 accessible-label: "Close chart";
@@ -153,12 +157,7 @@ export component SheetChartHeader inherits HorizontalLayout {
                     vertical-alignment: center;
                     accessible-role: none;
                 }
-                close-touch := TouchArea {
-                    clicked => {
-                        close-focus.focus();
-                        root.close-chart();
-                    }
-                }
+                
             }
         }
     }

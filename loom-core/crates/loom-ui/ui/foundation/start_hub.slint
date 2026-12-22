@@ -1,3 +1,4 @@
+import { ScrollView, Button } from "std-widgets.slint";
 // Shared Start Hub shell for every Loom desktop application (#96).
 //
 // Before this component Sheets, Writer and Present each hand-drew their own
@@ -29,7 +30,11 @@ export struct LoomStartHubItem {
     kind: string,
 }
 
-component StartHubSidebarItem inherits Rectangle {
+component StartHubSidebarItem inherits Rectangle { item-touch := Button { width: 100%; height: 100%; accessible-role: none;
+        clicked => {
+            item-focus.focus();
+            root.clicked();
+        } }
     in property <string> label: "";
     in property <bool> active: false;
     callback clicked();
@@ -40,7 +45,7 @@ component StartHubSidebarItem inherits Rectangle {
     border-color: Theme.palette().focus;
     background: root.active
         ? Theme.palette().accent.with-alpha(0.14)
-        : (item-touch.has-hover ? Theme.palette().surface-sunken : transparent);
+        : (false ? Theme.palette().surface-sunken : transparent);
     accessible-role: tab;
     accessible-label: root.label;
     accessible-checked: root.active;
@@ -77,12 +82,7 @@ component StartHubSidebarItem inherits Rectangle {
         }
     }
 
-    item-touch := TouchArea {
-        clicked => {
-            item-focus.focus();
-            root.clicked();
-        }
-    }
+    
 }
 
 /// The shared Start Hub. Apps bind `open`/`sidebar-tab`/`search-query`/
@@ -373,7 +373,7 @@ export component LoomStartHub inherits Rectangle {
                             }
                         }
 
-                        recents-flickable := Flickable {
+                        recents-flickable := ScrollView {
                             visible: root.recents.length > 0;
                             width: 100%;
                             height: 100%;

@@ -1,3 +1,4 @@
+import { ScrollView } from "std-widgets.slint";
 import { LoomMenuItem } from "foundation.slint";
 import { Theme } from "theme.slint";
 import { WriterFormatState } from "alignment_state.slint";
@@ -218,7 +219,7 @@ export component WriterToolbarMenu inherits Rectangle {
             border-radius: Theme.tokens.metrics.radius-medium;
             clip: true;
 
-            menu-scroll := Flickable {
+            menu-scroll := ScrollView {
                 x: 0px;
                 y: 0px;
                 width: parent.width;

@@ -1,3 +1,4 @@
+import { Button } from "std-widgets.slint";
 // Loom Motion - Supporting Components (Layers Panel & Status Bar)
 import {
     LoomPanel, LoomSectionHeader, LoomButton, LoomIconButton,
@@ -101,16 +102,15 @@ export component MotionLayersPanel inherits LoomPanel {
         }
 
         // Layer List Items
-        for label[idx] in root.layer-labels : Rectangle {
+        for label[idx] in root.layer-labels : Rectangle { Button { width: 100%; height: 100%; accessible-role: none;
+                clicked => { root.select-layer(idx); } }
             height: 44px;
             border-radius: Theme.tokens.metrics.radius-medium;
             background: idx == root.active-layer-index ? Theme.palette().selection-soft : transparent;
             border-width: idx == root.active-layer-index ? 1px : 0px;
             border-color: idx == root.active-layer-index ? Theme.palette().accent : transparent;
 
-            TouchArea {
-                clicked => { root.select-layer(idx); }
-            }
+            
 
             HorizontalLayout {
                 spacing: Theme.tokens.space.md;

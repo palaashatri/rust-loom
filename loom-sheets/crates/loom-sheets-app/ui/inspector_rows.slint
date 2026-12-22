@@ -1,3 +1,4 @@
+import { Button } from "std-widgets.slint";
 // Rows of the Sheets inspector. Each row lists its parts from the reading-start
 // edge, so right-to-left is the exact mirror image of left-to-right: label,
 // then field, then the buttons; or buttons, field, label.
@@ -258,7 +259,7 @@ export component SheetStepperRow inherits Rectangle {
 
 /// Fill color swatch: pointer shortcut for direct color choice. Every fill
 /// state stays keyboard-reachable through the palette's Fill cycle command.
-component FillSwatch inherits Rectangle {
+component FillSwatch inherits Rectangle { hit := Button { width: 100%; height: 100%; accessible-role: none; clicked => { root.pick(root.swatch-index); } }
     in property <color> swatch-color: transparent;
     in property <bool> selected: false;
     in property <string> swatch-label: "";
@@ -271,11 +272,11 @@ component FillSwatch inherits Rectangle {
     height: 24px;
     border-radius: 4px;
     background: root.swatch-color;
-    border-width: root.selected || hit.has-hover ? 2px : 1px;
-    border-color: root.selected ? root.ring : hit.has-hover ? Theme.palette().ink-secondary : Theme.palette().border;
+    border-width: root.selected || false ? 2px : 1px;
+    border-color: root.selected ? root.ring : false ? Theme.palette().ink-secondary : Theme.palette().border;
     accessible-role: button;
     accessible-label: root.swatch-label;
-    hit := TouchArea { clicked => { root.pick(root.swatch-index); } }
+    
 }
 
 /// The eight fill choices, red first; right-to-left starts from the right edge.
@@ -370,7 +371,11 @@ export component SheetChoiceRow inherits Rectangle {
     choice-layout := HorizontalLayout {
         padding: 2px;
         spacing: 2px;
-        for slot in root.choices.length : Rectangle {
+        for slot in root.choices.length : Rectangle { Button { width: 100%; height: 100%; accessible-role: none;
+                clicked => {
+                    choice-focus.focus();
+                    root.chosen(parent.k);
+                } }
             property <int> k: Theme.rtl ? root.choices.length - 1 - slot : slot;
             property <bool> active: root.current == self.k;
             horizontal-stretch: 1;
@@ -411,12 +416,7 @@ export component SheetChoiceRow inherits Rectangle {
                 }
             }
 
-            TouchArea {
-                clicked => {
-                    choice-focus.focus();
-                    root.chosen(parent.k);
-                }
-            }
+            
         }
     }
 }

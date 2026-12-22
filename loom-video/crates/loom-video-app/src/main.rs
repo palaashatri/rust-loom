@@ -3397,7 +3397,7 @@ fn main() -> Result<(), String> {
         )],
     );
     let menu_service = menus::install_video_menu(&app, menu_bar);
-    app.set_local_menu_visible(!cfg!(target_os = "macos"));
+    app.set_local_menu_visible(false);
     menus::wire_action(&app, menu_service.clone());
     menus::wire_close_guard(&app, &state);
 

@@ -1,3 +1,4 @@
+import { ScrollView, Button } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Doc } from "doc_palette.slint";
 import { Icon } from "icons.slint";
@@ -85,7 +86,10 @@ export component CellDataBar inherits Rectangle {
     visible: root.fraction > 0.0;
 }
 
-component CellCheckboxControl inherits Rectangle {
+component CellCheckboxControl inherits Rectangle { Button { width: 100%; height: 100%; accessible-role: none;
+        clicked => {
+            CellControls.toggle-bool(root.row-index, root.col-index);
+        } }
     in property <bool> checked: false;
     in property <int> row-index: 0;
     in property <int> col-index: 0;
@@ -131,14 +135,13 @@ component CellCheckboxControl inherits Rectangle {
         }
     }
 
-    TouchArea {
-        clicked => {
-            CellControls.toggle-bool(root.row-index, root.col-index);
-        }
-    }
+    
 }
 
-component CellValidationChevronControl inherits Rectangle {
+component CellValidationChevronControl inherits Rectangle { touch := Button { width: 100%; height: 100%; accessible-role: none;
+        clicked => {
+            CellControls.open-validation-dropdown(root.row-index, root.col-index);
+        } }
     in property <int> row-index: 0;
     in property <int> col-index: 0;
     in property <string> cell-label: "";
@@ -148,7 +151,7 @@ component CellValidationChevronControl inherits Rectangle {
     border-radius: 3px;
     border-width: focus.has-focus ? 1.5px : 0px;
     border-color: focus.has-focus ? Theme.palette().focus : transparent;
-    background: touch.has-hover ? Doc.well : transparent;
+    background: false ? Doc.well : transparent;
     accessible-role: button;
     accessible-label: root.cell-label != "" ? root.cell-label : "Open validation list";
     accessible-action-default => {
@@ -175,11 +178,7 @@ component CellValidationChevronControl inherits Rectangle {
         }
     }
 
-    touch := TouchArea {
-        clicked => {
-            CellControls.open-validation-dropdown(root.row-index, root.col-index);
-        }
-    }
+    
 }
 
 export component ValidationDropdownPopup inherits Rectangle {
@@ -237,7 +236,7 @@ export component ValidationDropdownPopup inherits Rectangle {
         }
     }
 
-    Flickable {
+    ScrollView {
         width: parent.width;
         height: parent.height;
         viewport-height: list-col.preferred-height;
@@ -246,12 +245,19 @@ export component ValidationDropdownPopup inherits Rectangle {
             padding: 4px;
             spacing: 2px;
 
-            for item[idx] in CellControls.dropdown-items : Rectangle {
+            for item[idx] in CellControls.dropdown-items : Rectangle { item-touch := Button { width: 100%; height: 100%; accessible-role: none;
+                    clicked => {
+                        CellControls.select-validation-item(
+                            CellControls.dropdown-row,
+                            CellControls.dropdown-col,
+                            item
+                        );
+                    } }
                 height: 26px;
                 border-radius: 3px;
                 border-width: idx == CellControls.dropdown-highlighted ? 1px : 0px;
                 border-color: idx == CellControls.dropdown-highlighted ? Theme.palette().focus : transparent;
-                background: item-touch.has-hover || idx == CellControls.dropdown-highlighted
+                background: false || idx == CellControls.dropdown-highlighted
                     ? Doc.well
                     : (item == CellControls.dropdown-current ? Doc.select-soft : transparent);
                 accessible-role: list-item;
@@ -287,15 +293,7 @@ export component ValidationDropdownPopup inherits Rectangle {
                     }
                 }
 
-                item-touch := TouchArea {
-                    clicked => {
-                        CellControls.select-validation-item(
-                            CellControls.dropdown-row,
-                            CellControls.dropdown-col,
-                            item
-                        );
-                    }
-                }
+                
             }
         }
     }

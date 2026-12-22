@@ -1,3 +1,4 @@
+import { Button } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 
 export component PhotoRangeSlider inherits Rectangle {
@@ -147,7 +148,8 @@ export component PhotoPropertyRow inherits Rectangle {
     }
 }
 
-export component PhotoLayerRow inherits Rectangle {
+export component PhotoLayerRow inherits Rectangle { touch := Button { width: 100%; height: 100%; accessible-role: none;
+        clicked => { row-focus.focus(); root.selected-layer(); } }
     in property <string> label: "Layer";
     in property <bool> selected: false;
     in property <bool> layer-visible: true;
@@ -157,7 +159,7 @@ export component PhotoLayerRow inherits Rectangle {
     height: 36px;
     border-radius: Theme.tokens.metrics.radius-small;
     background: root.selected ? Theme.palette().selection-soft
-        : touch.has-hover ? Theme.palette().surface-raised : transparent;
+        : false ? Theme.palette().surface-raised : transparent;
     border-width: row-focus.has-focus ? 2px : root.selected ? 1px : 0px;
     border-color: row-focus.has-focus ? Theme.palette().focus : Theme.palette().selection;
     accessible-role: button;
@@ -174,9 +176,7 @@ export component PhotoLayerRow inherits Rectangle {
         }
     }
 
-    touch := TouchArea {
-        clicked => { row-focus.focus(); root.selected-layer(); }
-    }
+    
 
     HorizontalLayout {
         padding-left: Theme.tokens.space.sm;
@@ -184,7 +184,8 @@ export component PhotoLayerRow inherits Rectangle {
         spacing: Theme.tokens.space.sm;
         cross-axis-alignment: center;
 
-        Rectangle {
+        Rectangle { Button { width: 100%; height: 100%; accessible-role: none;
+                clicked => { vis-focus.focus(); root.toggle-visibility(); } }
             width: 24px;
             height: 24px;
             border-radius: Theme.tokens.metrics.radius-small;
@@ -210,9 +211,7 @@ export component PhotoLayerRow inherits Rectangle {
                 horizontal-alignment: center;
                 vertical-alignment: center;
             }
-            TouchArea {
-                clicked => { vis-focus.focus(); root.toggle-visibility(); }
-            }
+            
         }
         Text {
             text: root.label;

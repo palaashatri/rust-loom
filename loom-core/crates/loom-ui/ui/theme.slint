@@ -177,6 +177,12 @@ export global Theme {
         }
     }
     changed active-theme => { update-tokens(); }
+    // std-widgets paint from their own palette; keep it on the app's scheme.
+    // `unknown` hands it back to the OS, which `system-scheme` reads.
+    public function sync-widgets() {
+        SystemPalette.color-scheme = appearance == "system" ? ColorScheme.unknown
+            : is-dark ? ColorScheme.dark : ColorScheme.light;
+    }
     changed application => { update-tokens(); }
     public pure function palette() -> Palette {
         // All consumers read the same active token bundle. Keeping palette()

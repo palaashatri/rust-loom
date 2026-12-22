@@ -1,4 +1,4 @@
-import { LoomButton, LoomIconButton, LoomTextField, LoomToolbarSpacer, LoomTabStrip, LoomPerfHud, LoomPerfHudState, LoomToasts } from "foundation.slint";
+import { LoomButton, LoomIconButton, LoomTextField, LoomFormulaField, LoomToolbarSpacer, LoomTabStrip, LoomPerfHud, LoomPerfHudState, LoomToasts } from "foundation.slint";
 import { LoomStatusBar, LoomStatusText } from "foundation.slint";
 import { Theme } from "theme.slint";
 import { SheetsOperationStatusText } from "operation_status_text.slint";
@@ -48,7 +48,7 @@ component FormulaFieldScope inherits FocusScope {
         return reject;
     }
 
-    field := LoomTextField {
+    field := LoomFormulaField {
         label: "Formula bar";
         description: "Edit the selected cell's value or formula. Enter commits, Escape cancels";
         placeholder: "Enter a value or formula (=SUM, =AVERAGE)";

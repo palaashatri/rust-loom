@@ -1,3 +1,4 @@
+import { Button } from "std-widgets.slint";
 import { LoomButton, LoomTextField } from "foundation.slint";
 import { Theme } from "theme.slint";
 
@@ -60,7 +61,12 @@ export component PhotoColorPickerModal inherits Rectangle {
                 ["#1E3A8A", "#1D4ED8", "#2563EB", "#3B82F6", "#60A5FA", "#93C5FD", "#BFDBFE", "#EFF6FF"],
             ] : HorizontalLayout {
                 spacing: 4px;
-                for hex in row : Rectangle {
+                for hex in row : Rectangle { Button { width: 100%; height: 100%; accessible-role: none;
+                        clicked => {
+                            PhotoColorPickerState.active-hex = hex;
+                            PhotoColorPickerState.hex-input = hex;
+                            PhotoColorPickerState.select-hex(hex);
+                        } }
                     width: 28px;
                     height: 22px;
                     border-radius: 3px;
@@ -78,13 +84,7 @@ export component PhotoColorPickerModal inherits Rectangle {
                         : hex == "#4ADE80" ? #4ade80 : hex == "#86EFAC" ? #86efac : hex == "#BBF7D0" ? #bbf7d0 : hex == "#F0FDF4" ? #f0fdf4
                         : hex == "#1E3A8A" ? #1e3a8a : hex == "#1D4ED8" ? #1d4ed8 : hex == "#2563EB" ? #2563eb : hex == "#3B82F6" ? #3b82f6
                         : hex == "#60A5FA" ? #60a5fa : hex == "#93C5FD" ? #93c5fd : hex == "#BFDBFE" ? #bfdbfe : #eff6ff;
-                    TouchArea {
-                        clicked => {
-                            PhotoColorPickerState.active-hex = hex;
-                            PhotoColorPickerState.hex-input = hex;
-                            PhotoColorPickerState.select-hex(hex);
-                        }
-                    }
+                    
                 }
             }
 

@@ -1,3 +1,4 @@
+import { ScrollView } from "std-widgets.slint";
 import { LoomLabeledToolbar, LoomToolbarSpacer, LoomMenuItem, LoomToolbarItem, LoomOverflowTrigger, LoomIconButton } from "foundation.slint";
 import { ElementInk } from "object_part.slint";
 import { Theme } from "theme.slint";
@@ -348,7 +349,7 @@ export component PresentToolbarMenu inherits Rectangle {
         border-radius: Theme.tokens.metrics.radius-medium;
         clip: true;
 
-        menu-scroll := Flickable {
+        menu-scroll := ScrollView {
             x: 0px;
             y: 0px;
             width: parent.width;

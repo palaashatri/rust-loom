@@ -1,3 +1,4 @@
+import { Button } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 
 export struct FormulaSuggestion {
@@ -182,7 +183,11 @@ export component FormulaAssistPopup inherits Rectangle {
             accessible-role: list;
             accessible-label: "Formula function suggestions";
 
-            for item[idx] in FormulaAssist.suggestions : Rectangle {
+            for item[idx] in FormulaAssist.suggestions : Rectangle { Button { width: 100%; height: 100%; accessible-role: none;
+                    clicked => {
+                        FormulaAssist.selected-suggestion = idx;
+                        FormulaAssist.accept-suggestion(idx);
+                    } }
                 property <bool> selected: idx == FormulaAssist.selected-suggestion;
                 height: item-col.preferred-height;
                 border-radius: Theme.tokens.metrics.radius-small;
@@ -228,12 +233,7 @@ export component FormulaAssistPopup inherits Rectangle {
                     }
                 }
 
-                TouchArea {
-                    clicked => {
-                        FormulaAssist.selected-suggestion = idx;
-                        FormulaAssist.accept-suggestion(idx);
-                    }
-                }
+                
             }
         }
     }

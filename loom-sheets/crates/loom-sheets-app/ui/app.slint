@@ -24,7 +24,22 @@ export {SheetsParityState}from"fill_handle.slint";
 export {FormulaAssist}from"formula_assist.slint";
 export {SheetTableState}from"table_canvas_layer.slint";
 export component SheetsApp inherits Window {
-    init=>{Theme.application="sheets";}
+    // Native menu bar (spike): same command ids as the retired in-window menu.
+    in property <[[LocalMenuEntry]]> native-menu-items: [];
+    // std-widgets keep their own light/dark scheme; push the Loom theme into them.
+    property <string> widget-theme: Theme.active-theme;
+    changed widget-theme => { Theme.sync-widgets(); }
+    MenuBar {
+        for label[k] in root.local-menu-labels: Menu {
+            title: label;
+            for e in root.native-menu-items[k]: MenuItem {
+                title: e.label;
+                enabled: e.enabled;
+                activated => { root.local-menu-action(e.command-id); }
+            }
+        }
+    }
+    init=>{Theme.application="sheets"; Theme.sync-widgets();}
     icon: @image-url("../../../../loom-core/crates/loom-ui/ui/app-icons/loom-sheets.png");
     in-out property <string> window-title:"Untitled";
     title:root.window-title;
@@ -40,7 +55,7 @@ export component SheetsApp inherits Window {
     preferred-height:800px;
     background:Theme.palette().canvas;
     in property<bool>show-quick-formulas:false;
-    in property<bool>local-menu-visible:true;
+    in property<bool>local-menu-visible:false;
     in property<[string]>local-menu-labels:["File","Edit","View","Table","Help"];
     in property<[LocalMenuEntry]>local-menu-items:[];
     in property<[LocalMenuEntry]>local-menu-popup-items:[];

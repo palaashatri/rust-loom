@@ -18,10 +18,13 @@ loom-desktop = { path = "../../../loom-core/crates/loom-desktop" }
 loom-production = { path = "../../../loom-core/crates/loom-production" }
 loom-storage = { path = "../../../loom-core/crates/loom-storage" }
 loom-test-support.workspace = true
-slint = "1.17.1"
+slint = { version = "1.17.1", features = ["renderer-skia"] }
 
 [build-dependencies]
 slint-build = "1.17.1"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+i-slint-backend-winit = { version = "=1.17.1", default-features = false, features = ["muda"] }
 
 [dev-dependencies]
 i-slint-backend-testing = "1.17.1"

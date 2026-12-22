@@ -1,3 +1,4 @@
+import { ScrollView, Button } from "std-widgets.slint";
 import { LoomButton, LoomSearchField } from "foundation.slint";
 import { Icon } from "icons.slint";
 import { Theme } from "theme.slint";
@@ -29,7 +30,7 @@ export global StartHubState {
     callback tab-changed(int);
 }
 
-component StartHubSidebarItem inherits Rectangle {
+component StartHubSidebarItem inherits Rectangle { item-touch := Button { width: 100%; height: 100%; accessible-role: none; clicked => { tab-focus.focus(); root.clicked(); } }
     in property <string> label: "";
     in property <string> icon-name: "document";
     in property <bool> active: false;
@@ -41,7 +42,7 @@ component StartHubSidebarItem inherits Rectangle {
     border-color: Theme.palette().focus;
     background: root.active
         ? Theme.palette().selection-soft
-        : (item-touch.has-hover ? Theme.palette().surface-sunken : transparent);
+        : (false ? Theme.palette().surface-sunken : transparent);
     accessible-role: tab;
     accessible-label: root.label;
     accessible-checked: root.active;
@@ -77,10 +78,10 @@ component StartHubSidebarItem inherits Rectangle {
             return reject;
         }
     }
-    item-touch := TouchArea { clicked => { tab-focus.focus(); root.clicked(); } }
+    
 }
 
-component QuickStartCard inherits Rectangle {
+component QuickStartCard inherits Rectangle { card-touch := Button { width: 100%; height: 100%; accessible-role: none; clicked => { root.clicked(); } }
     in property <string> label: "Blank";
     in property <string> preview-kind: "blank";
     callback clicked();
@@ -89,10 +90,10 @@ component QuickStartCard inherits Rectangle {
     height: card-col.preferred-height;
     border-radius: Theme.tokens.metrics.radius-medium;
     background: card-touch.pressed ? Theme.palette().surface-sunken
-        : card-touch.has-hover ? Theme.palette().surface-raised : Theme.palette().panel;
+        : false ? Theme.palette().surface-raised : Theme.palette().panel;
     border-width: card-focus.has-focus ? 2px : 1px;
     border-color: card-focus.has-focus ? Theme.palette().focus
-        : card-touch.has-hover ? Theme.palette().accent : Theme.palette().border;
+        : false ? Theme.palette().accent : Theme.palette().border;
     accessible-role: button;
     accessible-label: "Quick Start " + root.label;
     accessible-action-default => { root.clicked(); }
@@ -115,7 +116,7 @@ component QuickStartCard inherits Rectangle {
             color: Theme.palette().ink; horizontal-alignment: center; wrap: word-wrap; horizontal-stretch: 1;
         }
     }
-    card-touch := TouchArea { clicked => { root.clicked(); } }
+    
 }
 
 component DocPageBadge inherits Rectangle {
@@ -444,7 +445,7 @@ export component StartHubModal inherits Rectangle {
                         }
                     }
 
-                    recents-flickable := Flickable {
+                    recents-flickable := ScrollView {
                         visible: StartHubState.recents.length > 0;
                         width: 100%; height: 100%; viewport-width: self.width;
                         viewport-height: max(self.height, recents-list.preferred-height); viewport-y <=> root.list-scroll-y;

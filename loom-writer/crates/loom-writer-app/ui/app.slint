@@ -22,7 +22,7 @@ export {
 } from "writer_overlays.slint";
 
 export component WriterApp inherits Window {
-    init => { Theme.application = "writer"; }
+    init => { Theme.sync-widgets(); Theme.application = "writer"; }
     icon: @image-url("../../../../loom-core/crates/loom-ui/ui/app-icons/loom-writer.png");
     in-out property <string> window-title: "Loom Writer";
     title: root.window-title;
@@ -34,7 +34,21 @@ export component WriterApp inherits Window {
     callback window-close;
     callback application-quit-requested;
     callback window-resize(int);
-    in property <bool> local-menu-visible: true;
+    in property <bool> local-menu-visible: false;
+    in property <[[LocalMenuEntry]]> native-menu-items: [];
+    // std-widgets keep their own light/dark scheme; push the Loom theme into them.
+    property <string> widget-theme: Theme.active-theme;
+    changed widget-theme => { Theme.sync-widgets(); }
+    MenuBar {
+        for label[k] in root.local-menu-labels: Menu {
+            title: label;
+            for e in root.native-menu-items[k]: MenuItem {
+                title: e.label;
+                enabled: e.enabled;
+                activated => { root.local-menu-action(e.command-id); }
+            }
+        }
+    }
     in property <[string]> local-menu-labels: ["File", "Edit", "View", "Format"];
     in property <[LocalMenuEntry]> local-menu-items: [];
     in property <[LocalMenuEntry]> local-menu-popup-items: [];

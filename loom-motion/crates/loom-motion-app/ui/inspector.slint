@@ -1,3 +1,4 @@
+import { ScrollView } from "std-widgets.slint";
 // Loom Motion - Format Inspector
 import {
     LoomPanel, LoomSectionHeader, LoomSegmentedControl, LoomNumericField,
@@ -117,9 +118,8 @@ export component MotionInspector inherits LoomPanel {
             }
         }
 
-        Flickable {
+        ScrollView {
             vertical-stretch: 1;
-            interactive: true;
             viewport-width: self.width;
             viewport-height: max(self.height, inspector-content.preferred-height);
 

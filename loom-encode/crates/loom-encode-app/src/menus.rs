@@ -180,7 +180,7 @@ pub(crate) fn install_encode_menu(app: &EncodeApp, state: &Arc<AppState>) -> Arc
     menu_bar.disable_items_except(SUPPORTED_COMMANDS.iter().copied());
     let menu_service = Arc::new(NativeMenuBar::new());
     let _ = menu_service.install_menu_bar(&menu_bar);
-    app.set_local_menu_visible(!cfg!(target_os = "macos"));
+    app.set_local_menu_visible(false);
     {
         let weak = app.as_weak();
         let sink: MenuActionSink = Arc::new(move |action: CommandAction| {

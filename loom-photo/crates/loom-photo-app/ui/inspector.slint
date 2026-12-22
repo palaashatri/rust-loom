@@ -1,3 +1,4 @@
+import { ScrollView } from "std-widgets.slint";
 import { LoomPanel, LoomSegmentedControl } from "foundation.slint";
 import { Theme } from "theme.slint";
 import { PhotoAdjustPanel } from "adjust_panel.slint";
@@ -147,7 +148,7 @@ export component PhotoInspector inherits LoomPanel {
             current <=> root.inspector-tab;
         }
 
-        Flickable {
+        ScrollView {
             vertical-stretch: 1;
             viewport-width: self.width;
             viewport-height: max(self.height, content-layout.preferred-height);

@@ -3685,6 +3685,8 @@ fn run_gui_with_dialogs(args: &Args, dialogs: Rc<dyn FileDialogService>) -> Resu
     if let Err(error) = menu_service.install_menu_bar_with_status(&menu_bar) {
         eprintln!("loom-writer: native menu installation failed: {error}");
     }
+    // Spike: Slint's `MenuBar` replaces the in-window menu (native on Windows/macOS).
+    app.set_local_menu_visible(false);
     #[cfg(all(target_os = "macos", not(test)))]
     if menu_service.is_installed() {
         app.set_local_menu_visible(false);

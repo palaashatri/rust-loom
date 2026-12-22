@@ -90,11 +90,13 @@ pub fn init_backend_if_needed() -> Result<(), String> {
     // Short-circuit keeps the probe lazy: an explicit backend never pays
     // for the WGL preflight.
     let supports = backend_env_set || windows_supports_opengl_shaders();
-    if !needs_software_fallback(backend_env_set, supports) {
+    if backend_env_set {
         return Ok(());
     }
+    // Spike: pin GPU Skia (the default picks Skia-software on some hosts).
+    let renderer = if needs_software_fallback(backend_env_set, supports) { "software" } else { "skia-opengl" };
     let backend = i_slint_backend_winit::Backend::builder()
-        .with_renderer_name("software")
+        .with_renderer_name(renderer)
         .build()
         .map_err(|error| error.to_string())?;
     slint::platform::set_platform(Box::new(backend)).map_err(|error| error.to_string())

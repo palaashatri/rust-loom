@@ -1,4 +1,5 @@
 fn main() {
+    println!("cargo:rerun-if-env-changed=SLINT_STYLE");
     println!("cargo:rerun-if-env-changed=SLINT_EMIT_DEBUG_INFO");
     let manifest = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let ui = manifest.join("ui");
@@ -12,7 +13,8 @@ fn main() {
         ui.join("app.slint"),
         slint_build::CompilerConfiguration::new()
             .with_include_paths(vec![loom_ui])
-            .with_debug_info(emit_debug_info),
+            .with_debug_info(emit_debug_info)
+            .with_style(native_style()),
     )
     .unwrap();
 
@@ -132,4 +134,15 @@ fn resource_compiler() -> std::ffi::OsString {
         .find(|candidate| candidate.is_file())
         .map(std::path::PathBuf::into_os_string)
         .unwrap_or_else(|| "rc.exe".into())
+}
+
+/// Native std-widgets: Cupertino on macOS, Fluent elsewhere (Qt ignores the Loom theme). `SLINT_STYLE` still wins.
+fn native_style() -> String {
+    std::env::var("SLINT_STYLE").unwrap_or_else(|_| {
+        match std::env::var("CARGO_CFG_TARGET_OS").as_deref() {
+            Ok("macos") => "cupertino",
+            _ => "fluent",
+        }
+        .into()
+    })
 }

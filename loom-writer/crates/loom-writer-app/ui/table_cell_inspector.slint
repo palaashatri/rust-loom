@@ -1,3 +1,4 @@
+import { Button } from "std-widgets.slint";
 import { LoomSectionHeader, LoomButton, LoomSegmentedControl } from "foundation.slint";
 import { Theme } from "theme.slint";
 
@@ -23,7 +24,7 @@ export component TableCellInspector inherits VerticalLayout {
                 { id: "cell-fill:#DBEAFE", c: #DBEAFE, name: "Sky" },
                 { id: "cell-fill:#DCFCE7", c: #DCFCE7, name: "Mint" },
                 { id: "cell-fill:#FEF3C7", c: #FEF3C7, name: "Amber" },
-            ] : Rectangle {
+            ] : Rectangle { Button { width: 100%; height: 100%; accessible-role: none; clicked => { cell-fill-focus.focus(); root.table-action(swatch.id); } }
                 horizontal-stretch: 1;
                 height: 24px;
                 border-radius: Theme.tokens.metrics.radius-small;
@@ -42,7 +43,7 @@ export component TableCellInspector inherits VerticalLayout {
                         return reject;
                     }
                 }
-                TouchArea { clicked => { cell-fill-focus.focus(); root.table-action(swatch.id); } }
+                
             }
         }
 

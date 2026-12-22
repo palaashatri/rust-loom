@@ -1,3 +1,4 @@
+import { ScrollView } from "std-widgets.slint";
 import {
     LoomPanel, LoomSectionHeader, LoomSegmentedControl, LoomTabStrip, LoomButton, LoomTextField, LoomSplitHandle, LoomPanelLayout,
 } from "foundation.slint";
@@ -102,16 +103,15 @@ export component PresentInspector inherits LoomPanel {
             padding: Theme.tokens.space.lg;
             spacing: Theme.tokens.space.xs;
 
-            scroller := Flickable {
+            scroller := ScrollView {
                 vertical-stretch: 1;
                 min-height: 0px;
                 max-height: 100000px;
-                viewport-width: self.width;
+                viewport-width: self.visible-width;
                 viewport-height: max(self.height, content-col.preferred-height);
-                interactive: true;
 
                 content-col := VerticalLayout {
-                    width: scroller.viewport-width;
+                    width: scroller.visible-width;
                     height: max(scroller.height, self.preferred-height);
                     alignment: start;
                     spacing: Theme.tokens.space.md;

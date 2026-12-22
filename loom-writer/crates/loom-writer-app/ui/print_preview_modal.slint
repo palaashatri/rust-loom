@@ -1,3 +1,4 @@
+import { ScrollView } from "std-widgets.slint";
 import { LoomButton, LoomPanel } from "foundation.slint";
 import { Theme } from "theme.slint";
 
@@ -401,7 +402,7 @@ export component PrintPreviewModal inherits Rectangle {
                             }
                         }
 
-                        Flickable {
+                        ScrollView {
                             vertical-stretch: 1;
                             viewport-height: setup-fields.preferred-height;
 

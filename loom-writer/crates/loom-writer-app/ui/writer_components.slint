@@ -1,3 +1,4 @@
+import { ScrollView, Button } from "std-widgets.slint";
 import { LoomStatusBar, LoomStatusText, LoomIconButton } from "foundation.slint";
 import { Theme } from "theme.slint";
 import { Icon } from "icons.slint";
@@ -20,7 +21,7 @@ export { WriterTextSegment, WriterTextRule, WriterGlyphTile, WriterRenderBlock, 
 /// The page-margin chip that marks a comment's first line. It is drawn in page
 /// ink on page paper in every theme, so it reads the same in dark and high
 /// contrast. Its label is spoken, never drawn, so it cannot run past the page.
-component CommentMarker inherits Rectangle {
+component CommentMarker inherits Rectangle { touch := Button { width: 100%; height: 100%; accessible-role: none; clicked => { focus.focus(); root.clicked(); } }
     in property <string> label: "";
     callback clicked;
 
@@ -57,7 +58,7 @@ component CommentMarker inherits Rectangle {
             return reject;
         }
     }
-    touch := TouchArea { clicked => { focus.focus(); root.clicked(); } }
+    
 }
 
 
@@ -145,7 +146,7 @@ export component WriterPageCanvas inherits Rectangle {
         page-x-override: page.x;
     }
 
-    page-scroll := Flickable {
+    page-scroll := ScrollView {
         x: 0px;
         y: WriterFormatState.show-ruler ? 24px : 0px;
         width: parent.width;
@@ -154,7 +155,7 @@ export component WriterPageCanvas inherits Rectangle {
         viewport-height: max(self.height, page.y + page.height + max(24px, page.gap));
         viewport-x <=> root.native-x;
         viewport-y <=> root.native-y;
-        flicked => { root.page-scroll-changed(-self.viewport-x, -self.viewport-y); }
+        scrolled => { root.page-scroll-changed(-self.viewport-x, -self.viewport-y); }
 
         page := Rectangle {
             // Page geometry is pushed from the document's page setup

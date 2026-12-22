@@ -1,3 +1,4 @@
+import { ScrollView, Button } from "std-widgets.slint";
 import { LoomTextField } from "foundation.slint";
 import { Theme } from "theme.slint";
 import { ElementInk } from "object_part.slint";
@@ -41,17 +42,21 @@ export global FontPicker {
 
 /// The closed font field: the family of the selection, which opens the list.
 /// Enter, Space and Down open it; typing a letter opens it filtered.
-export component PresentFontField inherits Rectangle {
+export component PresentFontField inherits Rectangle { touch := Button { width: 100%; height: 100%; accessible-role: none;
+        clicked => {
+            field-focus.focus();
+            if (FontPicker.open) { FontPicker.close-requested(); } else { FontPicker.open-requested(); }
+        } }
     height: max(24px, Theme.scaled-control-height);
     clip: true;
     border-radius: Theme.tokens.metrics.radius-medium;
     border-width: field-focus.has-focus ? 2px : 1px;
     border-color: field-focus.has-focus ? Theme.palette().focus
         : FontPicker.open ? Theme.palette().accent
-        : touch.has-hover ? Theme.palette().border-strong
+        : false ? Theme.palette().border-strong
         : Theme.palette().border;
     background: FontPicker.open ? Theme.palette().selection-soft
-        : touch.has-hover ? Theme.palette().selection-soft
+        : false ? Theme.palette().selection-soft
         : Theme.palette().surface;
     accessible-role: none;
 
@@ -89,12 +94,7 @@ export component PresentFontField inherits Rectangle {
         }
     }
 
-    touch := TouchArea {
-        clicked => {
-            field-focus.focus();
-            if (FontPicker.open) { FontPicker.close-requested(); } else { FontPicker.open-requested(); }
-        }
-    }
+    
 
     // Centered chevron + name/note; RTL flips leading/trailing.
     if !Theme.rtl : HorizontalLayout {
@@ -240,12 +240,10 @@ export component PresentFontPicker inherits Rectangle {
             height: min(240px, max(root.row-h, FontPicker.lines.length * root.row-h));
             clip: true;
 
-            list-flick := Flickable {
-                width: parent.width - 10px;
-                x: Theme.rtl ? 10px : 0px;
+            list-flick := ScrollView {
+                width: parent.width;
                 height: parent.height;
                 viewport-height: FontPicker.lines.length * root.row-h;
-                interactive: true;
 
                 for line[idx] in FontPicker.lines : Rectangle {
                     y: idx * root.row-h;
@@ -268,7 +266,12 @@ export component PresentFontPicker inherits Rectangle {
                         vertical-alignment: center;
                     }
 
-                    if !line.heading : HorizontalLayout {
+                    if !line.heading : row-touch := Button { width: 100%; height: 100%; opacity: 1;
+                        accessible-role: button;
+                        accessible-label: line.label;
+                        accessible-action-default => { FontPicker.choose(line.index); }
+                        clicked => { FontPicker.choose(line.index); } }
+                    HorizontalLayout {
                         padding-left: Theme.tokens.space.sm;
                         padding-right: Theme.tokens.space.sm;
                         spacing: Theme.tokens.space.xs;
@@ -301,58 +304,10 @@ export component PresentFontPicker inherits Rectangle {
                         }
                     }
 
-                    if !line.heading : row-touch := TouchArea {
-                        accessible-role: button;
-                        accessible-label: line.label;
-                        accessible-action-default => { FontPicker.choose(line.index); }
-                        clicked => { FontPicker.choose(line.index); }
-                    }
                 }
             }
 
-            // Draggable scrollbar
-            if list-flick.viewport-height > list-flick.height : Rectangle {
-                x: Theme.rtl ? 2px : parent.width - 8px;
-                y: 0px;
-                width: 6px;
-                height: parent.height;
-                border-radius: 3px;
-                background: Theme.palette().surface-sunken;
-
-                property <length> max-scroll: max(1px, list-flick.viewport-height - list-flick.height);
-                property <length> thumb-h: max(20px, parent.height * (list-flick.height / list-flick.viewport-height));
-                property <length> thumb-y: (parent.height - thumb-h) * (-list-flick.viewport-y / max-scroll);
-
-                Rectangle {
-                    x: 0px;
-                    y: clamp(parent.thumb-y, 0px, parent.height - parent.thumb-h);
-                    width: parent.width;
-                    height: parent.thumb-h;
-                    border-radius: 3px;
-                    background: sb-touch.pressed ? Theme.palette().accent
-                        : sb-touch.has-hover ? Theme.palette().border-strong
-                        : Theme.palette().ink-secondary;
-                }
-
-                sb-touch := TouchArea {
-                    property <length> drag-start-y;
-                    property <length> drag-start-vp;
-                    pointer-event(ev) => {
-                        if (ev.button == PointerEventButton.left && ev.kind == PointerEventKind.down) {
-                            self.drag-start-y = self.mouse-y;
-                            self.drag-start-vp = list-flick.viewport-y;
-                        }
-                    }
-                    moved => {
-                        if (self.pressed) {
-                            let track = max(1px, parent.height - parent.thumb-h);
-                            let delta = self.mouse-y - self.drag-start-y;
-                            let next-vp = self.drag-start-vp - (delta / track) * parent.max-scroll;
-                            list-flick.viewport-y = clamp(next-vp, -parent.max-scroll, 0px);
-                        }
-                    }
-                }
-            }
+            
         }
     }
 }

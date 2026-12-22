@@ -17,7 +17,22 @@ export { PhotoAboutState } from "about_dialog.slint";
 export { PhotoColorPickerState } from "color_picker_popover.slint";
 export { LocalMenu, LocalMenuEntry, LoomToasts, LoomToastItem, LoomPerfHudState, LoomPanelLayout } from "foundation.slint";
 export component PhotoApp inherits Window {
-  title: "Loom Photo"; default-font-family: Theme.ui-font-family; init => { Theme.application = "photo"; }
+    // Native menu bar (spike): same command ids as the retired in-window menu.
+    in property <[[LocalMenuEntry]]> native-menu-items: [];
+    // std-widgets keep their own light/dark scheme; push the Loom theme into them.
+    property <string> widget-theme: Theme.active-theme;
+    changed widget-theme => { Theme.sync-widgets(); }
+    MenuBar {
+        for label[k] in root.local-menu-labels: Menu {
+            title: label;
+            for e in root.native-menu-items[k]: MenuItem {
+                title: e.label;
+                enabled: e.enabled;
+                activated => { root.local-menu-action(e.command-id); }
+            }
+        }
+    }
+  title: "Loom Photo"; default-font-family: Theme.ui-font-family; init => { Theme.application = "photo"; Theme.sync-widgets(); }
   min-width: 1024px; min-height: 720px; preferred-width: 1280px; preferred-height: 800px; background: Theme.palette().canvas;
   in property <bool> rtl: false; changed rtl => { Theme.rtl = root.rtl; }
   in property <bool> inspector-available: true; in property <bool> icon-only-toolbar: false;

@@ -1,8 +1,10 @@
+import { Button } from "std-widgets.slint";
 // Loom shared UI components — original Slint components built on the
 // Loom design tokens. All components are keyboard-accessible, expose
 // accessible labels, and avoid animation by default (hosts opt into
 // motion per the reduced-motion policy).
 
+import { LoomButton, LoomIconButton } from "foundation/controls.slint";
 import { Theme } from "theme.slint";
 import { Icon } from "icons.slint";
 import {
@@ -81,23 +83,9 @@ export component IconButton inherits IconOnlyToolbarItem { }
 
 
 /// Primary action button (accent background).
-export component PrimaryButton inherits Rectangle {
-    in property <string> text: "";
-    in property <bool> enabled: true;
-    callback clicked;
-    height: Theme.tokens.metrics.control-height;
-    min-width: 78px;
-    border-radius: Theme.tokens.metrics.radius-medium;
-    background: !root.enabled ? Theme.palette().surface-sunken : touch.pressed ? Theme.palette().accent-pressed : touch.has-hover ? Theme.palette().accent-hover : Theme.palette().accent;
-    border-width: 1px;
-    border-color: focus-scope.has-focus ? Theme.palette().focus : root.enabled ? Theme.palette().accent-hover : Theme.palette().border;
-    animate background, border-color { duration: Theme.tokens.reduced-motion ? 0ms : 120ms; easing: cubic-bezier(0.2, 0.9, 0.2, 1.0); }
-    accessible-role: button;
-    accessible-label: root.text;
-    accessible-action-default => { if (root.enabled) { root.clicked(); } }
-    focus-scope := FocusScope { enabled: root.enabled; key-pressed(event) => { if (root.enabled && (event.text == Key.Space || event.text == Key.Return)) { root.clicked(); return accept; } return reject; } }
-    Text { text: root.text; font-size: Theme.tokens.typography.body; font-weight: 650; color: root.enabled ? Theme.palette().accent-ink : Theme.palette().ink-disabled; }
-    touch := TouchArea { enabled: root.enabled; clicked => { focus-scope.focus(); root.clicked(); } }
+export component PrimaryButton inherits LoomButton {
+    in property <string> text <=> self.label;
+    variant: "primary";
 }
 
 
@@ -126,11 +114,16 @@ export component TabControl inherits Rectangle {
         spacing: 2px;
         padding: 3px;
 
-        for tab-item[idx] in root.tabs : Rectangle {
+        for tab-item[idx] in root.tabs : Rectangle { item-touch := Button { width: 100%; height: 100%; accessible-role: none;
+                clicked => {
+                    item-focus.focus();
+                    root.current-tab = idx;
+                    root.tab-changed(idx);
+                } }
             height: parent.height - 6px;
             border-radius: 4px;
             background: idx == root.current-tab ? Theme.palette().surface-sunken
-                : item-touch.has-hover ? Theme.palette().surface-sunken
+                : false ? Theme.palette().surface-sunken
                 : transparent;
             border-width: 1px;
             border-color: item-focus.has-focus ? Theme.palette().focus : transparent;
@@ -161,13 +154,7 @@ export component TabControl inherits Rectangle {
                 background: Theme.palette().accent;
             }
 
-            item-touch := TouchArea {
-                clicked => {
-                    item-focus.focus();
-                    root.current-tab = idx;
-                    root.tab-changed(idx);
-                }
-            }
+            
 
             item-focus := FocusScope {
                 key-pressed(event) => {
@@ -335,10 +322,15 @@ export component CollapsiblePanel inherits Rectangle {
         spacing: 0px;
         padding: 0px;
 
-        header-bar := Rectangle {
+        header-bar := Rectangle { header-touch := Button { width: 100%; height: 100%; accessible-role: none;
+                clicked => {
+                    focus-scope.focus();
+                    root.expanded = !root.expanded;
+                    root.toggled(root.expanded);
+                } }
             min-height: 36px;
             max-height: 36px;
-            background: header-touch.has-hover ? Theme.palette().surface-sunken : transparent;
+            background: false ? Theme.palette().surface-sunken : transparent;
             border-radius: 8px;
 
             animate background {
@@ -368,13 +360,7 @@ export component CollapsiblePanel inherits Rectangle {
                 }
             }
 
-            header-touch := TouchArea {
-                clicked => {
-                    focus-scope.focus();
-                    root.expanded = !root.expanded;
-                    root.toggled(root.expanded);
-                }
-            }
+            
         }
 
         body := VerticalLayout {
@@ -430,7 +416,7 @@ export component Panel inherits Rectangle {
     background: Theme.palette().surface;
     border-radius: 8px;
     border-width: 1px;
-    border-color: interactive && touch.has-hover ? Theme.palette().border-strong : Theme.palette().border;
+    border-color: interactive && false ? Theme.palette().border-strong : Theme.palette().border;
     max-width: 10000px;
     max-height: 10000px;
 
@@ -588,7 +574,7 @@ export component AppHeader inherits Rectangle {
 
 /// Vertical workspace/mode rail item with an explicit selected state and full
 /// keyboard/accessibility behavior.
-export component RailButton inherits Rectangle {
+export component RailButton inherits Rectangle { touch := Button { width: 100%; height: 100%; accessible-role: none; enabled: root.enabled; clicked => { focus-scope.focus(); root.clicked(); } }
     in property <string> text: "";
     in property <string> icon: "generic";
     in property <bool> checked: false;
@@ -596,7 +582,7 @@ export component RailButton inherits Rectangle {
     callback clicked;
     width: 60px; height: 54px; border-radius: 10px; border-width: 1px;
     border-color: focus-scope.has-focus ? Theme.palette().focus : root.checked ? Theme.palette().border-strong : transparent;
-    background: root.checked ? Theme.palette().surface-raised : touch.has-hover ? Theme.palette().surface-sunken : transparent;
+    background: root.checked ? Theme.palette().surface-raised : false ? Theme.palette().surface-sunken : transparent;
     animate background, border-color { duration: Theme.tokens.reduced-motion ? 0ms : 120ms; easing: cubic-bezier(0.2, 0.9, 0.2, 1.0); }
     accessible-role: button; accessible-label: root.text; accessible-action-default => { if (root.enabled) { root.clicked(); } }
     focus-scope := FocusScope { enabled: root.enabled; key-pressed(event) => { if (root.enabled && (event.text == Key.Space || event.text == Key.Return)) { root.clicked(); return accept; } return reject; } }
@@ -606,7 +592,7 @@ export component RailButton inherits Rectangle {
         Icon { icon: root.icon; size: 18px; tint: !root.enabled ? Theme.palette().ink-disabled : root.checked ? Theme.palette().accent : Theme.palette().ink-secondary; }
         Text { text: root.text; font-size: Theme.tokens.typography.micro; font-weight: root.checked ? 700 : 550; color: !root.enabled ? Theme.palette().ink-disabled : root.checked ? Theme.palette().ink : Theme.palette().ink-secondary; horizontal-alignment: center; }
     }
-    touch := TouchArea { enabled: root.enabled; clicked => { focus-scope.focus(); root.clicked(); } }
+    
 }
 
 
@@ -629,7 +615,7 @@ export component Hairline inherits Rectangle {
 export component WorkspaceToolbar inherits Toolbar { }
 
 /// Subtle rounded card for library rows, jobs, tracks and layers.
-export component WorkspaceRow inherits Rectangle {
+export component WorkspaceRow inherits Rectangle { touch := Button { width: 100%; height: 100%; accessible-role: none; enabled: root.enabled; clicked => { focus-scope.focus(); root.clicked(); } }
     in property <string> label: "Workspace item";
     in property <bool> selected: false;
     in property <bool> emphasized: false;
@@ -637,7 +623,7 @@ export component WorkspaceRow inherits Rectangle {
     callback clicked;
     min-height: 42px; border-radius: Theme.tokens.metrics.radius-medium; border-width: 1px;
     border-color: focus-scope.has-focus ? Theme.palette().focus : root.selected ? Theme.palette().accent : root.emphasized ? Theme.palette().border-strong : transparent;
-    background: root.selected ? Theme.palette().selection-soft : touch.has-hover && root.enabled ? Theme.palette().surface-raised : transparent;
+    background: root.selected ? Theme.palette().selection-soft : false && root.enabled ? Theme.palette().surface-raised : transparent;
     animate background, border-color { duration: Theme.tokens.reduced-motion ? 0ms : 120ms; easing: cubic-bezier(0.2, 0.9, 0.2, 1.0); }
     accessible-role: button;
     accessible-label: root.label;
@@ -645,7 +631,7 @@ export component WorkspaceRow inherits Rectangle {
     focus-scope := FocusScope { enabled: root.enabled; key-pressed(event) => { if (root.enabled && (event.text == Key.Space || event.text == Key.Return)) { root.clicked(); return accept; } return reject; } }
     if root.selected : Rectangle { x: 0px; y: 8px; width: 3px; height: parent.height - 16px; border-radius: 2px; background: Theme.palette().accent; }
     @children
-    touch := TouchArea { enabled: root.enabled; clicked => { focus-scope.focus(); root.clicked(); } }
+    
 }
 
 
@@ -699,15 +685,16 @@ export component TransportButton inherits Rectangle {
     in property <bool> destructive: false;
     in property <bool> enabled: true;
     callback clicked;
-    width: 36px; height: 36px; border-radius: 18px; border-width: 1px;
-    border-color: root.active ? (root.destructive ? Theme.palette().danger : Theme.palette().accent) : touch.has-hover ? Theme.palette().border-strong : Theme.palette().border;
-    background: root.active ? (root.destructive ? Theme.palette().danger-surface : Theme.palette().selection-soft) : touch.pressed ? Theme.palette().surface-sunken : touch.has-hover ? Theme.palette().surface-raised : transparent;
-    animate background, border-color { duration: Theme.tokens.reduced-motion ? 0ms : 120ms; easing: cubic-bezier(0.2, 0.9, 0.2, 1.0); }
-    accessible-role: button; accessible-label: root.label;
-    accessible-action-default => { if (root.enabled) { root.clicked(); } }
-    focus-scope := FocusScope { enabled: root.enabled; key-pressed(event) => { if (root.enabled && (event.text == Key.Space || event.text == Key.Return)) { root.clicked(); return accept; } return reject; } }
-    Icon { icon: root.icon; size: 16px; tint: !root.enabled ? Theme.palette().ink-disabled : root.destructive ? Theme.palette().danger : root.active ? Theme.palette().accent : Theme.palette().ink; }
-    touch := TouchArea { enabled: root.enabled; clicked => { focus-scope.focus(); root.clicked(); } }
+    width: native.width;
+    height: native.height;
+    native := LoomIconButton {
+        icon: root.icon;
+        label: root.label;
+        enabled: root.enabled;
+        selected: root.active;
+        destructive: root.destructive;
+        clicked => { root.clicked(); }
+    }
 }
 
 // The command palette lives in command_palette.slint. These names keep the

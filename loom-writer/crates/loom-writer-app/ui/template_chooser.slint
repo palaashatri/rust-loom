@@ -1,3 +1,4 @@
+import { ScrollView, Button } from "std-widgets.slint";
 import { LoomButton } from "foundation.slint";
 import { Icon } from "icons.slint";
 import { Theme } from "theme.slint";
@@ -93,7 +94,7 @@ component WriterTemplateCard inherits Rectangle {
     touch := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } double-clicked => { root.activated(); } }
 }
 
-component CategoryRow inherits Rectangle {
+component CategoryRow inherits Rectangle { cat-touch := Button { width: 100%; height: 100%; accessible-role: none; clicked => { root.clicked(); } }
     in property <string> label;
     in property <string> icon-name;
     in property <bool> active: false;
@@ -101,7 +102,7 @@ component CategoryRow inherits Rectangle {
 
     height: max(32px, 28px * max(1.0, Theme.text-scale));
     border-radius: Theme.tokens.metrics.radius-medium;
-    background: root.active ? Theme.palette().selection-soft : (cat-touch.has-hover ? Theme.palette().surface-sunken : transparent);
+    background: root.active ? Theme.palette().selection-soft : (false ? Theme.palette().surface-sunken : transparent);
     accessible-role: tab; accessible-label: root.label; accessible-checked: root.active;
     accessible-action-default => { root.clicked(); }
 
@@ -119,7 +120,7 @@ component CategoryRow inherits Rectangle {
         }
         if Theme.rtl : Icon { size: 16px; icon: root.icon-name; tint: root.active ? Theme.palette().accent : Theme.palette().ink-secondary; }
     }
-    cat-touch := TouchArea { clicked => { root.clicked(); } }
+    
 }
 
 component WriterTemplateOption inherits WriterTemplateCard {
@@ -379,7 +380,7 @@ export component TemplateChooserModal inherits Rectangle {
                             Rectangle { x: 0px; y: parent.height - 1px; width: parent.width; height: 1px; background: Theme.palette().border; }
                         }
 
-                        chooser-flickable := Flickable {
+                        chooser-flickable := ScrollView {
                             vertical-stretch: 1; viewport-height: max(self.height, template-content.preferred-height);
                             viewport-y <=> root.template-scroll-y;
 

@@ -1,3 +1,4 @@
+import { Button } from "std-widgets.slint";
 import {
     LoomSectionHeader, LoomSegmentedControl, LoomButton, LoomIconButton, LoomColorWell, LoomColorPalette,
 } from "foundation.slint";
@@ -5,7 +6,7 @@ import { Theme } from "theme.slint";
 import { ElementInk } from "object_part.slint";
 import { FontPicker, PresentFontField, PresentFontPicker } from "font_picker.slint";
 
-component StyleSwatch inherits Rectangle {
+component StyleSwatch inherits Rectangle { Button { width: 100%; height: 100%; accessible-role: none; clicked => { focus.focus(); root.move-focus(root.slot, 0); root.pick(); } }
     in property <color> swatch-color: transparent;
     in property <bool> selected: false;
     in property <bool> focus-target: false;
@@ -35,7 +36,7 @@ component StyleSwatch inherits Rectangle {
         }
     }
     changed focus-target => { if (root.focus-target) { focus.focus(); } }
-    TouchArea { clicked => { focus.focus(); root.move-focus(root.slot, 0); root.pick(); } }
+    
 }
 
 component StyleSwatchRow inherits HorizontalLayout {

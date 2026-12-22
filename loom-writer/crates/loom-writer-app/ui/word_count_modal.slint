@@ -1,3 +1,4 @@
+import { ScrollView } from "std-widgets.slint";
 import { LoomButton, LoomPanel } from "foundation.slint";
 import { Icon } from "icons.slint";
 import { Theme } from "theme.slint";
@@ -253,7 +254,7 @@ export component WordCountModal inherits Rectangle {
                 }
 
                 // Detailed counts inside scrollable container for 2.0x scale safety
-                Flickable {
+                ScrollView {
                     vertical-stretch: 1;
                     preferred-height: stats-col.preferred-height;
                     viewport-height: stats-col.preferred-height;

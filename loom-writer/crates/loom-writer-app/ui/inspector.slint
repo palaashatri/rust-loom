@@ -1,3 +1,4 @@
+import { ScrollView } from "std-widgets.slint";
 import {
     LoomPanel, LoomSectionHeader, LoomSegmentedControl, LoomIconButton, LoomButton,
     LoomTextField, LoomSplitHandle, LoomPanelLayout,
@@ -200,14 +201,14 @@ export component WriterInspector inherits LoomPanel {
 
             Rectangle {
                 vertical-stretch: 1;
-            inspector-scroll := Flickable {
-                interactive: true;
+            inspector-scroll := ScrollView {
                 width: parent.width;
                 height: parent.height;
-                viewport-width: self.width;
+                viewport-width: self.visible-width;
                 viewport-height: max(self.height, content.preferred-height);
 
         content := VerticalLayout {
+            width: inspector-scroll.visible-width;
             spacing: Theme.tokens.space.md;
             padding-top: Theme.tokens.space.md;
             padding-bottom: Theme.tokens.space.md;
@@ -427,43 +428,7 @@ export component WriterInspector inherits LoomPanel {
         }
         }
                 // Interactive scrollbar track and draggable thumb.
-                if inspector-scroll.viewport-height > inspector-scroll.height : Rectangle {
-                    x: Theme.rtl ? 2px : parent.width - 8px;
-                    y: 2px;
-                    width: 6px;
-                    height: parent.height - 4px;
-                    background: transparent;
-                    accessible-role: none;
-
-                    property <length> max-scroll: max(1px, inspector-scroll.viewport-height - inspector-scroll.height);
-                    property <length> thumb-h: max(28px, self.height * inspector-scroll.height / inspector-scroll.viewport-height);
-                    property <length> track-span: max(1px, self.height - thumb-h);
-
-                    TouchArea {
-                        property <length> drag-start-viewport-y: 0px;
-                        pointer-event(event) => {
-                            if (event.kind == PointerEventKind.down) {
-                                drag-start-viewport-y = inspector-scroll.viewport-y;
-                            }
-                        }
-                        moved => {
-                            if (self.pressed) {
-                                let delta-y = self.mouse-y - self.pressed-y;
-                                let next-y = drag-start-viewport-y - delta-y * max-scroll / track-span;
-                                inspector-scroll.viewport-y = clamp(next-y, -max-scroll, 0px);
-                            }
-                        }
-                    }
-
-                    Rectangle {
-                        x: 1px;
-                        width: 4px;
-                        y: track-span * (-inspector-scroll.viewport-y / max-scroll);
-                        height: thumb-h;
-                        border-radius: 2px;
-                        background: Theme.palette().border-strong;
-                    }
-                }
+                
 
                 // Floating popover font picker: renders above inspector controls without pushing them.
                 if FontPicker.open && root.inspector-tab == 0 : Rectangle {

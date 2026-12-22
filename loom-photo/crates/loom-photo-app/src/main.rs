@@ -581,7 +581,7 @@ struct PaletteCommand {
 fn render_headless(args: &Args, output: &str) -> Result<(), String> {
     set_platform();
     let app = PhotoApp::new().map_err(|error| error.to_string())?;
-    app.set_local_menu_visible(!cfg!(target_os = "macos"));
+    app.set_local_menu_visible(false);
     configure_direction(&app, args.rtl);
     macos_chrome::apply_ui_font(&app, true);
     apply_theme(&app, &args.theme);
@@ -1354,7 +1354,7 @@ fn main() -> Result<(), String> {
     loom_desktop::macos_menu::init_backend_without_default_menu()?;
     let app = PhotoApp::new().map_err(|error| error.to_string())?;
     macos_chrome::install_macos_app_icon();
-    app.set_local_menu_visible(!cfg!(target_os = "macos"));
+    app.set_local_menu_visible(false);
     configure_direction(&app, args.rtl);
     macos_chrome::apply_ui_font(&app, true);
     apply_theme(&app, &args.theme);
@@ -1408,7 +1408,7 @@ fn main() -> Result<(), String> {
     gui_state.menu_service = Some(menu_service.clone());
     gui_state.recovery_enabled.set(true);
     let state = Rc::new(gui_state);
-    app.set_local_menu_visible(!cfg!(target_os = "macos"));
+    app.set_local_menu_visible(false);
     menus::wire_keyboard(&app);
     wire_all_callbacks(&app, &state);
     if args.perf_hud {

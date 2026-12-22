@@ -7,6 +7,7 @@
 // menu maps to list and list-item and the titled surfaces map to groupbox,
 // each with an explicit accessible label.
 
+import { Button } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { Icon } from "../icons.slint";
 
@@ -110,11 +111,18 @@ export component LoomMenu inherits Rectangle {
                 color: Theme.palette().ink-secondary;
                 horizontal-alignment: center;
             }
-            for item[idx] in root.items : Rectangle {
+            for item[idx] in root.items : Rectangle { item-touch := Button { width: 100%; height: 100%; accessible-role: none;
+                    enabled: root.enabled;
+                    clicked => {
+                        menu-focus.focus();
+                        root.current = idx;
+                        root.open = false;
+                        root.selected(idx);
+                    } }
                 height: Theme.tokens.metrics.control-height;
                 border-radius: Theme.tokens.metrics.radius-small;
                 background: idx == root.current ? Theme.palette().selection-soft
-                    : item-touch.has-hover ? Theme.palette().surface-raised
+                    : false ? Theme.palette().surface-raised
                     : transparent;
                 HorizontalLayout {
                     spacing: Theme.tokens.space.md;
@@ -154,15 +162,7 @@ export component LoomMenu inherits Rectangle {
                         }
                     }
                 }
-                item-touch := TouchArea {
-                    enabled: root.enabled;
-                    clicked => {
-                        menu-focus.focus();
-                        root.current = idx;
-                        root.open = false;
-                        root.selected(idx);
-                    }
-                }
+                
                 accessible-role: list-item;
                 accessible-label: item;
                 accessible-action-default => {
@@ -233,109 +233,38 @@ export component LoomMenuItem inherits Rectangle {
     in property <string> label: "Menu item";
     in property <string> shortcut: "";
     in property <bool> checked: false;
-    // A check or radio row has an on/off state to announce even while off.
     in property <bool> checkable: false;
     in property <bool> selected: false;
     in property <bool> enabled: true;
     callback activated;
     callback pointer-hovered;
 
-    height: Theme.scaled-control-height;
-    border-radius: Theme.tokens.metrics.radius-small;
-    background: !root.enabled ? transparent
-        : root.selected ? Theme.palette().selection-soft
-        : touch.has-hover ? Theme.palette().selection-soft
-        : transparent;
+    height: max(Theme.scaled-control-height, native.min-height);
+    min-width: native.min-width + 2 * Theme.tokens.space.xl;
     accessible-role: list-item;
     accessible-label: root.label;
     accessible-description: root.shortcut;
     accessible-checkable: root.checkable;
     accessible-checked: root.checked;
-    accessible-action-default => {
-        if (root.enabled) { root.activated(); }
-    }
+    accessible-action-default => { if (root.enabled) { root.activated(); } }
 
-    if !Theme.rtl : HorizontalLayout {
-        spacing: Theme.tokens.space.sm;
-        padding-left: Theme.tokens.space.md;
-        padding-right: Theme.tokens.space.md;
-        cross-axis-alignment: center;
-
-        Rectangle {
-            width: Theme.tokens.metrics.icon-size;
-            height: Theme.tokens.metrics.icon-size;
-            background: transparent;
-            if root.checked : Icon {
-                size: Theme.tokens.metrics.icon-size;
-                icon: "check";
-                tint: root.enabled ? Theme.palette().accent : Theme.palette().ink-disabled;
-            }
-        }
-        Text {
-            text: root.label;
-            font-size: Theme.type.body;
-            font-weight: root.selected ? 600 : 500;
-            color: root.enabled ? Theme.palette().ink : Theme.palette().ink-disabled;
-            vertical-alignment: center;
-            horizontal-stretch: 1;
-            overflow: elide;
-        }
-        if root.shortcut != "" : Text {
-            text: root.shortcut;
-            font-size: Theme.type.caption;
-            color: root.enabled ? Theme.palette().ink-secondary : Theme.palette().ink-disabled;
-            vertical-alignment: center;
-            overflow: elide;
-        }
-    }
-
-    if Theme.rtl : HorizontalLayout {
-        spacing: Theme.tokens.space.sm;
-        padding-left: Theme.tokens.space.md;
-        padding-right: Theme.tokens.space.md;
-        cross-axis-alignment: center;
-
-        if root.shortcut != "" : Text {
-            text: root.shortcut;
-            font-size: Theme.type.caption;
-            color: root.enabled ? Theme.palette().ink-secondary : Theme.palette().ink-disabled;
-            vertical-alignment: center;
-            overflow: elide;
-        }
-        Text {
-            text: root.label;
-            font-size: Theme.type.body;
-            font-weight: root.selected ? 600 : 500;
-            color: root.enabled ? Theme.palette().ink : Theme.palette().ink-disabled;
-            vertical-alignment: center;
-            horizontal-alignment: right;
-            horizontal-stretch: 1;
-            overflow: elide;
-        }
-        Rectangle {
-            width: Theme.tokens.metrics.icon-size;
-            height: Theme.tokens.metrics.icon-size;
-            background: transparent;
-            if root.checked : Icon {
-                size: Theme.tokens.metrics.icon-size;
-                icon: "check";
-                tint: root.enabled ? Theme.palette().accent : Theme.palette().ink-disabled;
-            }
-        }
-    }
-
-    touch := TouchArea {
-        width: parent.width;
-        height: parent.height;
-        enabled: root.enabled;
-        clicked => { root.activated(); }
-        pointer-event(event) => {
-            if (event.kind == PointerEventKind.move) { root.pointer-hovered(); }
+    hover := TouchArea {
+        changed has-hover => { if (self.has-hover) { root.pointer-hovered(); } }
+        native := Button {
+            width: 100%;
+            height: 100%;
+            text: (root.checked ? "\{2713} " : "") + root.label + (root.shortcut != "" ? "    " + root.shortcut : "");
+            primary: root.selected;
+            enabled: root.enabled;
+            accessible-role: none;
+            clicked => { root.activated(); }
         }
     }
 }
 
-export component LoomPopover inherits Rectangle {
+export component LoomPopover inherits Rectangle { Button { width: 100%; height: 100%; accessible-role: none;
+        enabled: root.enabled && root.open;
+        clicked => { pop-focus.focus(); } }
     in property <string> label: "Popover";
     in property <string> title: "";
     in-out property <bool> open: false;
@@ -384,13 +313,12 @@ export component LoomPopover inherits Rectangle {
             return reject;
         }
     }
-    TouchArea {
-        enabled: root.enabled && root.open;
-        clicked => { pop-focus.focus(); }
-    }
+    
 }
 
-export component LoomDialog inherits Rectangle {
+export component LoomDialog inherits Rectangle { Button { width: 100%; height: 100%; accessible-role: none;
+        enabled: root.enabled;
+        clicked => { dlg-focus.focus(); } }
     in property <string> title: "Confirm action";
     in property <string> body: "Describe the consequence before confirming.";
     in property <string> label: root.title;
@@ -461,8 +389,5 @@ export component LoomDialog inherits Rectangle {
             return reject;
         }
     }
-    TouchArea {
-        enabled: root.enabled;
-        clicked => { dlg-focus.focus(); }
-    }
+    
 }

@@ -1,10 +1,15 @@
+import { Button } from "std-widgets.slint";
 import {
     LoomButton, LoomSegmentedControl, LoomToggle,
 } from "foundation.slint";
 import { Theme } from "theme.slint";
 import { ElementInk } from "object_part.slint";
 
-component DynamicPresetTile inherits Rectangle {
+component DynamicPresetTile inherits Rectangle { Button { width: 100%; height: 100%; accessible-role: none;
+        clicked => {
+            focus.focus();
+            root.picked(root.preset-index);
+        } }
     in property <int> preset-index: 0;
     in property <string> title: "";
     in property <string> short-title: "";
@@ -63,12 +68,7 @@ component DynamicPresetTile inherits Rectangle {
         }
     }
 
-    TouchArea {
-        clicked => {
-            focus.focus();
-            root.picked(root.preset-index);
-        }
-    }
+    
 }
 
 /// Document inspector Solid vs Dynamic background picker.

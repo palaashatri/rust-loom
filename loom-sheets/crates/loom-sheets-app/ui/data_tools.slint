@@ -1,3 +1,4 @@
+import { ScrollView, Button } from "std-widgets.slint";
 import { LoomButton, LoomTextField, LoomToggle, LoomPanel, LoomIconButton } from "foundation.slint";
 import { Theme } from "theme.slint";
 
@@ -250,21 +251,20 @@ export component DataToolsOverlay inherits Rectangle {
                     LoomButton { label: "Reset Col"; clicked => { DataToolsState.clear-column-filter(); } }
                 }
 
-                Flickable {
+                ScrollView {
                     vertical-stretch: 1;
                     viewport-height: filter-list.preferred-height;
                     filter-list := VerticalLayout {
                         spacing: 4px;
-                        for item[idx] in DataToolsState.filter-values : Rectangle {
+                        for item[idx] in DataToolsState.filter-values : Rectangle { Button { width: 100%; height: 100%; accessible-role: none;
+                                clicked => { DataToolsState.toggle-filter-value(idx); } }
                             property <bool> matches: DataToolsState.filter-search == "" || DataToolsState.filter-matches(item.value, DataToolsState.filter-search);
                             visible: self.matches;
                             height: self.matches ? 28px : 0px;
                             clip: true;
                             border-radius: 4px;
                             background: item.checked ? Theme.palette().selection-soft : Theme.palette().surface-sunken;
-                            TouchArea {
-                                clicked => { DataToolsState.toggle-filter-value(idx); }
-                            }
+                            
                             HorizontalLayout {
                                 padding-left: 8px;
                                 padding-right: 8px;
@@ -375,7 +375,7 @@ export component DataToolsOverlay inherits Rectangle {
                     }
                 }
 
-                Flickable {
+                ScrollView {
                     vertical-stretch: 1;
                     viewport-height: nr-list.preferred-height;
                     nr-list := VerticalLayout {

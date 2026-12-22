@@ -1,3 +1,4 @@
+import { ScrollView } from "std-widgets.slint";
 import {
     LoomTextField, LoomSearchField, LoomSegmentedControl,
     LoomPanel, LoomToggle, LoomButton, LoomIconButton, LoomSplitHandle, LoomPanelLayout,
@@ -208,7 +209,7 @@ export component SheetInspector inherits LoomPanel {
             }
         }
 
-        inspector-scroll := Flickable {
+        inspector-scroll := ScrollView {
             horizontal-stretch: 1;
             vertical-stretch: 1;
             viewport-width: parent.width - Theme.tokens.space.md;

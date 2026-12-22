@@ -1,3 +1,4 @@
+import { ScrollView, Button } from "std-widgets.slint";
 import { LoomIconButton, LoomButton, LoomTabStrip, LoomSplitHandle, LoomPanelLayout } from "foundation.slint";
 import { Theme } from "theme.slint";
 import { WriterFormatState } from "alignment_state.slint";
@@ -128,7 +129,7 @@ export component WriterOutlinePane inherits Rectangle {
             }
         }
 
-        if root.mode == 0 : outline-flick := Flickable {
+        if root.mode == 0 : outline-flick := ScrollView {
             vertical-stretch: 1;
             viewport-y <=> root.outline-scroll-y;
             property <length> row-stride: root.row-stride;
@@ -145,7 +146,7 @@ export component WriterOutlinePane inherits Rectangle {
                 height: outline-flick.viewport-height;
                 background: transparent;
 
-                for offset in outline-flick.visible-count : Rectangle {
+                for offset in outline-flick.visible-count : Rectangle { touch := Button { width: 100%; height: 100%; accessible-role: none; clicked => { root.jump(idx); } }
                     property <int> idx: outline-flick.first-visible + offset;
                     property <int> want-focus: root.focused-index;
                     changed want-focus => { if (self.want-focus == self.idx) { row-focus.focus(); } }
@@ -157,7 +158,7 @@ export component WriterOutlinePane inherits Rectangle {
                     border-radius: Theme.tokens.metrics.radius-small;
                     border-width: row-focus.has-focus ? 2px : 0px;
                     border-color: Theme.palette().focus;
-                    background: touch.has-hover ? Theme.palette().surface-raised
+                    background: false ? Theme.palette().surface-raised
                         : entry.current ? Theme.palette().selection-soft
                         : transparent;
                     accessible-role: button;
@@ -192,7 +193,7 @@ export component WriterOutlinePane inherits Rectangle {
                             return reject;
                         }
                     }
-                    touch := TouchArea { clicked => { root.jump(idx); } }
+                    
                 }
             }
         }

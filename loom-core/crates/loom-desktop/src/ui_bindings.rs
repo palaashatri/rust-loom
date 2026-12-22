@@ -227,6 +227,20 @@ macro_rules! local_menu_bindings {
                     separator: line.separator,
                 })
                 .collect();
+            // Spike: grouped per menu so Slint's native `MenuBar` can `for`-iterate it
+            // (separators are dropped: a `for` can only emit `MenuItem`s).
+                let groups: ::std::vec::Vec<::slint::ModelRc<crate::LocalMenuEntry>> = (0..labels.len())
+                    .map(|menu| {
+                        ::slint::ModelRc::new(::slint::VecModel::from(
+                            items
+                                .iter()
+                                .filter(|item| item.menu_index == menu as i32 && !item.separator)
+                                .cloned()
+                                .collect::<::std::vec::Vec<_>>(),
+                        ))
+                    })
+                    .collect();
+                app.set_native_menu_items(::slint::ModelRc::new(::slint::VecModel::from(groups)));
             app.set_local_menu_labels(::slint::ModelRc::new(::slint::VecModel::from(labels)));
             app.set_local_menu_items(::slint::ModelRc::new(::slint::VecModel::from(items)));
             Ok(())

@@ -1,3 +1,4 @@
+import { ScrollView } from "std-widgets.slint";
 import {
     LoomPanel, LoomIconButton, LoomButton, LoomToolbarSpacer,
 } from "foundation.slint";
@@ -154,7 +155,7 @@ export component PhotoLayersSidebar inherits LoomPanel {
             LoomIconButton { icon: "trash"; label: "Delete Layer"; tooltip: "Delete Layer"; enabled: root.layers.length > 1; clicked => { root.remove-layer(); } }
         }
 
-        layer-scroll := Flickable {
+        layer-scroll := ScrollView {
             min-height: 80px;
             max-height: 10000px;
             vertical-stretch: 1;

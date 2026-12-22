@@ -1,3 +1,4 @@
+import { Button } from "std-widgets.slint";
 // Loom shared color well and 48-color palette popover foundation components.
 //
 // Token-driven color selector and palette grid for Writer, Sheets, and Present.
@@ -103,7 +104,9 @@ component ColorPreviewChip inherits Rectangle {
     }
 }
 
-export component LoomColorWell inherits Rectangle {
+export component LoomColorWell inherits Rectangle { touch := Button { width: 100%; height: 100%; accessible-role: none;
+        enabled: root.enabled;
+        clicked => { focus.focus(); root.toggled(); } }
     in property <string> label: "Text Color";
     in property <string> accessible-name: "Text Color";
     in property <color> current-color: Theme.palette().ink;
@@ -128,7 +131,7 @@ export component LoomColorWell inherits Rectangle {
     border-color: !root.enabled ? Theme.palette().border
         : focus.has-focus ? Theme.palette().focus
         : root.open ? Theme.palette().accent
-        : touch.has-hover ? Theme.palette().border-strong
+        : false ? Theme.palette().border-strong
         : Theme.palette().border;
     drop-shadow-blur: root.enabled ? 1px : 0px;
     drop-shadow-offset-y: root.enabled ? 0.5px : 0px;
@@ -136,7 +139,7 @@ export component LoomColorWell inherits Rectangle {
     background: !root.enabled ? Theme.palette().surface-sunken
         : touch.pressed ? Theme.palette().surface-sunken
         : root.open ? Theme.palette().selection-soft
-        : touch.has-hover ? Theme.palette().selection-soft
+        : false ? Theme.palette().selection-soft
         : Theme.palette().surface;
 
     accessible-role: button;
@@ -202,13 +205,12 @@ export component LoomColorWell inherits Rectangle {
         }
     }
 
-    touch := TouchArea {
-        enabled: root.enabled;
-        clicked => { focus.focus(); root.toggled(); }
-    }
+    
 }
 
-component ColorSwatchTile inherits Rectangle {
+component ColorSwatchTile inherits Rectangle { tile-touch := Button { width: 100%; height: 100%; accessible-role: none;
+        enabled: root.enabled;
+        clicked => { tile-focus.focus(); root.picked(root.swatch.hex); } }
     in property <LoomColorSwatch> swatch;
     in property <string> kind-label: "Text color";
     in property <bool> selected: false;
@@ -221,7 +223,7 @@ component ColorSwatchTile inherits Rectangle {
     border-radius: Theme.tokens.metrics.radius-small;
     border-width: (tile-focus.has-focus || root.selected) ? 2px : 1px;
     border-color: (tile-focus.has-focus || root.selected) ? Theme.palette().focus
-        : tile-touch.has-hover ? Theme.palette().ink
+        : false ? Theme.palette().ink
         : Theme.palette().border;
     background: root.swatch.swatch;
 
@@ -257,10 +259,7 @@ component ColorSwatchTile inherits Rectangle {
         }
     }
 
-    tile-touch := TouchArea {
-        enabled: root.enabled;
-        clicked => { tile-focus.focus(); root.picked(root.swatch.hex); }
-    }
+    
 }
 
 component PaletteStateBadge inherits Rectangle {
@@ -288,7 +287,9 @@ component PaletteStateBadge inherits Rectangle {
     }
 }
 
-component PaletteAutomaticRow inherits Rectangle {
+component PaletteAutomaticRow inherits Rectangle { auto-touch := Button { width: 100%; height: 100%; accessible-role: none;
+        enabled: root.enabled;
+        clicked => { auto-focus.focus(); root.activated(); } }
     in property <string> kind-label: "Text color";
     in property <string> automatic-label: "Automatic";
     in property <string> preview-kind: "text";
@@ -307,12 +308,12 @@ component PaletteAutomaticRow inherits Rectangle {
     border-color: !root.enabled ? Theme.palette().border
         : auto-focus.has-focus ? Theme.palette().focus
         : root.active ? Theme.palette().accent
-        : auto-touch.has-hover ? Theme.palette().border-strong
+        : false ? Theme.palette().border-strong
         : Theme.palette().border;
     background: !root.enabled ? Theme.palette().surface-sunken
         : auto-touch.pressed ? Theme.palette().surface-sunken
         : root.active ? Theme.palette().selection-soft
-        : auto-touch.has-hover ? Theme.palette().selection-soft
+        : false ? Theme.palette().selection-soft
         : Theme.palette().surface;
     accessible-role: button;
     accessible-enabled: root.enabled;
@@ -365,10 +366,7 @@ component PaletteAutomaticRow inherits Rectangle {
         }
     }
 
-    auto-touch := TouchArea {
-        enabled: root.enabled;
-        clicked => { auto-focus.focus(); root.activated(); }
-    }
+    
 }
 
 export component LoomColorPalette inherits Rectangle {

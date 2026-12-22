@@ -1,3 +1,4 @@
+import { Button } from "std-widgets.slint";
 import { LoomCanvasHandle } from "foundation.slint";
 import { GridPointer } from "grid_pointer.slint";
 import { DataToolsState } from "data_tools.slint";
@@ -96,7 +97,8 @@ export component SheetHeaders inherits Rectangle {
                         }
                     }
                 }
-                if DataToolsState.autofilter-enabled : Rectangle {
+                if DataToolsState.autofilter-enabled : Rectangle { Button { width: 100%; height: 100%; accessible-role: none;
+                        clicked => { DataToolsState.open-column-filter(global-col); } }
                     x: parent.width - 22px;
                     y: (parent.height - 16px) / 2;
                     width: 16px;
@@ -111,9 +113,7 @@ export component SheetHeaders inherits Rectangle {
                         horizontal-alignment: center;
                         vertical-alignment: center;
                     }
-                    TouchArea {
-                        clicked => { DataToolsState.open-column-filter(global-col); }
-                    }
+                    
                 }
                 TouchArea {
                     x: parent.width - 6px;

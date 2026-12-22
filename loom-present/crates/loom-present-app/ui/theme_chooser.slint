@@ -1,3 +1,4 @@
+import { ScrollView, Button } from "std-widgets.slint";
 import {
     LoomButton,
 } from "foundation.slint";
@@ -6,7 +7,7 @@ import { Icon } from "icons.slint";
 import { DocumentInk } from "object_part.slint";
 import { SlideTemplatePreview } from "template_previews.slint";
 
-component PresentThemeCard inherits Rectangle {
+component PresentThemeCard inherits Rectangle { touch := Button { width: 100%; height: 100%; accessible-role: none; clicked => { root.clicked(); } }
     in property <string> title: "Theme";
     in property <bool> selected: false;
     in property <length> preview-width: 180px;
@@ -17,7 +18,7 @@ component PresentThemeCard inherits Rectangle {
     width: root.preview-width + 20px;
     height: root.preview-height + 38px + 22px * max(1.0, Theme.text-scale);
     border-radius: Theme.tokens.metrics.radius-medium;
-    background: touch.has-hover && !root.selected ? Theme.palette().surface-raised : transparent;
+    background: false && !root.selected ? Theme.palette().surface-raised : transparent;
     accessible-role: button;
     accessible-label: root.title;
     accessible-action-default => { root.clicked(); }
@@ -70,7 +71,7 @@ component PresentThemeCard inherits Rectangle {
             overflow: elide;
         }
     }
-    touch := TouchArea { clicked => { root.clicked(); } }
+    
 }
 
 /// One template card. Everything a template says about itself is derived from
@@ -103,7 +104,7 @@ component PresentThemeOption inherits PresentThemeCard {
 }
 
 /// A row of the category list: icon, then label, from the reading-start edge.
-component PresentThemeCategory inherits Rectangle {
+component PresentThemeCategory inherits Rectangle { Button { width: 100%; height: 100%; accessible-role: none; clicked => { root.clicked(); } }
     in property <string> icon: "new";
     in property <string> label: "";
     in property <bool> active: false;
@@ -136,7 +137,7 @@ component PresentThemeCategory inherits Rectangle {
         }
         Icon { size: 16px * max(1.0, Theme.text-scale); icon: root.icon; tint: root.active ? Theme.palette().accent : Theme.palette().ink-secondary; }
     }
-    TouchArea { clicked => { root.clicked(); } }
+    
 }
 
 export component PresentThemeChooser inherits Rectangle {
@@ -295,9 +296,8 @@ export component PresentThemeChooser inherits Rectangle {
                     // The cards form a grid with as many columns as the width holds (four at most),
                     // each card as wide as its share, so the row fills the content at any width.
                     // Right-to-left starts each row at the right edge.
-                    grid-scroll := Flickable {
+                    grid-scroll := ScrollView {
                         vertical-stretch: 1;
-                        interactive: true;
                         viewport-width: self.width;
                         viewport-height: max(self.height, theme-grid.height + Theme.tokens.space.md);
 
@@ -382,7 +382,10 @@ export component PresentThemeChooser inherits Rectangle {
                                 { idx: 15, slot: theme-grid.slot-15, id: "dynamic-prism", name: "Prism Glass" },
                                 { idx: 16, slot: theme-grid.slot-16, id: "dynamic-obsidian", name: "Obsidian Orbs" },
                                 { idx: 17, slot: theme-grid.slot-17, id: "dynamic-botanical", name: "Botanical Mist" },
-                            ] : Rectangle {
+                            ] : Rectangle { Button { width: 100%; height: 100%;
+                                    accessible-role: button;
+                                    accessible-label: item.name;
+                                    clicked => { root.theme-selected = item.idx; } }
                                 visible: root.theme-visible(item.idx);
                                 x: theme-grid.x-of(item.slot);
                                 y: theme-grid.y-of(item.slot);
@@ -393,11 +396,7 @@ export component PresentThemeChooser inherits Rectangle {
                                 border-width: root.theme-selected == item.idx ? 2px : 1px;
                                 border-color: root.theme-selected == item.idx ? Theme.palette().accent : Theme.palette().border;
 
-                                TouchArea {
-                                    accessible-role: button;
-                                    accessible-label: item.name;
-                                    clicked => { root.theme-selected = item.idx; }
-                                }
+                                
                                 VerticalLayout {
                                     padding: 10px;
                                     spacing: 8px;

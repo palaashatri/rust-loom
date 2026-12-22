@@ -1,8 +1,12 @@
+import { Button } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { LoomButton, LoomSectionHeader, LoomTextField } from "foundation.slint";
 import { DocumentInk, ElementInk } from "object_part.slint";
 
-component LayoutOptionTile inherits Rectangle {
+component LayoutOptionTile inherits Rectangle { ta := Button { width: 100%; height: 100%;
+        accessible-role: button;
+        accessible-label: "Add " + root.title + " slide";
+        clicked => { root.picked(); } }
     in property <string> title: "";
     in property <string> kind: "content";
     callback picked();
@@ -10,15 +14,11 @@ component LayoutOptionTile inherits Rectangle {
     width: 112px;
     height: 84px;
     border-radius: Theme.tokens.metrics.radius-medium;
-    background: ta.has-hover ? Theme.palette().selection-soft : Theme.palette().surface-raised;
+    background: false ? Theme.palette().selection-soft : Theme.palette().surface-raised;
     border-width: 1px;
-    border-color: ta.has-hover ? Theme.palette().accent : Theme.palette().border;
+    border-color: false ? Theme.palette().accent : Theme.palette().border;
 
-    ta := TouchArea {
-        accessible-role: button;
-        accessible-label: "Add " + root.title + " slide";
-        clicked => { root.picked(); }
-    }
+    
 
     VerticalLayout {
         padding: 6px;

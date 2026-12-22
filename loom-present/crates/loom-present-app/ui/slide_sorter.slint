@@ -1,3 +1,4 @@
+import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { LoomButton } from "foundation.slint";
 import { ThumbRows, MiniSlide } from "slide_thumbs.slint";
@@ -32,7 +33,7 @@ export component SlideSorterGrid inherits Rectangle {
             }
         }
 
-        sorter-flick := Flickable {
+        sorter-flick := ScrollView {
             vertical-stretch: 1;
             property <length> row-stride: 140px + Theme.tokens.space.md;
             property <int> first-visible: max(0, Math.floor(-self.viewport-y / self.row-stride) - 2);

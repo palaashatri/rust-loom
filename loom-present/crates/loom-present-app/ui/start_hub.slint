@@ -1,3 +1,4 @@
+import { ScrollView, Button } from "std-widgets.slint";
 import { LoomButton, LoomIconButton } from "foundation.slint";
 import { Icon } from "icons.slint";
 import { Theme } from "theme.slint";
@@ -38,47 +39,11 @@ export global StartHubState {
     callback search-changed(string);
 }
 
-component TabPill inherits FocusScope {
-    in property <string> label;
+component TabPill inherits LoomButton {
     in property <bool> active: false;
     callback activated();
-
-    height: 32px;
-    width: max(108px, tab-text.preferred-width + Theme.tokens.space.xl);
-
-    key-pressed(event) => {
-        if event.text == Key.Return || event.text == " " {
-            root.activated();
-            return accept;
-        }
-        return reject;
-    }
-
-    Rectangle {
-        width: 100%;
-        height: 100%;
-        border-radius: Theme.tokens.metrics.radius-small;
-        background: root.active ? Theme.palette().selection-soft : (ta.has-hover ? Theme.palette().surface-raised : transparent);
-        border-width: root.has-focus ? 2px : (root.active ? 1px : 0px);
-        border-color: root.has-focus ? Theme.palette().focus : Theme.palette().accent;
-
-        tab-text := Text {
-            text: root.label;
-            color: root.active ? Theme.palette().accent : Theme.palette().ink;
-            font-family: Theme.ui-font-family;
-            font-size: Theme.type.caption;
-            font-weight: root.active ? 700 : 500;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-        }
-    }
-
-    ta := TouchArea {
-        accessible-role: tab;
-        accessible-label: root.label;
-
-        clicked => { root.activated(); }
-    }
+    selected: root.active;
+    clicked => { root.activated(); }
 }
 
 component FormatBadge inherits Rectangle {
@@ -291,13 +256,16 @@ export component StartHubModal inherits Rectangle {
 
                         HorizontalLayout {
                             spacing: Theme.tokens.space.md;
-                            for tpl in StartHubState.quick-templates: Rectangle {
+                            for tpl in StartHubState.quick-templates: Rectangle { tpl-ta := Button { width: 100%; height: 100%;
+                                    accessible-role: button;
+                                    accessible-label: "New " + tpl.name;
+                                    clicked => { StartHubState.open-template(tpl.id); } }
                                 horizontal-stretch: 1;
                                 height: 60px;
                                 border-radius: Theme.tokens.metrics.radius-small;
-                                background: tpl-ta.has-hover ? Theme.palette().surface-raised : Theme.palette().surface;
+                                background: false ? Theme.palette().surface-raised : Theme.palette().surface;
                                 border-width: 1px;
-                                border-color: tpl-ta.has-hover ? Theme.palette().accent : Theme.palette().border;
+                                border-color: false ? Theme.palette().accent : Theme.palette().border;
 
                                 HorizontalLayout {
                                     padding: Theme.tokens.space.sm;
@@ -328,11 +296,7 @@ export component StartHubModal inherits Rectangle {
                                     }
                                 }
 
-                                tpl-ta := TouchArea {
-                                    accessible-role: button;
-                                    accessible-label: "New " + tpl.name;
-                                    clicked => { StartHubState.open-template(tpl.id); }
-                                }
+                                
                             }
                         }
                     }
@@ -416,9 +380,8 @@ export component StartHubModal inherits Rectangle {
                 Rectangle { height: 1px; background: Theme.palette().border; }
 
                 // Deck list
-                Flickable {
+                ScrollView {
                     vertical-stretch: 1;
-                    interactive: true;
                     viewport-width: self.width;
                     viewport-height: list-col.preferred-height + Theme.tokens.space.lg * 2;
 
@@ -428,12 +391,15 @@ export component StartHubModal inherits Rectangle {
                         width: parent.width - Theme.tokens.space.xl * 2;
                         spacing: Theme.tokens.space.xs;
 
-                        for entry in (StartHubState.active-tab == 0 ? StartHubState.recent-decks : StartHubState.disk-decks): Rectangle {
+                        for entry in (StartHubState.active-tab == 0 ? StartHubState.recent-decks : StartHubState.disk-decks): Rectangle { row-ta := Button { width: 100%; height: 100%;
+                                accessible-role: button;
+                                accessible-label: "Open " + entry.name;
+                                clicked => { StartHubState.open-deck(entry.path); } }
                             height: 54px;
                             border-radius: Theme.tokens.metrics.radius-small;
-                            background: row-ta.has-hover ? Theme.palette().surface-raised : transparent;
+                            background: false ? Theme.palette().surface-raised : transparent;
                             border-width: 1px;
-                            border-color: row-ta.has-hover ? Theme.palette().border : transparent;
+                            border-color: false ? Theme.palette().border : transparent;
 
                             HorizontalLayout {
                                 padding-left: Theme.tokens.space.md;
@@ -478,11 +444,7 @@ export component StartHubModal inherits Rectangle {
                                 }
                             }
 
-                            row-ta := TouchArea {
-                                accessible-role: button;
-                                accessible-label: "Open " + entry.name;
-                                clicked => { StartHubState.open-deck(entry.path); }
-                            }
+                            
                         }
                     }
                 }

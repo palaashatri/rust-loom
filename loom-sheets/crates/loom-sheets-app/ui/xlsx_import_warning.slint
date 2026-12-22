@@ -1,3 +1,4 @@
+import { ScrollView } from "std-widgets.slint";
 import { LoomButton } from "foundation.slint";
 import { Theme } from "theme.slint";
 
@@ -112,7 +113,7 @@ export component XlsxImportWarningDialog inherits Rectangle {
                         wrap: word-wrap;
                     }
 
-                    warning-scroll := Flickable {
+                    warning-scroll := ScrollView {
                         width: parent.width;
                         height: min(warning-copy.preferred-height,
                             max(72px, root.height - dialog-title.preferred-height

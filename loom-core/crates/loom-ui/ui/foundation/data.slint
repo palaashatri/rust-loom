@@ -1,3 +1,4 @@
+import { Button } from "std-widgets.slint";
 // Loom data-display primitives: single-row table rows and data placeholders.
 //
 // Token-driven rows and empty/error states that share the foundation keyboard
@@ -12,7 +13,9 @@ import { Theme } from "../theme.slint";
 import { Icon } from "../icons.slint";
 import { LoomButton } from "controls.slint";
 
-export component LoomTableRow inherits Rectangle {
+export component LoomTableRow inherits Rectangle { row-touch := Button { width: 100%; height: 100%; accessible-role: none;
+        enabled: root.enabled;
+        clicked => { row-focus.focus(); root.activated(); } }
     in property <string> label: "Row";
     in property <string> detail: "";
     in property <string> status: "";
@@ -27,7 +30,7 @@ export component LoomTableRow inherits Rectangle {
     border-color: row-focus.has-focus ? Theme.palette().focus : transparent;
     background: root.selected ? Theme.palette().selection-soft
         : row-touch.pressed ? Theme.palette().surface-sunken
-        : row-touch.has-hover ? Theme.palette().surface-raised
+        : false ? Theme.palette().surface-raised
         : transparent;
     accessible-role: list-item;
     accessible-label: root.label;
@@ -112,10 +115,7 @@ export component LoomTableRow inherits Rectangle {
             return reject;
         }
     }
-    row-touch := TouchArea {
-        enabled: root.enabled;
-        clicked => { row-focus.focus(); root.activated(); }
-    }
+    
 }
 
 export component LoomEmptyState inherits Rectangle {

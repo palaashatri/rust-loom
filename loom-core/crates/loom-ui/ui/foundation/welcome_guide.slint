@@ -1,3 +1,4 @@
+import { ScrollView } from "std-widgets.slint";
 // Shared Welcome Guide shell for every Loom desktop application (#90).
 //
 // Before this component Writer, Present and Sheets each hand-drew their own
@@ -280,9 +281,8 @@ export component LoomWelcomeGuide inherits Rectangle {
 
                 Rectangle { height: 1px; background: Theme.palette().border; }
 
-                lesson-scroll := Flickable {
+                lesson-scroll := ScrollView {
                     vertical-stretch: 1;
-                    interactive: true;
                     viewport-width: self.width;
                     viewport-height: lesson-col.preferred-height + Theme.tokens.space.xl * 2;
 

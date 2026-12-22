@@ -1,3 +1,4 @@
+import { Button } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 
 /// One miniature layout block inside a page thumbnail card.
@@ -57,7 +58,8 @@ export component PageThumbnailsPane inherits Flickable {
             width: root.card-w;
             spacing: Theme.tokens.space.xs;
 
-            page-card := Rectangle {
+            page-card := Rectangle { card-touch := Button { width: 100%; height: 100%; accessible-role: none;
+                    clicked => { PageThumbnailsState.jump-to-page(card.page-number); } }
                 width: root.card-w;
                 height: root.card-h;
                 cache-rendering-hint: true;
@@ -65,7 +67,7 @@ export component PageThumbnailsPane inherits Flickable {
                 border-width: card.active ? 2px : card-focus.has-focus ? 2px : 1px;
                 border-color: card.active ? Theme.palette().accent
                     : card-focus.has-focus ? Theme.palette().focus
-                    : card-touch.has-hover ? Theme.palette().border-strong
+                    : false ? Theme.palette().border-strong
                     : Theme.palette().border;
                 background: card.dark-paper ? #141418 : Theme.palette().paper;
                 drop-shadow-blur: card.active ? 10px : 6px;
@@ -135,9 +137,7 @@ export component PageThumbnailsPane inherits Flickable {
                         return reject;
                     }
                 }
-                card-touch := TouchArea {
-                    clicked => { PageThumbnailsState.jump-to-page(card.page-number); }
-                }
+                
             }
 
             // Centered page number pill beneath each miniature card (Pages-style)

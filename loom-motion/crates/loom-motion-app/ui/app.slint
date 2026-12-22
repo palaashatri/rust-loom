@@ -12,6 +12,22 @@ export { Theme, ResponsivePolicy } from "theme.slint";
 export { LocalMenu, LocalMenuEntry } from "foundation.slint";
 
 export component MotionApp inherits Window {
+    // Native menu bar (spike): same command ids as the retired in-window menu.
+    in property <[[LocalMenuEntry]]> native-menu-items: [];
+    // std-widgets keep their own light/dark scheme; push the Loom theme into them.
+    property <string> widget-theme: Theme.active-theme;
+    changed widget-theme => { Theme.sync-widgets(); }
+    init => { Theme.sync-widgets(); }
+    MenuBar {
+        for label[k] in root.local-menu-labels: Menu {
+            title: label;
+            for e in root.native-menu-items[k]: MenuItem {
+                title: e.label;
+                enabled: e.enabled;
+                activated => { root.local-menu-action(e.command-id); }
+            }
+        }
+    }
     title: "Loom Motion";
     min-width: 920px;
     min-height: 720px;

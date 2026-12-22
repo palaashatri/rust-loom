@@ -1,3 +1,4 @@
+import { ScrollView } from "std-widgets.slint";
 import { ToolbarButton } from "toolkit.slint";
 import { Theme } from "theme.slint";
 import { ArrangementRegion, StudioTrackRow } from "studio_track_row.slint";
@@ -303,7 +304,7 @@ export component StudioArrangement inherits Rectangle {
         clip: true;
         accessible-role: button;
         accessible-label: "Region context actions";
-        context-menu-scroll := Flickable {
+        context-menu-scroll := ScrollView {
             width: parent.width;
             height: parent.height;
             viewport-width: parent.width;

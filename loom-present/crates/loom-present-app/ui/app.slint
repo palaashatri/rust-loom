@@ -21,6 +21,21 @@ export {PresenterWindow,ThumbRows,ObjectPart,ObjectParts,ElementInk} from "prese
 export {SpacingGuide}
 
 export component PresentApp inherits Window {
+    // Native menu bar (spike): same command ids as the retired in-window menu.
+    in property <[[LocalMenuEntry]]> native-menu-items: [];
+    // std-widgets keep their own light/dark scheme; push the Loom theme into them.
+    property <string> widget-theme: Theme.active-theme;
+    changed widget-theme => { Theme.sync-widgets(); }
+    MenuBar {
+        for label[k] in root.local-menu-labels: Menu {
+            title: label;
+            for e in root.native-menu-items[k]: MenuItem {
+                title: e.label;
+                enabled: e.enabled;
+                activated => { root.local-menu-action(e.command-id); }
+            }
+        }
+    }
     icon: @image-url("../../../../loom-core/crates/loom-ui/ui/app-icons/loom-present.png");
     in property <string> os-window-title: "Loom Present";
     title: root.os-window-title;
@@ -30,7 +45,7 @@ export component PresentApp inherits Window {
     callback window-drag;
     callback window-close;
     callback window-resize(int);
-    in property <bool> local-menu-visible: true;
+    in property <bool> local-menu-visible: false;
     in property <[string]> local-menu-labels: ["File", "Edit", "View", "Insert", "Slide"];
     in property <[LocalMenuEntry]> local-menu-items: [];
     in property <[LocalMenuEntry]> local-menu-popup-items: [];
@@ -195,7 +210,7 @@ export component PresentApp inherits Window {
         else { root.strip-focus-tick += 1; }
     }
 
-    init => { Theme.application = "present"; root.focus-editor(); }
+    init => { Theme.sync-widgets(); Theme.application = "present"; root.focus-editor(); }
 
     changed palette-open => {
         if (!root.palette-open) { root.focus-editor(); }

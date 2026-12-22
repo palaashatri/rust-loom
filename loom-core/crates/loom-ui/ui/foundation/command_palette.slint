@@ -1,3 +1,4 @@
+import { ScrollView, Button } from "std-widgets.slint";
 // Loom foundation command palette: modal, keyboard-first command launcher.
 
 import { Theme } from "../theme.slint";
@@ -145,7 +146,7 @@ export component LoomCommandPalette inherits Rectangle {
                 clip: true;
                 border-radius: Theme.tokens.metrics.radius-medium;
 
-                Flickable {
+                ScrollView {
                     width: parent.width;
                     height: parent.height;
                     preferred-height: 100%;
@@ -159,11 +160,16 @@ export component LoomCommandPalette inherits Rectangle {
                     VerticalLayout {
                         width: parent.width;
                         height: root.commands.length * root.row-h;
-                        for item[idx] in root.commands : Rectangle {
+                        for item[idx] in root.commands : Rectangle { row-touch := Button { width: 100%; height: 100%; accessible-role: none;
+                                clicked => {
+                                    focus-scope.focus();
+                                    root.selected = idx;
+                                    if (item.enabled) { root.command-invoked(idx); }
+                                } }
                             height: root.row-h;
                             border-radius: Theme.tokens.metrics.radius-medium;
                             background: idx == root.selected ? Theme.palette().selection-soft
-                                : row-touch.has-hover ? Theme.palette().surface-sunken : transparent;
+                                : false ? Theme.palette().surface-sunken : transparent;
                             border-width: 1px;
                             border-color: idx == root.selected ? Theme.palette().accent : transparent;
                             HorizontalLayout {
@@ -192,13 +198,7 @@ export component LoomCommandPalette inherits Rectangle {
                                     vertical-alignment: center;
                                 }
                             }
-                            row-touch := TouchArea {
-                                clicked => {
-                                    focus-scope.focus();
-                                    root.selected = idx;
-                                    if (item.enabled) { root.command-invoked(idx); }
-                                }
-                            }
+                            
                             accessible-role: button;
                             accessible-label: item.label;
                             accessible-action-default => {

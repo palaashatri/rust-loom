@@ -1,3 +1,4 @@
+import { Button } from "std-widgets.slint";
 import { LoomButton } from "foundation.slint";
 import { Icon } from "icons.slint";
 import { Theme } from "theme.slint";
@@ -66,14 +67,18 @@ export component ParagraphStylesDrawer inherits VerticalLayout {
                 { idx: 5, name: "Body", size: 11px, weight: 400, italic: false, muted: false },
                 { idx: 6, name: "Caption", size: 10px, weight: 400, italic: true, muted: true },
                 { idx: 7, name: "Footnote", size: 9.5px, weight: 400, italic: false, muted: true },
-            ] : Rectangle {
+            ] : Rectangle { row-touch := Button { width: 100%; height: 100%; accessible-role: none;
+                    clicked => {
+                        WriterFormatState.select-paragraph-style(item.idx);
+                        root.open = false;
+                    } }
                 height: max(26px * Theme.text-scale, item.size * Theme.text-scale + 12px);
                 border-radius: Theme.tokens.metrics.radius-small;
                 border-width: style-row-focus.has-focus ? 2px : 0px;
                 border-color: Theme.palette().focus;
                 background: WriterFormatState.paragraph-style-index == item.idx
                     ? Theme.palette().selection-soft
-                    : row-touch.has-hover ? Theme.palette().panel : transparent;
+                    : false ? Theme.palette().panel : transparent;
                 accessible-role: button;
                 accessible-label: "Style " + item.name;
                 accessible-checked: WriterFormatState.paragraph-style-index == item.idx;
@@ -115,12 +120,7 @@ export component ParagraphStylesDrawer inherits VerticalLayout {
                         tint: Theme.palette().accent;
                     }
                 }
-                row-touch := TouchArea {
-                    clicked => {
-                        WriterFormatState.select-paragraph-style(item.idx);
-                        root.open = false;
-                    }
-                }
+                
             }
         }
     }

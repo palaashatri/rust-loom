@@ -1,3 +1,4 @@
+import { Button } from "std-widgets.slint";
 import { LoomButton } from "foundation.slint";
 import { Theme } from "theme.slint";
 
@@ -20,7 +21,7 @@ export global PhotoStartHubState {
     callback close-hub();
 }
 
-component StartHubSidebarItem inherits Rectangle {
+component StartHubSidebarItem inherits Rectangle { item-touch := Button { width: 100%; height: 100%; accessible-role: none; clicked => { root.clicked(); } }
     in property <string> label: "";
     in property <bool> active: false;
     callback clicked();
@@ -29,7 +30,7 @@ component StartHubSidebarItem inherits Rectangle {
     border-radius: Theme.tokens.metrics.radius-medium;
     background: root.active
         ? Theme.palette().selection-soft
-        : (item-touch.has-hover ? Theme.palette().surface-sunken : transparent);
+        : (false ? Theme.palette().surface-sunken : transparent);
     accessible-role: tab;
     accessible-label: root.label;
     accessible-checked: root.active;
@@ -53,10 +54,10 @@ component StartHubSidebarItem inherits Rectangle {
         }
     }
 
-    item-touch := TouchArea { clicked => { root.clicked(); } }
+    
 }
 
-component TemplateCard inherits Rectangle {
+component TemplateCard inherits Rectangle { card-touch := Button { width: 100%; height: 100%; accessible-role: none; clicked => { root.clicked(); } }
     in property <string> title: "";
     in property <string> subtitle: "";
     in property <color> swatch-a: #3b82f6;
@@ -67,9 +68,9 @@ component TemplateCard inherits Rectangle {
     height: 112px;
     border-radius: Theme.tokens.metrics.radius-medium;
     background: card-touch.pressed ? Theme.palette().surface-sunken
-        : card-touch.has-hover ? Theme.palette().surface-raised : Theme.palette().panel;
+        : false ? Theme.palette().surface-raised : Theme.palette().panel;
     border-width: 1px;
-    border-color: card-touch.has-hover ? Theme.palette().accent : Theme.palette().border;
+    border-color: false ? Theme.palette().accent : Theme.palette().border;
     accessible-role: button;
     accessible-label: root.title + " " + root.subtitle;
     accessible-action-default => { root.clicked(); }
@@ -97,7 +98,7 @@ component TemplateCard inherits Rectangle {
         }
     }
 
-    card-touch := TouchArea { clicked => { root.clicked(); } }
+    
 }
 
 export component PhotoStartHubModal inherits Rectangle {
@@ -234,10 +235,11 @@ export component PhotoStartHubModal inherits Rectangle {
                 if PhotoStartHubState.sidebar-tab == 1 : VerticalLayout {
                     spacing: Theme.tokens.space.xs;
                     vertical-stretch: 1;
-                    for item in PhotoStartHubState.recents : Rectangle {
+                    for item in PhotoStartHubState.recents : Rectangle { rec-touch := Button { width: 100%; height: 100%; accessible-role: none;
+                            clicked => { PhotoStartHubState.open-recent(item.path); } }
                         height: 44px;
                         border-radius: Theme.tokens.metrics.radius-small;
-                        background: rec-touch.has-hover ? Theme.palette().surface-sunken : Theme.palette().panel;
+                        background: false ? Theme.palette().surface-sunken : Theme.palette().panel;
                         HorizontalLayout {
                             padding-left: Theme.tokens.space.md;
                             padding-right: Theme.tokens.space.md;
@@ -256,9 +258,7 @@ export component PhotoStartHubModal inherits Rectangle {
                                 vertical-alignment: center;
                             }
                         }
-                        rec-touch := TouchArea {
-                            clicked => { PhotoStartHubState.open-recent(item.path); }
-                        }
+                        
                     }
                     if PhotoStartHubState.recents.length == 0 : Text {
                         text: "No recent projects yet. Open or create a canvas to get started.";

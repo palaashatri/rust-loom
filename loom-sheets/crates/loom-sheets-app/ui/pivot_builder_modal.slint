@@ -1,3 +1,4 @@
+import { ScrollView } from "std-widgets.slint";
 import { LoomButton, LoomPanel, LoomTextField } from "foundation.slint";
 import { Theme } from "theme.slint";
 
@@ -46,56 +47,11 @@ export global PivotBuilderState {
     callback apply-pivot-builder();
 }
 
-component FieldRoleButton inherits Rectangle {
-    in property <string> label;
+component FieldRoleButton inherits LoomButton {
     in property <bool> active: false;
     in property <string> a11y-label;
-    callback clicked();
-    // Keyboard entry point: Enter/Space activate the role toggle exactly like
-    // a pointer click, and clicking moves focus here so the ring stays honest.
-    public function grab-focus() { focus.focus(); }
-    out property <bool> has-focus: focus.has-focus;
-
-    height: 24px;
-    min-width: 44px;
-    border-radius: Theme.tokens.metrics.radius-small;
-    background: root.active ? Theme.palette().selection : Theme.palette().surface-sunken;
-    border-width: 1px;
-    border-color: root.active ? Theme.palette().selection : Theme.palette().border;
-    accessible-role: button;
-    accessible-label: root.a11y-label;
-    accessible-action-default => { root.clicked(); }
-
-    Text {
-        text: root.label;
-        font-size: Theme.type.caption;
-        font-weight: root.active ? 700 : 500;
-        color: root.active ? #FFFFFF : Theme.palette().ink;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-    }
-
-    if focus.has-focus : Rectangle {
-        x: -3px;
-        y: -3px;
-        width: root.width + 6px;
-        height: root.height + 6px;
-        border-radius: root.border-radius + 2px;
-        border-width: 2px;
-        border-color: Theme.palette().focus;
-        background: transparent;
-    }
-
-    focus := FocusScope {
-        key-pressed(event) => {
-            if (event.text == Key.Space || event.text == Key.Return) { root.clicked(); return accept; }
-            return reject;
-        }
-    }
-
-    TouchArea {
-        clicked => { focus.focus(); root.clicked(); }
-    }
+    accessible-name: root.a11y-label;
+    selected: root.active;
 }
 
 export component PivotBuilderModal inherits Rectangle {
@@ -226,7 +182,7 @@ export component PivotBuilderModal inherits Rectangle {
                                 color: Theme.palette().ink-secondary;
                             }
 
-                            Flickable {
+                            ScrollView {
                                 vertical-stretch: 1;
                                 viewport-height: field-list.preferred-height;
                                 field-list := VerticalLayout {
@@ -308,7 +264,7 @@ export component PivotBuilderModal inherits Rectangle {
                                 // A field can publish dozens of values. The row
                                 // scrolls horizontally inside a fixed-height
                                 // viewport instead of overflowing the column.
-                                Flickable {
+                                ScrollView {
                                     height: 24px;
                                     viewport-width: max(self.width, filter-values.preferred-width);
                                     viewport-height: self.height;
@@ -395,7 +351,7 @@ export component PivotBuilderModal inherits Rectangle {
                                     wrap: word-wrap;
                                 }
 
-                                if (PivotBuilderState.error-text == "") : Flickable {
+                                if (PivotBuilderState.error-text == "") : ScrollView {
                                     width: 100%;
                                     height: 100%;
                                     viewport-height: preview-col.preferred-height;
