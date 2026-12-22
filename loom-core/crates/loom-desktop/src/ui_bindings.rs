@@ -505,6 +505,24 @@ macro_rules! window_chrome_bindings {
             use ::i_slint_backend_winit::winit::window::ResizeDirection;
             use ::i_slint_backend_winit::WinitWindowAccessor as _;
             use ::slint::ComponentHandle as _;
+            // A frameless window loses Windows' drop shadow and rounded corners
+            // unless it asks for them. The native window only exists once the
+            // event loop runs, so wait for it.
+            #[cfg(target_os = "windows")]
+            {
+                let weak = app.as_weak();
+                // Fails only without an event loop (headless), where there is no window.
+                let _ = ::slint::spawn_local(async move {
+                    use ::i_slint_backend_winit::winit::platform::windows::{
+                        CornerPreference, WindowExtWindows as _,
+                    };
+                    let Some(app) = weak.upgrade() else { return };
+                    if let Ok(window) = app.window().winit_window().await {
+                        window.set_undecorated_shadow(true);
+                        window.set_corner_preference(CornerPreference::Round);
+                    }
+                });
+            }
             let weak = app.as_weak();
             app.on_window_drag({
                 let weak = weak.clone();
