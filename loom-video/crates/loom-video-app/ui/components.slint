@@ -349,16 +349,8 @@ export component VideoTransport inherits Rectangle {
             vertical-alignment: center;
         }
         if !root.compact-layout : Text {
-            text: "Drag ruler to scrub";
-            width: 132px;
-            color: Theme.palette().ink-secondary;
-            font-size: Theme.tokens.typography.caption;
-            vertical-alignment: center;
-            overflow: elide;
-        }
-        if !root.compact-layout : Text {
             text: root.playback-clock-source + " · " + root.audio-output-status;
-            width: 190px;
+            max-width: 190px;
             color: Theme.palette().ink-disabled;
             font-size: Theme.tokens.typography.micro;
             vertical-alignment: center;

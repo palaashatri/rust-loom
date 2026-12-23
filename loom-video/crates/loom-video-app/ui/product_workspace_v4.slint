@@ -331,6 +331,8 @@ export component VideoApp inherits Window {
             VerticalLayout {
                 spacing: 0px;
                 horizontal-stretch: 1;
+                // The side panels keep their width; the centre gives way.
+                min-width: 0px;
 
                 VideoPreviewStage {
                     compact-layout: root.compact-layout;
