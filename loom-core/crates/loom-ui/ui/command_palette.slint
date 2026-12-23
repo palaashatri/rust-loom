@@ -271,6 +271,7 @@ export component CommandPaletteTestWindow inherits Window {
     callback close-requested;
 
     background: transparent;
+    public function grab-focus() { palette.grab-focus(); }
 
     palette := CommandPalette {
         width: parent.width;
