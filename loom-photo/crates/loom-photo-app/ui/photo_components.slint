@@ -200,7 +200,7 @@ export component PhotoCanvas inherits Rectangle {
                     border-color: #ffffffea;
                     Text {
                         text: "◁▷";
-                        font-size: 9px;
+                        font-size: Theme.tokens.typography.caption;
                         font-weight: 700;
                         color: #ffffff;
                         horizontal-alignment: center;
@@ -244,7 +244,7 @@ export component PhotoCanvas inherits Rectangle {
                 background: #18181bcc;
                 border-width: 1px;
                 border-color: #ffffff44;
-                Text { text: "ORIGINAL"; font-size: 9px; font-weight: 700; color: #ffffff; horizontal-alignment: center; vertical-alignment: center; }
+                Text { text: "ORIGINAL"; font-size: Theme.tokens.typography.caption; font-weight: 700; color: #ffffff; horizontal-alignment: center; vertical-alignment: center; }
             }
 
             if PhotoStudioState.split-compare : Rectangle {
@@ -254,7 +254,7 @@ export component PhotoCanvas inherits Rectangle {
                 height: 20px;
                 border-radius: 10px;
                 background: Theme.palette().accent.with-alpha(0.88);
-                Text { text: "EDITED"; font-size: 9px; font-weight: 700; color: #18181b; horizontal-alignment: center; vertical-alignment: center; }
+                Text { text: "EDITED"; font-size: Theme.tokens.typography.caption; font-weight: 700; color: #18181b; horizontal-alignment: center; vertical-alignment: center; }
             }
 
             if root.has-selection : Rectangle {

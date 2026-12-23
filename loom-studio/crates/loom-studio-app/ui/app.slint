@@ -1,5 +1,5 @@
 import {
-    DocumentChrome, ContextToolbar, LabeledToolbar, ToolbarGroup, ToolbarSpacer, DirectionalLayout,
+    ContextToolbar, LabeledToolbar, ToolbarGroup, ToolbarSpacer, DirectionalLayout,
     IconOnlyToolbarItem, IconOverLabelToolbarItem, Overflow, ToolkitStatusBar, CanvasSurface
 } from "toolkit.slint";
 import {
@@ -113,7 +113,7 @@ export component StudioApp inherits Window {
     callback window-close;
     callback window-resize(int);
 
-    title: "Loom Studio";
+    title: root.song-title + " \u{2014} Loom Studio";
     min-width: 920px;
     min-height: 720px;
     preferred-width: 1280px;
@@ -281,10 +281,6 @@ export component StudioApp inherits Window {
         }
         if root.local-menu-visible && !root.custom-chrome : LocalMenuBar { labels: root.local-menu-labels; open-index <=> root.local-menu-open-index; }
 
-        DocumentChrome {
-            title: root.song-title;
-            trailing-text: root.tempo-text + " · " + root.workspace-mode;
-        }
 
         if root.labeled-toolbar : LabeledToolbar {
             StudioToolbarBody {

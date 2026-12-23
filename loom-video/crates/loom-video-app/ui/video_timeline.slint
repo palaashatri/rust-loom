@@ -301,7 +301,7 @@ export component VideoTimeline inherits Rectangle {
                         Text {
                             text: track;
                             color: Theme.palette().ink;
-                            font-size: 11px;
+                            font-size: Theme.tokens.typography.caption;
                             font-weight: index == root.active-track-index ? 650 : 500;
                             overflow: elide;
                             vertical-alignment: center;
@@ -311,7 +311,7 @@ export component VideoTimeline inherits Rectangle {
                 }
                 timeline-lane := Rectangle {
                     horizontal-stretch: 1;
-                    background: Theme.palette().media-stage;
+                    background: Theme.palette().canvas-alt;
                     // Wheel handling for the empty lane; clips on top handle
                     // their own scroll events the same way.
                     TouchArea {
@@ -367,7 +367,7 @@ export component VideoTimeline inherits Rectangle {
                         VerticalLayout {
                             padding: Theme.tokens.space.sm;
                             spacing: Theme.tokens.space.xs;
-                            Text { text: clip; color: clip-card.caption-ink; font-size: 11px; font-weight: 650; overflow: elide; }
+                            Text { text: clip; color: clip-card.caption-ink; font-size: Theme.tokens.typography.caption; font-weight: 650; overflow: elide; }
                             HorizontalLayout {
                                 spacing: Theme.tokens.space.sm;
                                 Icon { icon: "waveform"; size: 16px; tint: clip-card.caption-ink; }
