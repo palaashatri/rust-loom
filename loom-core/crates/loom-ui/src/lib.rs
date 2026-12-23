@@ -911,8 +911,7 @@ mod visual_tests {
         assert!(window.get_probe_caret_on(), "caret starts solid");
 
         // One 530 ms blink interval toggles the phase off.
-        std::thread::sleep(Duration::from_millis(560));
-        slint::platform::update_timers_and_animations();
+        loom_test_support::capture::advance_time(Duration::from_millis(560));
         assert!(
             !window.get_probe_caret_on(),
             "caret blinks off after one interval"
@@ -931,8 +930,7 @@ mod visual_tests {
 
         // The next interval would toggle it back off, but blink-enabled=false
         // froze the timer: the phase stays solid (Writer's pixel-test pin).
-        std::thread::sleep(Duration::from_millis(560));
-        slint::platform::update_timers_and_animations();
+        loom_test_support::capture::advance_time(Duration::from_millis(560));
         assert!(
             window.get_probe_caret_on(),
             "blink-disabled caret stays frozen solid"
@@ -943,8 +941,7 @@ mod visual_tests {
         // restarted timer's start time; the live event loop does this itself.
         window.set_probe_blink_enabled(true);
         slint::platform::update_timers_and_animations();
-        std::thread::sleep(Duration::from_millis(560));
-        slint::platform::update_timers_and_animations();
+        loom_test_support::capture::advance_time(Duration::from_millis(560));
         assert!(
             !window.get_probe_caret_on(),
             "re-enabled caret blinks off again"
@@ -960,8 +957,7 @@ mod visual_tests {
         // Kick the timer loop so the stop registers before time advances.
         window.set_probe_blink_active(false);
         slint::platform::update_timers_and_animations();
-        std::thread::sleep(Duration::from_millis(560));
-        slint::platform::update_timers_and_animations();
+        loom_test_support::capture::advance_time(Duration::from_millis(560));
         assert!(
             window.get_probe_caret_on(),
             "inactive host freezes the caret phase"
