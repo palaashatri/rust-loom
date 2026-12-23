@@ -55,6 +55,7 @@ mod press_reveal;
 mod print_preview;
 mod projection;
 mod projection_sync;
+mod protection;
 mod revision_actions;
 mod ruler_actions;
 mod save_flow;
@@ -289,6 +290,11 @@ fn writer_command_catalog() -> Vec<CommandSpec> {
             .with_category("file")
             .with_order(40)
             .with_shortcut("Ctrl+Shift+S"),
+        CommandSpec::new("file.password", "Document Password")
+            .with_undo_label("Document Password")
+            .with_description("Protect the document with a password, or remove it")
+            .with_category("file")
+            .with_order(45),
         CommandSpec::new("file.export_pdf", "Export PDF")
             .with_undo_label("Export PDF")
             .with_description("Export the current document as a deterministic PDF")
@@ -908,6 +914,7 @@ fn sync_writer_registry_enablement(
         "file.open",
         "file.save",
         "file.save_as",
+        "file.password",
         "writer.new",
         "writer.new-sample",
         "writer.open",
@@ -1107,7 +1114,7 @@ fn document_content_equal(left: &WriterDocument, right: &WriterDocument) -> bool
 fn document_is_dirty(state: &GuiState) -> bool {
     let current = state.current.borrow();
     let saved = state.last_saved.borrow();
-    !document_content_equal(&current, &saved)
+    !document_content_equal(&current, &saved) || protection::has_unsaved_change()
 }
 
 const MIN_PAGE_ZOOM: f32 = 0.5;
@@ -2236,6 +2243,9 @@ fn open_document_from_picker(
 ) {
     match state.dialogs.open_file(&writer_open_request(state)) {
         Ok(Some(path)) => {
+            if protection::prompt_if_encrypted(app, &path) {
+                return;
+            }
             if path
                 .extension()
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("docx"))
@@ -2425,6 +2435,7 @@ fn wire_writer_shared_callbacks(
     clipboard_actions::wire(app, state);
     docx_actions::wire(app, state, &menu_service);
     save_flow::wire_loss_dialog(app, state, &menu_service);
+    protection::wire(app, state, &menu_service);
     picture_actions::wire(app, state);
     ruler_actions::wire(app, state);
     command_dispatch::wire_shortcuts(app);
@@ -3596,10 +3607,14 @@ fn run_gui_with_dialogs(args: &Args, dialogs: Rc<dyn FileDialogService>) -> Resu
     // and report the failure in the status line once the window is up,
     // mirroring Sheets. The blank fallback carries no save path to the
     // unreadable file, so Save can never overwrite it in place.
+    let protected_launch = args.open.as_deref().map(Path::new).filter(|path| {
+        std::fs::read(path).is_ok_and(|bytes| loom_package::protect::is_encrypted(&bytes))
+    });
+    let open = args.open.as_deref().filter(|_| protected_launch.is_none());
     let (initial_document, initial_saved_document, prepared_docx, startup_open_error) =
         match docx_actions::startup_documents_with_prepared_docx(
             recovered.clone(),
-            args.open.as_deref(),
+            open,
             args.template,
         ) {
             Ok((document, saved, prepared)) => (document, saved, prepared, None),
@@ -3629,7 +3644,7 @@ fn run_gui_with_dialogs(args: &Args, dialogs: Rc<dyn FileDialogService>) -> Resu
         // The launch file failed to open: never offer it as the Save target
         // for the blank fallback document.
         None if startup_open_error.is_some() => None,
-        None => match args.open.as_ref() {
+        None => match open {
             Some(open_str) => {
                 let path = PathBuf::from(open_str);
                 if path
@@ -3699,7 +3714,13 @@ fn run_gui_with_dialogs(args: &Args, dialogs: Rc<dyn FileDialogService>) -> Resu
     }
     local_menu::wire_action(&app, menu_service.clone());
     let _ = local_menu::sync(&app, &menu_service);
-    if let Some(open_path) = args.open.as_deref() {
+    // A recovered draft stays on screen; the protected file is then opened by hand.
+    if recovered.is_none() {
+        if let Some(path) = protected_launch {
+            protection::prompt_if_encrypted(&app, path);
+        }
+    }
+    if let Some(open_path) = open {
         let p = Path::new(open_path);
         if p.extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("docx"))
@@ -3951,7 +3972,8 @@ fn run_gui_with_dialogs(args: &Args, dialogs: Rc<dyn FileDialogService>) -> Resu
         || app.global::<WelcomeGuideState>().get_open()
         || app.global::<StartHubState>().get_open()
         || app.global::<PrintPreviewState>().get_open()
-        || app.global::<WordCountState>().get_open();
+        || app.global::<WordCountState>().get_open()
+        || app.global::<PasswordState>().get_open();
     if !modal_active {
         focus_page_at_launch(&app);
     }

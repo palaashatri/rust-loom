@@ -20,6 +20,7 @@ pub(crate) const SUPPORTED_COMMANDS: &[&str] = &[
     "file.open",
     "file.save",
     "file.save_as",
+    "file.password",
     "file.print_preview",
     "file.export_pdf",
     "file.export_docx",
@@ -190,6 +191,7 @@ pub(crate) fn writer_menu_bar() -> loom_desktop::MenuBar {
                 "Print Preview...",
                 MenuShortcut::primary("P"),
             ),
+            MenuItem::action("file.password", "Document Password…"),
             MenuItem::Separator,
             MenuItem::action_with_shortcut(
                 "file.export_pdf",

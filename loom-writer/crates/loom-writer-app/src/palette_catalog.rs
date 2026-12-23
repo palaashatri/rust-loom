@@ -257,6 +257,7 @@ pub(crate) fn master_palette(app: &WriterApp) -> Vec<PaletteCommand> {
         cmd_entry("view.zoom_fit_width", "Fit Page Width"),
         cmd_entry("view.zoom_fit_page", "Fit Whole Page"),
         cmd_entry("review.word_count", "Word Count & Statistics…"),
+        cmd_entry("file.password", "Document Password…"),
         cmd_entry("writer.review.open", "Open Tracked Changes…"),
         cmd_entry("insert.header_footer", "Headers & Footers…"),
         cmd_entry("insert.toc", "Insert Table of Contents"),

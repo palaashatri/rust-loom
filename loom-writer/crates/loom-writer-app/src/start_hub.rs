@@ -344,6 +344,9 @@ pub(crate) fn open_document_at_path(
     path: PathBuf,
     menu_service: &Option<Arc<NativeMenuBar>>,
 ) {
+    if crate::protection::prompt_if_encrypted(app, &path) {
+        return;
+    }
     if path
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("docx"))

@@ -160,6 +160,7 @@ pub(crate) fn dispatch_command(app: &WriterApp, id: &str) -> bool {
         "file.open" | "writer.open" => app.invoke_open_doc(),
         "file.save" | "writer.save" => app.invoke_save_doc(),
         "file.save_as" | "writer.save-as" => app.invoke_save_as_doc(),
+        "file.password" => crate::protection::open_settings(app),
         "file.print_preview" => app.global::<PrintPreviewState>().invoke_open_preview(),
         "file.export_pdf" | "writer.export-pdf" => app.invoke_export_pdf(),
         "file.export_docx" | "writer.export-docx" => app.invoke_export_docx(),

@@ -18,6 +18,7 @@ pub struct PendingDocxImport {
     pub path: PathBuf,
     pub document: WriterDocument,
     pub guard_before_replace: bool,
+    password: Option<String>,
 }
 
 /// A DOCX that has been read, preflighted, and imported once for a single open flow.
@@ -25,12 +26,18 @@ pub(crate) struct PreparedDocxImport {
     pub(crate) path: PathBuf,
     pub(crate) document: WriterDocument,
     pub(crate) warnings: Vec<String>,
+    /// Set when the file was encrypted.
+    pub(crate) password: Option<String>,
 }
 
 /// Reads a DOCX once and fails closed if unsupported-content inspection cannot complete.
 pub(crate) fn prepare_docx_import(path: &Path) -> Result<PreparedDocxImport, String> {
     let bytes = std::fs::read(path).map_err(|error| format!("read {}: {error}", path.display()))?;
-    prepare_docx_bytes_with(path, &bytes, inspect_docx_unsupported, import_docx)
+    prepare_docx_bytes(path, &bytes)
+}
+
+pub(crate) fn prepare_docx_bytes(path: &Path, bytes: &[u8]) -> Result<PreparedDocxImport, String> {
+    prepare_docx_bytes_with(path, bytes, inspect_docx_unsupported, import_docx)
 }
 
 fn prepare_docx_bytes_with(
@@ -47,6 +54,7 @@ fn prepare_docx_bytes_with(
         path: path.to_path_buf(),
         document,
         warnings,
+        password: None,
     })
 }
 
@@ -168,6 +176,7 @@ pub(crate) fn open_prepared_docx_import(
             path,
             document: prepared.document,
             guard_before_replace,
+            password: prepared.password,
         });
     });
 
@@ -195,6 +204,9 @@ pub(crate) fn apply_pending_docx_import(
     let pending = PENDING_DOCX_IMPORT.with(|pending| pending.borrow_mut().take());
     if let Some(pending) = pending {
         replace_opened_document(app, state, pending.path.clone(), pending.document);
+        if let Some(password) = pending.password {
+            crate::protection::adopt(app, password);
+        }
         sync_writer_menu_if_present(menu_service, app, state);
         crate::start_hub::record_recent_document(&pending.path);
         app.set_status_left(SharedString::from(format!(

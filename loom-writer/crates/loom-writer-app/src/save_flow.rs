@@ -38,6 +38,9 @@ thread_local! {
 
 pub(super) fn load_file(path: &Path) -> Result<WriterDocument, String> {
     let bytes = std::fs::read(path).map_err(|error| format!("read {}: {error}", path.display()))?;
+    if loom_package::protect::is_encrypted(&bytes) {
+        return Err(format!("{} is password protected", path.display()));
+    }
     if has_extension(path, "docx") {
         loom_writer_core::import_docx(&bytes)
             .map_err(|error| format!("import docx {}: {error}", path.display()))
@@ -495,8 +498,10 @@ fn write_and_commit(
     bytes: Vec<u8>,
     format: SaveFormat,
 ) -> Result<bool, String> {
+    let bytes = crate::protection::seal(bytes)?;
     loom_storage::atomic_write(&path, &bytes)
         .map_err(|error| format!("atomic write {}: {error}", path.display()))?;
+    crate::protection::saved();
 
     *state.save_path.borrow_mut() = Some(path.clone());
     state.compatibility_save.set(format == SaveFormat::Loomdoc);
