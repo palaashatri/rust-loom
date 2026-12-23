@@ -204,11 +204,18 @@ fn record(session: &PresentationSession, reel: &mut Reel) -> Result<(u32, u32), 
     Ok(size)
 }
 
-fn encode_args(list: &Path, gif: bool, seconds: f64, output: &Path) -> Vec<String> {
+fn encode_args(list: &Path, soundtrack: Option<&Path>, seconds: f64, output: &Path) -> Vec<String> {
+    let gif = output.extension().is_some_and(|e| e == "gif");
     let mut args: Vec<String> = ["-hide_banner", "-nostdin", "-y", "-f", "concat", "-i"]
         .map(String::from)
         .to_vec();
     args.push(list.to_string_lossy().into_owned());
+    if let Some(audio) = soundtrack {
+        // Repeated under the whole movie; `-t` ends it.
+        args.extend(["-stream_loop", "-1", "-i"].map(String::from));
+        args.push(audio.to_string_lossy().into_owned());
+        args.extend(["-c:a", "aac"].map(String::from));
+    }
     let codec: &[&str] = if gif {
         &[
             "-vf",
@@ -259,10 +266,19 @@ pub(crate) fn export(
     record(session, &mut reel)?;
     let list = reel.dir.0.join("list.txt");
     std::fs::write(&list, reel.list()).map_err(|e| e.to_string())?;
+    let soundtrack = match &session.document.soundtrack {
+        Some(id) if !gif => session
+            .document
+            .media
+            .get(id)
+            .map(|media| crate::slide_media::file_in(&reel.dir, media))
+            .transpose()?,
+        _ => None,
+    };
     let encoded = reel.dir.0.join(if gif { "out.gif" } else { "out.mp4" });
     CompiledRender {
         program: ffmpeg.to_path_buf(),
-        arguments: encode_args(&list, gif, reel.seconds(), &encoded),
+        arguments: encode_args(&list, soundtrack.as_deref(), reel.seconds(), &encoded),
         output: encoded.clone(),
         backend: GpuBackend::Cpu,
         gpu_stages: Vec::new(),

@@ -1204,7 +1204,10 @@ fn run_gui_with_dialogs(args: &Args, dialogs: Rc<dyn FileDialogService>) -> Resu
         .ok();
     }
     focus_editor_at_launch(&app);
-    slint::run_event_loop().map_err(|error| error.to_string())
+    let finished = slint::run_event_loop().map_err(|error| error.to_string());
+    // Closing mid-show must not leave players running.
+    slide_media::stop();
+    finished
 }
 
 pub(crate) enum OpenPathOutcome {
@@ -2237,7 +2240,9 @@ fn wire_app_callbacks(app: &PresentApp, state: &Rc<GuiState>) {
                 app.set_is_preview_mode(next);
                 if next {
                     animation_playback::start_slide_builds(&app, &state, true);
+                    slide_media::start(&app, &state);
                 } else {
+                    slide_media::stop();
                     animation_playback::stop_builds(&app, &state);
                     morph_playback::cancel_and_restore(&app, &state);
                     presenter::close();
@@ -2459,6 +2464,7 @@ mod morph_playback;
 mod movie_export;
 mod print_preview;
 mod shape_paths;
+mod slide_media;
 mod start_hub;
 mod welcome_guide;
 #[cfg(target_os = "windows")]
