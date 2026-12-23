@@ -76,14 +76,17 @@ export component LoomOverflowButton inherits LoomIconButton {
 export component LoomSectionHeader inherits Rectangle {
     in property <string> title: "Section";
     in property <string> detail: "";
+    // A section title lines up with its panel's padded content; only a panel's
+    // own title brings its own inset.
+    in property <bool> inset: false;
     min-height: Theme.tokens.metrics.panel-header-height;
     max-height: Theme.tokens.metrics.panel-header-height;
     background: transparent;
 
     HorizontalLayout {
         spacing: Theme.tokens.space.md;
-        padding-left: Theme.rtl ? Theme.tokens.space.lg : Theme.tokens.space.xl;
-        padding-right: Theme.rtl ? Theme.tokens.space.xl : Theme.tokens.space.lg;
+        padding-left: !root.inset ? 0px : Theme.rtl ? Theme.tokens.space.lg : Theme.tokens.space.xl;
+        padding-right: !root.inset ? 0px : Theme.rtl ? Theme.tokens.space.xl : Theme.tokens.space.lg;
         cross-axis-alignment: center;
         // Right-to-left puts the detail at the left end and the title at the right.
         if Theme.rtl && root.detail != "" : Text {
@@ -128,6 +131,7 @@ export component LoomPanel inherits Rectangle {
         spacing: 0px;
         padding: 0px;
         if root.title != "" : LoomSectionHeader {
+            inset: true;
             title: root.title;
             detail: root.detail;
         }

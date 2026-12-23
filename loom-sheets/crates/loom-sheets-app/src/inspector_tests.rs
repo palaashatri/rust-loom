@@ -473,12 +473,12 @@ fn cell_inspector_controls_sit_under_their_own_headings() {
     let value = y_of("Displayed value");
     let formula = y_of("Raw formula");
     assert!(
-        font_style < font_size && font_size < borders,
-        "Font size must sit under Font Style and above Borders & Fill ({font_style}, {font_size}, {borders})"
+        font_style < font_size && font_size < data_format,
+        "Font size must sit under Font Style and above Data Format ({font_style}, {font_size}, {data_format})"
     );
     assert!(
-        borders < fill && fill < data_format,
-        "fill swatches must sit under Borders & Fill ({borders}, {fill}, {data_format})"
+        alignment < borders && borders < fill && fill < row_height,
+        "fill swatches must sit under Borders & Fill ({alignment}, {borders}, {fill})"
     );
     assert!(
         font_size < number_format && number_format < alignment,

@@ -27,8 +27,7 @@ export component SheetHeading inherits Rectangle {
     height: max(24px, Theme.tokens.metrics.panel-header-height - 4px);
 
     LoomSectionHeader {
-        x: Theme.rtl ? Theme.tokens.space.xl : -Theme.tokens.space.xl;
-        width: Theme.rtl ? parent.width : parent.width + Theme.tokens.space.xl;
+        width: parent.width;
         height: parent.height;
         title: root.title;
     }
