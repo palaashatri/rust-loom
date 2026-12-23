@@ -1332,6 +1332,7 @@ pub fn export_psd(canvas: &PhotoCanvas) -> Result<Vec<u8>, String> {
 mod tests {
     use super::*;
     use crate::BlendMode as BM;
+    use crate::MAX_REFERENCE_PIXELS;
 
     use crate::psd_fixture::{
         be16, build_psd, build_psd_ex, build_psd_mask_rects, rgb16_channels, rgb_channels,
