@@ -627,8 +627,9 @@ fn responsive_toolbar_state(app: &MotionApp, width: u32) -> ResponsiveToolbarSta
     let width = width as f32;
     ResponsiveToolbarState {
         icon_only: width < policy.get_priority_1_icon_only_below(),
-        overflow: width < policy.get_priority_2_overflow_below(),
-        labeled: width >= policy.get_priority_2_overflow_below(),
+        // Five-command toolbars: labels and primary actions fit until icons take over.
+        overflow: width < policy.get_priority_1_icon_only_below(),
+        labeled: width >= policy.get_priority_1_icon_only_below(),
         inspector_action_labeled: width < policy.get_priority_1_icon_only_below(),
     }
 }

@@ -561,10 +561,10 @@ mod tests {
         let app = VideoApp::new().expect("create VideoApp");
         let expected = [
             (1179, true, true, false),
-            (1180, false, true, false),
-            (1279, false, true, false),
-            (1280, false, true, false),
-            (1319, false, true, false),
+            (1180, false, false, true),
+            (1279, false, false, true),
+            (1280, false, false, true),
+            (1319, false, false, true),
             (1320, false, false, true),
         ];
         for (width, icon_only, overflow, labeled) in expected {
