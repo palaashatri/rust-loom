@@ -468,6 +468,16 @@ impl RecoveryJournal {
             let data = read_file(path)?;
             let parse_result = parse_journal_with_healing(&data, &mut entries)?;
             if parse_result.repaired_bytes < data.len() {
+                // A checksum cannot tell a torn append from later damage, so
+                // the rejected bytes are kept beside the journal first.
+                let mut rejected = path.as_os_str().to_owned();
+                rejected.push(".rejected");
+                let mut keep = fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(rejected)?;
+                keep.write_all(&data[parse_result.repaired_bytes..])?;
+                keep.sync_all()?;
                 // Self-heal: rewrite the verified prefix without the torn tail
                 let verified_data = &data[..parse_result.repaired_bytes];
                 atomic_write(path, verified_data)?;
@@ -1269,6 +1279,12 @@ mod tests {
         *torn.last_mut().unwrap() ^= 0xff;
         fs::write(&path, &torn).unwrap();
         assert_eq!(RecoveryJournal::open(&path).unwrap().len(), 2);
+        let kept = fs::read(dir.join(format!(
+            "{}.rejected",
+            path.file_name().unwrap().to_str().unwrap()
+        )))
+        .unwrap();
+        assert!(torn.ends_with(&kept) && !kept.is_empty());
         fs::remove_dir_all(&dir).unwrap();
     }
 
