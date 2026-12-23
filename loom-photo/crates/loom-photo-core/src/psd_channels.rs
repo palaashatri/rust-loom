@@ -325,3 +325,48 @@ mod tests {
         assert!(err.contains("unknown"), "{err}");
     }
 }
+
+pub(crate) fn check_pixel_count(w: i64, h: i64, ctx: &str) -> Result<usize, String> {
+    if w < 0 || h < 0 {
+        return Err(format!("PSD {ctx} has a negative size ({w}x{h})"));
+    }
+    let pixels = (w as usize)
+        .checked_mul(h as usize)
+        .ok_or_else(|| format!("PSD {ctx} size overflow"))?;
+    if pixels > MAX_REFERENCE_PIXELS {
+        return Err(format!(
+            "PSD {ctx} has {pixels} pixels; limit is {MAX_REFERENCE_PIXELS}"
+        ));
+    }
+    Ok(pixels)
+}
+
+/// Most decoded plane pixels one document may hold across all layers and
+/// masks: two full-size RGBA layers. The per-plane limit alone lets a small
+/// file ask for gigabytes.
+const MAX_TOTAL_PLANE_PIXELS: usize = 8 * MAX_REFERENCE_PIXELS;
+
+/// Adds a plane to the document's running total.
+pub(crate) fn budget_plane(total: &mut usize, width: usize, height: usize) -> Result<(), String> {
+    *total = total.saturating_add(width.saturating_mul(height));
+    if *total > MAX_TOTAL_PLANE_PIXELS {
+        return Err(format!(
+            "PSD layers hold more than {MAX_TOTAL_PLANE_PIXELS} channel pixels in total"
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod budget_tests {
+    use super::*;
+
+    #[test]
+    fn planes_are_budgeted_across_the_whole_document() {
+        let mut total = 0;
+        for _ in 0..8 {
+            budget_plane(&mut total, 10_000, 10_000).unwrap();
+        }
+        assert!(budget_plane(&mut total, 1, 1).is_err());
+    }
+}
