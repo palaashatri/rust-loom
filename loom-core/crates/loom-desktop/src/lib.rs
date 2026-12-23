@@ -37,6 +37,23 @@ pub use menu::{
 };
 pub use ui_bindings::{menu_key_index, project_local_menu, LocalMenuLine};
 
+/// Opens a fixed web address in the default browser.
+///
+/// Takes a `'static` address so that file or network text can never reach the shell.
+pub fn open_url(url: &'static str) -> std::io::Result<()> {
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        let mut command = std::process::Command::new("cmd");
+        command.args(["/C", "start", ""]);
+        command
+    };
+    #[cfg(target_os = "macos")]
+    let mut command = std::process::Command::new("open");
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let mut command = std::process::Command::new("xdg-open");
+    command.arg(url).spawn().map(drop)
+}
+
 /// A display name and extension list presented by a native file dialog.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileFilter {

@@ -24,10 +24,10 @@ use loom_test_support::journey::{record_keyboard_palette_journey, PaletteProbe};
 use slint::private_unstable_api::re_exports::DataTransfer;
 use slint::{ComponentHandle, Model, ModelRc, PhysicalSize, SharedString, VecModel};
 
-mod window_chrome;
 mod history;
 mod media_setup;
 mod menus;
+mod window_chrome;
 
 use history::QueueHistory;
 
@@ -1376,6 +1376,11 @@ fn wire_application(app: &EncodeApp, state: Arc<AppState>) {
     {
         let state = state.clone();
         let app_ref = app.as_weak();
+        app.on_open_download_page(|| {
+            if let Err(error) = loom_desktop::open_url("https://ffmpeg.org/download.html") {
+                eprintln!("Could not open the download page: {error}");
+            }
+        });
         app.on_choose_backend(move || {
             if let Some(app) = app_ref.upgrade() {
                 if state.running.load(Ordering::Acquire) {

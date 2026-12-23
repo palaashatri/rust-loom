@@ -102,7 +102,7 @@ export component EncodeProgress inherits Rectangle {
                 font-size: Theme.tokens.typography.caption;
             }
         }
-        Rectangle {
+        if root.backend-available : Rectangle {
             min-height: 74px;
             preferred-height: 86px;
             max-height: 108px;
@@ -115,15 +115,15 @@ export component EncodeProgress inherits Rectangle {
                 padding: Theme.tokens.space.md;
                 cross-axis-alignment: center;
                 Icon {
-                    icon: root.backend-available ? "check" : "warning";
+                    icon: "check";
                     size: 22px;
-                    tint: root.backend-available ? Theme.palette().success : Theme.palette().warning;
+                    tint: Theme.palette().success;
                 }
                 VerticalLayout {
                     horizontal-stretch: 1;
                     spacing: Theme.tokens.space.xs;
                     Text {
-                        text: root.backend-available ? "Local FFmpeg backend" : "FFmpeg backend not found";
+                        text: "Local FFmpeg backend";
                         font-size: Theme.tokens.typography.body-large;
                         font-weight: 650;
                         color: Theme.palette().ink;
