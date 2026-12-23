@@ -1,0 +1,83 @@
+   Compiling i-slint-backend-testing v1.17.1
+   Compiling loom-video-app v0.1.0 (C:\Users\palaa\code\rust-loom\loom-video\crates\loom-video-app)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 40.50s
+     Running unittests src\main.rs (target\debug\build\loom-video-app/5a51b41f26de6010\out\loom_video-5a51b41f26de6010.exe)
+
+running 51 tests
+test main_tests::tests::monotonic_fallback_clock_exposes_seek_position ... ok
+test main_tests::tests::loom_ffmpeg_override_only_honors_nonempty_values ... ok
+test main_tests::tests::offline_sample_clips_are_labelled_without_source_paths ... ok
+test main_tests::tests::compact_layout_boundary_keeps_reference_width_stable ... ok
+test main_tests::tests::preview_generation_rejects_stale_results ... ok
+test main_tests::tests::preview_cache_reports_thumbnail_progress_and_failure ... ok
+test main_tests::tests::responsive_policy_transition_probes_are_exact ... ok
+test main_tests::tests::compact_layout_disables_inspector_without_mutating_preference ... ok
+test main_tests::tests::responsive_resize_rebuilds_palette_availability ... ok
+test main_tests::tests::compact_inspector_menu_action_does_not_mutate_preference ... ok
+test main_tests::tests::inspector_palette_action_respects_responsive_availability ... ok
+test main_tests::tests::waveform_cache_survives_thumbnail_seek_and_invalidates_source ... ok
+test main_tests::tests::dirty_state_tracks_project_edits_until_saved ... ok
+test timeline_viewport::tests::anchored_zoom_keeps_playhead_fraction_stable ... ok
+test timeline_viewport::tests::caption_ink_choice_matches_the_token_pair_contrast_floor ... ok
+test timeline_viewport::tests::clamp_scroll_limits_both_extremes ... ok
+test timeline_viewport::tests::clamp_zoom_covers_the_full_ui_range ... ok
+test timeline_viewport::tests::follow_playhead_leaves_paused_scrub_and_manual_scroll_alone ... ok
+test main_tests::tests::cancel_export_callback_signals_active_worker ... ok
+test main_tests::tests::cancelled_open_leaves_current_session_untouched ... ok
+test timeline_viewport::tests::follow_playhead_scrolls_only_when_playing_past_the_right_edge ... ok
+test main_tests::tests::inspector_toggle_paths_keep_native_menu_check_in_sync ... ok
+test timeline_viewport::tests::scrollbar_thumb_fraction_tracks_the_visible_window ... ok
+test timeline_viewport::tests::scroll_range_at_max_zoom_covers_the_full_duration ... ok
+test timeline_viewport::tests::second_clip_is_reachable_at_max_zoom_via_scroll ... ok
+test timeline_viewport::tests::tiny_timelines_share_the_painted_minimum_visible_span ... ok
+test timeline_viewport::tests::wheel_events_scroll_and_zoom_within_limits ... ok
+test main_tests::tests::empty_export_path_uses_mp4_save_dialog ... ok
+test main_tests::tests::open_project_with_dialog_loads_path_and_updates_state ... ok
+test main_tests::tests::save_as_prompts_dialog_and_updates_path ... ok
+test main_tests::tests::moving_clip_across_neighbor_keeps_clip_selected_after_sort ... ok
+test main_tests::tests::new_project_creates_untitled_clean_state ... ok
+test main_tests::tests::selecting_offline_clip_restores_synthetic_preview ... ok
+test main_tests::tests::save_untitled_prompts_dialog_and_writes_file ... ok
+test main_tests::tests::cross_clip_seek_keeps_source_change_status_through_refresh ... ok
+test main_tests::tests::timeline_gesture_commits_once_and_cancel_restores_baseline ... ok
+test main_tests::tests::zero_delta_trim_does_not_create_history ... ok
+test main_tests::tests::timeline_callbacks_select_trim_move_split_and_undo ... ok
+test main_tests::tests::timeline_wheel_events_scroll_and_zoom_the_viewport ... ok
+test main_tests::tests::playback_tick_follows_playhead_past_right_edge_but_seek_does_not_scroll ... ok
+test main_tests::tests::timeline_zoom_change_keeps_playhead_anchored_in_ui ... ok
+test main_tests::tests::timeline_zoom_16_scroll_reaches_second_clip_after_refresh ... ok
+test main_tests::tests::save_reopen_preserves_trimmed_clip_state ... ok
+test main_tests::tests::compact_media_recovery_actions_are_not_clipped ... FAILED
+test main_tests::tests::timeline_toolbar_buttons_paint_glyphs_not_accessible_labels ... FAILED
+test main_tests::tests::terminal_audio_eof_switches_playing_controller_to_monotonic_fallback ... ok
+test main_tests::tests::audio_master_boundary_rebuilds_consumer_for_next_clip ... ok
+test main_tests::tests::generated_media_fixture_probes_imports_thumbnails_trims_and_recovers_missing ... ok
+test main_tests::tests::same_clip_fallback_seek_rebuilds_audio_clock_and_preserves_unavailable_fallback ... ok
+test main_tests::tests::preview_request_generates_waveform_and_serves_cached_frame ... ok
+test main_tests::tests::audio_master_clock_tick_consumes_decoded_samples_and_stalls_without_them ... ok
+
+failures:
+
+---- main_tests::tests::compact_media_recovery_actions_are_not_clipped stdout ----
+
+thread 'main_tests::tests::compact_media_recovery_actions_are_not_clipped' (26228) panicked at crates\loom-video-app\src\main_tests.rs:214:13:
+compact recovery button at x=24 is clipped to 1px
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- main_tests::tests::timeline_toolbar_buttons_paint_glyphs_not_accessible_labels stdout ----
+
+thread 'main_tests::tests::timeline_toolbar_buttons_paint_glyphs_not_accessible_labels' (51360) panicked at crates\loom-video-app\src\main_tests.rs:254:13:
+assertion `left == right` failed: "Zoom out timeline" painted caption count
+  left: 0
+ right: 1
+
+
+failures:
+    main_tests::tests::compact_media_recovery_actions_are_not_clipped
+    main_tests::tests::timeline_toolbar_buttons_paint_glyphs_not_accessible_labels
+
+test result: FAILED. 49 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.20s
+
+error: test failed, to rerun pass `-p loom-video-app --bin loom-video`
+error: 1 target failed:
+    `-p loom-video-app --bin loom-video`

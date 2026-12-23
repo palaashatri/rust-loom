@@ -1,0 +1,1046 @@
+   Compiling fontique v0.10.0
+   Compiling loom-pdf v0.1.0 (C:\Users\palaa\code\rust-loom\loom-core\crates\loom-pdf)
+   Compiling i-slint-backend-testing v1.17.1
+   Compiling loom-production v0.1.0 (C:\Users\palaa\code\rust-loom\loom-core\crates\loom-production)
+   Compiling i-slint-common v1.17.1
+   Compiling parley v0.10.0
+   Compiling loom-sheets-core v0.1.0 (C:\Users\palaa\code\rust-loom\loom-sheets\crates\loom-sheets-core)
+   Compiling i-slint-compiler v1.17.1
+   Compiling i-slint-backend-selector v1.17.1
+   Compiling i-slint-core v1.17.1
+   Compiling i-slint-renderer-femtovg v1.17.1
+   Compiling i-slint-renderer-software v1.17.1
+   Compiling i-slint-renderer-skia v1.17.1
+   Compiling i-slint-backend-winit v1.17.1
+   Compiling loom-sheets-cli v0.1.0 (C:\Users\palaa\code\rust-loom\loom-sheets\crates\loom-sheets-cli)
+   Compiling slint-build v1.17.1
+   Compiling slint-macros v1.17.1
+   Compiling loom-ui v0.1.0 (C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui)
+   Compiling loom-sheets-app v0.1.0 (C:\Users\palaa\code\rust-loom\loom-sheets\crates\loom-sheets-app)
+   Compiling slint v1.17.1
+   Compiling loom-test-support v0.1.0 (C:\Users\palaa\code\rust-loom\loom-core\crates\loom-test-support)
+   Compiling loom-desktop v0.1.0 (C:\Users\palaa\code\rust-loom\loom-core\crates\loom-desktop)
+warning: loom-ui@0.1.0: warning: Exported component 'ButtonsSection' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:   --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\foundation\gallery.slint:22:21
+warning: loom-ui@0.1.0:    |
+warning: loom-ui@0.1.0: 22 |     GallerySection, ButtonsSection, FieldsSection, ChoiceSection, NavigationSection,
+warning: loom-ui@0.1.0:    |                     ^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0:    |
+warning: loom-ui@0.1.0: warning: Exported component 'CanvasSection' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:   --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\foundation\gallery.slint:26:48
+warning: loom-ui@0.1.0:    |
+warning: loom-ui@0.1.0: 26 |     RowsSection, OverlaysSection, DataSection, CanvasSection,
+warning: loom-ui@0.1.0:    |                                                ^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'ChoiceSection' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:   --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\foundation\gallery.slint:22:52
+warning: loom-ui@0.1.0:    |
+warning: loom-ui@0.1.0: 22 |     GallerySection, ButtonsSection, FieldsSection, ChoiceSection, NavigationSection,
+warning: loom-ui@0.1.0:    |                                                    ^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'DataSection' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:   --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\foundation\gallery.slint:26:35
+warning: loom-ui@0.1.0:    |
+warning: loom-ui@0.1.0: 26 |     RowsSection, OverlaysSection, DataSection, CanvasSection,
+warning: loom-ui@0.1.0:    |                                   ^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'FieldsSection' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:   --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\foundation\gallery.slint:22:37
+warning: loom-ui@0.1.0:    |
+warning: loom-ui@0.1.0: 22 |     GallerySection, ButtonsSection, FieldsSection, ChoiceSection, NavigationSection,
+warning: loom-ui@0.1.0:    |                                     ^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'GallerySection' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:   --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\foundation\gallery.slint:22:5
+warning: loom-ui@0.1.0:    |
+warning: loom-ui@0.1.0: 22 |     GallerySection, ButtonsSection, FieldsSection, ChoiceSection, NavigationSection,
+warning: loom-ui@0.1.0:    |     ^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'NavigationSection' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:   --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\foundation\gallery.slint:22:67
+warning: loom-ui@0.1.0:    |
+warning: loom-ui@0.1.0: 22 |     GallerySection, ButtonsSection, FieldsSection, ChoiceSection, NavigationSection,
+warning: loom-ui@0.1.0:    |                                                                   ^^^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'OverlaysSection' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:   --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\foundation\gallery.slint:26:18
+warning: loom-ui@0.1.0:    |
+warning: loom-ui@0.1.0: 26 |     RowsSection, OverlaysSection, DataSection, CanvasSection,
+warning: loom-ui@0.1.0:    |                  ^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'RowsSection' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:   --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\foundation\gallery.slint:26:5
+warning: loom-ui@0.1.0:    |
+warning: loom-ui@0.1.0: 26 |     RowsSection, OverlaysSection, DataSection, CanvasSection,
+warning: loom-ui@0.1.0:    |     ^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Cannot specify both 'height' and 'min-height'
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\smoke.slint:206:17
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 206 |         height: 48px;
+warning: loom-ui@0.1.0:     |                 ^^^^^
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: warning: Cannot specify both 'height' and 'max-height'
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\smoke.slint:206:17
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 206 |         height: 48px;
+warning: loom-ui@0.1.0:     |                 ^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'AppHeader' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:535:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 535 | export component AppHeader inherits Rectangle {
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: warning: Exported component 'AppleToolbarItem' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:709:5
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 709 |     AppleToolbarItem, ToolbarOverflowButton, OverflowMenuButton, PanelHeader, SidebarSurface,
+warning: loom-ui@0.1.0:     |     ^^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'CanvasBackdrop' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:639:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 639 | export component CanvasBackdrop inherits Rectangle {
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'CollapsiblePanel' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:296:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 296 | export component CollapsiblePanel inherits Rectangle {
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'CommandPalette' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:702:30
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 702 | export { CommandPaletteItem, CommandPalette, CommandPaletteTestWindow } from "command_palette.slint";
+warning: loom-ui@0.1.0:     |                              ^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'ContextToolbar' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:713:46
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 713 |     PropertyRow, Field, StatusBar, Overflow, ContextToolbar, LabeledToolbar
+warning: loom-ui@0.1.0:     |                                              ^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'DirectionalLayout' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:708:5
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 708 |     DirectionalLayout, Toolbar, ToolbarGroup, ToolbarSpacer, ToolbarButton, ToolbarIconButton,
+warning: loom-ui@0.1.0:     |     ^^^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'EmptyState' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:387:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 387 | export component EmptyState inherits Rectangle {
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'Field' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:713:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 713 |     PropertyRow, Field, StatusBar, Overflow, ContextToolbar, LabeledToolbar
+warning: loom-ui@0.1.0:     |                  ^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'FormulaBar' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:712:46
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 712 |     IconOverLabelToolbarItem, SheetTabStrip, FormulaBar, InspectorSection,
+warning: loom-ui@0.1.0:     |                                              ^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'Hairline' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:601:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 601 | export component Hairline inherits Rectangle {
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'IconButton' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:82:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0:  82 | export component IconButton inherits IconOnlyToolbarItem { }
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'IconOnlyToolbarItem' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:711:46
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 711 |     TabStrip, ToolkitStatusBar, TitleChrome, IconOnlyToolbarItem,
+warning: loom-ui@0.1.0:     |                                              ^^^^^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'IconOverLabelToolbarItem' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:712:5
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 712 |     IconOverLabelToolbarItem, SheetTabStrip, FormulaBar, InspectorSection,
+warning: loom-ui@0.1.0:     |     ^^^^^^^^^^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'InspectorSection' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:712:58
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 712 |     IconOverLabelToolbarItem, SheetTabStrip, FormulaBar, InspectorSection,
+warning: loom-ui@0.1.0:     |                                                          ^^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'InspectorSurface' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:710:5
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 710 |     InspectorSurface, SearchField, SegmentedControl, Toggle, RangeSlider,
+warning: loom-ui@0.1.0:     |     ^^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'LabeledToolbar' doesn't inherit Window. This is deprecated
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:713:62
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 713 |     PropertyRow, Field, StatusBar, Overflow, ContextToolbar, LabeledToolbar
+warning: loom-ui@0.1.0:     |                                                              ^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'MetricChip' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:660:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 660 | export component MetricChip inherits Rectangle {
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'ModalDialog' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:189:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 189 | export component ModalDialog inherits Rectangle {
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'Overflow' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:713:36
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 713 |     PropertyRow, Field, StatusBar, Overflow, ContextToolbar, LabeledToolbar
+warning: loom-ui@0.1.0:     |                                    ^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'OverflowMenuButton' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:709:46
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 709 |     AppleToolbarItem, ToolbarOverflowButton, OverflowMenuButton, PanelHeader, SidebarSurface,
+warning: loom-ui@0.1.0:     |                                              ^^^^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'PaneTabs' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:651:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 651 | export component PaneTabs inherits TabStrip {
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'Panel' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:412:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 412 | export component Panel inherits Rectangle {
+warning: loom-ui@0.1.0:     |                  ^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'PanelHeader' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:709:66
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 709 |     AppleToolbarItem, ToolbarOverflowButton, OverflowMenuButton, PanelHeader, SidebarSurface,
+warning: loom-ui@0.1.0:     |                                                                  ^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'PrimaryButton' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:86:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0:  86 | export component PrimaryButton inherits LoomButton {
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'PropertyRow' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:713:5
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 713 |     PropertyRow, Field, StatusBar, Overflow, ContextToolbar, LabeledToolbar
+warning: loom-ui@0.1.0:     |     ^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'RailButton' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:577:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 577 | export component RailButton inherits Rectangle { touch := Button { width: 100%; height: 100%; accessible-role: none; enabled: root....
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'RangeSlider' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:710:62
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 710 |     InspectorSurface, SearchField, SegmentedControl, Toggle, RangeSlider,
+warning: loom-ui@0.1.0:     |                                                              ^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'SearchField' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:710:23
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 710 |     InspectorSurface, SearchField, SegmentedControl, Toggle, RangeSlider,
+warning: loom-ui@0.1.0:     |                       ^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'SegmentedControl' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:710:36
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 710 |     InspectorSurface, SearchField, SegmentedControl, Toggle, RangeSlider,
+warning: loom-ui@0.1.0:     |                                    ^^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'SheetTabStrip' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:712:31
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 712 |     IconOverLabelToolbarItem, SheetTabStrip, FormulaBar, InspectorSection,
+warning: loom-ui@0.1.0:     |                               ^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'SidebarSurface' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:709:79
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 709 |     AppleToolbarItem, ToolbarOverflowButton, OverflowMenuButton, PanelHeader, SidebarSurface,
+warning: loom-ui@0.1.0:     |                                                                               ^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'Slider' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:93:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0:  93 | export component Slider inherits RangeSlider { }
+warning: loom-ui@0.1.0:     |                  ^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'StatusBar' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:713:25
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 713 |     PropertyRow, Field, StatusBar, Overflow, ContextToolbar, LabeledToolbar
+warning: loom-ui@0.1.0:     |                         ^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'StatusPill' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:480:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 480 | export component StatusPill inherits Rectangle {
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'Switch' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:96:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0:  96 | export component Switch inherits Toggle {
+warning: loom-ui@0.1.0:     |                  ^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'TabControl' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:102:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 102 | export component TabControl inherits Rectangle {
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'TabStrip' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:711:5
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 711 |     TabStrip, ToolkitStatusBar, TitleChrome, IconOnlyToolbarItem,
+warning: loom-ui@0.1.0:     |     ^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'TitleChrome' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:711:33
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 711 |     TabStrip, ToolkitStatusBar, TitleChrome, IconOnlyToolbarItem,
+warning: loom-ui@0.1.0:     |                                 ^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'Toggle' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:710:54
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 710 |     InspectorSurface, SearchField, SegmentedControl, Toggle, RangeSlider,
+warning: loom-ui@0.1.0:     |                                                      ^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'ToolButton' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:78:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0:  78 | export component ToolButton inherits ToolbarButton { }
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'Toolbar' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:708:24
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 708 |     DirectionalLayout, Toolbar, ToolbarGroup, ToolbarSpacer, ToolbarButton, ToolbarIconButton,
+warning: loom-ui@0.1.0:     |                        ^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'ToolbarButton' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:708:62
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 708 |     DirectionalLayout, Toolbar, ToolbarGroup, ToolbarSpacer, ToolbarButton, ToolbarIconButton,
+warning: loom-ui@0.1.0:     |                                                              ^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'ToolbarGroup' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:708:33
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 708 |     DirectionalLayout, Toolbar, ToolbarGroup, ToolbarSpacer, ToolbarButton, ToolbarIconButton,
+warning: loom-ui@0.1.0:     |                                 ^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'ToolbarIconButton' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:708:77
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 708 |     DirectionalLayout, Toolbar, ToolbarGroup, ToolbarSpacer, ToolbarButton, ToolbarIconButton,
+warning: loom-ui@0.1.0:     |                                                                             ^^^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'ToolbarOverflowButton' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:709:23
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 709 |     AppleToolbarItem, ToolbarOverflowButton, OverflowMenuButton, PanelHeader, SidebarSurface,
+warning: loom-ui@0.1.0:     |                       ^^^^^^^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'ToolbarSpacer' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:708:47
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 708 |     DirectionalLayout, Toolbar, ToolbarGroup, ToolbarSpacer, ToolbarButton, ToolbarIconButton,
+warning: loom-ui@0.1.0:     |                                               ^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'ToolkitStatusBar' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:711:15
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 711 |     TabStrip, ToolkitStatusBar, TitleChrome, IconOnlyToolbarItem,
+warning: loom-ui@0.1.0:     |               ^^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'TransportButton' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:681:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 681 | export component TransportButton inherits Rectangle {
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'WorkspaceRow' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:618:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 618 | export component WorkspaceRow inherits Rectangle { touch := Button { width: 100%; height: 100%; accessible-role: none; enabled: roo...
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'WorkspaceToolbar' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:615:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 615 | export component WorkspaceToolbar inherits Toolbar { }
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^^^^^^^
+warning: unused dependency `loom-command`
+  --> crates\loom-sheets-core\Cargo.toml:11:1
+   |
+11 | loom-command = { workspace = true }
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `loom-command`
+warning: `loom-sheets-core` (manifest) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2m 47s
+     Running unittests src\main.rs (target\debug\build\loom-sheets-app/0afa77ae356704a3\out\loom_sheets-0afa77ae356704a3.exe)
+
+running 694 tests
+test actions::tests::test_chart_spec_validation ... ok
+test actions::tests::test_chart_spec_normalization_pipeline ... ok
+test actions::tests::test_delete_row_and_col_follow_anchored_objects ... ok
+test actions::tests::a_single_row_has_nothing_to_sort_even_without_a_header ... ok
+test actions::tests::test_chart_path_builders_and_snapshot_undo ... ok
+test actions::tests::test_deep_audit_formulae_and_calculation_engine ... ok
+test actions::tests::test_deep_audit_clipboard_and_range_operations ... ok
+test actions::tests::test_clear_selection_and_undo ... ok
+test actions::tests::test_copy_selection ... ok
+test actions::tests::test_deep_audit_data_interop_csv_and_xlsx ... ok
+test actions::tests::sort_leaves_formula_rows_in_place_and_keeps_formulas_valid ... ok
+test actions::tests::test_deep_audit_charts_and_visualization_pipeline ... ok
+test actions::tests::sort_keeps_a_bold_first_row_as_the_header_without_numbers_below ... ok
+test actions::tests::test_deep_audit_multi_sheet_and_undo_isolation ... ok
+test actions::tests::sort_keeps_a_text_header_row_and_orders_the_data_under_it ... ok
+test actions::tests::test_add_row_and_undo ... ok
+test actions::tests::sort_moves_a_numeric_first_row_with_the_data ... ok
+test actions::tests::test_cell_format_and_undo ... ok
+test actions::tests::test_delete_row_and_undo_redo ... ok
+test actions::tests::test_add_table_col_and_undo ... ok
+test actions::tests::test_deep_audit_structural_mutations_and_sizing ... ok
+test actions::tests::test_export_xlsx_from_sheet_grid ... ok
+test actions::tests::chart_explicit_range_excludes_totals_and_stays_live ... ok
+test actions::tests::test_borders_fill_and_font_size_toggle_undo ... ok
+test actions::tests::test_freeze_and_unfreeze_panes_with_undo ... ok
+test actions::tests::test_cut_selection_with_undo_redo ... ok
+test actions::tests::test_delete_col_and_undo_redo ... ok
+test actions::tests::test_multi_sheet_state_creation_and_switching ... ok
+test actions::tests::test_paste_single_into_range_with_undo ... ok
+test actions::tests::test_plan_chart_validates_source_columns ... ok
+test actions::tests::test_paste_matrix_with_undo_redo ... ok
+test actions::tests::test_pivot_table_aggregation ... ok
+test actions::tests::test_organize_sorts_rows ... ok
+test actions::tests::test_native_menu_bar_reports_installation_status_and_preserves_actions ... ok
+test actions::tests::test_set_selection_alignment_and_undo ... ok
+test actions::tests::test_per_sheet_undo_stacks_preserved_across_tab_switches ... ok
+test actions::tests::test_select_all_range ... ok
+test actions::tests::test_plan_pivot_validates_and_names_uniquely ... ok
+test actions::tests::test_sheet_renaming ... ok
+test assets::tests::image_asset_names_are_safe_and_deterministic ... ok
+test actions::tests::test_workbook_tab_add_undo_redo ... ok
+test actions::tests::test_workbook_tab_delete_and_rename_undo ... ok
+test actions::tests::test_sort_table_ascending_and_descending_with_undo ... ok
+test assets::tests::identical_image_bytes_share_one_package_asset ... ok
+test cell_edit_recovery_tests::a_checkpoint_schema_without_a_source_parses_as_untitled ... ok
+test cell_edit_recovery_tests::a_malformed_recorded_source_fails_closed ... ok
+test actions::tests::test_values_only_paste_keeps_the_evaluated_text_type ... ok
+test actions::tests::test_plan_pivot_sheet_builds_live_cross_sheet_formulas ... ok
+test cell_edit_recovery_tests::legacy_package_decoder_stops_before_collecting_bytes_over_its_limit ... ok
+test cell_edit_recovery_tests::malformed_final_legacy_record_remains_tolerated_as_a_torn_tail ... ok
+test cell_edit_recovery_tests::legacy_migration_reports_unsupported_only_entries_at_startup_and_preserves_them ... ok
+test cell_edit_recovery_tests::legacy_recovery_directory_lock_is_held_until_cell_recovery_drops ... ok
+test cell_edit_recovery_tests::oversized_final_legacy_record_is_not_tolerated_as_a_torn_tail ... ok
+test cell_edit_recovery_tests::over_limit_torn_journal_is_preserved_before_recovery_journal_open ... ok
+test cell_edit_recovery_tests::settings_toml_in_recovery_directory_does_not_pause_recovery ... ok
+test cell_edit_recovery_tests::a_restart_returns_the_file_the_last_checkpoint_was_saved_to ... ok
+test cell_edit_recovery_tests::an_untitled_checkpoint_restores_without_a_source ... ok
+test chart_actions::chart_shape_cache_tests::cached_chart_geometry_hits_and_invalidates_on_kind_or_values ... ok
+test cell_edit_recovery_tests::ordinary_capacity_fallback_build_error_is_cause_neutral ... ok
+test cell_edit_recovery_tests::ordinary_append_unsupported_legacy_entry_does_not_attempt_fallback ... ok
+test cell_edit_recovery_tests::legacy_migration_does_not_run_for_temporary_startup_import ... ok
+test clipboard_actions::tests::evaluated_rows_preserve_evaluated_empty_strings ... ok
+test clipboard_actions::tests::formulas_move_their_relative_references_but_not_absolute_ones ... ok
+test clipboard_actions::tests::shifting_leaves_literal_text_that_looks_like_a_formula_alone ... ok
+test clipboard_actions::tests::tsv_from_other_programs_parses_with_either_line_ending_and_a_trailing_break ... ok
+test clipboard_actions::tests::tsv_round_trips_cells_with_tabs_quotes_and_line_breaks ... ok
+test clipboard_actions::tests::values_only_paste_of_an_array_uses_its_typed_first_element ... ok
+test cell_edit_recovery_tests::legacy_migration_refuses_a_changed_legacy_source_before_publication ... ok
+test cell_edit_recovery_tests::ordinary_append_capacity_refusal_preserves_torn_journal_and_sequence ... ok
+test cell_edit_recovery_tests::legacy_migration_refuses_unknown_legacy_entries_before_publication ... ok
+test cell_edit_recovery_tests::an_edit_after_a_restart_stays_on_the_recorded_file ... ok
+test cell_edit_recovery_tests::a_save_to_another_file_moves_the_recorded_source_and_keeps_the_edits ... ok
+test file_operation_completions::tests::combined_status_keeps_every_outcome_in_order ... ok
+test fill_handle::tests::fill_handle_drag_and_undo_round_trip ... ok
+test format_painter::tests::single_shot_and_locked_format_painter_with_undo ... ok
+test formula_assist::tests::autocomplete_matches_prefix_and_applies_completion ... ok
+test formula_assist::tests::autocomplete_replaces_the_complete_identifier_at_a_mid_token_caret ... ok
+test formula_assist::tests::autocomplete_skips_a_sheet_name_at_a_mid_token_caret ... ok
+test formula_assist::tests::extract_highlights_filters_other_sheets_and_deduplicates ... ok
+test formula_assist::tests::f4_cycles_single_cell_and_range_references ... ok
+test formula_assist::tests::f4_preserves_sheet_qualifier_and_ignores_non_formulas ... ok
+test formula_assist::tests::nested_function_autocomplete_and_signature_hint_track_argument_index ... ok
+test formula_assist::tests::signature_hint_ignores_commas_inside_strings_and_inner_calls ... ok
+test formula_audit::tests::show_formulas_and_trace_precedents_dependents ... ok
+test frame_bench_tests::image_heavy_sheet_input_and_scroll_stay_within_the_frame_budget ... ok
+test frame_bench_tests::scrolling_a_large_sheet_stays_within_the_frame_budget ... ok
+test grid_navigation::data_edge_tests::a_block_runs_to_its_last_filled_cell_down_and_back_up ... ok
+test grid_navigation::data_edge_tests::from_an_empty_cell_it_finds_the_next_filled_cell_or_the_edge ... ok
+test grid_navigation::data_edge_tests::from_the_end_of_a_block_it_jumps_to_the_next_block ... ok
+test cell_edit_recovery_tests::replay_rejects_a_gap_in_durable_sequences ... ok
+test grid_navigation::data_edge_tests::sideways_moves_follow_the_same_rules ... ok
+test grid_navigation::reveal_tests::fit_count_counts_only_whole_cells_and_follows_custom_sizes ... ok
+test grid_navigation::reveal_tests::extra_materialized_rows_do_not_count_as_visible ... ok
+test grid_navigation::tests::home_goes_to_column_a_and_ctrl_end_to_the_last_used_cell ... ok
+test grid_navigation::tests::page_moves_by_the_rows_that_fit_and_stops_at_the_top ... ok
+test grid_pointer::tests::a_point_lands_on_the_cell_it_is_over_with_mixed_sizes ... ok
+test grid_navigation::tests::single_steps_stay_single_steps ... ok
+test grid_pointer::tests::header_clicks_select_the_whole_used_column_or_row ... ok
+test grid_pointer::tests::name_box_accepts_cells_and_ranges_in_any_case ... ok
+test grid_pointer::tests::points_past_either_end_land_on_the_end_cells ... ok
+test grid_pointer::tests::shift_clicking_a_header_extends_from_the_anchor ... ok
+test grid_projection::tests::formula_boolean_cells_do_not_emit_checkbox_state ... ok
+test grid_projection::tests::typed_date_shows_the_date_at_default_width ... ok
+test cell_edit_recovery_tests::pending_migration_receipt_keeps_legacy_files_when_replay_fails ... ok
+test cell_edit_recovery_tests::legacy_migration_refuses_unmarked_legacy_state_alongside_a_versioned_checkpoint ... ok
+test object_actions::tests::keyboard_object_steps_move_by_cells_and_resize_in_document_pixels ... ok
+test object_actions::tests::object_drag_uses_custom_dimension_geometry_and_clamps ... ok
+test object_actions::tests::object_geometry_fields_accept_only_their_documented_units ... ok
+test object_actions::tests::object_resize_scales_pointer_delta_and_enforces_minimums ... ok
+test cell_edit_recovery_tests::unsupported_legacy_entry_refuses_before_repairing_versioned_journal ... ok
+test legacy_migration::tests::legacy_migration_preflight_counts_the_serialized_receipt_size ... ok
+test object_images::tests::an_image_larger_than_the_budget_is_not_retained ... ok
+test object_images::tests::cache_evicts_the_least_recently_used_image_past_its_budget ... ok
+test object_images::tests::different_content_does_not_share_a_cache_entry ... ok
+test cell_edit_recovery_tests::legacy_migration_publishes_and_verifies_before_cleaning_complete_workbook ... ok
+test object_images::tests::non_image_objects_never_decode ... ok
+test actions::tests::test_insert_shape_callback_is_undoable ... ok
+test cell_edit_recovery_tests::unmarked_coexisting_recovery_refuses_before_repairing_versioned_journal ... ok
+test object_images::tests::image_at_the_edge_limit_is_not_resampled ... ok
+test actions::tests::blank_reference_formula_projects_zero_in_grid_and_selection ... ok
+test cell_edit_recovery_tests::legacy_migration_marker_reports_files_recreated_by_an_older_binary ... ok
+test object_images::tests::oversized_file_raster_is_refused_from_header_before_decoding ... ok
+test object_images::tests::separately_loaded_copies_of_identical_bytes_are_distinct_identities ... ok
+test object_images::tests::file_svg_enforces_byte_and_dimension_limits ... ok
+test object_images::tests::the_decode_budget_is_inclusive_and_refuses_larger_declared_sizes ... ok
+test object_images::tests::shared_content_buffer_reuses_one_decode_across_object_instances ... ok
+test open_operations::tests::accepted_document_replacement_invalidates_and_discards_held_candidate ... ok
+test open_operations::tests::candidate_stays_attached_until_replacement_is_resumed ... ok
+test actions::tests::insert_chart_undo_redo_restores_visible_chart ... ok
+test open_operations::tests::file_completions_keep_every_result_in_fifo_send_order ... ok
+test open_operations::tests::newer_open_and_document_replacement_make_older_operations_stale ... ok
+test open_operations::tests::loader_keeps_one_running_job_and_only_the_newest_waiting_job ... ok
+test open_operations::tests::delayed_open_returns_only_after_the_background_loader_finishes ... ok
+test palette::search_tests::a_query_containing_a_word_no_field_has_matches_nothing ... ok
+test palette::search_tests::csv_export_keeps_its_own_words_and_the_phrases_that_already_matched ... ok
+test cell_edit_recovery_tests::legacy_migration_waits_for_accepted_startup_replacement ... ok
+test palette::search_tests::export_xlsx_is_found_by_its_name_and_by_the_words_people_type ... ok
+test palette::search_tests::window_frame_choices_match_title_bar_and_window_frame_queries ... ok
+test perf_tests::million_sparse_cells_project_one_viewport_within_one_frame ... ok
+test perf_tests::perf_bench_tests::attribution_of_ui_thread_steps_on_one_million_cells ... ok
+test perf_tests::perf_bench_tests::export_cost_on_one_million_cells ... ok
+test perf_tests::perf_bench_tests::frame_cost_on_one_million_cells ... ok
+test cell_edit_recovery_tests::legacy_migration_rejects_receipt_path_traversal_before_touching_outside_files ... ok
+test perf_tests::perf_bench_tests::full_workbook_step_costs_on_one_million_cells ... ok
+test perf_tests::perf_bench_tests::million_cells_with_ten_thousand_chained_formulas ... ok
+test perf_tests::perf_bench_tests::ui_thread_cost_of_whole_workbook_edits_on_one_million_cells ... ok
+test perf_tests::perf_bench_tests::undo_history_memory_after_repeated_sorts ... ok
+test perf_tests::perf_bench_tests::write_native_fixtures_for_rss_runs ... ok
+test pivot_builder::tests::overlap_detects_source_collisions ... ok
+test pivot_builder::tests::pivot_transaction_undoes_values_and_styles ... ok
+test cell_edit_recovery_tests::legacy_migration_retries_verified_partial_cleanup ... ok
+test cell_edit_recovery_tests::ordinary_checkpoint_capacity_refusal_preserves_checkpoint_journal_and_sequence ... ok
+test recovery_policy::tests::approved_limits_match_the_owner_decision ... ok
+test cell_edit_recovery_tests::missing_migration_receipt_with_recreated_legacy_state_fails_closed ... ok
+test cell_edit_recovery_tests::ordinary_append_aggregate_capacity_refusal_uses_fitting_checkpoint ... ok
+test recovery_policy::tests::cadence_triggers_on_exact_size_and_record_boundaries_and_resets ... ok
+test recovery_policy::tests::cadence_uses_oldest_durable_edit_without_sleeping ... ok
+test recovery_policy::tests::checkpoint_preflight_accepts_exact_caps_and_rejects_one_over ... ok
+test recovery_policy::tests::bounded_file_read_refuses_content_over_its_limit ... ok
+test recovery_crash_guard::tests::second_open_with_unfinished_guard_quarantines_and_clear_resets ... ok
+test recovery_policy::tests::filesystem_inventory_fails_closed_on_unknown_legacy_entries ... ok
+test recovery_policy::tests::recovery_roots_resolve_operating_system_symlinks_but_reject_a_symlinked_store ... ok
+test recovery_policy::tests::test_limits_allow_bounded_overrides ... ok
+test recovery_policy::tests::filesystem_inventory_counts_both_recovery_stores_and_temporary_files ... ok
+test scroll_projection::tail_tests::a_window_well_inside_the_sheet_changes_nothing ... ok
+test recovery_crash_guard::tests::rearming_for_edited_payload_requarantines_after_crash ... ok
+test cell_edit_recovery_tests::legacy_migration_refuses_each_capacity_limit_before_writing_a_receipt ... ok
+test scroll_projection::tail_tests::growth_stops_at_the_sheet_limits ... ok
+test scroll_projection::tail_tests::scrolling_near_the_end_adds_rows_and_columns ... ok
+test selection_projection::tests::large_sparse_selection_uses_sparse_scan ... ok
+test selection_projection::tests::multi_cell_non_numeric_selection_returns_none ... ok
+test selection_projection::tests::formula_bar_shows_typed_date_and_commit_round_trips ... ok
+test selection_projection::tests::multi_cell_numeric_selection_computes_sum_avg_count ... ok
+test selection_projection::tests::single_cell_selection_has_no_summary ... ok
+test cell_edit_recovery_tests::oversized_cell_batch_uses_checkpoint_without_advancing_durable_sequence ... ok
+test sheet_tables::tests::select_resolves_table_identity_not_model_index ... ok
+test sort_header::tests::a_bold_first_row_is_a_header_without_numbers_below ... ok
+test sort_header::tests::a_first_row_of_formulas_counts_by_its_results ... ok
+test sort_header::tests::a_numeric_first_row_is_data ... ok
+test sort_header::tests::a_text_first_row_over_text_rows_is_not_detected ... ok
+test sort_header::tests::an_empty_first_row_is_not_a_header ... ok
+test recovery_policy::tests::versioned_inventory_stops_at_the_directory_depth_limit ... ok
+test sort_header::tests::text_above_numbers_is_a_header ... ok
+test start_hub::tests::filter_recents_matches_name_and_path_case_insensitively ... ok
+test template_catalog::tests::tax_summary_does_not_double_deduct_pretax_401k ... ok
+test template_navigation::tests::business_templates_stay_within_viewport_at_large_text_scale ... ok
+test start_hub::tests::workbooks_on_disk_tab_filters_missing_and_sorts_by_name ... ok
+test charts_arrange_pdf_tests::arrange_menu_and_palette_expose_z_order_and_pdf_export ... ok
+test tests::app_startup_tests::close_prompt_names_the_same_document_as_the_window_title ... ok
+test data_tools::tests::find_next_and_replace_all_update_selection_and_cells ... ok
+test data_tools::tests::autofilter_hides_and_restores_rows_non_destructively ... ok
+test tests::app_startup_tests::csv_import_does_not_become_native_save_target ... ok
+test data_tools::tests::find_replace_autofilter_named_ranges_and_validation_wire_through_dispatch_palette_and_menu ... ok
+test start_hub::tests::record_recent_workbook_deduplicates_and_moves_to_front ... ok
+test charts_arrange_pdf_tests::z_order_commands_reorder_objects_with_undo_redo_and_boundary_messages ... ok
+test tests::app_startup_tests::example_workbook_uses_one_unit_and_live_formulas ... ok
+test tests::app_startup_tests::example_argument_is_explicit ... ok
+test tests::app_startup_tests::formula_bar_commit_preserves_formula_raw_and_selected_cell ... ok
+test tests::app_startup_tests::formula_bar_commit_preserves_literal_and_empty_raw_text ... ok
+test data_tools::tests::bug_s1_to_s4_regression_tests ... ok
+test local_menu::tests::local_menu_action_uses_the_installed_menu_guard_and_sink ... ok
+test data_tools::tests::named_ranges_and_data_validation_work_end_to_end ... ok
+test tests::app_startup_tests::formula_bar_draft_is_not_applied_before_commit ... ok
+test tests::app_startup_tests::inspector_capture_flag_is_supported ... ok
+test tests::app_startup_tests::formula_bar_commit_records_one_transaction_and_noop_records_none ... ok
+test tests::app_startup_tests::objects_argument_enables_the_native_object_fixture ... ok
+test tests::app_startup_tests::new_workbook_first_tab_is_sheet_one_in_the_tab_and_the_xlsx_export ... ok
+test tests::app_startup_tests::readonly_save_error_feedback_is_short_and_actionable ... ok
+test charts_arrange_pdf_tests::chart_inspector_customizes_title_kind_legend_axes_and_series_with_undo ... ok
+test tests::app_startup_tests::scripted_dialog_request_uses_current_workbook_directory ... ok
+test tests::app_startup_tests::workbook_window_title_uses_the_saved_file_or_a_truthful_unsaved_name ... ok
+test macos_window_sync::desktop_polish_tests::toast_push_and_dismiss_updates_global_model ... ok
+test print_preview::tests::preview_right_aligns_general_numbers_and_shows_only_selected_page ... ok
+test print_preview::tests::open_commits_pending_formula_draft ... ok
+test cell_edit_recovery_tests::replay_rejects_wrong_lineage_and_does_not_return_a_partial_candidate ... ok
+test print_preview::tests::print_temp_pdfs_are_unique_per_operation ... ok
+test print_preview::tests::open_and_page_setup_controls_update_preview_and_pagination ... ok
+test palette::search_tests::master_palette_includes_supported_window_frame_choices_and_dispatches_them ... ok
+test print_preview::tests::export_pdf_and_write_print_temp_pdf_produce_valid_pdf_files ... ok
+test sheet_tables::tests::start_hub_new_document_transitions_to_template_chooser ... ok
+test sheet_tables::tests::canvas_table_insert_style_rename_delete_and_undo_work ... ok
+test tests::app_startup_tests::unknown_sheet_reference_keeps_generic_ref_feedback ... ok
+test tests::app_startup_tests::mixed_array_feedback_uses_the_displayed_top_left_reference_error ... ok
+test tests::app_startup_tests::rtl_argument_is_parsed_and_applied_to_the_root ... ok
+test tests::cell_spill_tests::left_text_runs_over_empty_cells_and_stops_at_a_filled_one ... ok
+test tests::cell_spill_tests::numbers_never_overflow_and_are_clipped_not_elided ... ok
+test tests::cell_spill_tests::right_text_runs_left_and_centered_text_both_ways ... ok
+test tests::cell_spill_tests::spill_stops_at_occupied_sparkline_or_incompatible_fill ... ok
+test tests::chart_accessibility_tests::bars_keep_finite_extreme_values_visible_without_overflowing_the_range ... ok
+test object_images::tests::oversized_image_keeps_its_aspect_ratio ... ok
+test tests::app_startup_tests::circular_reference_feedback_is_visible_in_a_polite_live_region ... ok
+test tests::appearance_tests::a_fresh_install_follows_the_system_and_falls_back_to_light ... ok
+test tests::app_startup_tests::dependent_on_circular_reference_gets_circular_feedback ... ok
+test tests::app_startup_tests::sibling_tab_cycle_feedback_uses_the_full_workbook_calculation ... ok
+test tests::appearance_tests::a_settings_directory_that_cannot_be_written_keeps_the_switch_and_says_so ... ok
+test object_images::tests::valid_file_raster_is_decoded_bounded_and_cached ... ok
+test tests::appearance_tests::a_corrupt_settings_file_falls_back_to_system ... ok
+test tests::chart_accessibility_tests::every_visible_canvas_handle_in_sheets_wires_its_action ... ok
+test tests::appearance_tests::appearance_listener_does_not_hold_a_strong_reference_to_gui_state ... ok
+test object_images::tests::an_oversized_decode_is_refused_before_pixels_are_allocated ... ok
+test tests::appearance_tests::system_follows_the_operating_system_while_it_is_chosen ... ok
+test tests::appearance_tests::the_command_palette_lists_and_runs_every_appearance ... ok
+test tests::appearance_tests::the_theme_flag_overrides_the_saved_choice_and_does_not_overwrite_it ... ok
+test tests::app_startup_tests::formula_errors_are_visible_in_a_polite_live_region ... ok
+test tests::chart_accessibility_tests::chart_data_focus_blocks_worksheet_edit_shortcuts_but_keeps_save_and_palette ... ok
+test tests::app_startup_tests::app_chrome_honours_the_text_scale ... FAILED
+test tests::chart_accessibility_tests::hiding_an_empty_chart_does_not_steal_formula_bar_focus ... ok
+test tests::chart_accessibility_tests::bars_share_the_zero_baseline_and_scale_from_zero ... ok
+test tests::chart_accessibility_tests::pie_dominant_slice_does_not_collapse_at_rounded_arc_endpoints ... ok
+test tests::chart_accessibility_tests::pie_does_not_duplicate_a_full_circle_after_ratio_underflow ... ok
+test tests::chart_accessibility_tests::pie_omits_nonpositive_categories_when_positive_slices_exist ... ok
+test tests::chart_accessibility_tests::pie_scales_large_finite_values_before_summing ... ok
+test tests::chart_accessibility_tests::pie_wedges_are_empty_when_values_are_nonpositive ... ok
+test tests::chart_accessibility_tests::f6_does_not_interrupt_an_active_formula_edit ... ok
+test tests::chart_accessibility_tests::pie_with_one_positive_value_uses_a_two_arc_full_circle ... ok
+test tests::cell_spill_tests::rendered_text_crosses_empty_cells_but_is_clipped_at_a_filled_one ... ok
+test tests::chart_accessibility_tests::f6_after_cancel_does_not_steal_a_new_direct_formula_draft ... ok
+test tests::chart_accessibility_tests::long_chart_categories_do_not_expand_bar_columns ... ok
+test tests::chart_accessibility_tests::line_markers_share_the_path_viewbox_geometry ... ok
+test tests::chart_accessibility_tests::chart_summary_stays_inside_a_short_window_at_large_text_scale ... ok
+test tests::chart_accessibility_tests::production_chart_sync_clears_stale_empty_data_and_announces_chart_hiding ... ok
+test tests::appearance_tests::choosing_an_appearance_recolors_the_window_exactly_as_the_theme_flag_does ... FAILED
+test tests::chart_accessibility_tests::long_series_and_unit_metadata_do_not_push_the_data_panel_out_of_the_workspace ... ok
+test tests::appearance_tests::the_choice_is_remembered_by_the_next_app_instance ... ok
+test tests::chart_accessibility_tests::normal_scale_chart_point_value_fits_inside_its_clipped_viewport ... ok
+test tests::chart_accessibility_tests::neither_the_chart_nor_the_grid_advertises_an_inert_resize_handle ... ok
+test tests::clipboard_tests::a_failed_system_write_pastes_the_private_copy_not_stale_clipboard_text ... ok
+test tests::clipboard_tests::an_empty_system_clipboard_read_after_copy_pastes_the_private_copy ... ok
+test tests::clipboard_tests::copied_text_stays_on_the_system_clipboard_after_the_sheet_changes ... ok
+test tests::clipboard_tests::copy_and_paste_status_use_the_singular_for_one_cell ... ok
+test tests::clipboard_tests::copy_chart_command_puts_chart_on_clipboard_for_interop ... ok
+test tests::chart_accessibility_tests::pie_wedges_remain_inside_their_common_circular_plot_bounds ... ok
+test tests::clipboard_tests::copying_a_spill_range_copies_spill_values_not_blanks ... ok
+test tests::clipboard_tests::cut_clears_the_cells_and_a_missing_clipboard_pastes_nothing ... ok
+test tests::clipboard_tests::internal_paste_keeps_literal_text_that_looks_like_a_number_or_formula ... ok
+test tests::clipboard_tests::copy_puts_values_on_the_system_clipboard_and_paste_keeps_formulas_moving ... ok
+test tests::clipboard_tests::paste_reads_tab_separated_text_from_other_programs ... ok
+test tests::clipboard_tests::one_cell_fills_a_selection_with_each_formula_copy_shifted ... ok
+test tests::clipboard_tests::sheets_paste_prefers_private_over_html_and_html_over_tsv ... ok
+test object_images::tests::oversized_image_is_decoded_once_and_retained_at_bounded_size ... ok
+test tests::clipboard_tests::sheets_paste_parses_external_html_table ... ok
+test tests::clipboard_tests::sheets_copy_writes_multiformat_payload_including_html_and_loom_objects ... ok
+test tests::chart_accessibility_tests::production_scatter_projection_uses_numeric_x_values_and_discards_invalid_pairs ... ok
+test tests::chart_accessibility_tests::chart_summary_explains_nonpositive_pie_values ... ok
+test tests::chart_accessibility_tests::scatter_markers_use_numeric_x_coordinates ... ok
+test tests::clipboard_tests::text_copied_elsewhere_after_a_copy_wins_over_the_private_copy ... ok
+test tests::clipboard_tests::the_status_line_does_not_claim_offline_for_a_single_cell ... ok
+test tests::close_operation_journeys::checkpoint_failure_during_close_keeps_dialog_and_full_error ... ok
+test tests::close_operation_journeys::close_request_defers_while_an_accepted_open_is_loading ... ok
+test tests::close_operation_journeys::close_waits_for_the_real_initial_worker_result ... ok
+test tests::close_operation_journeys::a_crash_without_an_intentional_close_leaves_recovery_intact ... ok
+test tests::close_operation_journeys::closing_a_clean_workbook_also_clears_recovery ... ok
+test tests::chart_accessibility_tests::dark_mode_chart_header_uses_unified_paper_tokens_without_dark_box ... ok
+test tests::close_operation_journeys::dirty_close_cancel_keeps_the_workbook_open_and_dirty ... ok
+test tests::close_operation_journeys::dirty_close_prompt_names_the_created_template ... ok
+test tests::chart_accessibility_tests::mixed_sign_bars_keep_a_shared_baseline_at_every_text_scale ... ok
+test tests::command_dispatch_tests::addressable_grid_fills_window_and_keeps_legacy_minimums ... ok
+test tests::close_operation_journeys::discard_on_close_hides_the_window_and_clears_recovery_so_it_does_not_return ... ok
+test tests::close_operation_journeys::hostile_dirty_close_untitled_prompt_agrees_with_window_title ... ok
+test tests::close_operation_journeys::dirty_close_save_waits_for_worker_checkpoint_before_hiding ... ok
+test tests::close_operation_journeys::idle_worker_input_failure_is_cleared_only_by_successful_full_resync ... ok
+test tests::appearance_tests::the_view_menu_works_from_the_keyboard ... ok
+test tests::command_dispatch_tests::history_stacks_evict_oldest_past_the_bound ... ok
+test tests::close_operation_journeys::dirty_close_modal_keeps_same_tick_export_outcome_accessible ... ok
+test tests::close_operation_journeys::quit_command_and_window_close_route_through_unsaved_work_guard ... ok
+test tests::chart_accessibility_tests::very_long_chart_category_keeps_exit_help_visible_and_scrolls ... ok
+test tests::command_dispatch_tests::advertised_shortcuts_dispatch_without_collisions ... ok
+test tests::command_dispatch_tests::sheets_menu_disables_unhandled_controller_commands ... ok
+test tests::command_dispatch_tests::chart_sync_projects_kind_paths_and_hides_without_spec ... ok
+test tests::close_operation_journeys::save_failure_during_close_keeps_dialog_open_with_full_error ... ok
+test tests::command_dispatch_tests::delete_sheet_is_undoable_and_restores_content ... ok
+test tests::close_operation_journeys::save_and_close_does_not_leave_the_saved_workbook_as_an_unsaved_draft ... ok
+test tests::close_operation_journeys::unaccepted_worker_revision_blocks_save_export_and_close ... ok
+test tests::command_dispatch_tests::every_palette_command_and_menu_item_exposes_a_shortcut ... ok
+test tests::chart_accessibility_tests::very_long_series_value_and_unit_have_a_keyboard_reading_path ... ok
+test tests::close_operation_journeys::stale_worker_input_failure_blocks_close_until_full_resync ... ok
+test tests::command_dispatch_tests::every_template_card_creates_its_advertised_sheet ... ok
+test tests::command_dispatch_tests::native_menu_and_palette_share_sheets_callback_dispatch ... ok
+test tests::command_dispatch_tests::palette_exposes_keyboard_paths_for_every_primary_command ... ok
+test tests::command_dispatch_tests::sheets_inspector_menu_check_tracks_live_window_state ... ok
+test tests::command_dispatch_tests::sheets_palette_invocation_uses_rendered_row_when_history_changes ... ok
+test tests::command_dispatch_tests::sheets_palette_undo_redo_follow_history_and_disabled_guard ... ok
+test tests::command_dispatch_tests::the_more_actions_menu_stays_open_when_the_window_widens ... ok
+test tests::command_dispatch_tests::xlsx_import_warning_blocks_shared_command_dispatch ... ok
+test tests::appearance_tests::the_toolbar_view_menu_offers_the_same_choices ... ok
+test tests::chart_accessibility_tests::f6_enters_chart_data_and_arrows_home_end_and_escape_keep_worksheet_context ... ok
+test tests::export_operation_journeys::export_then_save_completion_keeps_the_later_save_outcome_visible ... ok
+test tests::export_operation_journeys::csv_export_callback_returns_before_worker_writes_and_then_reports_completion ... ok
+test tests::app_startup_tests::the_save_changes_dialog_reflows_at_large_text_scale ... ok
+test tests::grid_gesture_tests::a_number_too_wide_for_its_column_is_never_shown_cut_off ... ok
+test tests::grid_gesture_tests::autofit_is_clamped_and_an_empty_column_goes_back_to_the_default ... ok
+test tests::export_operation_journeys::same_tick_file_outcomes_keep_every_success_and_failure_in_sequence ... ok
+test tests::appearance_tests::menu_check_marks_follow_the_setting_and_state_is_announced_to_assistive_technology ... FAILED
+test tests::export_operation_journeys::pending_export_keeps_the_root_window_open_after_close_is_requested ... ok
+test tests::export_operation_journeys::same_tick_success_does_not_hide_a_file_operation_failure ... ok
+test tests::chart_accessibility_tests::empty_long_and_changing_chart_data_stay_bounded_and_truthful ... ok
+test tests::grid_gesture_tests::scroll_step_is_zero_inside_and_grows_with_overshoot_up_to_a_cap ... ok
+test tests::close_operation_journeys::same_tick_worker_failure_preserves_file_outcome_accessibly ... ok
+test tests::export_operation_journeys::picker_cancel_leaves_the_worker_mailbox_without_an_export ... ok
+test tests::export_operation_journeys::second_export_is_rejected_before_a_second_picker_or_worker_job ... ok
+test tests::grid_interaction_tests::fill_down_records_one_undo_operation_and_restores_sparse_cells ... ok
+test tests::export_operation_journeys::stale_export_completions_report_outcomes_without_changing_document_state ... ok
+test tests::grid_gesture_tests::a_drag_that_stays_inside_the_grid_does_not_scroll ... ok
+test tests::appearance_tests::local_menu_highlight_is_visible_on_hover_and_remains_when_open ... FAILED
+test tests::command_dispatch_tests::widening_window_preserves_palette_focus ... ok
+test tests::export_operation_journeys::xlsx_export_callback_returns_before_worker_writes_and_exports_every_sheet ... ok
+test tests::grid_gesture_tests::ctrl_a_on_an_empty_sheet_selects_a1 ... ok
+test tests::grid_interaction_tests::inspector_context_switch_only_exposes_the_selected_context ... ok
+test tests::grid_interaction_tests::inspector_search_filters_worksheet_and_cell_sections ... ok
+test tests::grid_gesture_tests::double_clicking_a_column_edge_fits_the_widest_value_in_one_undo_step ... ok
+test tests::close_operation_journeys::dirty_close_dialog_exposes_save_or_cancel_with_close_copy ... ok
+test tests::grid_gesture_tests::double_clicking_a_row_edge_resets_its_height_undoably ... ok
+test tests::grid_interaction_tests::custom_dimensions_drive_viewport_projection_and_offsets ... ok
+test tests::grid_interaction_tests::embedded_image_object_projects_without_a_source_path ... ok
+test tests::dpi_surfaces_tests::scale_factor_is_independent_of_text_scale ... ok
+test tests::grid_interaction_tests::quick_formula_insert_evaluation ... ok
+test tests::grid_interaction_tests::focused_grid_routes_arrow_keys_to_selection_navigation ... ok
+test tests::grid_interaction_tests::focused_grid_starts_formula_edits_and_tab_navigates_selection ... ok
+test tests::grid_gesture_tests::ctrl_a_and_the_corner_select_everything_used ... ok
+test tests::grid_interaction_tests::focused_grid_rejects_non_printable_edit_keys ... ok
+test tests::grid_gesture_tests::dragging_past_the_bottom_edge_scrolls_and_extends_until_release ... ok
+test tests::grid_interaction_tests::sheet_grid_projection_uses_viewport_offsets_for_headers_and_cells ... ok
+test tests::chart_accessibility_tests::chart_accessibility_tree_exposes_summary_and_selected_category_value_for_each_kind ... ok
+test tests::grid_interaction_tests::inspector_search_switches_context_and_preserves_selection ... ok
+test tests::grid_interaction_tests::typed_history_undo_redo_restores_exact_raw_values ... ok
+test tests::grid_interaction_tests::object_gestures_are_live_previewed_and_committed_as_one_undoable_change ... ok
+test tests::grid_interaction_tests::keyboard_navigation_reuses_workbook_values_for_plain_and_extended_moves ... ok
+test tests::grid_interaction_tests::plain_page_up_after_shift_page_down_moves_a_page_up_from_the_anchor ... ok
+test tests::grid_interaction_tests::reverse_shift_extension_keeps_anchor_and_normalizes_range ... ok
+test tests::grid_interaction_tests::page_home_and_ctrl_end_keys_move_by_more_than_a_cell ... ok
+test tests::grid_gesture_tests::ctrl_arrow_jumps_to_the_data_edge_and_ctrl_shift_arrow_extends_to_it ... ok
+test tests::grid_interaction_tests::sheet_object_projection_tracks_anchor_and_visibility ... ok
+test tests::grid_interaction_tests::selection_announcement_and_inspector_values_follow_live_cell_state ... ok
+test tests::grid_interaction_tests::small_object_remains_visible_at_minimum_render_size_and_low_zoom ... ok
+test tests::grid_interaction_tests::sparse_viewport_projection_tracks_scroll_and_dimensions ... ok
+test tests::grid_interaction_tests::sparse_tail_scroll_materializes_tail_headers_and_values ... ok
+test tests::grid_interaction_tests::wide_object_remains_visible_when_its_anchor_scrolls_out_of_view ... ok
+test tests::grid_pointer_tests::dragging_a_column_edge_resizes_it_live_and_commits_one_undo_step ... ok
+test tests::grid_pointer_tests::header_clicks_select_whole_columns_and_rows ... ok
+test tests::grid_pointer_tests::resizing_is_clamped_and_a_zero_drag_changes_nothing ... ok
+test tests::grid_pointer_tests::pressing_and_dragging_across_cells_selects_the_rectangle_and_the_release_keeps_it ... ok
+test tests::grid_pointer_tests::the_name_box_goes_to_a_far_cell_and_shows_it_and_rejects_nonsense ... ok
+test tests::grid_pointer_tests::shift_press_extends_from_the_active_cell_and_swallows_its_click ... ok
+test tests::grid_tab_enter_tests::an_arrow_move_without_a_commit_ends_the_tab_run ... ok
+test tests::grid_tab_enter_tests::clicking_a_cell_ends_the_tab_run ... ok
+test tests::grid_tab_enter_tests::enter_without_tab_moves_straight_down ... ok
+test tests::grid_tab_enter_tests::shift_tab_does_not_break_tab_run ... ok
+test tests::grid_tab_enter_tests::tab_run_and_enter_returns_to_tab_start_column ... ok
+test tests::close_operation_journeys::idle_worker_input_failure_requires_confirmation_before_new_or_open ... ok
+test tests::grid_interaction_tests::grid_edit_caret_sits_at_the_mirrored_formula_bar_cursor_position ... ok
+test tests::ink_tests::a_wrapped_cell_stays_in_its_own_box_instead_of_spilling_into_neighbours ... ok
+test tests::grid_pointer_tests::hundred_thousand_hidden_rows_stay_out_of_the_materialized_cell_window_and_hit_testing_selects_visible_rows ... ok
+test tests::grid_interaction_tests::typing_is_mirrored_inside_the_active_cell ... ok
+test tests::import_title_tests::an_imported_csv_is_unsaved_and_titled_by_its_file_name ... ok
+test tests::hostile_visual_tests::hostile_save_dialog_focus_ring_is_visible_outside_each_button ... FAILED
+test tests::grid_interaction_tests::keyboard_navigation_keeps_accepted_values_while_an_edit_is_pending ... ok
+test tests::chart_accessibility_tests::bars_keep_their_proportions_at_every_supported_text_scale ... ok
+test tests::close_operation_journeys::idle_worker_input_failure_blocks_save_and_close_until_full_resync ... ok
+test tests::grid_accessibility_tests::the_high_contrast_active_cell_outline_is_visible_against_the_grid ... ok
+test tests::grid_interaction_tests::the_high_contrast_active_cell_ring_is_three_pixels_and_stands_off_the_gridline ... ok
+test tests::ink_tests::a_chosen_text_colour_is_stored_drawn_and_undone_as_one_step ... ok
+test tests::grid_interaction_tests::grid_edit_caret_follows_the_native_formula_bar_cursor ... ok
+test tests::grid_interaction_tests::grid_edit_caret_sits_in_the_merged_cell_mirror_at_the_scaled_cursor_position ... ok
+test tests::ink_tests::a_row_the_user_sized_by_hand_keeps_its_height_when_wrap_is_turned_on ... ok
+test tests::grid_scroll_coverage_tests::trackpad_horizontal_and_diagonal_wheel_scrolls_keep_columns_and_rows_covered ... ok
+test tests::ink_tests::automatic_clears_the_colour_and_choosing_the_same_colour_twice_adds_no_step ... ok
+test tests::ink_tests::automatic_requested_and_undo_redo_roundtrip ... ok
+test tests::ink_tests::color_hex_requested_applies_office_swatch_and_custom_hex_and_rejects_invalid ... ok
+test tests::inspector_tests::compact_inspector_drawer_does_not_dim_the_worksheet_outside_the_panel ... ok
+test tests::grid_accessibility_tests::every_visible_cell_and_header_has_an_accessible_name ... ok
+test tests::ink_tests::mixed_selection_text_color_reports_mixed_until_unified ... ok
+test tests::grid_interaction_tests::a_pointer_click_on_a_cell_reports_that_cell ... ok
+test tests::grid_accessibility_tests::select_all_over_a_screenful_bounds_cell_accessibility_nodes_to_the_active_cross ... ok
+test tests::inspector_tests::sheets_inspector_remains_available_and_remembers_the_user_choice_at_compact_width ... ok
+test tests::grid_accessibility_tests::blank_cells_are_exposed_only_while_selected ... ok
+test tests::grid_scroll_coverage_tests::compact_grid_stays_covered_during_moved_wheel_animation_and_settle ... ok
+test recovery_policy::tests::legacy_inventory_stops_at_the_entry_limit_before_collecting_unknown_names ... ok
+test tests::inspector_tests::compact_inspector_escape_restores_keyboard_activation_to_format ... FAILED
+test tests::ink_tests::wrapping_grows_the_row_it_needs_and_one_undo_puts_both_back ... ok
+test tests::inspector_tests::read_only_values_drop_the_input_outline_and_editable_fields_keep_it ... FAILED
+test tests::inspector_tests::table_inspector_controls_stay_inside_the_panel_padding ... ok
+test recovery_policy::tests::versioned_inventory_stops_at_the_entry_limit ... ok
+test tests::inspector_tests::the_inspector_has_one_heading_row_naming_the_selection ... ok
+test tests::inspector_tests::the_border_switch_keeps_a_visible_knob_and_track_in_each_theme ... FAILED
+test tests::hostile_visual_tests::hostile_save_dialog_has_no_stretched_message_to_button_gap ... ok
+test tests::inspector_tests::the_inspector_shows_a_scroll_track_only_when_its_content_overflows ... ok
+test tests::inspector_tests::the_worksheet_has_no_redundant_heading_above_the_grid ... ok
+test tests::inspector_tests::inspector_property_labels_are_readable_at_the_docked_width ... ok
+test tests::hostile_visual_tests::hostile_inspector_fields_and_both_step_buttons_fit_inside_padding ... ok
+test tests::inspector_tests::the_border_control_is_a_switch_that_reports_and_runs_the_border_action ... ok
+test tests::inspector_tests::decimals_stepper_row_is_unclipped_above_the_fold_at_1280x800 ... FAILED
+test tests::inspector_tests::section_headings_start_where_the_controls_below_them_start ... ok
+test tests::inspector_tests::cell_inspector_controls_sit_under_their_own_headings ... ok
+test tests::icon_accessibility_tests::inspector_steppers_and_chart_close_support_their_accessible_default_action ... ok
+test tests::inspector_tests::the_formula_row_shows_a_formula_and_says_no_formula_for_a_value ... ok
+test tests::keyboard_flow_tests::docked_inspector_resize_preserves_formula_bar_focus ... ok
+test tests::keyboard_flow_tests::f10_opens_and_closes_the_first_menu_and_enter_runs_a_row ... ok
+test tests::keyboard_flow_tests::inspector_number_formats_follow_their_names_for_pointer_and_keyboard_activation ... FAILED
+test tests::inspector_tests::the_number_format_choices_are_named_by_what_they_do ... ok
+test tests::keyboard_flow_tests::a_typed_value_is_stored_exactly_whether_the_grid_or_the_formula_bar_has_focus ... ok
+test tests::keyboard_flow_tests::menu_keys_do_nothing_while_a_dialog_is_open ... ok
+test tests::keyboard_flow_tests::menu_keys_do_nothing_while_a_modal_owns_the_keyboard ... ok
+test tests::ink_tests::inspector_text_color_palette_fits_across_themes_scales_and_rtl ... FAILED
+test tests::layout_tests::grid_geometry_retains_persisted_row_and_column_dimensions ... ok
+test tests::layout_tests::grid_geometry_uses_the_core_default_sizes_at_any_workbook_size ... ok
+test tests::keyboard_flow_tests::docked_inspector_resize_preserves_name_box_focus ... ok
+test tests::layout_tests::layout_breakpoints_match_supported_width_boundaries ... ok
+test tests::layout_tests::low_zoom_object_viewport_reserves_space_for_minimum_rendered_bounds ... ok
+test tests::layout_tests::layout_breakpoints_scale_with_accessibility_text ... ok
+test tests::icon_accessibility_tests::every_sheets_icon_action_has_a_unique_name_and_useful_description_in_the_accessibility_tree ... ok
+test tests::layout_tests::object_geometry_and_resize_target_extend_the_grid_content_bounds ... ok
+test tests::keyboard_flow_tests::alt_letters_open_every_menu_and_arrows_walk_them ... ok
+test tests::keyboard_flow_tests::compact_resize_focus_recovery_does_not_steal_focus_from_a_new_modal ... ok
+test tests::layout_tests::more_actions_keyboard_activation_and_escape_restore_trigger_focus ... ok
+test tests::keyboard_flow_tests::docked_inspector_resize_keeps_the_first_compact_grid_click_usable ... ok
+test tests::layout_tests::zoom_scales_geometry_and_cycles_through_presets ... ok
+test tests::keyboard_flow_tests::palette_opens_with_ctrl_shift_p_and_f1_and_new_shortcuts_dispatch ... ok
+test tests::layout_tests::text_scale_change_reapplies_responsive_state_without_resizing ... ok
+test tests::local_menu_tests::local_application_menu_supports_keyboard_navigation_and_activation ... FAILED
+test tests::keyboard_flow_tests::alt_letters_and_f10_open_menus_while_editing_without_typing_into_the_cell ... ok
+test tests::mutation_guard_tests::the_action_table_covers_exactly_the_mutating_callbacks ... ok
+test tests::mutation_guard_tests::every_mutating_callback_is_refused_while_recovery_is_paused ... ok
+test tests::mutation_guard_tests::pausing_helper_is_still_usable_by_the_cell_path ... ok
+test tests::mutation_guard_tests::read_only_actions_stay_available_while_paused ... ok
+test tests::mutation_guard_tests::the_shared_command_dispatcher_cannot_reach_a_workbook_change_while_paused ... ok
+test tests::object_accessibility_tests::cancelling_and_undoing_object_previews_preserve_interleaved_cell_edits ... ok
+test tests::layout_tests::more_actions_entries_run_their_commands ... ok
+test tests::ink_tests::the_inspector_offers_named_swatches_for_every_text_colour ... FAILED
+test tests::object_accessibility_tests::cell_command_cancels_object_preview_without_queuing_preview_geometry ... ok
+test tests::mutation_guard_tests::a_new_mutating_callback_cannot_skip_the_guard_or_the_classification ... ok
+test tests::keyboard_flow_tests::ctrl_k_palette_runs_a_command_and_escape_closes_it_returning_focus ... ok
+test tests::object_accessibility_tests::control_z_cancels_object_preview_before_undoing_the_prior_edit ... ok
+test tests::object_accessibility_tests::keyboard_move_preview_beyond_committed_extent_remains_visible ... ok
+test tests::object_accessibility_tests::keyboard_object_move_and_resize_support_cancel_undo_and_save_reopen ... ok
+test tests::keyboard_flow_tests::compact_resize_restores_grid_focus_from_an_inspector_child ... ok
+test tests::object_accessibility_tests::accessible_object_selection_cancels_another_objects_preview ... ok
+test tests::keyboard_flow_tests::toolbar_menus_open_run_and_close_from_the_keyboard_returning_focus ... FAILED
+test tests::object_accessibility_tests::f6_reaches_anchored_objects_even_when_a_chart_is_visible ... ok
+test tests::local_menu_tests::non_macos_window_exposes_a_local_application_menu_bar ... ok
+test tests::object_accessibility_tests::stale_object_gesture_cannot_commit_into_a_replacement_tab_at_the_same_index ... ok
+test tests::object_accessibility_tests::worksheet_objects_command_cancels_preview_before_changing_selection ... ok
+test tests::object_accessibility_tests::stale_object_gesture_cannot_replace_a_new_workbook ... ok
+test tests::object_accessibility_tests::object_navigation_shift_tab_and_backtab_wrap_in_both_directions ... ok
+test tests::object_accessibility_tests::f6_object_navigation_previews_keyboard_actions_and_keeps_saved_geometry ... ok
+test tests::open_operation_journeys::an_untouched_starter_left_in_the_recovery_store_is_not_a_draft ... ok
+test tests::object_image_cache_tests::decoded_image_cache_is_bounded_and_evicts_old_entries ... ok
+test tests::object_image_cache_tests::insert_image_action_rejects_oversized_image_with_64_mib_status_and_no_object ... ok
+test tests::object_image_cache_tests::offscreen_images_are_not_decoded_until_they_intersect_the_viewport ... ok
+test tests::object_accessibility_tests::object_keyboard_actions_report_their_outcome_in_the_status_bar ... ok
+test tests::object_image_cache_tests::repeated_projections_reuse_the_decoded_image_and_keep_identical_pixels ... ok
+test tests::open_operation_journeys::async_startup_open_applies_options_only_after_candidate_completion ... ok
+test tests::open_operation_journeys::async_xlsx_warning_focus_routes_escape_to_cancel ... ok
+test tests::open_operation_journeys::background_open_holds_candidate_until_dirty_document_choice ... ok
+test tests::open_operation_journeys::failed_async_startup_open_preserves_fallback_path_and_recovery ... ok
+test tests::open_operation_journeys::startup_marks_a_recovered_workbook_unsaved_but_not_a_fresh_one ... ok
+test tests::open_operation_journeys::failed_background_open_preserves_workbook_path_and_recovery ... ok
+test tests::open_operation_journeys::formula_draft_preflight_gates_open_and_new_before_their_replacement_actions ... ok
+test tests::object_accessibility_tests::only_the_selected_object_carries_the_move_or_resize_instructions ... ok
+test tests::open_operation_journeys::second_replacement_requests_preserve_held_open_candidate_until_cancel ... ok
+test tests::open_operation_journeys::second_requests_and_cancel_preserve_held_xlsx_candidate_and_recovery ... ok
+test tests::open_operation_journeys::formula_draft_is_gated_and_resolved_before_background_open_replaces_workbook ... ok
+test tests::paste_format_tests::one_copied_cell_fills_a_selection_with_its_format ... ok
+test tests::paste_format_tests::a_copy_inside_sheets_pastes_the_format_with_the_value_and_one_undo_removes_both ... ok
+test tests::paste_format_tests::a_styled_table_from_writer_or_a_web_page_pastes_its_bold_colours_and_alignment ... ok
+test tests::open_operation_journeys::xlsx_open_candidate_survives_warning_continue_and_cancel_invalidates_it ... ok
+test tests::perf_regression_tests::history_accounting_covers_the_cell_map_its_snapshots_share ... ok
+test tests::perf_regression_tests::undo_and_redo_recheck_dirtiness_without_serializing_the_workbook ... ok
+test tests::object_image_cache_tests::refused_or_unreadable_images_project_an_unavailable_notice_and_render_fallback ... ok
+test tests::paste_format_tests::plain_text_from_another_program_leaves_the_formatting_alone ... ok
+test tests::perf_regression_tests::a_sort_keeps_an_undo_entry_far_smaller_than_the_cell_map ... ok
+test tests::open_operation_journeys::xlsx_warning_continue_with_formula_draft_waits_for_save_discard_or_cancel ... ok
+test tests::recovery_pause_ui_tests::a_store_that_never_opened_pauses_editing_and_names_the_other_window ... ok
+test tests::object_accessibility_tests::object_geometry_fields_are_typed_validated_undoable_and_persistent ... FAILED
+test tests::grid_scale_tests::rows_headers_and_formula_icons_grow_with_text_scale_and_scrollbars_leave_the_headers_clear ... ok
+test tests::recovery_pause_ui_tests::a_recovery_failure_blocks_the_next_edit_with_a_clear_message ... ok
+test tests::recovery_pause_ui_tests::a_failed_retry_is_reported_and_edits_stay_blocked ... ok
+test tests::recovery_pause_ui_tests::retry_never_overwrites_an_unsaved_draft_it_did_not_restore ... ok
+test tests::recovery_pause_ui_tests::an_edit_in_flight_when_recovery_fails_stays_visible_and_the_ui_says_it_is_unconfirmed ... ok
+test tests::object_accessibility_tests::worksheet_objects_expose_distinct_names_and_persisted_geometry_to_accessibility ... ok
+test tests::recovery_pause_ui_tests::retry_recovery_checkpoints_the_whole_workbook_and_resumes_editing ... ok
+test tests::recovery_pause_ui_tests::retry_with_healthy_recovery_says_there_is_nothing_to_retry ... ok
+test tests::recovery_pause_ui_tests::retry_recovery_is_offered_in_the_palette_only_while_recovery_is_paused ... ok
+test tests::recovery_pause_ui_tests::retry_reopens_a_store_that_never_opened_once_the_other_window_is_gone ... ok
+test tests::keyboard_flow_tests::template_chooser_is_keyboard_complete_and_traps_tab ... FAILED
+test tests::pivot_builder_tests::opens_builder_with_detected_headers_and_updates_live_preview ... ok
+test tests::pivot_builder_tests::applies_pivot_to_current_sheet_with_undo_and_palette_wiring ... ok
+test tests::save_operations_journeys::cancelled_save_decision_cannot_resume_after_save_completion ... ok
+test tests::save_operations_journeys::cancelling_save_changes_dialog_says_the_active_save_will_continue ... ok
+test tests::keyboard_flow_tests::f6_leaves_the_grid_for_the_toolbar_and_the_inspector_and_comes_back ... ok
+test tests::keyboard_flow_tests::xlsx_import_warning_traps_tab_and_cancel_is_the_default ... ok
+test tests::save_operations_journeys::explicit_discard_keeps_reloaded_open_candidate_authorized ... ok
+test tests::save_operations_journeys::native_save_failure_keeps_the_pending_replacement_decision ... ok
+test tests::save_operations_journeys::save_as_cancellation_keeps_the_save_changes_dialog_and_decision ... ok
+test tests::save_operations_journeys::opening_the_save_target_is_deferred_while_save_is_in_progress ... ok
+test tests::rich_format_tests::paste_values_only_keeps_formula_shaped_text_literal ... ok
+test tests::save_operations_journeys::save_coordinator_rejects_overlap_and_stale_generation ... ok
+test tests::rich_format_tests::merge_and_unmerge_cells_project_overlay_and_undo_cleanly ... ok
+test tests::rich_format_tests::conditional_formatting_modal_adds_highlights_and_removes_rules ... ok
+test tests::rich_format_tests::strikethrough_and_border_presets_roundtrip_with_undo ... ok
+test tests::save_operations_journeys::save_as_adds_the_loomtable_extension_to_the_chosen_name ... ok
+test tests::rich_format_tests::paste_special_values_only_and_formats_only ... ok
+test tests::save_operations_journeys::save_changes_keeps_newer_edit_open_for_an_explicit_decision ... ok
+test tests::save_operations_journeys::save_changes_reloads_an_xlsx_candidate_and_rechecks_its_warning ... ok
+test tests::save_operations_journeys::save_completion_keeps_undo_to_the_previous_baseline_dirty ... ok
+test tests::save_operations_journeys::save_changes_replaces_only_after_the_native_save_succeeds ... ok
+test tests::sheet_action_tests::add_sheet_skips_taken_generated_names ... ok
+test tests::startup_draft_journeys::a_requested_file_is_recognised_through_another_spelling_of_its_path ... ok
+test tests::sheet_action_tests::inspector_reflects_borders_fill_and_font ... ok
+test tests::save_operations_journeys::stale_save_completion_does_not_install_path_or_baseline ... ok
+test tests::save_operations_journeys::save_overwrite_reloads_an_open_candidate_that_read_old_bytes ... ok
+test tests::save_operations_journeys::save_completion_reports_edits_newer_than_the_saved_revision ... ok
+test tests::startup_draft_journeys::the_requested_file_loads_only_when_no_draft_already_holds_it ... ok
+test tests::sheet_action_tests::undoing_a_chart_insert_leaves_redo_available_and_redo_brings_the_chart_back ... ok
+test tests::sheet_action_tests::chart_insert_requires_range_and_can_replace_source ... ok
+test tests::template_chooser_tests::escape_closes_template_chooser_without_replacing_the_workbook ... ok
+test tests::startup_draft_journeys::a_draft_saved_to_a_file_restores_under_that_file_without_reloading_it ... ok
+test tests::startup_draft_journeys::a_draft_for_another_file_waits_behind_the_prompt_and_cancel_keeps_it ... ok
+test tests::startup_draft_journeys::an_untitled_draft_waits_behind_the_prompt_and_discard_opens_the_file ... ok
+test tests::template_chooser_tests::text_scale_cli_accepts_accessibility_sizes_and_rejects_smaller_values ... ok
+test tests::startup_draft_journeys::saving_a_restored_draft_writes_the_file_it_was_saved_to_without_a_picker ... ok
+test tests::startup_draft_journeys::opening_a_saved_file_after_a_force_kill_never_silently_replaces_the_unsaved_draft ... ok
+test tests::template_chooser_tests::keyboard_template_selection_tracks_visible_category_and_create ... ok
+test tests::inspector_tests::cell_inspector_rows_are_evenly_spaced_and_reachable_at_every_size ... ok
+test tests::template_chooser_tests::keyboard_template_selection_uses_real_recents_and_larger_text_scale ... ok
+test tests::template_chooser_tests::keyboard_template_selection_wraps_within_the_visible_category ... ok
+test tests::template_chooser_tests::opening_the_chooser_from_the_menu_takes_keyboard_focus_from_the_grid ... ok
+test tests::toolbar_tests::a_window_too_narrow_to_dock_the_inspector_starts_with_it_closed ... ok
+test tests::keyboard_flow_tests::compact_resize_restores_grid_focus_from_an_inspector_format_button ... ok
+test tests::template_chooser_tests::the_checklist_card_previews_the_workbook_it_creates ... ok
+test tests::toolbar_responsive_tests::the_border_switch_reports_its_checked_state_to_assistive_technology ... ok
+test tests::toolbar_responsive_tests::toolbar_state_outlines_keep_a_vertical_inset_and_more_stays_centred ... FAILED
+test tests::text_field_accessibility_tests::name_box_and_formula_bar_are_named_and_described_for_assistive_technology ... ok
+test tests::template_chooser_tests::keyboard_selection_scrolls_to_the_selected_template_in_all_templates ... ok
+test tests::keyboard_flow_tests::type_values_and_formulas_navigate_undo_and_save_without_a_pointer ... ok
+test tests::toolbar_responsive_tests::inspector_icon_buttons_grow_with_text_scale_and_the_title_stays_on_one_line ... ok
+test tests::ink_tests::wrapped_rows_keep_a_single_gridline_across_row_boundaries ... ok
+test tests::toolbar_tests::sheet_tabs_sit_directly_under_the_toolbar ... ok
+test tests::toolbar_tests::direct_toolbar_items_run_their_commands ... ok
+test tests::toolbar_tests::menus_open_below_the_toolbar_and_keyboard_runs_a_row ... ok
+test tests::workbook_interop_tests::app_import_loader_returns_supported_workbook_and_loss_report_together ... ok
+test tests::workbook_interop_tests::absolute_anchor_warning_cancel_preserves_workbook_and_recovery ... ok
+test tests::keyboard_flow_tests::save_changes_traps_tab_defaults_to_save_and_escape_cancels ... ok
+test tests::toolbar_tests::inspector_is_open_by_default_and_tab_buttons_switch_or_close_it ... ok
+test tests::workbook_interop_tests::csv_export_starts_with_a_utf8_byte_order_mark_and_reimports_accents ... ok
+test tests::workbook_interop_tests::legacy_single_sheet_package_loads_as_one_tab ... ok
+test tests::workbook_interop_tests::loomsheet_embeds_image_payload_and_reopens_without_source_file ... ok
+test tests::workbook_interop_tests::cancel_xlsx_import_warning_preserves_current_workbook_and_recovery_state ... ok
+test tests::workbook_interop_tests::recovery_snapshot_restores_embedded_image_without_original_path ... ok
+test tests::workbook_interop_tests::continue_xlsx_import_replaces_the_workbook_only_after_confirmation ... ok
+test tests::workbook_interop_tests::startup_xlsx_warning_keeps_recovered_workbook_visible_until_confirmation ... ok
+test tests::workbook_interop_tests::workbook_file_roundtrip_preserves_tabs_styles_and_freeze ... ok
+test tests::keyboard_flow_tests::toolbar_text_menu_formatting_and_chart_insertion_work_from_the_keyboard ... FAILED
+test tests::toolbar_tests::toolbar_menu_pointer_hover_syncs_the_selected_command_for_enter ... ok
+test tests::workbook_interop_tests::xlsx_workbook_load_imports_all_tabs_and_formulas ... ok
+test tests::workbook_state_tests::a_recovered_workbook_stays_unsaved_through_dirty_rechecks ... ok
+test tests::workbook_state_tests::cross_sheet_formulas_evaluate_save_and_reopen ... ok
+test tests::workbook_state_tests::dirty_state_clears_when_workbook_returns_to_last_saved_content ... ok
+test tests::workbook_state_tests::dirty_title_marker_tracks_active_sheet_without_serializing_workbook ... ok
+test tests::workbook_state_tests::dirty_title_marker_updates_without_serializing_every_edit_and_rechecks_after_undo ... ok
+test tests::workbook_interop_tests::multi_series_picker_and_startup_open_warn_before_replacement ... ok
+test tests::workbook_state_tests::repeated_workbook_renames_keep_document_snapshots_bounded ... ok
+test tests::toolbar_tests::every_toolbar_item_is_a_named_button_in_three_groups ... ok
+test tests::workbook_interop_tests::multi_series_xlsx_warning_cancels_safely_and_continue_reports_dropped_data ... ok
+test tests::workbook_state_tests::rename_rewrites_qualifiers_and_rejects_collisions ... ok
+test tests::workbook_state_tests::escape_cancels_save_changes_after_tab_moves_focus_to_a_button ... ok
+test tests::workbook_interop_tests::xlsx_import_warning_renders_and_escape_uses_cancel_callback ... ok
+test tests::worker_tests::active_tab_changes_are_revisioned_without_replacing_the_workbook ... ok
+test tests::worker_tests::sheet_mutations_are_sent_to_the_background_workbook_worker ... ok
+test tests::worker_tests::formula_bar_commit_sends_a_cell_delta_and_keeps_old_values_until_result ... ok
+test tests::worker_tests::newer_workbook_result_clears_superseded_cell_calculating_feedback ... ok
+test visibility_actions::tests::hide_unhide_and_freeze_at_selection_undo ... ok
+test tests::worker_tests::stale_and_wrong_tab_circular_worker_results_preserve_feedback ... ok
+test tests::worker_tests::worker_result_refresh_preserves_scrolled_viewport_and_formula_draft ... ok
+test tests::worker_tests::worker_result_rejects_old_revisions_and_other_tabs_without_changing_draft ... ok
+test welcome_guide::tests::welcome_guide_seen_flag_persists_in_settings_file ... ok
+test welcome_guide::tests::first_run_shows_the_guide_once_and_marks_seen_before_any_dismissal ... ok
+test tests::ui_font_tests::chrome_takes_the_interface_face_and_cells_keep_the_bundled_face ... ok
+test workbook_io::extension_tests::a_chosen_name_without_the_extension_gets_loomtable ... ok
+test workbook_io::extension_tests::a_name_already_ending_in_loomtable_is_kept_in_any_case ... ok
+test welcome_guide::tests::sample_budget_protects_formula_draft_and_advances_generation ... ok
+test workbook_io::extension_tests::budget_templates_create_the_donut_charts_their_cards_preview ... ok
+test workbook_io::extension_tests::invoice_template_totals_the_amount_its_preview_shows ... ok
+test workbook_io::extension_tests::net_worth_template_contains_the_totals_its_cards_preview ... ok
+test workbook_io::extension_tests::portfolio_template_creates_the_allocation_chart_its_card_previews ... ok
+test workbook_io::extension_tests::monthly_goal_template_creates_the_bars_its_card_previews ... ok
+test workbook_io::extension_tests::the_expense_summary_summarizes_every_category_the_preview_promises ... ok
+test workbook_io::extension_tests::the_sales_chart_template_creates_the_chart_its_card_previews ... ok
+test workbook_io::extension_tests::the_table_and_chart_template_creates_the_chart_its_card_previews ... ok
+test welcome_guide::tests::welcome_guide_opens_steps_and_runs_interactive_try_actions ... ok
+test workbook_worker::bench_tests::bench_journal_durability_after_one_ten_and_one_hundred_unsaved_edits ... ok
+test workbook_worker::bench_tests::bench_worker_journal_latency_across_one_hundred_consecutive_edits ... ok
+test workbook_worker::pause_tests::a_damaged_checkpoint_payload_fails_closed_without_rewriting_recovery ... ok
+test tests::workbook_interop_tests::xlsx_import_warning_fits_short_copy_and_keeps_actions_visible_for_long_copy ... FAILED
+test tests::xlsx_warning_dispatch_tests::xlsx_loss_warnings_are_not_bypassed_by_picker_or_startup_open ... ok
+test workbook_worker::pause_tests::a_damaged_journal_record_fails_closed_without_rewriting_recovery ... ok
+test workbook_worker::pause_tests::cadence_journal_byte_limit_triggers_a_checkpoint ... ok
+test tests::toolbar_tests::toolbar_toggle_rows_remain_checkable_when_off ... ok
+test workbook_worker::pause_tests::cadence_record_count_checkpoints_and_compacts_only_covered_records ... ok
+test workbook_worker::pause_tests::disk_full_during_a_cadence_checkpoint_keeps_the_edit_journaled_and_pauses ... ok
+test workbook_worker::pause_tests::journal_failure_pauses_recovery_and_only_a_covering_checkpoint_clears_it ... ok
+test workbook_worker::pause_tests::later_write_failures_after_earlier_successes_are_also_reported ... ok
+test workbook_worker::pause_tests::cadence_age_checkpoints_an_idle_worker ... ok
+test workbook_worker::pause_tests::write_failure_at_checkpoint_metadata_keeps_the_previous_generation ... ok
+test workbook_worker::pause_tests::save_as_clears_the_pause_only_when_its_checkpoint_really_succeeds ... ok
+test workbook_worker::pause_tests::write_failure_at_checkpoint_payload_keeps_the_previous_generation ... ok
+test workbook_worker::pause_tests::write_failure_at_journal_compaction_keeps_the_published_checkpoint ... ok
+test workbook_worker::pause_tests::write_failure_at_journal_append_loses_nothing_acknowledged ... ok
+test workbook_worker::pause_tests::write_failure_at_pointer_replacement_keeps_the_previous_generation ... ok
+test tests::rtl_tests::status_bar_and_sheet_tab_rule_mirror_in_right_to_left ... FAILED
+test workbook_worker::tests::a_replacement_records_its_file_so_a_restart_restores_the_draft_under_it ... ok
+test workbook_worker::tests::csv_export_barrier_exports_revision_n_before_later_edit_n_plus_one ... ok
+test workbook_worker::tests::export_completions_keep_fifo_order_across_success_and_atomic_write_failure ... ok
+test workbook_worker::tests::latest_result_slot_never_replaces_a_newer_revision ... ok
+test workbook_worker::tests::pending_updates_keep_latest_value_per_cell_and_keep_other_cells ... ok
+test workbook_worker::tests::export_returns_an_error_when_its_target_revision_is_unavailable ... ok
+test workbook_worker::tests::replacement_drops_older_deltas_and_keeps_later_deltas ... ok
+test workbook_worker::tests::initialize_workbook_returns_worker_owned_ui_copy_and_calculates_values ... ok
+test workbook_worker::tests::an_untouched_stored_draft_is_replaced_so_later_edits_are_not_based_on_it ... ok
+test workbook_worker::tests::initializing_a_cancelable_startup_import_does_not_replace_recovery ... ok
+test workbook_worker::tests::checkpoint_at_revision_n_preserves_later_n_plus_one_recovery ... ok
+test workbook_worker::tests::edit_submitted_while_calculation_runs_is_journaled_before_dequeue ... ok
+test workbook_worker::tests::save_reports_native_file_write_failure_without_checkpointing ... ok
+test workbook_worker::tests::save_reports_recovery_checkpoint_failure_after_native_write ... ok
+test workbook_worker::tests::queued_file_operations_fail_until_worker_input_is_resynchronized ... ok
+test workbook_worker::tests::save_barrier_flushes_pending_work_and_compacts_recovery ... ok
+test workbook_worker::tests::shutdown_drains_the_last_pending_edit_to_recovery ... ok
+test workbook_worker::tests::startup_migrates_legacy_recovery_after_v1_baseline_publication ... ok
+test workbook_worker::tests::startup_restores_the_saved_active_tab_and_worker_values_match_evaluation ... ok
+test workbook_worker::tests::worker_completion_sequence_tracks_export_before_save ... ok
+test workbook_worker::tests::worker_reports_recovery_failure_and_keeps_evaluated_values ... ok
+test workbook_worker::tests::worker_evaluates_replacement_then_a_cell_delta ... ok
+test workbook_worker::tests::versioned_cell_recovery_replays_exact_edits_after_a_complete_checkpoint ... ok
+test workbook_worker::tests::xlsx_export_uses_every_worker_owned_sheet ... ok
+test workbook_worker::pause_tests::an_idle_checkpoint_never_overwrites_recovery_with_an_unconfirmed_import ... ok
+test tests::toolbar_tests::view_and_zoom_menus_run_their_commands_and_close ... ok
+test tests::toolbar_tests::sheet_tabs_delete_button_and_expanded_table_menu_and_shortcuts_work ... ok
+test tests::template_chooser_tests::expanded_catalog_templates_have_working_formulas_formats_and_light_previews ... ok
+test tests::object_accessibility_tests::escape_from_object_mode_reveals_the_selected_cell ... ok
+test tests::toolbar_tests::table_text_and_export_menus_run_their_commands ... ok
+test tests::keyboard_flow_tests::inspector_property_search_reveals_a_keyboard_usable_control_and_keeps_selection ... ok
+test tests::worker_tests::circular_reference_worker_result_keeps_ref_values_and_shows_polite_feedback ... ok
+test tests::scale_surfaces_tests::toolbar_captions_scale_and_the_row_grows_to_hold_them ... ok
+test tests::keyboard_flow_tests::a_disabled_control_never_takes_keyboard_focus_in_the_inspector ... FAILED
+test tests::text_field_accessibility_tests::no_two_buttons_on_screen_share_an_accessible_name ... ok
+test tests::keyboard_flow_tests::tab_order_is_logical_named_visible_and_free_of_traps ... FAILED
+test tests::text_field_accessibility_tests::every_interactive_element_has_an_accessible_name ... ok
+test tests::keyboard_flow_tests::inspector_property_search_scrolls_a_lower_geometry_control_into_view ... FAILED
+test welcome_guide::tests::welcome_guide_shell_stays_within_window_and_card_bounds ... ok
+test tests::keyboard_flow_tests::inspector_numeric_entry_is_exact_validated_undoable_and_persistent ... FAILED
+test tests::dpi_surfaces_tests::every_surface_keeps_its_logical_layout_at_real_scale_factors has been running for over 60 seconds
+test tests::layout_tests::sheet_chrome_fits_the_contract_viewport_scale_and_theme_matrix has been running for over 60 seconds
+test tests::rtl_tests::every_surface_is_the_mirror_image_in_right_to_left has been running for over 60 seconds
+test tests::scale_surfaces_tests::dialogs_menus_and_palette_fit_at_every_text_scale has been running for over 60 seconds
+test tests::toolbar_responsive_tests::toolbar_items_and_more_actions_stay_inside_the_window_at_every_size_and_text_scale has been running for over 60 seconds
+test tests::toolbar_responsive_tests::toolbar_items_and_more_actions_stay_inside_the_window_at_every_size_and_text_scale ... ok
+test tests::scale_surfaces_tests::dialogs_menus_and_palette_fit_at_every_text_scale ... FAILED
+test tests::layout_tests::sheet_chrome_fits_the_contract_viewport_scale_and_theme_matrix ... ok
+test tests::dpi_surfaces_tests::every_surface_keeps_its_logical_layout_at_real_scale_factors ... ok

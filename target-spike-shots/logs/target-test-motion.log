@@ -1,0 +1,95 @@
+   Compiling loom-motion-app v0.1.0 (C:\Users\palaa\code\rust-loom\loom-motion\crates\loom-motion-app)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 49.52s
+     Running unittests src\main.rs (target\debug\build\loom-motion-app/6900105c90132f50\out\loom_motion-6900105c90132f50.exe)
+
+running 70 tests
+test audio_keyframes::tests::apply_audio_driven_keyframes_rejects_missing_layer_and_empty_audio ... ok
+test audit_tests::audit_keyframe_bezier_interpolation_curves ... ok
+test audio_keyframes::tests::parse_wav_pcm16_rejects_non_wav_and_unsupported_encodings ... ok
+test audio_keyframes::tests::parse_wav_pcm16_downmixes_stereo_by_averaging ... ok
+test audio_keyframes::tests::apply_audio_driven_keyframes_writes_scale_keys_from_envelope ... ok
+test audit_tests::audit_keyframe_sampling_and_boundary_interpolation ... ok
+test audit_tests::audit_layer_stack_lifecycle_and_reordering ... ok
+test audio_keyframes::tests::parse_wav_pcm16_decodes_mono_samples ... ok
+test audio_keyframes::tests::long_audio_is_bounded_to_the_layer_interval_before_generation ... ok
+test audit_tests::audit_svg_frame_export_multi_layer_determinism ... ok
+test audio_keyframes::tests::wav_import_budgets_reject_oversized_inputs_before_allocation ... ok
+test desktop_tests::keyframe_time_move_preserves_channel_order_and_interval ... ok
+test desktop_tests::cancelled_save_and_open_leave_state_untouched ... ok
+test audit_tests::audit_macos_menu_bar_structure_and_reflection ... ok
+test desktop_tests::dialog_requests_use_current_directory_and_expected_extensions ... ok
+test desktop_tests::layer_timing_projection_uses_safe_values_for_timeline_lanes ... ok
+test desktop_tests::motion_history_undoes_and_redoes_edits ... ok
+test desktop_tests::new_motion_composition_is_blank ... ok
+test audit_tests::audit_composition_clock_and_transport_determinism ... ok
+test desktop_tests::rejected_transform_edit_does_not_create_history_entry ... ok
+test desktop_tests::rejected_keyframe_time_edit_does_not_create_history_entry ... ok
+test desktop_tests::replacing_document_rebases_transport_clock ... ok
+test desktop_tests::selected_layer_keyframes_are_absolute_and_bounded_to_timeline ... ok
+test desktop_tests::svg_frame_export_contains_sampled_layers ... ok
+test desktop_tests::svg_frame_export_omits_layers_outside_their_active_interval ... ok
+test desktop_tests::svg_frame_export_uses_non_zero_clock_time ... ok
+test desktop_tests::timecode_uses_the_clock_frame_and_frame_rate ... ok
+test desktop_tests::read_only_destination_reports_failure_without_changing_active_path ... ok
+test desktop_tests::transform_edit_rejects_frames_outside_layer_interval ... ok
+test desktop_tests::svg_frame_export_uses_document_dimensions_and_sampled_transforms ... ok
+test desktop_tests::transform_edit_is_quantized_to_current_frame_and_samples_immediately ... ok
+test procedural_controls::tests::emitter_and_time_remap_edits_clamp_active_layer_only ... ok
+test procedural_controls::tests::emitter_color_edit_validates_hex_and_preserves_other_fields ... ok
+test procedural_controls::tests::handheld_and_shutter_edits_clamp_and_convert ... ok
+test procedural_controls::tests::handheld_shifts_all_layers_together_in_projection_and_svg ... ok
+test procedural_controls::tests::normalize_degrees_preserves_slider_endpoints ... ok
+test procedural_controls::tests::time_remapped_svg_matches_direct_time_and_disabled_is_identical ... ok
+test procedural_controls::tests::wiggle_edits_update_and_clamp_active_layer ... ok
+test procedural_controls::tests::wiggle_seed_text_edit_preserves_other_fields_and_rejects_invalid ... ok
+test procedural_controls::tests::wiggled_layer_moves_svg_between_times_matching_core_sample ... ok
+test sequence_export::tests::write_png_sequence_rejects_zero_frame_composition ... ok
+test video_export::tests::ffmpeg_encode_args_include_framerate_codecs_and_faststart ... FAILED
+test video_export::tests::ffmpeg_encode_args_reject_invalid_frame_rates ... ok
+test video_export::tests::ffmpeg_path_honors_nonempty_env_override_only ... ok
+test video_export::tests::ffmpeg_encode_args_scale_odd_dimensions_and_format_fractional_fps ... ok
+test sequence_export::tests::write_png_sequence_rejects_unwritable_directory ... ok
+test video_export::tests::ffmpeg_encode_args_reject_zero_frames_and_temp_dirs_are_fresh ... ok
+test video_export::tests::missing_ffmpeg_is_a_clean_named_error_without_output ... ok
+test desktop_tests::missing_and_malformed_projects_return_actionable_errors ... ok
+test desktop_tests::motion_path_round_trip_preserves_composition ... ok
+test desktop_tests::open_replaces_document_and_resets_history_boundary ... ok
+test desktop_tests::save_then_save_as_changes_path_and_preserves_each_version ... ok
+test desktop_tests::svg_frame_export_renders_document_colors_and_text_in_independent_renderer ... ok
+test desktop_tests::wave_e_tests::motion_help_dispatch_opens_shortcuts_palette_and_about_dialog ... ok
+test procedural_controls::tests::sync_pushes_persisted_settings_to_inspector_properties ... ok
+test desktop_tests::motion_overflow_palette_exposes_and_invokes_zoom ... ok
+test desktop_tests::dirty_state_tracks_edits_and_menu_dispatch_toggles_inspector ... ok
+test desktop_tests::wave_e_tests::motion_help_menu_is_enabled_and_projected_into_local_menu ... ok
+test procedural_controls::tests::wired_seed_and_color_edits_commit_undo_and_revert_invalid_text ... ok
+test desktop_tests::responsive_policy_transition_probes_are_exact ... ok
+test palette::tests::catalog_includes_add_particle_emitter_entry ... ok
+test procedural_controls::tests::consecutive_emitter_adds_each_get_their_own_undo_step ... ok
+test desktop_tests::exported_frame_preview_restores_exactly_after_transform_undo ... ok
+test sequence_export::tests::render_frame_rgba_tracks_keyframed_position_with_solid_colors ... ok
+test sequence_export::tests::shutter_disabled_raster_is_the_single_sample ... ok
+test sequence_export::tests::shutter_averaging_blends_trailing_samples_in_raster ... ok
+test procedural_controls::tests::added_particle_emitter_layer_emits_svg_circles ... ok
+test sequence_export::tests::write_png_sequence_writes_numbered_frames_and_reports_progress ... ok
+test sequence_export::tests::render_frame_rgba_includes_text_layers ... ok
+test video_export::tests::export_video_encodes_three_frame_sequence_when_ffmpeg_present ... ok
+
+failures:
+
+---- video_export::tests::ffmpeg_encode_args_include_framerate_codecs_and_faststart stdout ----
+
+thread 'video_export::tests::ffmpeg_encode_args_include_framerate_codecs_and_faststart' (50020) panicked at crates\loom-motion-app\src\video_export.rs:388:9:
+assertion `left == right` failed
+  left: ["-hide_banner", "-nostdin", "-y", "-framerate", "24", "-i", "/tmp/loom motion frames with spaces\\frame_%04d.png", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", "-frames:v", "3", "-movflags", "+faststart", "/Users/tester/My Videos/composition final.mp4"]
+ right: ["-hide_banner", "-nostdin", "-y", "-framerate", "24", "-i", "/tmp/loom motion frames with spaces/frame_%04d.png", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", "-frames:v", "3", "-movflags", "+faststart", "/Users/tester/My Videos/composition final.mp4"]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    video_export::tests::ffmpeg_encode_args_include_framerate_codecs_and_faststart
+
+test result: FAILED. 69 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.55s
+
+error: test failed, to rerun pass `-p loom-motion-app --bin loom-motion`
+error: 1 target failed:
+    `-p loom-motion-app --bin loom-motion`

@@ -1,0 +1,166 @@
+== writer
+warning: loom-ui@0.1.0:   --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/foundation/gallery.slint:22:21
+warning: loom-ui@0.1.0:   --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/foundation/gallery.slint:26:48
+warning: loom-ui@0.1.0:   --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/foundation/gallery.slint:22:52
+warning: loom-ui@0.1.0:   --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/foundation/gallery.slint:26:35
+warning: loom-ui@0.1.0:   --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/foundation/gallery.slint:22:37
+warning: loom-ui@0.1.0:   --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/foundation/gallery.slint:22:5
+warning: loom-ui@0.1.0:   --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/foundation/gallery.slint:22:67
+warning: loom-ui@0.1.0:   --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/foundation/gallery.slint:26:18
+warning: loom-ui@0.1.0:   --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/foundation/gallery.slint:26:5
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/smoke.slint:206:17
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/smoke.slint:206:17
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:535:18
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:709:5
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:639:18
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:296:18
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:702:30
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:713:46
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:708:5
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:387:18
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:713:18
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:712:46
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:601:18
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:82:18
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:711:46
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:712:5
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:712:58
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:710:5
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:713:62
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:660:18
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:189:18
+== sheets
+warning: loom-ui@0.1.0:   --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/foundation/gallery.slint:22:21
+warning: loom-ui@0.1.0:   --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/foundation/gallery.slint:26:48
+warning: loom-ui@0.1.0:   --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/foundation/gallery.slint:22:52
+warning: loom-ui@0.1.0:   --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/foundation/gallery.slint:26:35
+warning: loom-ui@0.1.0:   --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/foundation/gallery.slint:22:37
+warning: loom-ui@0.1.0:   --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/foundation/gallery.slint:22:5
+warning: loom-ui@0.1.0:   --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/foundation/gallery.slint:22:67
+warning: loom-ui@0.1.0:   --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/foundation/gallery.slint:26:18
+warning: loom-ui@0.1.0:   --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/foundation/gallery.slint:26:5
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/smoke.slint:206:17
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/smoke.slint:206:17
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:535:18
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:709:5
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:639:18
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:296:18
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:702:30
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:713:46
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:708:5
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:387:18
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:713:18
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:712:46
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:601:18
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:82:18
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:711:46
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:712:5
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:712:58
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:710:5
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:713:62
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:660:18
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:189:18
+== present
+  --> Cargo.toml:23:1
+warning: loom-ui@0.1.0:   --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/foundation/gallery.slint:22:21
+warning: loom-ui@0.1.0:   --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/foundation/gallery.slint:26:48
+warning: loom-ui@0.1.0:   --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/foundation/gallery.slint:22:52
+warning: loom-ui@0.1.0:   --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/foundation/gallery.slint:26:35
+warning: loom-ui@0.1.0:   --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/foundation/gallery.slint:22:37
+warning: loom-ui@0.1.0:   --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/foundation/gallery.slint:22:5
+warning: loom-ui@0.1.0:   --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/foundation/gallery.slint:22:67
+warning: loom-ui@0.1.0:   --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/foundation/gallery.slint:26:18
+warning: loom-ui@0.1.0:   --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/foundation/gallery.slint:26:5
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/smoke.slint:206:17
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/smoke.slint:206:17
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:535:18
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:709:5
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:639:18
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:296:18
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:702:30
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:713:46
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:708:5
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:387:18
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:713:18
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:712:46
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:601:18
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:82:18
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:711:46
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:712:5
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:712:58
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:710:5
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:713:62
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:660:18
+== photo
+  --> Cargo.toml:18:1
+warning: loom-ui@0.1.0:   --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/foundation/gallery.slint:22:21
+warning: loom-ui@0.1.0:   --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/foundation/gallery.slint:26:48
+warning: loom-ui@0.1.0:   --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/foundation/gallery.slint:22:52
+warning: loom-ui@0.1.0:   --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/foundation/gallery.slint:26:35
+warning: loom-ui@0.1.0:   --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/foundation/gallery.slint:22:37
+warning: loom-ui@0.1.0:   --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/foundation/gallery.slint:22:5
+warning: loom-ui@0.1.0:   --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/foundation/gallery.slint:22:67
+warning: loom-ui@0.1.0:   --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/foundation/gallery.slint:26:18
+warning: loom-ui@0.1.0:   --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/foundation/gallery.slint:26:5
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/smoke.slint:206:17
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/smoke.slint:206:17
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:535:18
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:709:5
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:639:18
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:296:18
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:702:30
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:713:46
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:708:5
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:387:18
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:713:18
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:712:46
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:601:18
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:82:18
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:711:46
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:712:5
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:712:58
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:710:5
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:713:62
+warning: loom-ui@0.1.0:    --> /home/palaa/loom-spike/loom-core/crates/loom-ui/ui/components.slint:660:18
+== encode
+    Finished `dev` profile [unoptimized] target(s) in 11.32s
+== studio
+    Finished `dev` profile [unoptimized] target(s) in 11.55s
+== motion
+    Finished `dev` profile [unoptimized] target(s) in 16.71s
+== video
+    Finished `dev` profile [unoptimized] target(s) in 11.49s
+-rwxr-xr-x   2 palaa palaa 122408456 Dec 22 07:48 loom-encode
+-rwxr-xr-x   2 palaa palaa 131789608 Dec 22 07:49 loom-motion
+-rwxr-xr-x   2 palaa palaa 165676536 Dec 22 07:48 loom-photo
+-rwxr-xr-x   2 palaa palaa 287787784 Dec 22 07:48 loom-present
+-rwxr-xr-x   2 palaa palaa 256549176 Dec 22 07:46 loom-sheets
+-rwxr-xr-x   2 palaa palaa 123029112 Dec 22 07:48 loom-studio
+-rwxr-xr-x   2 palaa palaa 123213400 Dec 22 07:49 loom-video
+-rwxr-xr-x   2 palaa palaa 270215440 Dec 22 07:45 loom-writer
+writer ok
+MESA-EGL: warning: DRI3 error: Could not get DRI3 device
+Slint: Build config: debug; Backend: Skia renderer (skia backend opengl; surface: 32 bpp)
+sheets ok
+MESA-EGL: warning: DRI3 error: Could not get DRI3 device
+Slint: Build config: debug; Backend: Skia renderer (skia backend opengl; surface: 32 bpp)
+present ok
+MESA-EGL: warning: DRI3 error: Could not get DRI3 device
+Slint: Build config: debug; Backend: Skia renderer (skia backend opengl; surface: 32 bpp)
+photo ok
+MESA-EGL: warning: DRI3 error: Could not get DRI3 device
+Slint: Build config: debug; Backend: Skia renderer (skia backend opengl; surface: 32 bpp)
+encode ok
+MESA-EGL: warning: DRI3 error: Could not get DRI3 device
+Slint: Build config: debug; Backend: Skia renderer (skia backend opengl; surface: 32 bpp)
+studio ok
+ALSA lib confmisc.c:855:(parse_card) [error.core] cannot find card '0'
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) [error.core] error evaluating strings
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_concat returned error: No such file or directory
+motion ok
+MESA-EGL: warning: DRI3 error: Could not get DRI3 device
+Slint: Build config: debug; Backend: Skia renderer (skia backend opengl; surface: 32 bpp)
+video ok
+MESA-EGL: warning: DRI3 error: Could not get DRI3 device
+Slint: Build config: debug; Backend: Skia renderer (skia backend opengl; surface: 32 bpp)

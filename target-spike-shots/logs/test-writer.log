@@ -1,0 +1,2257 @@
+   Compiling i-slint-backend-testing v1.17.1
+   Compiling loom-pdf v0.1.0 (C:\Users\palaa\code\rust-loom\loom-core\crates\loom-pdf)
+warning: loom-ui@0.1.0: warning: Exported component 'ButtonsSection' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:   --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\foundation\gallery.slint:22:21
+warning: loom-ui@0.1.0:    |
+warning: loom-ui@0.1.0: 22 |     GallerySection, ButtonsSection, FieldsSection, ChoiceSection, NavigationSection,
+warning: loom-ui@0.1.0:    |                     ^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0:    |
+warning: loom-ui@0.1.0: warning: Exported component 'CanvasSection' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:   --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\foundation\gallery.slint:26:48
+warning: loom-ui@0.1.0:    |
+warning: loom-ui@0.1.0: 26 |     RowsSection, OverlaysSection, DataSection, CanvasSection,
+warning: loom-ui@0.1.0:    |                                                ^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'ChoiceSection' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:   --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\foundation\gallery.slint:22:52
+warning: loom-ui@0.1.0:    |
+warning: loom-ui@0.1.0: 22 |     GallerySection, ButtonsSection, FieldsSection, ChoiceSection, NavigationSection,
+warning: loom-ui@0.1.0:    |                                                    ^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'DataSection' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:   --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\foundation\gallery.slint:26:35
+warning: loom-ui@0.1.0:    |
+warning: loom-ui@0.1.0: 26 |     RowsSection, OverlaysSection, DataSection, CanvasSection,
+warning: loom-ui@0.1.0:    |                                   ^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'FieldsSection' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:   --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\foundation\gallery.slint:22:37
+warning: loom-ui@0.1.0:    |
+warning: loom-ui@0.1.0: 22 |     GallerySection, ButtonsSection, FieldsSection, ChoiceSection, NavigationSection,
+warning: loom-ui@0.1.0:    |                                     ^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'GallerySection' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:   --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\foundation\gallery.slint:22:5
+warning: loom-ui@0.1.0:    |
+warning: loom-ui@0.1.0: 22 |     GallerySection, ButtonsSection, FieldsSection, ChoiceSection, NavigationSection,
+warning: loom-ui@0.1.0:    |     ^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'NavigationSection' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:   --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\foundation\gallery.slint:22:67
+warning: loom-ui@0.1.0:    |
+warning: loom-ui@0.1.0: 22 |     GallerySection, ButtonsSection, FieldsSection, ChoiceSection, NavigationSection,
+warning: loom-ui@0.1.0:    |                                                                   ^^^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'OverlaysSection' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:   --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\foundation\gallery.slint:26:18
+warning: loom-ui@0.1.0:    |
+warning: loom-ui@0.1.0: 26 |     RowsSection, OverlaysSection, DataSection, CanvasSection,
+warning: loom-ui@0.1.0:    |                  ^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'RowsSection' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:   --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\foundation\gallery.slint:26:5
+warning: loom-ui@0.1.0:    |
+warning: loom-ui@0.1.0: 26 |     RowsSection, OverlaysSection, DataSection, CanvasSection,
+warning: loom-ui@0.1.0:    |     ^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Cannot specify both 'height' and 'min-height'
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\smoke.slint:206:17
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 206 |         height: 48px;
+warning: loom-ui@0.1.0:     |                 ^^^^^
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: warning: Cannot specify both 'height' and 'max-height'
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\smoke.slint:206:17
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 206 |         height: 48px;
+warning: loom-ui@0.1.0:     |                 ^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'AppHeader' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:535:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 535 | export component AppHeader inherits Rectangle {
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: warning: Exported component 'AppleToolbarItem' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:709:5
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 709 |     AppleToolbarItem, ToolbarOverflowButton, OverflowMenuButton, PanelHeader, SidebarSurface,
+warning: loom-ui@0.1.0:     |     ^^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'CanvasBackdrop' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:639:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 639 | export component CanvasBackdrop inherits Rectangle {
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'CollapsiblePanel' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:296:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 296 | export component CollapsiblePanel inherits Rectangle {
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'CommandPalette' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:702:30
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 702 | export { CommandPaletteItem, CommandPalette, CommandPaletteTestWindow } from "command_palette.slint";
+warning: loom-ui@0.1.0:     |                              ^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'ContextToolbar' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:713:46
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 713 |     PropertyRow, Field, StatusBar, Overflow, ContextToolbar, LabeledToolbar
+warning: loom-ui@0.1.0:     |                                              ^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'DirectionalLayout' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:708:5
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 708 |     DirectionalLayout, Toolbar, ToolbarGroup, ToolbarSpacer, ToolbarButton, ToolbarIconButton,
+warning: loom-ui@0.1.0:     |     ^^^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'EmptyState' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:387:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 387 | export component EmptyState inherits Rectangle {
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'Field' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:713:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 713 |     PropertyRow, Field, StatusBar, Overflow, ContextToolbar, LabeledToolbar
+warning: loom-ui@0.1.0:     |                  ^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'FormulaBar' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:712:46
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 712 |     IconOverLabelToolbarItem, SheetTabStrip, FormulaBar, InspectorSection,
+warning: loom-ui@0.1.0:     |                                              ^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'Hairline' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:601:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 601 | export component Hairline inherits Rectangle {
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'IconButton' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:82:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0:  82 | export component IconButton inherits IconOnlyToolbarItem { }
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'IconOnlyToolbarItem' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:711:46
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 711 |     TabStrip, ToolkitStatusBar, TitleChrome, IconOnlyToolbarItem,
+warning: loom-ui@0.1.0:     |                                              ^^^^^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'IconOverLabelToolbarItem' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:712:5
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 712 |     IconOverLabelToolbarItem, SheetTabStrip, FormulaBar, InspectorSection,
+warning: loom-ui@0.1.0:     |     ^^^^^^^^^^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'InspectorSection' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:712:58
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 712 |     IconOverLabelToolbarItem, SheetTabStrip, FormulaBar, InspectorSection,
+warning: loom-ui@0.1.0:     |                                                          ^^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'InspectorSurface' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:710:5
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 710 |     InspectorSurface, SearchField, SegmentedControl, Toggle, RangeSlider,
+warning: loom-ui@0.1.0:     |     ^^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'LabeledToolbar' doesn't inherit Window. This is deprecated
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:713:62
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 713 |     PropertyRow, Field, StatusBar, Overflow, ContextToolbar, LabeledToolbar
+warning: loom-ui@0.1.0:     |                                                              ^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'MetricChip' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:660:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 660 | export component MetricChip inherits Rectangle {
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'ModalDialog' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:189:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 189 | export component ModalDialog inherits Rectangle {
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'Overflow' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:713:36
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 713 |     PropertyRow, Field, StatusBar, Overflow, ContextToolbar, LabeledToolbar
+warning: loom-ui@0.1.0:     |                                    ^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'OverflowMenuButton' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:709:46
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 709 |     AppleToolbarItem, ToolbarOverflowButton, OverflowMenuButton, PanelHeader, SidebarSurface,
+warning: loom-ui@0.1.0:     |                                              ^^^^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'PaneTabs' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:651:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 651 | export component PaneTabs inherits TabStrip {
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'Panel' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:412:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 412 | export component Panel inherits Rectangle {
+warning: loom-ui@0.1.0:     |                  ^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'PanelHeader' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:709:66
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 709 |     AppleToolbarItem, ToolbarOverflowButton, OverflowMenuButton, PanelHeader, SidebarSurface,
+warning: loom-ui@0.1.0:     |                                                                  ^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'PrimaryButton' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:86:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0:  86 | export component PrimaryButton inherits LoomButton {
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'PropertyRow' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:713:5
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 713 |     PropertyRow, Field, StatusBar, Overflow, ContextToolbar, LabeledToolbar
+warning: loom-ui@0.1.0:     |     ^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'RailButton' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:577:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 577 | export component RailButton inherits Rectangle { touch := Button { width: 100%; height: 100%; accessible-role: none; enabled: root....
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'RangeSlider' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:710:62
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 710 |     InspectorSurface, SearchField, SegmentedControl, Toggle, RangeSlider,
+warning: loom-ui@0.1.0:     |                                                              ^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'SearchField' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:710:23
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 710 |     InspectorSurface, SearchField, SegmentedControl, Toggle, RangeSlider,
+warning: loom-ui@0.1.0:     |                       ^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'SegmentedControl' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:710:36
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 710 |     InspectorSurface, SearchField, SegmentedControl, Toggle, RangeSlider,
+warning: loom-ui@0.1.0:     |                                    ^^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'SheetTabStrip' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:712:31
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 712 |     IconOverLabelToolbarItem, SheetTabStrip, FormulaBar, InspectorSection,
+warning: loom-ui@0.1.0:     |                               ^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'SidebarSurface' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:709:79
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 709 |     AppleToolbarItem, ToolbarOverflowButton, OverflowMenuButton, PanelHeader, SidebarSurface,
+warning: loom-ui@0.1.0:     |                                                                               ^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'Slider' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:93:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0:  93 | export component Slider inherits RangeSlider { }
+warning: loom-ui@0.1.0:     |                  ^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'StatusBar' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:713:25
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 713 |     PropertyRow, Field, StatusBar, Overflow, ContextToolbar, LabeledToolbar
+warning: loom-ui@0.1.0:     |                         ^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'StatusPill' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:480:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 480 | export component StatusPill inherits Rectangle {
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'Switch' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:96:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0:  96 | export component Switch inherits Toggle {
+warning: loom-ui@0.1.0:     |                  ^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'TabControl' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:102:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 102 | export component TabControl inherits Rectangle {
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'TabStrip' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:711:5
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 711 |     TabStrip, ToolkitStatusBar, TitleChrome, IconOnlyToolbarItem,
+warning: loom-ui@0.1.0:     |     ^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'TitleChrome' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:711:33
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 711 |     TabStrip, ToolkitStatusBar, TitleChrome, IconOnlyToolbarItem,
+warning: loom-ui@0.1.0:     |                                 ^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'Toggle' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:710:54
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 710 |     InspectorSurface, SearchField, SegmentedControl, Toggle, RangeSlider,
+warning: loom-ui@0.1.0:     |                                                      ^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'ToolButton' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:78:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0:  78 | export component ToolButton inherits ToolbarButton { }
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'Toolbar' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:708:24
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 708 |     DirectionalLayout, Toolbar, ToolbarGroup, ToolbarSpacer, ToolbarButton, ToolbarIconButton,
+warning: loom-ui@0.1.0:     |                        ^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'ToolbarButton' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:708:62
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 708 |     DirectionalLayout, Toolbar, ToolbarGroup, ToolbarSpacer, ToolbarButton, ToolbarIconButton,
+warning: loom-ui@0.1.0:     |                                                              ^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'ToolbarGroup' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:708:33
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 708 |     DirectionalLayout, Toolbar, ToolbarGroup, ToolbarSpacer, ToolbarButton, ToolbarIconButton,
+warning: loom-ui@0.1.0:     |                                 ^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'ToolbarIconButton' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:708:77
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 708 |     DirectionalLayout, Toolbar, ToolbarGroup, ToolbarSpacer, ToolbarButton, ToolbarIconButton,
+warning: loom-ui@0.1.0:     |                                                                             ^^^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'ToolbarOverflowButton' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:709:23
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 709 |     AppleToolbarItem, ToolbarOverflowButton, OverflowMenuButton, PanelHeader, SidebarSurface,
+warning: loom-ui@0.1.0:     |                       ^^^^^^^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'ToolbarSpacer' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:708:47
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 708 |     DirectionalLayout, Toolbar, ToolbarGroup, ToolbarSpacer, ToolbarButton, ToolbarIconButton,
+warning: loom-ui@0.1.0:     |                                               ^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'ToolkitStatusBar' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:711:15
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 711 |     TabStrip, ToolkitStatusBar, TitleChrome, IconOnlyToolbarItem,
+warning: loom-ui@0.1.0:     |               ^^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'TransportButton' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:681:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 681 | export component TransportButton inherits Rectangle {
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'WorkspaceRow' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:618:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 618 | export component WorkspaceRow inherits Rectangle { touch := Button { width: 100%; height: 100%; accessible-role: none; enabled: roo...
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'WorkspaceToolbar' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:615:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 615 | export component WorkspaceToolbar inherits Toolbar { }
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^^^^^^^
+   Compiling slint v1.17.1
+   Compiling loom-test-support v0.1.0 (C:\Users\palaa\code\rust-loom\loom-core\crates\loom-test-support)
+   Compiling loom-desktop v0.1.0 (C:\Users\palaa\code\rust-loom\loom-core\crates\loom-desktop)
+   Compiling loom-ui v0.1.0 (C:\Users\palaa\code\rust-loom\loom-core\crates\loom-ui)
+   Compiling loom-writer-core v0.1.0 (C:\Users\palaa\code\rust-loom\loom-writer\crates\loom-writer-core)
+   Compiling loom-writer-cli v0.1.0 (C:\Users\palaa\code\rust-loom\loom-writer\crates\loom-writer-cli)
+   Compiling loom-writer-app v0.1.0 (C:\Users\palaa\code\rust-loom\loom-writer\crates\loom-writer-app)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2m 28s
+     Running unittests src\main.rs (target\debug\build\loom-writer-app/6c878ea67997995f\out\loom_writer-6c878ea67997995f.exe)
+
+running 791 tests
+test actions_tests::empty_document_projection_exposes_a_visible_insertion_caret ... ok
+test actions_tests::collapsed_caret_announcement_reports_one_based_grapheme_position ... ok
+test actions_tests::coalesces_adjacent_typing_edits ... ok
+test actions_tests::history_budget_evicts_oldest_entries ... ok
+test actions_tests::document_action_breaks_typing_coalescing ... ok
+test actions_tests::history_byte_budget_evicts_old_entries_and_keeps_the_newest ... ok
+test actions_tests::new_document_is_blank_and_unsaved_ready ... ok
+test actions_tests::formatting_produces_named_undo_and_clears_redo ... ok
+test actions_tests::parse_args_rejects_unknown_template_id ... ok
+test actions_tests::redo_is_cleared_by_new_edit ... ok
+test actions_tests::parse_args_accepts_template_without_changing_existing_flags ... ok
+test actions_tests::persisted_justify_projection_only_marks_deferred_bidi_lines_unsupported ... ok
+test actions_tests::scripted_dialog_request_uses_the_current_document_directory ... ok
+test actions_tests::selected_formatting_is_one_undoable_document_action ... ok
+test actions_tests::selection_announcement_reports_utf8_character_count_not_byte_count ... ok
+test actions_tests::render_projection_uses_page_layout_for_rows_and_selection_overlay ... ok
+test actions_tests::apply_document_projects_selection_formatting_and_accessible_announcement ... ok
+test actions_tests::collapsed_caret_uses_caret_style_for_toolbar_checked_state ... ok
+test actions_tests::save_panel_cancellation_preserves_document_and_history ... ok
+test actions_tests::selection_announcement_is_meaningful_and_focus_restores_after_palette ... ok
+test actions_tests::justified_rtl_line_keeps_the_deferred_bidi_notice ... ok
+test actions_tests::selection_change_is_first_class_without_history_or_block_mutation ... ok
+test actions_tests::failed_pdf_write_reports_the_filesystem_cause_and_preserves_document_and_history ... ok
+test actions_tests::layout_breakpoints_match_supported_width_boundaries ... ok
+test actions_tests::template_id_parser_accepts_stable_names_only ... ok
+test actions_tests::template_ids_are_stable_and_seed_real_documents ... ok
+test actions_tests::an_underline_read_from_a_docx_reaches_the_page_as_a_rule ... ok
+test actions_tests::expanding_past_overflow_breakpoint_closes_menu ... ok
+test actions_tests::native_menu_and_palette_share_writer_callback_dispatch ... ok
+test actions_tests::selection_projection_preserves_a_pending_family_at_a_collapsed_caret ... ok
+test actions_tests::open_panel_cancellation_preserves_document_and_history ... ok
+test actions_tests::keyboard_selection_updates_authoritative_state_and_accessible_announcement ... ok
+test actions_tests::render_projection_keeps_character_styles_and_paragraph_geometry_visible ... ok
+test actions_tests::inspector_shows_mixed_heading_and_alignment_as_indeterminate ... ok
+test actions_tests::failed_pdf_export_preserves_document_and_history ... ok
+test actions_tests::pointer_hit_test_selects_using_projected_heading_and_paragraph_geometry ... ok
+test actions_tests::writer_menu_disables_unhandled_controller_commands ... ok
+test actions_tests::writer_registry_all_surfaces_share_one_handler ... ok
+test actions_tests::writer_registry_disabled_bold_never_executes_handler ... ok
+test actions_tests::writer_registry_honest_enablement_transitions_with_document_and_history ... ok
+test actions_tests::writer_registry_search_is_deterministic_and_ranked ... ok
+test actions_tests::selection_projection_refreshes_strikethrough_after_moving_to_plain_text ... ok
+test actions_tests::viewport_callbacks_update_controller_and_clamp_inputs ... ok
+test actions_tests::selection_projection_refreshes_font_family_after_moving_between_families ... ok
+test actions_tests::selection_projection_refreshes_font_size_from_the_active_paragraph ... ok
+test accessibility_tests::closing_the_palette_returns_focus_to_the_page ... ok
+test accessibility_tests::ctrl_f_opens_find_at_launch_and_escape_returns_focus_to_the_page ... ok
+test appearance_tests::a_fresh_install_follows_the_system_and_falls_back_to_light ... ok
+test appearance_tests::a_settings_directory_that_cannot_be_written_keeps_the_switch_and_says_so ... ok
+test accessibility_tests::typing_reaches_the_page_at_launch_without_any_click ... ok
+test actions_tests::typing_into_a_table_cell_is_one_undo_step_and_undo_restores_the_table ... ok
+test audit_tests::test_deep_audit_document_statistics_and_toc ... ok
+test appearance_tests::system_follows_the_operating_system_while_it_is_chosen ... ok
+test audit_tests::test_deep_audit_native_loomdoc_persistence_and_recovery ... ok
+test audit_tests::test_deep_audit_selection_and_grapheme_navigation ... ok
+test audit_tests::test_deep_audit_undo_redo_isolation_and_coalescing ... ok
+test audit_tests::test_deep_audit_writer_menu_descriptor_and_native_status ... ok
+test audit_tests::test_deep_audit_document_model_and_layout ... ok
+test audit_tests::test_deep_audit_export_pipelines_pdf_and_markdown ... ok
+test actions_tests::writer_inspector_menu_check_tracks_live_window_state ... ok
+test actions_tests::writer_inspector_is_closed_by_default ... ok
+test actions_tests::an_italic_run_is_drawn_with_a_slanted_face_not_upright ... ok
+test actions_tests::a_bold_italic_run_is_drawn_italic_as_well_as_bold ... ok
+test actions_tests::window_resize_updates_breakpoint_flags ... ok
+test appearance_tests::the_choice_is_remembered_by_the_next_app_instance ... ok
+test actions_tests::justify_control_applies_a_real_alignment_and_persists_it ... ok
+test actions_tests::template_chooser_renders_at_reference_width ... ok
+test appearance_tests::choosing_an_appearance_changes_the_chrome_pixels_but_not_the_document ... ok
+test actions_tests::writer_action_rail_is_one_row_before_the_canvas ... ok
+test appearance_tests::a_corrupt_settings_file_falls_back_to_system ... ok
+test actions_tests::widening_window_preserves_palette_focus ... ok
+test caret_scroll::tests::a_caret_above_the_view_scrolls_up_but_never_past_the_top ... ok
+test caret_keys_tests::keys_inside_a_table_are_left_to_cell_navigation ... ok
+test caret_scroll::tests::a_caret_below_the_view_scrolls_it_into_view_with_a_margin ... ok
+test caret_scroll::tests::a_visible_caret_does_not_scroll ... ok
+test caret_scroll::tests::degenerate_inputs_leave_the_scroll_alone ... ok
+test appearance_tests::menu_check_marks_follow_the_setting_and_state_is_announced_to_assistive_technology ... FAILED
+test caret_scroll::tests::scrolling_up_to_near_the_top_snaps_to_the_top ... ok
+test cli::tests::parses_help_version_and_perf_hud_flags ... ok
+test clipboard_actions::hyperlink_html::tests::numeric_references_decode_once_in_text_and_href ... ok
+test clipboard_actions::hyperlink_html::tests::header_like_paragraphs_and_header_elements_survive_parsing ... ok
+test clipboard_actions::hyperlink_html::tests::cf_html_preamble_is_still_stripped ... ok
+test clipboard_actions::hyperlink_html::tests::offset_mapping_handles_crlf_and_multibyte_text ... ok
+test clipboard_actions::hyperlink_html::tests::quoted_angle_bracket_does_not_end_the_tag ... ok
+test clipboard_actions::hyperlink_html::tests::selection_html_keeps_empty_paragraph_separators ... ok
+test caret_keys_tests::the_goal_column_survives_a_short_line_and_resets_after_other_movement ... ok
+test clipboard_actions::hyperlink_html::tests::unquoted_href_keeps_its_slashes ... ok
+test appearance_tests::the_command_palette_lists_and_runs_every_appearance ... ok
+test caret_keys_tests::end_and_home_stay_on_the_visible_line_and_shift_extends ... ok
+test appearance_tests::the_theme_flag_overrides_the_saved_choice_and_does_not_overwrite_it ... ok
+test clipboard_actions::paste_policy_tests::ctrl_c_with_a_collapsed_caret_in_a_table_cell_copies_nothing ... ok
+test caret_keys::rtl_caret_keys_tests::left_to_right_text_keeps_the_logical_arrow_moves ... ok
+test appearance_tests::the_view_menu_works_from_the_keyboard ... FAILED
+test caret_keys::rtl_caret_keys_tests::right_and_left_move_visually_through_hebrew_text ... ok
+test actions_tests::render_projection_keeps_long_document_rows_on_their_page_flow ... ok
+test accessibility_tests::no_two_buttons_on_screen_share_an_accessible_name ... ok
+test clipboard_actions::tests::cut_tests::cut_preserves_a_picture_selection_when_its_clipboard_format_is_unsupported ... ok
+test clipboard_actions::tests::cut_tests::cut_preserves_selection_and_history_when_clipboard_write_fails ... ok
+test clipboard_actions::tests::cut_tests::failed_virtual_table_range_cut_preserves_cells_range_history_and_clipboard ... ok
+test clipboard_actions::paste_policy_tests::a_table_pasted_over_a_selection_replaces_the_selected_text ... ok
+test clipboard_actions::tests::copy_emits_html_link_for_a_selected_hyperlink ... ok
+test clipboard_actions::tests::copy_reports_injected_clipboard_write_failure_without_mutating_document_or_history ... ok
+test caret_keys_tests::ctrl_home_leaves_a_long_table_at_the_end_and_returns_to_the_top ... ok
+test appearance_tests::the_window_does_not_depend_on_the_native_widget_palette ... FAILED
+test clipboard_actions::tests::paste_html_with_a_link_recreates_the_hyperlink_span ... ok
+test clipboard_actions::tests::paste_reports_injected_clipboard_read_failure_without_mutating_document_history_selection_or_recovery ... ok
+test caret_keys_tests::down_in_a_wrapped_heading_moves_to_its_second_visible_line ... ok
+test clipboard_actions::tests::table_interop_tests::copying_body_text_after_leaving_selected_table_cells_copies_only_body_text ... ok
+test clipboard_actions::tests::table_interop_tests::test_html_table_resolves_to_table ... ok
+test clipboard_actions::tests::table_interop_tests::test_tsv_with_tabs_on_ge_2_rows_becomes_table ... ok
+test clipboard_actions::tests::copy_without_a_selected_hyperlink_stays_plain_only ... ok
+test clipboard_actions::tests::cut_tests::cut_of_a_virtual_table_range_copies_then_clears_only_the_selected_cells ... ok
+test clipboard_actions::tests::table_interop_tests::test_tsv_with_tabs_on_single_row_does_not_become_table ... ok
+test caret_keys_tests::cocoa_word_and_line_navigation_and_deletion ... ok
+test clipboard_actions::tests::table_interop_tests::test_html_table_over_the_row_limit_says_rows_were_dropped ... ok
+test clipboard_actions::tests::table_range_tests::painted_table_caret_uses_trimmed_unescaped_utf8_cell_text ... ok
+test clipboard_actions::tests::table_range_tests::painted_table_pointer_maps_trimmed_unescaped_utf8_text_to_source_offset ... ok
+test clipboard_actions::tests::table_interop_tests::stale_table_range_does_not_override_text_selection_extended_from_table_into_body ... ok
+test clipboard_actions::tests::table_interop_tests::stale_table_range_is_cleared_when_replacing_document_with_same_table_id ... ok
+test appearance_tests::the_toolbar_view_menu_offers_the_same_choices ... FAILED
+test clipboard_actions::paste_policy_tests::html_with_a_table_inside_running_text_pastes_the_text_not_only_the_table ... ok
+test clipboard_actions::tests::table_interop_tests::test_writer_paste_of_sheets_table_inserts_table_block ... ok
+test clipboard_actions::tests::table_interop_tests::pointer_reselecting_the_anchor_clears_table_range_when_caret_is_unchanged ... ok
+test clipboard_actions::tests::table_interop_tests::explicit_text_selection_ending_inside_table_is_copied_as_text ... ok
+test clipboard_actions::tests::table_interop_tests::html_only_styled_table_paste_keeps_formatting_through_edit_undo_redo_and_exports ... ok
+test clipboard_actions::tests::table_interop_tests::pointer_selecting_another_cell_clears_table_range_before_copy ... ok
+test comment_colour_tests::the_comment_highlight_keeps_page_ink_above_the_body_text_floor ... ok
+test caret_keys_tests::cocoa_ctrl_a_e_k_work_on_macos_while_preserving_cmd_a_and_ctrl_a_on_windows_linux ... ok
+test clipboard_actions::tests::table_interop_tests::test_writer_copy_table_writes_multiformat_clipboard_for_sheets ... ok
+test caret_keys::rtl_caret_keys_tests::a_mixed_script_pointer_click_and_selection_use_shaped_geometry ... ok
+test clipboard_text_tests::copy_write_failure_is_visible_and_preserves_the_document_and_clipboard ... ok
+test clipboard_actions::paste_policy_tests::indented_code_with_uniform_tabs_is_text_not_a_table ... ok
+test comment_composer_tests::a_comment_on_selected_text_says_it_is_anchored_to_that_text ... ok
+test clipboard_actions::paste_policy_tests::tab_separated_rows_with_ragged_tab_counts_are_text_not_a_table ... ok
+test clipboard_text_tests::cut_removes_only_the_selected_words_and_keeps_the_rest ... ok
+test comment_composer_tests::whole_block_comment_status_names_the_kind_of_block_it_covers ... ok
+test comment_colour_tests::comment_marker_draws_page_ink_on_page_paper_in_every_theme ... ok
+test comment_colour_tests::comment_anchors_draw_the_document_highlight_in_every_theme ... ok
+test comment_composer_tests::a_comment_with_a_bare_caret_says_it_covers_the_whole_paragraph ... ok
+test comment_composer_tests::a_comment_with_the_caret_in_a_table_names_the_table ... ok
+test actions_tests::template_category_filters_visible_cards ... ok
+test comment_composer_tests::a_selection_across_paragraphs_says_only_its_first_paragraph_is_commented ... ok
+test clipboard_text_tests::paste_inserts_at_the_caret_and_keeps_every_other_paragraph ... ok
+test clipboard_actions::paste_policy_tests::tabbed_plain_text_without_a_spreadsheet_representation_is_text_not_a_table ... ok
+test clipboard_text_tests::paste_over_a_selection_replaces_just_that_selection ... ok
+test actions_tests::template_chooser_flag_parses_and_changes_headless_render ... ok
+test document_formatting::m3_formatting_tests::collapsed_caret_font_size_steppers_and_typed_value_style_new_text ... ok
+test clipboard_text_tests::pasting_lines_makes_paragraphs_and_normalises_line_endings ... ok
+test document_formatting::m3_formatting_tests::collapsed_caret_emphasis_toggles_off_and_updates_ui_immediately ... ok
+test comment_composer_tests::insert_comment_from_the_toolbar_command_path_focuses_the_field ... ok
+test clipboard_actions::tests::table_range_tests::high_contrast_table_range_has_a_seven_to_one_boundary ... ok
+test caret_keys_tests::shift_document_edge_extends_selection_to_end_and_back_to_start_with_scroll ... ok
+test caret_keys::rtl_caret_keys_tests::mixed_styled_scripts_keep_visual_arrow_order_in_the_live_editor ... ok
+test document_formatting::m3_formatting_tests::list_marker_styles_render_persist_and_undo_cleanly ... ok
+test document_formatting::m3_formatting_tests::custom_page_geometry_ui_commits_once_rejects_invalid_and_escape_restores ... FAILED
+test document_formatting::m3_formatting_tests::logical_alignment_commands_remain_distinct_from_physical_left_and_right ... ok
+test document_formatting::m3_formatting_tests::native_color_open_refuses_bad_file_without_replacing_the_document ... ok
+test dialog_chooser_tests::each_save_changes_button_is_named_by_one_element ... FAILED
+test document_formatting::m3_formatting_tests::native_color_paste_preserves_valid_rgb_and_rgba_runs ... ok
+test document_formatting::m3_formatting_tests::native_color_paste_refuses_bad_private_table_without_replacing_selection ... ok
+test document_formatting::m3_formatting_tests::empty_document_reports_the_default_ink_instead_of_automatic ... ok
+test clipboard_actions::tests::table_range_tests::synthetic_slint_pointer_click_on_painted_c3_places_the_caret_in_c3 ... ok
+test document_formatting::m3_formatting_tests::invalid_font_size_is_visible_without_document_or_history_changes_and_escape_resets_to_selection ... FAILED
+test document_formatting::tests::a_family_is_applied_to_exactly_the_selection_as_one_mutation ... ok
+test document_formatting::tests::changing_the_list_kind_keeps_an_items_level ... ok
+test document_formatting::tests::collapsed_selection_does_not_retroactively_style_characters ... ok
+test document_formatting::tests::document_wide_character_formatting_is_persisted ... ok
+test document_formatting::tests::document_wide_paragraph_formatting_changes_authoritative_blocks ... ok
+test document_formatting::tests::existing_style_boundaries_are_preserved_by_document_operation ... ok
+test document_formatting::tests::flooring_walks_the_blocks_like_flooring_the_joined_text ... ok
+test document_formatting::tests::formatting_state_for_selection_reflects_only_the_active_range ... ok
+test document_formatting::tests::multi_paragraph_selection_formats_only_intersecting_text ... ok
+test document_formatting::tests::paragraph_formatting_uses_caret_or_selected_block_range ... ok
+test accessibility_tests::every_interactive_element_in_the_writer_window_has_an_accessible_name ... ok
+test document_formatting::tests::selection_character_formatting_splits_and_coalesces_runs ... ok
+test document_formatting::tests::selection_offsets_are_direction_independent_and_utf8_safe ... ok
+test document_formatting::tests::the_font_field_reports_one_family_or_mixed ... ok
+test document_formatting::tests::the_size_field_shows_the_size_a_heading_is_drawn_at ... ok
+test document_formatting::tests::unlisting_an_item_forgets_its_level_so_listing_it_again_starts_at_the_top ... ok
+test document_formatting::m3_formatting_tests::rtl_direction_command_preserves_physical_alignment_and_is_undoable ... ok
+test docx_actions::tests::inspection_failure_stops_before_import ... ok
+test docx_actions::tests::startup_fallback_keeps_the_window_document_when_the_launch_file_fails ... ok
+test accessibility_tests::the_document_body_exposes_the_whole_document_as_its_accessible_value ... ok
+test docx_export_tests::a_destination_without_extension_gets_docx ... ok
+test document_formatting::m3_formatting_tests::native_color_save_refuses_bad_content_without_overwriting_the_file ... ok
+test document_formatting::m3_formatting_tests::superscript_at_a_collapsed_caret_styles_only_new_text_and_survives_undo_redo ... ok
+test docx_export_tests::an_empty_document_cannot_be_exported ... ok
+test docx_actions::tests::startup_open_error_survives_state_projection_until_document_replaced ... ok
+test docx_export_tests::cancel_and_empty_destination_leave_the_document_alone ... ok
+test docx_export_tests::skipped_comments_are_named_in_the_status ... ok
+test docx_export_tests::suggested_name_uses_the_title_and_stays_a_valid_file_name ... ok
+test document_formatting::m3_formatting_tests::selected_superscript_and_subscript_are_mutually_exclusive_undoable_edits ... ok
+test docx_export_tests::export_writes_a_word_package_and_reports_it ... ok
+test docx_export_tests::long_path_comment_warning_is_readable_in_the_compact_export_report ... ok
+test docx_export_tests::filesystem_write_failure_reports_the_cause_without_mutating_document_or_history ... ok
+test docx_actions::tests::insert_chart_reports_clipboard_error_detail_without_mutating_document ... ok
+test docx_save_tests::cancelling_docx_loss_confirmation_preserves_target_document_path_history_and_baseline ... ok
+test docx_export_tests::menu_palette_and_registry_reach_the_same_export ... ok
+test docx_save_tests::an_opened_docx_ordinary_save_replaces_that_docx_without_a_second_picker ... ok
+test docx_save_tests::conflicting_save_extension_fails_before_any_path_or_document_change ... ok
+test dialog_chooser_tests::every_template_category_icon_is_a_real_glyph_not_a_dash ... ok
+test docx_tests::test_committed_word_roundtrip_fixture ... ok
+test docx_save_tests::docx_preflight_failure_keeps_loomdoc_source_and_retry_can_commit ... ok
+test docx_save_tests::rejecting_docx_loss_during_loomdoc_migration_keeps_source_and_dirty_draft ... ok
+test dialog_chooser_tests::save_changes_buttons_are_tall_enough_for_double_size_labels ... ok
+test docx_save_tests::opening_loomdoc_migrates_to_docx_without_overwriting_and_loomdoc_is_explicit ... ok
+test docx_tests::docx_inspection_errors_abort_before_document_replacement ... ok
+test document_formatting::m3_formatting_tests::typed_font_size_commits_one_fractional_edit_and_round_trips_with_undo ... FAILED
+test comment_composer_tests::insert_comment_from_the_menu_puts_the_caret_in_the_new_comment_field ... FAILED
+test file_title::tests::saved_files_show_their_stem_and_unsaved_documents_their_title ... ok
+test docx_save_tests::storage_write_failure_keeps_the_open_path_document_and_history ... ok
+test caret_keys_tests::home_and_end_at_top_and_bottom_document_edges_keep_margin_clearance ... ok
+test docx_save_tests::untitled_docx_save_then_edit_save_and_reopen_uses_word_format ... ok
+test document_formatting::m3_formatting_tests::foreground_color_input_applies_canonical_color_and_refuses_invalid_text ... FAILED
+test docx_save_tests::continuing_docx_loss_confirmation_writes_only_after_confirmation ... ok
+test file_title::tests::saving_renames_the_window_and_the_close_prompt_without_touching_the_document ... ok
+test file_title::tests::the_window_title_names_the_document_and_marks_unsaved_work ... ok
+test document_formatting::m3_formatting_tests::foreground_color_at_a_collapsed_caret_styles_only_new_text ... FAILED
+test find_bar::app_tests::opening_finding_and_stepping_select_matches_and_wrap ... ok
+test comment_composer_tests::insert_comment_with_the_inspector_closed_opens_it_on_the_new_comment_field ... FAILED
+test docx_tests::startup_docx_import_uses_discard_guard_before_replacing_a_dirty_draft ... ok
+test find_bar::tests::matches_are_offsets_in_the_editor_text_across_paragraphs ... ok
+test find_bar::tests::stepping_goes_forward_and_back_and_wraps ... ok
+test find_bar::tests::the_status_reads_position_count_or_nothing ... ok
+test find_bar::tests::typing_keeps_the_match_under_the_caret ... ok
+test docx_tests::test_insert_chart_renders_and_exports_docx_and_pdf ... ok
+test find_bar::app_tests::replace_all_is_one_undoable_edit ... ok
+test docx_tests::warning_continue_guards_a_dirty_startup_draft_and_cancel_keeps_it ... ok
+test dpi_surfaces_tests::scale_factor_is_independent_of_text_scale ... ok
+test docx_tests::test_open_docx_with_unsupported_warning_dialog_flow ... ok
+test comment_composer_tests::the_draft_stays_in_the_field_until_enter_adds_the_comment ... FAILED
+test find_bar::app_tests::opening_with_a_selection_searches_for_it ... ok
+test find_bar::app_tests::replace_all_leaves_no_selection_on_the_offsets_it_shifted ... ok
+test find_bar::app_tests::replace_selects_first_then_replaces_the_selected_match ... ok
+test find_bar::app_tests::replace_all_honours_match_case ... ok
+test find_tests::f3_and_shift_f3_step_matches_with_the_bar_closed_using_the_last_query ... ok
+test document_formatting::m3_formatting_tests::format_inspector_exposes_real_foreground_and_script_actions ... ok
+test find_tests::highlights_follow_document_edits_while_the_bar_is_open ... ok
+test find_tests::match_case_switches_between_case_sensitive_and_insensitive_matching ... ok
+test find_tests::every_other_match_is_highlighted_while_the_bar_is_open_and_only_then ... ok
+test font_picker::tests::a_pdf_export_status_does_not_claim_unverified_font_substitution ... ok
+test find_tests::whole_word_applies_to_replace_and_replace_all ... ok
+test font_picker::tests::layout_publishes_all_rows_with_section_headings ... ok
+test font_picker::tests::only_printable_keys_open_the_list_filtered ... ok
+test find_tests::the_f3_key_reaches_find_from_the_window ... ok
+test font_picker::tests::recent_fonts_come_first_then_the_documents_then_everything_installed ... ok
+test find_tests::replace_all_clears_the_highlights_and_selection_of_the_matches_it_replaced ... ok
+test font_picker::tests::typing_filters_and_offers_an_unknown_name ... ok
+test font_size_actions::tests::font_size_parser_accepts_bounded_half_points_only ... ok
+test font_store::tests::recents_keep_the_newest_first_without_repeats_and_are_bounded ... ok
+test font_store::tests::the_picker_scan_is_bounded ... ok
+test font_store::tests::recents_round_trip_through_the_directory_and_survive_damage ... ok
+test font_store::tests::writer_system_scan_prioritizes_bundled_script_fallbacks_and_keeps_platform_fallbacks ... ok
+test find_tests::whole_word_limits_find_count_highlights_and_stepping_to_whole_words ... ok
+test font_picker::tests::a_family_chosen_at_a_caret_is_taken_by_the_text_typed_next ... ok
+test footnote_actions::tests::footnote_projection_separates_ordinal_body_and_uses_core_line_height ... ok
+test dialog_chooser_tests::the_find_bar_keeps_the_match_case_toggle_clear_of_its_edge_at_double_text ... ok
+test find_bar_placement_tests::the_find_bar_sits_at_the_reading_end_of_the_document_area ... FAILED
+test font_picker::tests::a_font_the_document_names_but_this_machine_lacks_is_marked_not_installed ... ok
+test footnote_actions::tests::reference_opens_edit_and_remove_preserve_history_semantics ... ok
+test document_formatting::m3_formatting_tests::format_inspector_exposes_direction_and_logical_alignment_choices ... ok
+test footnote_actions::tests::cancel_and_invalid_drafts_do_not_commit ... ok
+test frame_bench_tests::writer_frame_bench_100_pages ... ok
+test footnote_actions::tests::add_uses_a_stable_id_utf8_anchor_and_one_undoable_commit ... ok
+test format_painter::tests::single_shot_and_locked_transitions ... ok
+test frame_bench_tests::writer_frame_bench_100x20_table ... ok
+test frame_bench_tests::writer_frame_bench_20_pages ... ok
+test frame_bench_tests::writer_frame_bench_400_pages ... ok
+test frame_bench_tests::writer_keystroke_stage_profile ... ok
+test frame_bench_tests::writer_meeting_template_profile ... ok
+test frame_bench_tests::writer_table_stage_profile ... ok
+test font_picker::tests::a_line_with_two_families_is_drawn_as_rows_placed_by_the_measurement ... ok
+test footnote_actions::tests::remove_after_cancel_does_not_remove_the_footnote ... ok
+test footnote_actions::tests::stale_reference_cannot_fall_through_to_add ... ok
+test dialog_chooser_tests::the_find_bar_with_replace_takes_at_most_three_rows_at_double_text ... ok
+test history::retained_byte_overflow_tests::retained_byte_total_saturates_instead_of_overflowing ... ok
+test footnote_actions::tests::toolbar_palette_and_local_menu_open_the_same_footnote_editor ... ok
+test font_picker::tests::a_selection_with_two_families_reads_mixed ... ok
+test document_formatting::m3_formatting_tests::palette_swatch_selection_and_automatic_reset_round_trip_with_undo ... ok
+test header_footer_actions::tests::cancel_discards_header_footer_draft_without_history ... ok
+test header_footer_actions::tests::apply_and_undo_restore_document_owned_header_footer_settings ... ok
+test font_picker::tests::choosing_a_family_for_a_selection_is_one_undoable_edit ... ok
+test header_footer_actions::tests::apply_refuses_header_when_top_margin_cannot_separate_it_from_body ... ok
+test header_footer_actions::tests::applying_unchanged_defaults_does_not_dirty_the_document ... ok
+test history_tests::history_charges_footnote_body_capacity_in_both_snapshots ... ok
+test history_tests::header_footer_settings_undo_and_redo_with_document_actions ... ok
+test header_footer_actions::tests::apply_rejects_header_line_breaks_without_mutating_the_document ... ok
+test history_tests::history_charges_header_footer_owned_capacity_in_both_snapshots ... ok
+test history_tests::history_charges_nested_table_allocations_and_shares_the_same_table ... ok
+test header_footer_actions::tests::custom_geometry_cannot_reduce_a_configured_header_margin ... ok
+test history_tests::history_charges_owned_style_capacity_in_both_snapshots ... ok
+test history_tests::history_charges_picture_name_and_shared_picture_bytes ... ok
+test font_picker::tests::hidden_dot_system_fonts_are_filtered_and_more_than_nine_installed_fonts_are_published ... ok
+test inspector_startup_tests::auto_opened_inspector_closes_when_actual_width_is_compact ... ok
+test history_tests::an_edit_larger_than_the_budget_stays_undoable ... ok
+test inspector_startup_tests::focus_page_at_launch_focuses_editor_synchronously_without_mutating_focus_during_tree_instantiation ... ok
+test history_tests::an_in_place_edit_adds_only_the_changed_text_to_its_entry ... ok
+test inspector_startup_tests::compact_inspector_drawer_does_not_dim_the_page_outside_the_panel ... ok
+test inspector_startup_tests::closing_the_docked_inspector_returns_focus_to_its_toolbar_tab ... ok
+test font_picker::tests::the_page_re_measures_when_the_scan_delivers_the_installed_fonts ... ok
+test frame_bench_tests::peak_working_set_mb_parses_all_platform_formats_and_reports_current_process ... ok
+test inspector_startup_tests::user_opened_inspector_survives_compact_resize ... ok
+test inspector_startup_tests::narrowing_after_launch_closes_the_inspector_without_moving_focus_during_tree_build ... ok
+test font_picker::tests::the_keyboard_opens_filters_moves_and_chooses ... ok
+test inspector_startup_tests::widening_does_not_reopen_the_startup_inspector ... ok
+test font_store::tests::the_scan_runs_on_its_own_thread_and_fills_the_cache ... ok
+test inspector_startup_tests::startup_does_not_put_keyboard_focus_on_the_inspector_tabs ... ok
+test clipboard_actions::tests::table_range_tests::shift_arrow_table_range_changes_pixels_inside_selected_cells ... ok
+test find_bar::app_tests::the_find_results_name_says_which_match_is_selected_in_both_directions ... ok
+test kerned_highlight_tests::the_highlight_ends_where_a_kerned_line_of_text_ends ... ok
+test kerned_highlight_tests::the_highlight_follows_a_bold_run_inside_a_kerned_line ... ok
+test footnote_actions::tests::projection_exposes_references_body_and_continuation_pages ... ok
+test inspector_startup_tests::page_summary_names_the_document_total_without_claiming_a_current_page ... ok
+test inspector_startup_tests::common_formatting_and_page_setup_stay_separate_from_many_comments ... ok
+test history_tests::a_400_page_document_keeps_at_least_twenty_undo_steps ... ok
+test keyboard_flow_tests::alt_letters_open_every_menu_and_arrows_walk_them ... FAILED
+test history_tests::a_pause_longer_than_the_coalescing_window_starts_a_new_step ... ok
+test kerned_highlight_tests::the_highlight_ends_where_a_line_set_in_another_family_ends ... ok
+test inspector_startup_tests::multipage_document_summary_stays_accurate_when_scrolled_and_edited ... ok
+test keyboard_flow_tests::f10_opens_and_closes_the_first_menu_and_enter_runs_the_row ... FAILED
+test keyboard_flow_tests::menu_keys_do_nothing_while_a_modal_owns_the_keyboard ... ok
+test keyboard_flow_tests::alt_letters_open_menus_from_the_find_field_without_typing_into_it ... ok
+test keyboard_flow_tests::left_from_the_more_button_returns_to_document ... ok
+test keyboard_flow_tests::ctrl_u_with_no_selection_underlines_the_next_typed_text_from_the_keyboard ... ok
+test clipboard_actions::tests::table_range_tests::ordinary_arrow_clears_table_range_before_copy_and_render ... ok
+test keyboard_flow_tests::arrow_keys_follow_the_visual_direction_in_right_to_left_text ... ok
+test keyboard_flow_tests::arrow_keys_move_between_toolbar_items_in_reading_order ... ok
+test keyboard_flow_tests::palette_ignores_arrow_and_tab_keys_in_its_query ... ok
+test keyboard_flow_tests::palette_says_so_when_no_command_matches ... ok
+test kerned_highlight_tests::the_highlight_follows_a_family_change_inside_a_line ... ok
+test document_formatting::m3_formatting_tests::direction_script_and_color_controls_follow_uniform_mixed_and_caret_selection ... ok
+test keyboard_flow_tests::palette_query_keeps_capital_letters_and_shifted_symbols ... ok
+test history_tests::punctuation_after_a_word_starts_a_new_undo_step ... ok
+test keyboard_flow_tests::f6_cycles_page_toolbar_inspector_and_shift_f6_runs_it_backwards ... ok
+test keyboard_flow_tests::backspace_after_ctrl_a_clears_the_palette_search ... ok
+test keyboard_flow_tests::template_tests::production_template_callback_rejects_unknown_ids_and_guards_dirty_documents ... ok
+test history_tests::typing_in_a_table_cell_undoes_one_word_at_a_time ... ok
+test keyboard_flow_tests::picture_description_dialog_takes_focus_tabs_its_controls_and_returns_focus_on_escape ... ok
+test history_tests::enter_and_a_caret_jump_each_start_a_new_undo_step ... ok
+test keyboard_shortcut_tests::cmd_and_ctrl_select_all_selects_without_typing_and_bolds ... ok
+test history_tests::typing_a_sentence_undoes_one_word_at_a_time ... ok
+test launch_position_tests::parser_accepts_signed_physical_position_for_native_launch ... ok
+test launch_position_tests::parser_leaves_physical_position_unset_by_default ... ok
+test launch_position_tests::parser_rejects_malformed_and_out_of_range_position_values ... ok
+test launch_position_tests::parser_rejects_missing_position_value_as_a_position_error ... ok
+test list_keys_tests::backspace_at_the_start_of_a_list_item_removes_the_marker_before_joining ... ok
+test keyboard_flow_tests::ctrl_a_in_the_palette_search_selects_the_query_so_typing_replaces_it ... ok
+test list_keys_tests::backspace_at_the_start_of_a_nested_item_moves_it_up_before_removing_its_marker ... ok
+test list_keys_tests::backspace_inside_a_list_item_is_left_to_the_editor ... ok
+test list_keys_tests::enter_at_the_end_of_a_list_item_adds_an_item_and_numbers_follow ... ok
+test list_keys_tests::enter_in_the_middle_of_a_centered_heading_keeps_both_halves_formatted ... ok
+test keyboard_shortcut_tests::palette_shortcut_search_and_supported_command_dispatch_parity ... ok
+test keyboard_shortcut_tests::formatting_headings_alignment_lists_zoom_and_dialogs_respond_to_shortcuts ... ok
+test keyboard_flow_tests::ctrl_k_palette_runs_a_command_and_escape_closes_it_returning_focus ... ok
+test keyboard_flow_tests::template_tests::newsletter_template_saves_reopens_and_exports_seeded_pdf_text ... ok
+test list_keys_tests::enter_on_a_non_empty_list_item_is_left_to_the_editor ... ok
+test keyboard_shortcut_tests::welcome_guide_start_hub_print_preview_word_count_and_palette_shortcuts ... ok
+test list_keys_tests::enter_on_an_empty_list_item_leaves_the_list_as_one_undoable_step ... ok
+test list_keys_tests::enter_on_an_empty_nested_item_moves_it_up_then_leaves_the_list ... ok
+test keyboard_flow_tests::outline_headings_are_keyboard_reachable_and_escape_closes_the_pane ... FAILED
+test list_keys_tests::joining_paragraphs_with_backspace_keeps_the_first_ones_kind ... ok
+test list_keys_tests::tab_over_a_selection_changes_each_list_item_in_it_and_leaves_other_blocks ... ok
+test list_keys_tests::tab_in_a_paragraph_is_left_to_the_editor_which_inserts_spaces ... ok
+test list_keys_tests::tab_nests_a_list_item_from_any_caret_position_and_shift_tab_lifts_it ... ok
+test markdown_paste::tests::a_paste_ending_in_a_table_leaves_the_caret_below_it ... ok
+test markdown_paste::tests::applying_markdown_to_a_document_creates_real_structure ... ok
+test markdown_paste::tests::headings_lists_tables_and_bold_are_markdown ... ok
+test markdown_paste::tests::headings_take_their_level_and_strip_the_hashes ... ok
+test list_level_actions_tests::the_list_level_commands_do_nothing_inside_a_table_cell ... ok
+test markdown_paste::tests::inline_emphasis_becomes_spans_and_markers_disappear ... ok
+test caret_keys_tests::ctrl_home_returns_to_the_top_when_the_page_is_zoomed ... ok
+test markdown_paste::tests::list_items_are_bullets_or_numbers_without_their_markers ... ok
+test markdown_paste::tests::links_keep_their_label_and_escapes_stay_literal ... ok
+test markdown_paste::tests::pipe_tables_keep_their_header_and_rows ... ok
+test markdown_paste::tests::plain_prose_is_not_markdown_so_it_pastes_unchanged ... ok
+test markdown_paste::tests::pasted_table_cells_keep_emphasis_and_divider_alignment ... ok
+test markdown_paste::tests::underscores_inside_words_and_spaced_asterisks_stay_literal ... ok
+test multi_click::tests::a_click_past_the_end_of_a_line_selects_the_last_word_and_stays_in_the_line ... ok
+test multi_click::tests::a_double_click_selects_the_word_under_the_pointer ... ok
+test list_level_actions_tests::the_increase_and_decrease_list_level_commands_change_the_caret_item ... ok
+test multi_click::tests::a_triple_click_selects_the_whole_paragraph ... ok
+test multi_click::tests::presses_count_up_to_three_then_start_over_and_reset_when_far_or_slow ... ok
+test multi_click::tests::selection_never_crosses_a_paragraph_break_or_splits_a_character ... ok
+test multi_click::tests::spaces_and_punctuation_select_their_own_run ... ok
+test page_setup_actions::tests::numeric_page_edits_preserve_other_settings_and_reject_invalid_values ... ok
+test keyboard_shortcut_tests::alt_space_is_swallowed_on_ctrl_platforms_without_inserting_space_and_templates_opens ... ok
+test list_keys_tests::tab_stops_at_the_deepest_level_and_each_change_is_one_undo_step ... ok
+test list_level_actions_tests::the_list_level_commands_do_nothing_outside_a_list_item ... ok
+test list_level_actions_tests::the_line_break_command_breaks_the_line_as_shift_enter_does ... ok
+test list_level_actions_tests::the_palette_offers_each_structure_command_with_its_shortcut ... ok
+test list_level_actions_tests::the_page_break_command_breaks_the_page_as_ctrl_enter_does ... ok
+test keyboard_shortcut_tests::open_modals_block_document_shortcuts_behind_them ... ok
+test outline::tests::jump_to_page_updates_scroll_and_current_page ... ok
+test outline::tests::insert_toc_tags_blocks_and_updates_in_place ... ok
+test caret_keys_tests::ctrl_end_then_ctrl_home_returns_the_caret_and_the_page_to_the_top ... ok
+test keyboard_flow_tests::toolbar_is_reachable_in_order_and_every_menu_works_from_the_keyboard ... FAILED
+test palette_wiring::tests::markdown_search_ranks_the_export_first_and_enter_exports ... ok
+test palette_wiring::tests::menu_new_document_on_dirty_document_does_not_hold_the_registry ... ok
+test page_stack_tests::a_caret_drawn_on_a_later_page_is_hit_at_the_same_offset ... ok
+test palette_wiring::tests::palette_new_document_on_clean_document_opens_template_chooser ... ok
+test page_stack_tests::a_click_in_the_gap_between_pages_goes_to_the_nearest_page ... ok
+test palette_wiring::tests::palette_new_document_on_dirty_document_opens_prompt_and_closes_palette ... ok
+test page_stack_tests::a_click_on_page_two_text_through_the_window_places_the_caret_there ... ok
+test palette_wiring::tests::palette_registry_lock_is_free_after_every_modal_command ... ok
+test page_stack_tests::a_selection_across_a_page_boundary_has_rectangles_on_both_sheets ... ok
+test page_stack_tests::the_page_gap_comes_from_the_one_core_constant ... ok
+test page_stack_tests::comment_highlights_on_a_later_page_sit_on_that_sheet ... ok
+test palette_wiring::tests::palette_search_finds_the_markdown_export_command ... ok
+test page_stack_tests::a_find_match_on_page_three_is_selected_and_revealed ... ok
+test pdf_export_actions::tests::app_export_writes_the_selected_view_and_names_it_in_status ... ok
+test picture_actions::hyperlink_ui::tests::active_block_and_range_uses_selection_or_existing_link_at_caret ... ok
+test paragraph_alignment::paragraph_alignment_tests::mixed_ltr_rtl_selection_justifies_both_paragraphs ... ok
+test picture_actions::tests::picture_at_caret_finds_the_picture_above_or_under_the_caret ... ok
+test picture_drag::wrap_drag_tests::inline_is_not_wrapped ... ok
+test paragraph_alignment::paragraph_alignment_tests::imported_rtl_justify_is_preserved_and_available_with_shaped_geometry ... ok
+test picture_drag_tests::a_press_and_release_on_a_handle_without_moving_adds_no_history ... ok
+test picture_drag_tests::a_press_on_text_still_places_the_caret_in_the_text ... ok
+test picture_drag_tests::a_drag_past_the_text_width_stops_at_the_text_width_and_inward_at_sixteen_points ... ok
+test picture_drag_tests::a_right_aligned_picture_previews_where_the_committed_layout_puts_it ... ok
+test keyboard_flow_tests::table_insertion_cell_navigation_and_docx_import_warning_work_from_the_keyboard ... ok
+test picture_drag_tests::alt_shift_arrows_resize_the_selected_picture_by_ten_percent_without_moving_the_caret ... ok
+test picture_drag_tests::alt_shift_arrows_with_the_caret_in_text_are_left_to_the_editor ... ok
+test paragraph_alignment::paragraph_alignment_tests::rtl_only_selection_is_justified_with_shaped_geometry ... ok
+test picture_drag_tests::writes_selected_picture_captures_for_review ... ignored, writes review captures to LOOM_PICTURE_DUMP
+test paragraph_alignment::paragraph_alignment_tests::rtl_justify_is_available_in_inspector_and_palette_and_undoable ... ok
+test picture_drag_tests::dragging_the_bottom_right_handle_resizes_live_and_keeps_the_aspect_ratio ... ok
+test keyboard_flow_tests::save_changes_traps_tab_defaults_to_save_and_escape_cancels ... ok
+test picture_paste::tests::a_clipboard_with_text_pastes_the_text_and_not_the_picture ... ok
+test picture_drag_tests::undo_after_a_resize_restores_the_picture_size ... ok
+test picture_paste::tests::a_picture_only_clipboard_pastes_one_picture_and_undo_removes_it ... ok
+test picture_paste::tests::an_empty_clipboard_changes_nothing ... ok
+test picture_drag_tests::pressing_a_picture_selects_it_and_moves_the_caret_into_its_block ... ok
+test picture_drag_tests::escape_during_a_handle_drag_restores_the_size_and_a_later_release_adds_nothing ... ok
+test picture_paste::tests::an_undecodable_picture_is_refused_and_the_document_is_unchanged ... ok
+test picture_paste::tests::an_oversized_picture_is_refused_before_it_is_decoded ... ok
+test page_stack_tests::the_gap_between_sheets_is_empty_canvas_with_no_text ... ok
+test picture_drag_tests::the_outline_follows_the_caret_off_the_picture ... ok
+test clipboard_actions::tests::table_range_tests::high_contrast_selection_boundaries_have_seven_to_one_contrast_for_all_table_styles ... ok
+test picture_tests::a_picture_lands_below_the_caret_paragraph_and_the_next_one_is_typeable ... ok
+test picture_tests::a_file_that_is_not_a_picture_is_refused_with_a_reason ... ok
+test picture_tests::a_picture_is_not_counted_as_a_paragraph_in_the_status_bar ... ok
+test picture_tests::decoded_picture_cache_enforces_byte_budget_by_evicting_oldest_entries ... ok
+test picture_tests::cancelling_the_picture_description_changes_nothing ... ok
+test picture_tests::a_blank_picture_description_is_refused_and_the_dialog_stays_open ... ok
+test picture_tests::a_cancelled_chooser_changes_nothing ... ok
+test picture_tests::write_a_document_with_pictures ... ignored
+test page_stack_tests::wheel_scrolling_moves_the_visible_pages_across_boundaries ... ok
+test picture_tests::inserting_a_picture_adds_one_block_the_page_draws_and_undo_removes_it ... ok
+test pointer_hit_test::table_pointer_geometry_tests::a_table_range_marks_exactly_its_cells_as_painted_selected ... ok
+test picture_tests::picture_commands_resize_the_picture_under_the_caret_and_undo ... ok
+test picture_tests::picture_description_dialog_is_prefilled_and_save_applies_one_undoable_step ... ok
+test pointer_hit_test::table_pointer_geometry_tests::leading_cell_whitespace_pointer_uses_the_original_cell_byte_offset ... ok
+test pointer_hit_test::table_pointer_geometry_tests::every_cell_centre_of_a_three_by_three_table_hits_that_cell ... ok
+test picture_tests::typing_at_the_end_of_a_picture_line_is_refused_and_the_picture_keeps_its_text ... ok
+test picture_tests::picture_description_needs_the_caret_on_a_picture ... ok
+test picture_tests::corrupted_picture_surfaces_accessible_error_label_and_visible_fallback ... ok
+test picture_tests::oversized_picture_is_refused_with_accessible_error_label_and_fallback ... ok
+test paragraph_alignment::paragraph_alignment_tests::object_only_selection_does_not_offer_or_apply_justify ... ok
+test paragraph_alignment::paragraph_alignment_tests::mixed_text_and_table_selection_justifies_only_the_text_paragraph ... ok
+test page_stack_tests::page_down_walks_across_page_boundaries_and_keeps_the_caret_visible ... ok
+test pointer_hit_test::table_pointer_geometry_tests::page_down_from_a_table_cell_keeps_its_column ... ok
+test pointer_hit_test::tests::pointer_after_an_expanded_justification_gap_hits_the_next_word ... ok
+test pointer_hit_test::tests::pointer_in_populated_cell_after_empty_cell_uses_painted_cell ... ok
+test pointer_hit_test::table_pointer_geometry_tests::table_range_render_tests::keyboard_table_range_selection_reaches_the_painted_cell_overlay ... ok
+test print_preview_tests::apply_page_setup_mutates_document_in_one_undo_step ... ok
+test print_preview_tests::preview_updates_dimensions_for_paper_orientation_and_margins ... ok
+test print_preview_tests::revision_view_switch_and_export_pdf_produce_valid_pdf_bytes ... ok
+test keyboard_flow_tests::template_tests::template_cards_and_create_button_dispatch_stable_ids_by_pointer ... ok
+test projection::chart_projection::tests::bounded_projection_reports_hidden_categories_and_series ... ok
+test projection::chart_projection::tests::changing_chart_values_changes_the_plotted_output_for_every_type ... ok
+test projection::chart_projection::tests::every_chart_type_projects_marks_and_escaped_data_labels ... ok
+test projection::chart_projection::tests::non_finite_and_negative_pie_values_are_reported ... ok
+test projection::chart_projection::tests::image_cache_reuses_typed_chart_and_size_and_stays_bounded ... ok
+test projection::chart_projection::tests::oversized_chart_json_reuses_bounded_image_without_retaining_parsed_chart ... ok
+test projection::chart_projection::tests::parsed_chart_cache_hits_and_invalidates_on_new_json_source ... ok
+test projection::chart_projection::tests::scatter_plot_reports_non_numeric_x_values ... ok
+test projection::chart_projection::tests::scatter_plot_uses_numeric_x_positions ... ok
+test projection::list_indent_tests::fallback_rows_keep_list_text_in_its_column_too ... ok
+test projection::header_footer_projection_tests::page_fields_and_first_page_rule_follow_the_live_page_count ... ok
+test projection::list_indent_tests::projected_list_rows_start_right_of_body_text_and_carry_their_markers ... ok
+test print_preview_tests::preview_paginates_multi_page_documents_with_headers_footers_and_tables ... ok
+test projection::revision_projection::tests::narrow_margins_keep_the_deletion_anchor_mark ... ok
+test projection::revision_projection::tests::projected_markup_follows_a_rebased_anchor ... ok
+test projection::revision_projection::tests::projection_marks_insertions_deletions_and_formatting ... ok
+test projection::revision_projection::tests::repeated_deletions_stack_and_defer_excess_callouts_to_the_review_panel ... ok
+test projection_tests::a_synchronous_write_invalidates_a_draft_still_being_serialized ... ok
+test page_stack_tests::each_page_is_drawn_as_its_own_sheet_with_a_gap_at_every_zoom ... ok
+test projection_tests::chart_plot_is_projected_after_reopen_and_history_round_trip ... ok
+test projection_tests::deferred_recovery_arms_one_timer_per_window_and_settles ... ok
+test projection_tests::high_contrast_medium_1_table_header_projects_dark_ink ... ok
+test projection_tests::history_sizes_are_measured_once_per_entry ... ok
+test keyboard_flow_tests::find_bar_opens_steps_replaces_and_closes_from_the_keyboard ... ok
+test keyboard_flow_tests::type_format_find_and_save_without_a_pointer ... ok
+test projection_tests::the_dirty_check_ignores_the_caret_and_sees_every_content_change ... ok
+test page_stack_tests::text_on_every_page_sits_inside_its_own_sheet ... ok
+test pointer_hit_test::table_pointer_geometry_tests::table_range_render_tests::keyboard_table_range_overlay_remains_visible_across_the_render_matrix ... ok
+test reading_time::tests::empty_documents_have_no_reading_time_and_short_text_takes_a_minute ... ok
+test projection_tests::the_drawn_caret_sits_on_the_projected_insertion_point ... ok
+test recovery_draft::m3_persistence_tests::file_backed_recovery_compares_the_saved_document_content ... ok
+test recovery_draft::m3_persistence_tests::history_byte_budget_keeps_the_newest_styled_undo_step ... ok
+test recovery_draft::m3_persistence_tests::history_counts_a_shared_typed_table_once_and_distinct_tables_twice ... ok
+test recovery_draft::m3_persistence_tests::history_retained_bytes_include_character_style_string_storage ... ok
+test recovery_draft::m3_persistence_tests::source_less_recovery_keeps_a_named_empty_document ... ok
+test recovery_draft::m3_persistence_tests::source_less_recovery_keeps_header_footer_only_changes ... ok
+test recovery_draft::m3_persistence_tests::source_less_recovery_keeps_multiple_empty_paragraphs ... ok
+test recovery_draft::m3_persistence_tests::source_less_recovery_keeps_whitespace_only_text ... ok
+test recovery_draft::m3_persistence_tests::source_less_recovery_only_treats_default_blank_documents_as_clean ... ok
+
+running 1 test
+test recovery_draft::recovery_docx_tests::a_docx_recovery_draft_is_compared_with_the_imported_word_source ... ok
+test recovery_draft::recovery_docx_tests::a_docx_recovery_draft_with_edits_remains_available ... ok
+
+running 1 test
+test projection_tests::typing_defers_the_recovery_write_and_every_other_action_writes_at_once ... ok
+
+running 1 test
+
+running 1 test
+
+running 1 test
+
+running 1 test
+Writer recovery save failed: injected recovery failure
+test recovery_order_tests::a_failed_recording_schedules_its_own_retry ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 790 filtered out; finished in 0.41s
+
+test recovery_order_tests::a_discarded_draft_is_not_recoverable_after_its_replacement ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 790 filtered out; finished in 0.56s
+
+test recovery_order_tests::a_failed_recording_schedules_its_own_retry ... ok
+test recovery_draft::m3_persistence_tests::recovery_replacement_quarantines_direction_only_blank_and_drops_pristine_blank ... ok
+test recovery_order_tests::a_discarded_draft_is_not_recoverable_after_its_replacement ... ok
+test recovery_tests::a_draft_keeps_the_exact_path_it_was_edited_from ... ok
+
+running 1 test
+
+running 1 test
+test recovery_tests::an_intentional_close_clears_recovery_but_a_crash_does_not ... ok
+
+running 1 test
+test recovery_order_tests::a_late_older_serialization_never_replaces_a_newer_recording ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 790 filtered out; finished in 0.48s
+
+
+running 1 test
+test recovery_order_tests::a_late_older_serialization_never_replaces_a_newer_recording ... ok
+test recovery_tests::deferred_recovery_drops_obsolete_serialization_before_delivery ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 790 filtered out; finished in 0.46s
+
+
+running 1 test
+test recovery_tests::deferred_recovery_drops_obsolete_serialization_before_delivery ... ok
+
+running 1 test
+
+running 1 test
+Writer recovery save failed: injected recovery failure
+test recovery_tests::drafts_saved_before_paths_were_recorded_still_restore ... ok
+test recovery_tests::a_draft_for_the_opened_file_restores_as_unsaved_and_saves_back ... ok
+test recovery_tests::deferred_recovery_retry_clears_failure_status ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 790 filtered out; finished in 0.47s
+
+
+running 1 test
+
+running 1 test
+test recovery_tests::deferred_recovery_retry_clears_failure_status ... ok
+Writer recovery initialization failed: I/O error: Cannot create a file when that file already exists. (os error 183)
+test recovery_tests::interactive_recovery_write_failures_are_visible_via_injection ... ok
+
+running 1 test
+
+running 1 test
+test recovery_tests::footnotes_survive_a_fresh_recovery_session_after_restart ... ok
+test recovery_tests::initialization_failure_is_visible_on_startup ... ok
+
+running 1 test
+
+running 1 test
+loom-writer: read C:\Users\palaa\AppData\Local\Temp\loom-writer-recovery-22964-10\does-not-exist.loomdoc: The system cannot find the file specified. (os error 2)
+test recovery_tests::invalid_command_line_open_keeps_startup_errors_clear ... ok
+test render_text_tests::a_bold_run_is_a_bold_segment_holding_the_plain_word ... ok
+
+running 1 test
+
+running 1 test
+test recovery_tests::opened_session_recovers_unsaved_edit_after_process_restart ... ok
+test render_text_tests::a_break_inside_a_row_the_page_wraps_itself_starts_a_new_line ... ok
+
+running 1 test
+test render_text_tests::a_caret_after_a_cell_line_break_sits_on_the_second_line ... ok
+test render_text_tests::a_centred_or_right_aligned_row_is_shifted_by_its_own_width ... ok
+test render_text_tests::a_heading_row_is_bold_on_the_page_as_it_is_in_the_pdf ... ok
+test render_text_tests::a_larger_run_is_a_segment_drawn_at_its_own_size ... ok
+test render_text_tests::a_page_break_renders_as_a_new_page_and_is_not_drawn ... ok
+test render_text_tests::a_plain_row_is_one_segment_the_text_item_aligns_itself ... ok
+test render_text_tests::a_press_on_the_second_line_of_a_cell_places_the_caret_on_that_line ... ok
+test render_text_tests::a_soft_break_renders_as_a_line_break_and_is_not_drawn ... ok
+test render_text_tests::a_table_row_grows_for_a_cell_with_a_line_break ... ok
+test render_text_tests::a_typed_asterisk_inside_a_bold_run_stays_one_asterisk ... ok
+test render_text_tests::bold_and_italic_runs_reach_the_page_without_markdown_syntax ... ok
+test render_text_tests::dump_the_pdf_comparison_page_when_asked ... ok
+test render_text_tests::dump_the_sized_page_when_asked ... ok
+test render_text_tests::dump_the_styled_page_when_asked ... ok
+test render_text_tests::dump_the_two_line_cell_page_when_asked ... ok
+
+running 1 test
+test render_text_tests::dump_the_two_line_loomdoc_when_asked ... ok
+test render_text_tests::enlarging_body_text_to_12_pt_reads_back_as_12_pt ... ok
+test render_text_tests::fallback_segments_keep_inline_color_and_script_geometry ... ok
+test recovery_tests::opening_another_file_keeps_the_draft_for_a_later_launch ... ok
+test render_text_tests::mixed_looks_wrap_to_the_row_width_in_text_the_page_wraps_itself ... ok
+test render_text_tests::mixed_style_row_places_the_next_word_after_a_justified_gap ... ok
+test render_text_tests::a_bold_word_draws_heavier_than_the_same_word_plain ... ok
+test keyboard_flow_tests::template_tests::template_chooser_is_keyboard_complete_and_traps_tab ... ok
+test render_text_tests::published_empty_geometry_keeps_nonjustified_rendering_unchanged ... ok
+test render_text_tests::segment_positions_are_the_ones_the_layout_highlights ... ok
+test docx_tests::test_word_com_rich_fixture_roundtrip ... ok
+test render_text_tests::text_of_one_look_with_a_trailing_break_is_still_one_segment ... ok
+test render_text_tests::the_page_exposes_each_drawn_segment_to_assistive_technology ... ok
+test render_text_tests::the_style_border_reaches_the_table_cell_on_the_page ... ok
+test pointer_hit_test::table_pointer_geometry_tests::window_presses_on_a_three_by_three_table_select_the_pressed_cell_at_every_size_and_scale ... ok
+test pointer_hit_test::table_pointer_geometry_tests::the_sample_table_selects_the_pressed_cell_after_relayout_at_each_scroll ... ok
+test render_text_tests::underline_and_strikethrough_are_rules_under_and_through_their_words ... ok
+test render_text_tests::what_the_user_types_is_drawn_as_typed_never_parsed ... ok
+test review_tests::a_caret_drawn_at_an_offset_is_hit_at_the_same_offset ... ok
+test review_tests::a_caret_in_kerned_text_with_bold_runs_and_combining_marks_is_hit_at_its_offset ... ok
+test review_tests::a_recovered_draft_is_compared_with_the_file_it_came_from ... ok
+test review_tests::a_recovered_draft_reads_as_unsaved_but_a_fresh_start_does_not ... ok
+test review_tests::adjacent_runs_that_render_alike_merge_into_one_segment ... ok
+test review_tests::cancelling_a_dirty_menu_quit_keeps_the_application_open ... ok
+test review_tests::closing_a_clean_document_does_not_prompt ... ok
+test review_tests::closing_a_dirty_document_asks_before_the_window_goes_away ... ok
+test review_tests::comment_anchor_rebases_with_edit_and_is_restored_by_undo_redo ... ok
+test review_tests::comment_on_caret_anchors_whole_block_and_rejects_empty_body ... ok
+test pointer_hit_test::table_pointer_geometry_tests::a_press_on_each_painted_cell_text_selects_that_cell_at_every_zoom ... ok
+test review_tests::comment_projection_keeps_the_same_thread_id_across_wrapped_utf8_ranges ... ok
+test review_tests::comments_add_resolve_delete_undo_and_round_trip ... ok
+test review_tests::compact_comment_review_keeps_anchor_for_formatting_and_escape ... ok
+test review_tests::deleting_the_commented_text_orphans_the_thread_and_undo_redo_restore_it ... ok
+test review_tests::discard_for_menu_quit_exits_the_application_even_while_document_is_dirty ... ok
+test review_tests::double_and_triple_clicks_on_the_page_select_a_word_and_a_paragraph ... ok
+test review_tests::first_launch_opens_a_blank_untitled_document_with_a_hint_outside_it ... ok
+test review_tests::inspector_commands_expose_a11y_labels ... ok
+test review_tests::list_documents_round_trip_through_package ... ok
+test review_tests::insert_table_is_undoable_and_persists ... ok
+test pointer_hit_test::table_pointer_geometry_tests::a_press_on_each_painted_cell_text_selects_that_cell_at_every_scale ... ok
+test review_tests::list_style_kind_mutation_undoes_and_persists ... ok
+test pointer_hit_test::table_pointer_geometry_tests::long_table_presses_on_visible_cells_select_the_pressed_cell ... ok
+test review_tests::menu_quit_uses_the_application_route_for_a_clean_document ... ok
+test pointer_hit_test::table_pointer_geometry_tests::mixed_script_table_cell_pointer_uses_the_painted_shaped_run_positions ... ok
+test review_tests::numbered_lists_render_sequential_markers_and_markdown ... ok
+test review_tests::pasted_tabs_become_spaces_and_line_endings_become_paragraphs ... ok
+test review_tests::quit_menu_item_is_enabled_and_registered ... ok
+test review_tests::styled_segments_keep_their_edge_whitespace_in_the_drawn_text ... ok
+test review_tests::menu_quit_uses_the_application_route_for_a_dirty_document ... ok
+test review_tests::successful_save_for_menu_quit_exits_the_application ... ok
+test review_tests::successful_save_clears_the_unsaved_marker ... ok
+test review_tests::tab_inserts_spaces_at_the_caret_replaces_a_selection_and_undoes ... ok
+test review_tests::table_and_comments_reachable_through_keyboard_command_paths ... ok
+test review_tests::the_save_prompt_says_closing_only_when_the_window_is_closing ... ok
+test review_tests::the_quick_start_sample_is_only_reachable_on_request ... ok
+test review_tests::typing_through_the_input_callback_keeps_the_page_highlight_on_the_same_words ... ok
+test revision_actions::tests::author_changes_apply_to_new_typing_and_native_reopen_keeps_unresolved_revisions ... ok
+test revision_actions::tests::author_identity_is_editable_undoable_and_persistent ... ok
+test review_tests::the_page_scrolls_to_keep_the_caret_in_view ... ok
+test revision_actions::tests::bulk_resolution_failure_keeps_the_current_document_and_history_unchanged ... ok
+test revision_actions::tests::formatting_review_includes_before_and_after_style_details ... ok
+test revision_actions::tests::deleted_text_remains_full_in_review_state ... ok
+test review_tests::navigating_to_comment_selects_the_anchor_and_opens_the_compact_inspector ... ok
+test revision_actions::tests::paragraph_format_review_includes_kind_alignment_direction_and_spacing ... ok
+test revision_actions::tests::overlapping_single_resolutions_require_the_dependency_order ... ok
+test revision_actions::tests::resolving_all_accept_or_reject_is_one_undoable_transaction ... ok
+test revision_actions::tests::resolving_current_changes_uses_one_undoable_history_entry ... ok
+test revision_actions::tests::review_menu_opens_the_panel_and_recording_toggle_is_undoable ... ok
+test revision_actions::tests::review_navigation_selects_each_exact_anchor_and_shows_deleted_text ... ok
+test revision_transaction_tests::recording_off_edits_rebase_existing_revision_anchors ... ok
+test revision_transaction_tests::anchors_survive_edits_across_paragraphs_and_within_one_table_cell ... ok
+test revision_transaction_tests::rejected_revision_finalization_keeps_document_history_recovery_and_projection_unchanged ... ok
+test revision_transaction_tests::replace_all_uses_exact_hunks_and_keeps_an_anchor_between_matches ... ok
+test revision_transaction_tests::tracked_deletion_records_original_text_and_is_undoable ... ok
+test revision_transaction_tests::tracked_inline_formatting_is_one_undoable_revision ... ok
+test revision_transaction_tests::tracked_find_replacement_records_deletion_and_insertion_in_one_history_step ... ok
+test revision_transaction_tests::tracked_typing_is_one_undo_step_and_undo_redo_restore_revisions ... ok
+test ruler_actions::tests::ruler_margin_and_indent_actions_are_undoable ... ok
+test review_tests::page_down_and_page_up_move_the_caret_a_screen_and_shift_extends ... ok
+test save_flow::tests::docx_preflight_reports_tracked_revision_boundary_kind_mismatch ... ok
+test save_flow::tests::extension_resolution_rejects_conflicting_or_unsupported_suffixes ... ok
+test ruler_actions::tests::view_ruler_command_toggles_show_ruler ... ok
+test save_flow::tests::loss_map_names_page_metadata_review_and_each_rich_block_category ... ok
+test save_flow::tests::page_geometry_matches_twip_rounding_but_not_a_real_size_change ... ok
+test save_flow::tests::page_geometry_preflight_compares_effective_measurements ... ok
+test save_flow::tests::save_filters_offer_docx_before_explicit_loomdoc_compatibility ... ok
+test save_flow::tests::supported_black_page_appearance_does_not_trigger_loss_confirmation ... ok
+test scale_surfaces_tests::a_comment_chip_stays_inside_the_page_at_zoom_one_and_a_half ... ok
+test scale_surfaces_tests::a_comment_marker_stays_clear_of_the_docked_inspector_at_1280 ... ok
+test pointer_hit_test::table_pointer_geometry_tests::ctrl_end_in_a_long_table_keeps_the_caret_cell_inside_the_window ... ok
+test rtl_tests::the_character_style_row_lines_up_with_the_inspector_content_edge ... ok
+test scale_surfaces_tests::inspector_shortcut_hints_name_the_platform_modifier ... ok
+test pointer_hit_test::table_pointer_geometry_tests::a_held_drag_below_the_visible_bottom_scrolls_the_page_to_keep_the_focus_visible ... ok
+test keyboard_flow_tests::tab_order_is_logical_named_visible_and_free_of_traps ... FAILED
+test scale_surfaces_tests::the_compact_inspector_drawer_ends_above_the_status_bar_at_1024 ... ok
+test scale_surfaces_tests::the_overflow_glyph_grows_with_text_scale_and_stays_inside_the_toolbar ... ok
+test scale_surfaces_tests::inspector_icon_buttons_and_font_stepper_grow_with_text_and_stay_inside_the_window ... FAILED
+test start_hub::tests::decode_skips_corrupt_or_incomplete_records_safely ... ok
+test start_hub::tests::documents_on_disk_tab_filters_missing_and_sorts_by_name ... ok
+test start_hub::tests::edge_case_path_helpers_handle_empty_and_extensionless_paths ... ok
+test start_hub::tests::filter_recents_matches_name_path_and_kind_case_insensitively ... ok
+test start_hub::tests::percent_encoding_round_trips_reserved_and_unicode_characters ... ok
+test start_hub::tests::record_recent_document_deduplicates_moves_to_front_and_caps_at_twenty ... ok
+test status_notice::tests::projected_status_left_prefixes_active_notices ... ok
+test table_actions::break_keys::tests::a_page_break_does_not_go_inside_a_table_cell ... ok
+test table_actions::break_keys::tests::ctrl_enter_at_the_end_of_the_document_opens_an_empty_next_page ... ok
+test table_actions::break_keys::tests::ctrl_enter_starts_the_text_after_the_caret_on_a_new_page ... ok
+test pointer_hit_test::table_pointer_geometry_tests::every_cell_centre_of_a_hundred_by_twenty_table_hits_that_cell ... ok
+test table_actions::break_keys::tests::enter_inside_a_table_cell_starts_a_new_line_in_that_cell_like_shift_enter ... ok
+test table_actions::break_keys::tests::shift_enter_breaks_the_line_inside_the_paragraph_as_one_undo_step ... ok
+test table_actions::break_keys::tests::plain_enter_and_other_chords_are_left_to_the_editor ... ok
+test table_actions::break_keys::tests::shift_enter_replaces_a_selection ... ok
+test table_actions::table_format_actions::tests::a_cell_is_drawn_from_its_typed_runs_and_plain_cells_carry_none ... ok
+test table_actions::table_format_actions::tests::a_centred_column_is_drawn_centred_and_its_caret_moves_with_the_text ... ok
+test table_actions::break_keys::tests::shift_enter_inside_a_table_cell_adds_a_soft_break_to_that_cell ... ok
+test scale_surfaces_tests::line_spacing_control_spans_the_full_row_like_the_heading_control ... ok
+test projection_tests::a_windowed_projection_is_a_slice_of_the_full_one ... ok
+test table_actions::table_format_actions::tests::alignment_outside_a_table_is_left_to_the_paragraph_command ... ok
+test table_actions::table_format_actions::tests::centre_on_a_table_caret_centres_only_that_column ... ok
+test dpi_surfaces_tests::every_surface_keeps_its_logical_layout_at_real_scale_factors has been running for over 60 seconds
+test table_actions::table_format_actions::tests::ctrl_b_on_a_cell_range_bolds_every_selected_cell_as_one_undo_step ... ok
+test table_actions::table_format_actions::tests::ctrl_i_inside_one_cell_italicises_only_the_selected_text_of_that_cell ... ok
+test table_actions::table_format_actions::tests::ctrl_b_outside_a_table_or_with_a_collapsed_caret_is_left_to_the_paragraph_command ... ok
+test find_bar_placement_tests::the_find_bar_never_covers_the_toolbar_inspector_or_outline has been running for over 60 seconds
+test table_actions::table_format_actions::tests::font_family_choice_styles_typed_table_runs_and_is_undoable ... ok
+test find_tests::highlights_are_built_only_for_matches_near_the_view has been running for over 60 seconds
+test table_actions::table_format_actions::tests::font_size_choice_styles_typed_table_runs_and_is_undoable ... ok
+test table_actions::table_format_actions::tests::pending_font_family_at_a_table_caret_styles_only_new_text ... ok
+test table_actions::table_format_actions::tests::pending_foreground_color_at_a_table_caret_styles_only_new_text ... ok
+test table_actions::table_format_actions::tests::selected_table_scripts_are_undoable_saved_and_recovery_recorded ... ok
+test table_actions::table_format_actions::tests::typed_column_widths_are_the_drawn_column_geometry ... ok
+test table_actions::table_format_actions::tests::pending_table_script_formats_only_new_text_and_survives_save_undo_and_recovery ... ok
+test table_actions::table_format_actions::tests::strikethrough_action_formats_typed_table_runs_and_is_undoable ... ok
+test table_actions::table_format_actions::tests::the_column_action_aligns_every_column_of_the_active_cell_range ... ok
+test table_editing_tests::tests::deleting_the_last_row_clamps_caret_and_clears_range_only_after_success ... ok
+test table_editing_tests::tests::header_cell_text_uses_the_table_styles_light_colour_on_its_dark_fill ... ok
+test table_editing_tests::tests::deleting_table_via_action_and_command_supports_single_step_undo_redo ... ok
+test table_editing_tests::tests::merging_a_range_extended_up_and_left_starts_at_its_top_left_cell ... ok
+test table_editing_tests::tests::ctrl_alt_shift_backspace_and_full_table_range_delete_remove_table ... ok
+test table_editing_tests::tests::merging_a_single_virtual_cell_reports_unavailable_without_mutation ... ok
+test table_editing_tests::tests::merging_the_selected_cells_reports_it_in_words ... ok
+test table_editing_tests::tests::table_cell_range_clears_after_successful_column_insertion_left ... ok
+test table_editing_tests::tests::table_cell_range_clears_after_successful_column_insertion_right ... ok
+test table_editing_tests::tests::structural_table_actions_report_what_changed_in_words_not_ids ... ok
+test table_editing_tests::tests::table_cell_range_clears_after_successful_row_insertion_above ... ok
+test scale_surfaces_tests::lists_control_is_reachable_by_scrolling_at_double_text_at_1024 ... ok
+test scale_surfaces_tests::toolbar_captions_scale_and_the_row_grows_to_hold_them ... ok
+test table_editing_tests::tests::table_cell_range_clears_after_successful_row_insertion_below ... ok
+test table_editing_tests::tests::table_cell_range_clears_on_page_down_navigation ... ok
+test table_editing_tests::tests::table_cell_range_clears_on_page_up_navigation ... ok
+test table_editing_tests::tests::table_cell_range_clears_on_shift_tab_before_highlight_announcement_and_copy ... ok
+test table_editing_tests::tests::table_cell_range_clears_on_tab_before_highlight_announcement_and_copy ... ok
+test table_editing_tests::tests::table_style_and_option_changes_name_the_style_and_option_in_words ... ok
+test table_editing_tests::tests::table_cell_range_clears_on_text_edit_before_highlight_announcement_and_copy ... ok
+test table_editing_tests::tests::test_docx_export_contains_real_wtbl_and_shading ... ok
+test table_editing_tests::tests::test_insert_table_with_dimensions_creates_table_and_places_caret ... ok
+test table_editing_tests::tests::test_property_zero_text_loss_around_tables ... ok
+test table_editing_tests::tests::test_table_accessibility_semantics ... ok
+test table_editing_tests::tests::test_t4b_writer_table_shortcuts_menu_cell_selection_copy ... ok
+test table_editing_tests::tests::test_table_cell_tab_and_arrow_navigation_in_app ... ok
+test table_editing_tests::tests::test_table_mutations_and_undo_redo_in_app ... ok
+test templates::tests::blank_black_and_landscape_preserve_distinct_page_setups ... ok
+test templates::tests::catalog_ids_select_their_own_names_previews_and_generated_documents ... ok
+test templates::tests::cv_and_newsletter_previews_do_not_promise_absent_columns ... ok
+test templates::tests::newsletter_is_an_ordered_single_column_story_flow ... ok
+test table_editing_tests::tests::test_table_style_and_options_in_inspector ... ok
+test table_editing_tests::tests::the_table_insert_command_is_named_insert_table_without_an_ellipsis ... ok
+test table_editing_tests::tests::the_caret_follows_typed_text_inside_a_table_cell_and_takes_the_cells_colour ... ok
+test table_editing_tests::tests::table_cell_range_clears_on_home_end_and_word_navigation ... ok
+test table_editing_tests::tests::test_typing_latency_in_100x20_table ... ok
+test toolbar_tests::every_toolbar_item_is_a_named_button_in_three_groups ... ok
+test toolbar_tests::format_and_document_buttons_switch_tabs_and_close_the_inspector ... ok
+test toolbar_tests::insert_menu_inserts_a_table_and_opens_the_comment_field ... ok
+test toolbar_tests::insert_menu_offers_page_and_line_breaks_with_their_shortcuts ... ok
+test toolbar_tests::inspector_is_open_by_default_when_docked_and_closed_when_compact ... ok
+test keyboard_flow_tests::template_tests::compact_double_scale_template_navigation_keeps_selected_cards_reachable has been running for over 60 seconds
+test toolbar_tests::export_menu_writes_markdown_and_routes_pdf_and_word ... ok
+test toolbar_tests::markdown_export_is_disabled_for_an_empty_document ... ok
+test toolbar_tests::navigator_menu_check_follows_every_control ... ok
+test keyboard_flow_tests::template_tests::template_catalog_drives_accessible_cards_preview_blocks_and_document_flow has been running for over 60 seconds
+test toolbar_tests::keyboard_moves_through_a_toolbar_menu_and_escape_closes_it ... ok
+test toolbar_tests::outline_follows_edits_while_showing ... ok
+test toolbar_tests::insert_menu_page_and_line_break_rows_run_the_breaks_at_the_caret ... ok
+test toolbar_tests::picture_description_menu_command_reaches_the_dialog_and_keeps_the_empty_state_guard ... ok
+test toolbar_tests::same_table_context_mutation_refreshes_native_and_window_history_menu_state ... ok
+test toolbar_tests::table_insert_size_callback_refreshes_both_menus_without_manual_sync ... ok
+test toolbar_tests::outline_lists_headings_and_a_click_moves_the_caret_there ... ok
+test keyboard_shortcut_tests::new_modals_stay_in_bounds_and_readable_across_scales_and_rtl has been running for over 60 seconds
+test toolbar_tests::table_menu_enablement_tracks_selection_for_native_and_in_window_menus ... ok
+test toolbar_tests::style_and_list_menus_change_the_paragraphs ... ok
+test toolbar_tests::more_menu_runs_undo_redo_file_commands_and_find ... ok
+test toolbar_tests::the_inspector_tab_strip_shows_the_matching_sections ... ok
+test two_up::tests::spread_offset_shifts_odd_pages_right_and_aligns_rows ... ok
+test typing_style::tests::a_pending_color_can_be_reset_to_automatic ... ok
+test typing_style::tests::a_pending_style_belongs_to_its_caret_only ... ok
+test typing_style::tests::a_toggle_starts_from_the_style_at_the_caret_and_flips_each_time ... ok
+test typing_style_tests::a_second_toggle_turns_the_pending_style_back_off ... ok
+test toolbar_tests::text_menu_rows_format_the_selection ... ok
+test typing_style_tests::ctrl_i_at_a_collapsed_caret_italicises_the_text_typed_next ... ok
+test toolbar_tests::table_inspector_delete_row_button_stays_inside_its_reading_edge_padding ... ok
+test typing_style_tests::moving_the_caret_drops_the_pending_style ... ok
+test typography_actions::tests::highlight_and_spacing_and_equation_mutate_document ... ok
+test welcome_guide::tests::first_run_shows_the_guide_once_and_marks_seen_before_any_dismissal ... ok
+test welcome_guide::tests::load_practice_document_guards_dirty_document_before_replacing ... ok
+test welcome_guide::tests::modal_overlays_are_mutually_exclusive ... ok
+test welcome_guide::tests::load_practice_document_replaces_clean_document_with_quick_start ... ok
+test ui_font_tests::chrome_takes_the_interface_face_and_the_page_keeps_the_bundled_face ... ok
+test welcome_guide::tests::welcome_guide_seen_flag_persists_without_erasing_other_settings ... ok
+test welcome_guide::tests::open_initializes_step_modifier_and_close_hides_guide ... ok
+test toolbar_tests::view_menu_toggles_inspector_and_outline_with_check_marks ... ok
+test window_chrome::tests::toast_push_and_dismiss_updates_global_model ... ok
+test welcome_guide::tests::try_actions_dispatch_across_all_seven_writer_surfaces ... ok
+test word_count_dialog::tests::empty_document_reports_zero_counts_and_single_page ... ok
+test windows_platform::tests::windows_opengl_probe_and_alt_guard_execute_safely ... ok
+test word_count_dialog::tests::statistics_count_paragraphs_tables_images_charts_annotations_and_revisions ... ok
+test toolbar_tests::zoom_menu_changes_the_page_zoom ... ok
+test window_chrome::tests::table_format_inspector_uses_text_table_subtab_without_stacking ... ok
+test writer_chrome_tests::contrast_helper_matches_wcag_reference_values ... ok
+test word_count_dialog::tests::open_and_close_callbacks_project_statistics_to_global_state ... ok
+test writer_chrome_tests::status_bar_counts_paragraphs_and_drops_the_offline_prefix ... ok
+test window_chrome::tests::toolbar_menu_shortcut_labels_match_platform_and_never_show_ctrl_alt_on_macos ... ok
+test find_tests::highlights_are_built_only_for_matches_near_the_view ... ok
+test writer_chrome_tests::an_interior_table_gridline_is_drawn_once_and_holds_three_to_one_on_its_fill ... ok
+test writer_chrome_tests::the_caret_keeps_a_gap_before_the_placeholder_glyph ... ok
+test writer_chrome_tests::the_docked_inspector_has_a_divider_from_the_canvas ... ok
+test writer_chrome_tests::an_empty_document_shows_no_reading_time ... ok
+test pointer_hit_test::table_pointer_geometry_tests::press_then_release_near_the_top_edge_keeps_the_pressed_cell has been running for over 60 seconds
+test writer_chrome_tests::the_page_keeps_one_accessible_name_while_the_caret_moves ... ok
+test zoom_tests::zoom_labels_report_physical_size_honestly ... ok
+test writer_chrome_tests::placeholder_meets_contrast_on_the_page_in_every_theme ... ok
+test pointer_hit_test::table_pointer_geometry_tests::typed_table_projection_text_caret_and_hit_follow_rows_across_page_breaks has been running for over 60 seconds
+test writer_chrome_tests::the_document_tab_labels_each_of_its_choice_rows ... ok
+test writer_chrome_tests::the_status_bar_gives_its_text_room_at_double_text_scale ... ok
+test find_bar_placement_tests::the_find_bar_never_covers_the_toolbar_inspector_or_outline ... ok
+test zoom_tests::rendered_zoom_label_and_info_row_keyboard_behaviour ... ok
+test projection::render_text::shaped_raster_tests::wrapped_cell_text_reports_a_visible_error_when_its_row_is_too_short has been running for over 60 seconds
+test projection_tests::a_keystroke_in_a_long_document_projects_only_the_visible_pages has been running for over 60 seconds
+test projection_tests::rows_built_for_a_view_do_not_grow_with_the_document has been running for over 60 seconds
+test scale_surfaces_tests::inspector_tab_strip_keeps_clear_of_the_toolbar_divider ... ok
+test projection_tests::scrolling_far_moves_the_window_and_the_selection_leaves_it has been running for over 60 seconds
+test zoom_tests::fit_actions_track_inspector_and_resize_geometry_without_breaking_text_alignment ... ok
+test keyboard_flow_tests::template_tests::template_catalog_drives_accessible_cards_preview_blocks_and_document_flow ... ok
+test projection_tests::scrolling_far_moves_the_window_and_the_selection_leaves_it ... ok
+test keyboard_flow_tests::template_tests::compact_double_scale_template_navigation_keeps_selected_cards_reachable ... ok
+test text_scale_tests::chrome_fits_every_contract_viewport_and_text_scale ... ok
+test render_text_tests::mixed_direction_styling_tests::mixed_arabic_hebrew_inline_styles_keep_their_paint_and_script_geometry has been running for over 60 seconds
+test render_text_tests::nonempty_table_shape_failure_is_warned_but_empty_softbreak_lines_are_valid has been running for over 60 seconds
+test render_text_tests::positioned_render_runs_follow_shaped_mixed_direction_geometry has been running for over 60 seconds
+test render_text_tests::shaped_tile_cache_returns_identical_tiles_and_never_stale_ones has been running for over 60 seconds
+test render_text_tests::typed_table_geometry_cache_invalidates_on_run_style_only_changes has been running for over 60 seconds
+test render_text_tests::typed_table_rows_grow_for_wrapped_run_metrics_and_keep_asymmetric_heights has been running for over 60 seconds
+test rtl_tests::every_surface_is_the_mirror_image_in_right_to_left has been running for over 60 seconds
+test rtl_tests::template_chooser_mirrors_at_double_scale_and_documented_viewports has been running for over 60 seconds
+test scale_surfaces_tests::dialogs_menus_find_bar_and_palette_fit_at_every_text_scale has been running for over 60 seconds
+test projection_tests::a_keystroke_in_a_long_document_projects_only_the_visible_pages ... ok
+test pointer_hit_test::table_pointer_geometry_tests::press_then_release_near_the_top_edge_keeps_the_pressed_cell ... ok
+test pointer_hit_test::table_pointer_geometry_tests::typed_table_projection_text_caret_and_hit_follow_rows_across_page_breaks ... ok
+test projection::render_text::shaped_raster_tests::wrapped_cell_text_reports_a_visible_error_when_its_row_is_too_short ... ok
+test render_text_tests::mixed_direction_styling_tests::mixed_arabic_hebrew_inline_styles_keep_their_paint_and_script_geometry ... ok
+test render_text_tests::nonempty_table_shape_failure_is_warned_but_empty_softbreak_lines_are_valid ... ok
+test render_text_tests::positioned_render_runs_follow_shaped_mixed_direction_geometry ... ok
+test render_text_tests::shaped_tile_cache_returns_identical_tiles_and_never_stale_ones ... ok
+test render_text_tests::typed_table_geometry_cache_invalidates_on_run_style_only_changes ... ok
+test render_text_tests::typed_table_rows_grow_for_wrapped_run_metrics_and_keep_asymmetric_heights ... ok
+test keyboard_shortcut_tests::new_modals_stay_in_bounds_and_readable_across_scales_and_rtl ... ok
+test projection_tests::rows_built_for_a_view_do_not_grow_with_the_document ... ok
+test rtl_tests::template_chooser_mirrors_at_double_scale_and_documented_viewports ... ok
+test scale_surfaces_tests::dialogs_menus_find_bar_and_palette_fit_at_every_text_scale ... FAILED
+test dpi_surfaces_tests::every_surface_keeps_its_logical_layout_at_real_scale_factors ... ok
+test rtl_tests::every_surface_is_the_mirror_image_in_right_to_left ... FAILED
+
+failures:
+
+---- appearance_tests::menu_check_marks_follow_the_setting_and_state_is_announced_to_assistive_technology stdout ----
+
+thread 'appearance_tests::menu_check_marks_follow_the_setting_and_state_is_announced_to_assistive_technology' (26908) panicked at crates\loom-writer-app\src\appearance_tests.rs:317:5:
+the chosen row is a checked, checkable list item
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- appearance_tests::the_view_menu_works_from_the_keyboard stdout ----
+
+thread 'appearance_tests::the_view_menu_works_from_the_keyboard' (3436) panicked at crates\loom-writer-app\src\appearance_tests.rs:347:22:
+index out of bounds: the len is 8 but the index is 18446744073709551615
+
+---- appearance_tests::the_window_does_not_depend_on_the_native_widget_palette stdout ----
+
+thread 'appearance_tests::the_window_does_not_depend_on_the_native_widget_palette' (39012) panicked at crates\loom-writer-app\src\appearance_tests.rs:492:13:
+assertion `left == right` failed: document under the light theme depends on the widget palette
+  left: 0.101759765625
+ right: 0.0
+
+---- appearance_tests::the_toolbar_view_menu_offers_the_same_choices stdout ----
+
+thread 'appearance_tests::the_toolbar_view_menu_offers_the_same_choices' (12012) panicked at crates\loom-writer-app\src\appearance_tests.rs:155:28:
+no Button named "View"
+
+---- document_formatting::m3_formatting_tests::custom_page_geometry_ui_commits_once_rejects_invalid_and_escape_restores stdout ----
+
+thread 'document_formatting::m3_formatting_tests::custom_page_geometry_ui_commits_once_rejects_invalid_and_escape_restores' (53604) panicked at crates\loom-writer-app\src\m3_formatting_tests.rs:549:5:
+the accepted UI value updates the document geometry
+
+---- dialog_chooser_tests::each_save_changes_button_is_named_by_one_element stdout ----
+
+thread 'dialog_chooser_tests::each_save_changes_button_is_named_by_one_element' (47148) panicked at crates\loom-writer-app\src\dialog_chooser_tests.rs:177:9:
+assertion `left == right` failed: the Save button is named by 2 elements; its label text must not repeat its name
+  left: 2
+ right: 1
+
+---- document_formatting::m3_formatting_tests::invalid_font_size_is_visible_without_document_or_history_changes_and_escape_resets_to_selection stdout ----
+
+thread 'document_formatting::m3_formatting_tests::invalid_font_size_is_visible_without_document_or_history_changes_and_escape_resets_to_selection' (12892) panicked at crates\loom-writer-app\src\m3_formatting_tests.rs:510:5:
+assertion `left == right` failed: the invalid draft reaches the focused font-size field
+  left: "9.5"
+ right: "12.25 pt"
+
+---- document_formatting::m3_formatting_tests::typed_font_size_commits_one_fractional_edit_and_round_trips_with_undo stdout ----
+
+thread 'document_formatting::m3_formatting_tests::typed_font_size_commits_one_fractional_edit_and_round_trips_with_undo' (31912) panicked at crates\loom-writer-app\src\m3_formatting_tests.rs:429:5:
+assertion `left == right` failed: the focused input receives the typed value before acceptance
+  left: "11"
+ right: "12.5 pt"
+
+---- comment_composer_tests::insert_comment_from_the_menu_puts_the_caret_in_the_new_comment_field stdout ----
+
+thread 'comment_composer_tests::insert_comment_from_the_menu_puts_the_caret_in_the_new_comment_field' (28496) panicked at crates\loom-writer-app\src\comment_composer_tests.rs:91:5:
+assertion `left == right` failed: Enter opens the Insert menu
+  left: 0
+ right: 3
+
+---- document_formatting::m3_formatting_tests::foreground_color_input_applies_canonical_color_and_refuses_invalid_text stdout ----
+
+thread 'document_formatting::m3_formatting_tests::foreground_color_input_applies_canonical_color_and_refuses_invalid_text' (27908) panicked at crates\loom-writer-app\src\m3_formatting_tests.rs:376:5:
+assertion `left == right` failed: six-digit input becomes canonical opaque RGBA
+  left: Some("#000000FF")
+ right: Some("#A1B2C3FF")
+
+---- document_formatting::m3_formatting_tests::foreground_color_at_a_collapsed_caret_styles_only_new_text stdout ----
+
+thread 'document_formatting::m3_formatting_tests::foreground_color_at_a_collapsed_caret_styles_only_new_text' (46764) panicked at crates\loom-writer-app\src\m3_formatting_tests.rs:624:5:
+assertion `left == right` failed
+  left: Some("#000000FF")
+ right: Some("#336699FF")
+
+---- comment_composer_tests::insert_comment_with_the_inspector_closed_opens_it_on_the_new_comment_field stdout ----
+
+thread 'comment_composer_tests::insert_comment_with_the_inspector_closed_opens_it_on_the_new_comment_field' (22076) panicked at crates\loom-writer-app\src\comment_composer_tests.rs:91:5:
+assertion `left == right` failed: Enter opens the Insert menu
+  left: 0
+ right: 3
+
+---- comment_composer_tests::the_draft_stays_in_the_field_until_enter_adds_the_comment stdout ----
+
+thread 'comment_composer_tests::the_draft_stays_in_the_field_until_enter_adds_the_comment' (41036) panicked at crates\loom-writer-app\src\comment_composer_tests.rs:91:5:
+assertion `left == right` failed: Enter opens the Insert menu
+  left: 0
+ right: 3
+
+---- find_bar_placement_tests::the_find_bar_sits_at_the_reading_end_of_the_document_area stdout ----
+
+thread 'find_bar_placement_tests::the_find_bar_sits_at_the_reading_end_of_the_document_area' (24248) panicked at crates\loom-writer-app\src\find_bar_placement_tests.rs:125:9:
+the bar sits 8 px under the toolbar
+
+---- keyboard_flow_tests::alt_letters_open_every_menu_and_arrows_walk_them stdout ----
+
+thread 'keyboard_flow_tests::alt_letters_open_every_menu_and_arrows_walk_them' (50944) panicked at crates\loom-writer-app\src\keyboard_flow_tests.rs:295:9:
+assertion `left == right` failed: Alt+f opens File
+  left: -1
+ right: 0
+
+---- keyboard_flow_tests::f10_opens_and_closes_the_first_menu_and_enter_runs_the_row stdout ----
+
+thread 'keyboard_flow_tests::f10_opens_and_closes_the_first_menu_and_enter_runs_the_row' (38336) panicked at crates\loom-writer-app\src\keyboard_flow_tests.rs:353:5:
+assertion `left == right` failed
+  left: -1
+ right: 0
+
+---- keyboard_flow_tests::outline_headings_are_keyboard_reachable_and_escape_closes_the_pane stdout ----
+
+thread 'keyboard_flow_tests::outline_headings_are_keyboard_reachable_and_escape_closes_the_pane' (20784) panicked at crates\loom-writer-app\src\keyboard_flow_tests.rs:896:5:
+Tab never reached "Intro"
+
+---- keyboard_flow_tests::toolbar_is_reachable_in_order_and_every_menu_works_from_the_keyboard stdout ----
+
+thread 'keyboard_flow_tests::toolbar_is_reachable_in_order_and_every_menu_works_from_the_keyboard' (13660) panicked at crates\loom-writer-app\src\keyboard_flow_tests.rs:690:5:
+assertion `left == right` failed
+  left: ["View options", "Zoom 100% (75% of actual size)", "Zoom 100% (75% of actual size)", "Insert", "Insert", "Text", "Text", "Style", "Style", "List"]
+ right: ["View options", "Zoom 100% (75% of actual size)", "Insert", "Text", "Style", "List", "Export", "Format inspector", "Document", "More actions"]
+
+---- keyboard_flow_tests::tab_order_is_logical_named_visible_and_free_of_traps stdout ----
+
+thread 'keyboard_flow_tests::tab_order_is_logical_named_visible_and_free_of_traps' (6100) panicked at crates\loom-writer-app\src\keyboard_flow_tests.rs:931:9:
+stop 0 Paragraph Styles is not on screen: Stop { name: "Paragraph Styles", role: Some(Button), x: 976.0, y: 224.0, w: 0.0, h: 28.0, visible: true }
+
+---- scale_surfaces_tests::inspector_icon_buttons_and_font_stepper_grow_with_text_and_stay_inside_the_window stdout ----
+
+thread 'scale_surfaces_tests::inspector_icon_buttons_and_font_stepper_grow_with_text_and_stay_inside_the_window' (19880) panicked at crates\loom-writer-app\src\scale_surfaces_tests.rs:401:13:
+Indent at 1x ends at 1278 inside a 1280 px window
+
+---- scale_surfaces_tests::dialogs_menus_find_bar_and_palette_fit_at_every_text_scale stdout ----
+
+thread 'scale_surfaces_tests::dialogs_menus_find_bar_and_palette_fit_at_every_text_scale' (46076) panicked at crates\loom-writer-app\src\scale_surfaces_tests.rs:120:13:
+inspector at 2x: ("Smaller", 428.0, 444.0, 64.0, 64.0) and ("Bold", 428.0, 506.0, 64.0, 64.0) overlap
+
+---- rtl_tests::every_surface_is_the_mirror_image_in_right_to_left stdout ----
+
+thread 'rtl_tests::every_surface_is_the_mirror_image_in_right_to_left' (49540) panicked at crates\loom-writer-app\src\rtl_tests.rs:79:5:
+none 1280 x1:
+  "Left" at x=976 w=46 y=530 should be at x=258 in RTL, found 272
+  "Center" at x=1024 w=63 y=530 should be at x=193 in RTL, found 207
+  "Right" at x=1089 w=54 y=530 should be at x=137 in RTL, found 151
+  "Justify" at x=1145 w=63 y=530 should be at x=72 in RTL, found 86
+  "Outdent" at x=1212 w=32 y=530 should be at x=36 in RTL, found 50
+  "Indent" at x=1246 w=32 y=530 should be at x=2 in RTL, found 16
+  "Font size" at x=1010 w=205 y=363 should be at x=65 in RTL, found 50
+  "Custom line spacing" at x=976 w=81 y=627 should be at x=223 in RTL, found 212
+  "Space before paragraph" at x=1070 w=81 y=627 should be at x=129 in RTL, found 114
+  "Space after paragraph" at x=1168 w=81 y=627 should be at x=31 in RTL, found 16
+local-menu-0 1280 x1:
+  "Left" at x=976 w=46 y=530 should be at x=258 in RTL, found 272
+  "Center" at x=1024 w=63 y=530 should be at x=193 in RTL, found 207
+  "Right" at x=1089 w=54 y=530 should be at x=137 in RTL, found 151
+  "Justify" at x=1145 w=63 y=530 should be at x=72 in RTL, found 86
+  "Outdent" at x=1212 w=32 y=530 should be at x=36 in RTL, found 50
+  "Indent" at x=1246 w=32 y=530 should be at x=2 in RTL, found 16
+  "Font size" at x=1010 w=205 y=363 should be at x=65 in RTL, found 50
+  "Custom line spacing" at x=976 w=81 y=627 should be at x=223 in RTL, found 212
+  "Space before paragraph" at x=1070 w=81 y=627 should be at x=129 in RTL, found 114
+  "Space after paragraph" at x=1168 w=81 y=627 should be at x=31 in RTL, found 16
+local-menu-2 1280 x1:
+  "Left" at x=976 w=46 y=530 should be at x=258 in RTL, found 272
+  "Center" at x=1024 w=63 y=530 should be at x=193 in RTL, found 207
+  "Right" at x=1089 w=54 y=530 should be at x=137 in RTL, found 151
+  "Justify" at x=1145 w=63 y=530 should be at x=72 in RTL, found 86
+  "Outdent" at x=1212 w=32 y=530 should be at x=36 in RTL, found 50
+  "Indent" at x=1246 w=32 y=530 should be at x=2 in RTL, found 16
+  "Font size" at x=1010 w=205 y=363 should be at x=65 in RTL, found 50
+  "Custom line spacing" at x=976 w=81 y=627 should be at x=223 in RTL, found 212
+  "Space before paragraph" at x=1070 w=81 y=627 should be at x=129 in RTL, found 114
+  "Space after paragraph" at x=1168 w=81 y=627 should be at x=31 in RTL, found 16
+save-changes 1280 x1:
+  "Left" at x=976 w=46 y=530 should be at x=258 in RTL, found 272
+  "Center" at x=1024 w=63 y=530 should be at x=193 in RTL, found 207
+  "Right" at x=1089 w=54 y=530 should be at x=137 in RTL, found 151
+  "Justify" at x=1145 w=63 y=530 should be at x=72 in RTL, found 86
+  "Outdent" at x=1212 w=32 y=530 should be at x=36 in RTL, found 50
+  "Indent" at x=1246 w=32 y=530 should be at x=2 in RTL, found 16
+  "Font size" at x=1010 w=205 y=363 should be at x=65 in RTL, found 50
+  "Custom line spacing" at x=976 w=81 y=627 should be at x=223 in RTL, found 212
+  "Space before paragraph" at x=1070 w=81 y=627 should be at x=129 in RTL, found 114
+  "Space after paragraph" at x=1168 w=81 y=627 should be at x=31 in RTL, found 16
+save-changes-closing 1280 x1:
+  "Left" at x=976 w=46 y=530 should be at x=258 in RTL, found 272
+  "Center" at x=1024 w=63 y=530 should be at x=193 in RTL, found 207
+  "Right" at x=1089 w=54 y=530 should be at x=137 in RTL, found 151
+  "Justify" at x=1145 w=63 y=530 should be at x=72 in RTL, found 86
+  "Outdent" at x=1212 w=32 y=530 should be at x=36 in RTL, found 50
+  "Indent" at x=1246 w=32 y=530 should be at x=2 in RTL, found 16
+  "Font size" at x=1010 w=205 y=363 should be at x=65 in RTL, found 50
+  "Custom line spacing" at x=976 w=81 y=627 should be at x=223 in RTL, found 212
+  "Space before paragraph" at x=1070 w=81 y=627 should be at x=129 in RTL, found 114
+  "Space after paragraph" at x=1168 w=81 y=627 should be at x=31 in RTL, found 16
+templates 1280 x1:
+  "Left" at x=976 w=46 y=530 should be at x=258 in RTL, found 272
+  "Center" at x=1024 w=63 y=530 should be at x=193 in RTL, found 207
+  "Right" at x=1089 w=54 y=530 should be at x=137 in RTL, found 151
+  "Justify" at x=1145 w=63 y=530 should be at x=72 in RTL, found 86
+  "Outdent" at x=1212 w=32 y=530 should be at x=36 in RTL, found 50
+  "Indent" at x=1246 w=32 y=530 should be at x=2 in RTL, found 16
+  "Font size" at x=1010 w=205 y=363 should be at x=65 in RTL, found 50
+  "Custom line spacing" at x=976 w=81 y=627 should be at x=223 in RTL, found 212
+  "Space before paragraph" at x=1070 w=81 y=627 should be at x=129 in RTL, found 114
+  "Space after paragraph" at x=1168 w=81 y=627 should be at x=31 in RTL, found 16
+palette 1280 x1:
+  "Left" at x=976 w=46 y=530 should be at x=258 in RTL, found 272
+  "Center" at x=1024 w=63 y=530 should be at x=193 in RTL, found 207
+  "Right" at x=1089 w=54 y=530 should be at x=137 in RTL, found 151
+  "Justify" at x=1145 w=63 y=530 should be at x=72 in RTL, found 86
+  "Outdent" at x=1212 w=32 y=530 should be at x=36 in RTL, found 50
+  "Indent" at x=1246 w=32 y=530 should be at x=2 in RTL, found 16
+  "Font size" at x=1010 w=205 y=363 should be at x=65 in RTL, found 50
+  "Custom line spacing" at x=976 w=81 y=627 should be at x=223 in RTL, found 212
+  "Space before paragraph" at x=1070 w=81 y=627 should be at x=129 in RTL, found 114
+  "Space after paragraph" at x=1168 w=81 y=627 should be at x=31 in RTL, found 16
+find 1280 x1:
+  "Left" at x=976 w=46 y=530 should be at x=258 in RTL, found 272
+  "Center" at x=1024 w=63 y=530 should be at x=193 in RTL, found 207
+  "Right" at x=1089 w=54 y=530 should be at x=137 in RTL, found 151
+  "Justify" at x=1145 w=63 y=530 should be at x=72 in RTL, found 86
+  "Outdent" at x=1212 w=32 y=530 should be at x=36 in RTL, found 50
+  "Indent" at x=1246 w=32 y=530 should be at x=2 in RTL, found 16
+  "Font size" at x=1010 w=205 y=363 should be at x=65 in RTL, found 50
+  "Custom line spacing" at x=976 w=81 y=627 should be at x=223 in RTL, found 212
+  "Space before paragraph" at x=1070 w=81 y=627 should be at x=129 in RTL, found 114
+  "Space after paragraph" at x=1168 w=81 y=627 should be at x=31 in RTL, found 16
+find-replace 1280 x1:
+  "Left" at x=976 w=46 y=530 should be at x=258 in RTL, found 272
+  "Center" at x=1024 w=63 y=530 should be at x=193 in RTL, found 207
+  "Right" at x=1089 w=54 y=530 should be at x=137 in RTL, found 151
+  "Justify" at x=1145 w=63 y=530 should be at x=72 in RTL, found 86
+  "Outdent" at x=1212 w=32 y=530 should be at x=36 in RTL, found 50
+  "Indent" at x=1246 w=32 y=530 should be at x=2 in RTL, found 16
+  "Font size" at x=1010 w=205 y=363 should be at x=65 in RTL, found 50
+  "Custom line spacing" at x=976 w=81 y=627 should be at x=223 in RTL, found 212
+  "Space before paragraph" at x=1070 w=81 y=627 should be at x=129 in RTL, found 114
+  "Space after paragraph" at x=1168 w=81 y=627 should be at x=31 in RTL, found 16
+inspector 1024 x1:
+  "Font size" at x=714 w=245 y=363 should be at x=65 in RTL, found 50
+  "Custom line spacing" at x=680 w=94 y=627 should be at x=250 in RTL, found 239
+  "Space before paragraph" at x=787 w=94 y=627 should be at x=142 in RTL, found 127
+  "Space after paragraph" at x=899 w=94 y=627 should be at x=31 in RTL, found 16
+inspector 1024 x1.5:
+  "Font size" at x=604 w=334 y=410 should be at x=86 in RTL, found 66
+inspector 1280 x1:
+  "Left" at x=976 w=46 y=530 should be at x=258 in RTL, found 272
+  "Center" at x=1024 w=63 y=530 should be at x=193 in RTL, found 207
+  "Right" at x=1089 w=54 y=530 should be at x=137 in RTL, found 151
+  "Justify" at x=1145 w=63 y=530 should be at x=72 in RTL, found 86
+  "Outdent" at x=1212 w=32 y=530 should be at x=36 in RTL, found 50
+  "Indent" at x=1246 w=32 y=530 should be at x=2 in RTL, found 16
+  "Font size" at x=1010 w=205 y=363 should be at x=65 in RTL, found 50
+  "Custom line spacing" at x=976 w=81 y=627 should be at x=223 in RTL, found 212
+  "Space before paragraph" at x=1070 w=81 y=627 should be at x=129 in RTL, found 114
+  "Space after paragraph" at x=1168 w=81 y=627 should be at x=31 in RTL, found 16
+inspector 1280 x1.5:
+  "Font size" at x=860 w=334 y=410 should be at x=86 in RTL, found 66
+  "Custom line spacing" at x=810 w=132 y=734 should be at x=338 in RTL, found 324
+  "Space before paragraph" at x=958 w=132 y=734 should be at x=190 in RTL, found 170
+  "Space after paragraph" at x=1112 w=132 y=734 should be at x=36 in RTL, found 16
+navigator 1280 x1:
+  "Left" at x=976 w=46 y=530 should be at x=258 in RTL, found 272
+  "Center" at x=1024 w=63 y=530 should be at x=193 in RTL, found 207
+  "Right" at x=1089 w=54 y=530 should be at x=137 in RTL, found 151
+  "Justify" at x=1145 w=63 y=530 should be at x=72 in RTL, found 86
+  "Outdent" at x=1212 w=32 y=530 should be at x=36 in RTL, found 50
+  "Indent" at x=1246 w=32 y=530 should be at x=2 in RTL, found 16
+  "Font size" at x=1010 w=205 y=363 should be at x=65 in RTL, found 50
+  "Custom line spacing" at x=976 w=81 y=627 should be at x=223 in RTL, found 212
+  "Space before paragraph" at x=1070 w=81 y=627 should be at x=129 in RTL, found 114
+  "Space after paragraph" at x=1168 w=81 y=627 should be at x=31 in RTL, found 16
+menu-View options 1280 x1:
+  "Left" at x=976 w=46 y=530 should be at x=258 in RTL, found 272
+  "Center" at x=1024 w=63 y=530 should be at x=193 in RTL, found 207
+  "Right" at x=1089 w=54 y=530 should be at x=137 in RTL, found 151
+  "Justify" at x=1145 w=63 y=530 should be at x=72 in RTL, found 86
+  "Outdent" at x=1212 w=32 y=530 should be at x=36 in RTL, found 50
+  "Indent" at x=1246 w=32 y=530 should be at x=2 in RTL, found 16
+  "Font size" at x=1010 w=205 y=363 should be at x=65 in RTL, found 50
+  "Custom line spacing" at x=976 w=81 y=627 should be at x=223 in RTL, found 212
+  "Space before paragraph" at x=1070 w=81 y=627 should be at x=129 in RTL, found 114
+  "Space after paragraph" at x=1168 w=81 y=627 should be at x=31 in RTL, found 16
+menu-Zoom 100% (75% of actual size) 1280 x1:
+  "Left" at x=976 w=46 y=530 should be at x=258 in RTL, found 272
+  "Center" at x=1024 w=63 y=530 should be at x=193 in RTL, found 207
+  "Right" at x=1089 w=54 y=530 should be at x=137 in RTL, found 151
+  "Justify" at x=1145 w=63 y=530 should be at x=72 in RTL, found 86
+  "Outdent" at x=1212 w=32 y=530 should be at x=36 in RTL, found 50
+  "Indent" at x=1246 w=32 y=530 should be at x=2 in RTL, found 16
+  "Font size" at x=1010 w=205 y=363 should be at x=65 in RTL, found 50
+  "Custom line spacing" at x=976 w=81 y=627 should be at x=223 in RTL, found 212
+  "Space before paragraph" at x=1070 w=81 y=627 should be at x=129 in RTL, found 114
+  "Space after paragraph" at x=1168 w=81 y=627 should be at x=31 in RTL, found 16
+menu-Insert 1280 x1:
+  "Left" at x=976 w=46 y=530 should be at x=258 in RTL, found 272
+  "Center" at x=1024 w=63 y=530 should be at x=193 in RTL, found 207
+  "Right" at x=1089 w=54 y=530 should be at x=137 in RTL, found 151
+  "Justify" at x=1145 w=63 y=530 should be at x=72 in RTL, found 86
+  "Outdent" at x=1212 w=32 y=530 should be at x=36 in RTL, found 50
+  "Indent" at x=1246 w=32 y=530 should be at x=2 in RTL, found 16
+  "Font size" at x=1010 w=205 y=363 should be at x=65 in RTL, found 50
+  "Custom line spacing" at x=976 w=81 y=627 should be at x=223 in RTL, found 212
+  "Space before paragraph" at x=1070 w=81 y=627 should be at x=129 in RTL, found 114
+  "Space after paragraph" at x=1168 w=81 y=627 should be at x=31 in RTL, found 16
+menu-Export 1280 x1:
+  "Left" at x=976 w=46 y=530 should be at x=258 in RTL, found 272
+  "Center" at x=1024 w=63 y=530 should be at x=193 in RTL, found 207
+  "Right" at x=1089 w=54 y=530 should be at x=137 in RTL, found 151
+  "Justify" at x=1145 w=63 y=530 should be at x=72 in RTL, found 86
+  "Outdent" at x=1212 w=32 y=530 should be at x=36 in RTL, found 50
+  "Indent" at x=1246 w=32 y=530 should be at x=2 in RTL, found 16
+  "Font size" at x=1010 w=205 y=363 should be at x=65 in RTL, found 50
+  "Custom line spacing" at x=976 w=81 y=627 should be at x=223 in RTL, found 212
+  "Space before paragraph" at x=1070 w=81 y=627 should be at x=129 in RTL, found 114
+  "Space after paragraph" at x=1168 w=81 y=627 should be at x=31 in RTL, found 16
+menu-More actions 1280 x1:
+  "Left" at x=976 w=46 y=530 should be at x=258 in RTL, found 272
+  "Center" at x=1024 w=63 y=530 should be at x=193 in RTL, found 207
+  "Right" at x=1089 w=54 y=530 should be at x=137 in RTL, found 151
+  "Justify" at x=1145 w=63 y=530 should be at x=72 in RTL, found 86
+  "Outdent" at x=1212 w=32 y=530 should be at x=36 in RTL, found 50
+  "Indent" at x=1246 w=32 y=530 should be at x=2 in RTL, found 16
+  "Font size" at x=1010 w=205 y=363 should be at x=65 in RTL, found 50
+  "Custom line spacing" at x=976 w=81 y=627 should be at x=223 in RTL, found 212
+  "Space before paragraph" at x=1070 w=81 y=627 should be at x=129 in RTL, found 114
+  "Space after paragraph" at x=1168 w=81 y=627 should be at x=31 in RTL, found 16
+
+
+failures:
+    appearance_tests::menu_check_marks_follow_the_setting_and_state_is_announced_to_assistive_technology
+    appearance_tests::the_toolbar_view_menu_offers_the_same_choices
+    appearance_tests::the_view_menu_works_from_the_keyboard
+    appearance_tests::the_window_does_not_depend_on_the_native_widget_palette
+    comment_composer_tests::insert_comment_from_the_menu_puts_the_caret_in_the_new_comment_field
+    comment_composer_tests::insert_comment_with_the_inspector_closed_opens_it_on_the_new_comment_field
+    comment_composer_tests::the_draft_stays_in_the_field_until_enter_adds_the_comment
+    dialog_chooser_tests::each_save_changes_button_is_named_by_one_element
+    document_formatting::m3_formatting_tests::custom_page_geometry_ui_commits_once_rejects_invalid_and_escape_restores
+    document_formatting::m3_formatting_tests::foreground_color_at_a_collapsed_caret_styles_only_new_text
+    document_formatting::m3_formatting_tests::foreground_color_input_applies_canonical_color_and_refuses_invalid_text
+    document_formatting::m3_formatting_tests::invalid_font_size_is_visible_without_document_or_history_changes_and_escape_resets_to_selection
+    document_formatting::m3_formatting_tests::typed_font_size_commits_one_fractional_edit_and_round_trips_with_undo
+    find_bar_placement_tests::the_find_bar_sits_at_the_reading_end_of_the_document_area
+    keyboard_flow_tests::alt_letters_open_every_menu_and_arrows_walk_them
+    keyboard_flow_tests::f10_opens_and_closes_the_first_menu_and_enter_runs_the_row
+    keyboard_flow_tests::outline_headings_are_keyboard_reachable_and_escape_closes_the_pane
+    keyboard_flow_tests::tab_order_is_logical_named_visible_and_free_of_traps
+    keyboard_flow_tests::toolbar_is_reachable_in_order_and_every_menu_works_from_the_keyboard
+    rtl_tests::every_surface_is_the_mirror_image_in_right_to_left
+    scale_surfaces_tests::dialogs_menus_find_bar_and_palette_fit_at_every_text_scale
+    scale_surfaces_tests::inspector_icon_buttons_and_font_stepper_grow_with_text_and_stay_inside_the_window
+
+test result: FAILED. 767 passed; 22 failed; 2 ignored; 0 measured; 0 filtered out; finished in 628.70s
+
+error: test failed, to rerun pass `-p loom-writer-app --bin loom-writer`
+     Running unittests src\main.rs (target\debug\build\loom-writer-cli/0a9a183482f0045e\out\loom_writer_cli-0a9a183482f0045e.exe)
+
+running 4 tests
+test tests::help_flags_print_full_usage_to_stdout_with_exit_zero ... ok
+test tests::import_docx_prints_unsupported_warnings_to_stderr ... ok
+test tests::merged_table_cells_survive_import_docx_and_export_md_round_trip ... ok
+test tests::create_validate_export_pdf_export_docx_and_import_docx_round_trip ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running unittests src\lib.rs (target\debug\build\loom-writer-core/0bd7dc89b0aa06f8\out\loom_writer_core-0bd7dc89b0aa06f8.exe)
+
+running 653 tests
+test alignment_start_tests::a_new_paragraph_starts_with_the_start_alignment ... ok
+test alignment_start_tests::a_saved_left_loads_as_an_explicit_left_even_for_right_to_left_text ... ok
+test alignment_start_tests::a_block_saved_without_any_alignment_keeps_its_old_left_meaning ... ok
+test charts::tests::writer_scatter_ooxml_rejects_non_numeric_x_values ... ok
+test alignment_start_tests::start_is_saved_as_start_and_loads_back_as_start ... ok
+test charts::tests::writer_scatter_ooxml_uses_numeric_x_y_values_and_axis_bounds ... ok
+test charts::tests::test_paste_sheets_chart_into_writer ... ok
+test charts::tests::test_insert_and_retrieve_chart_block ... ok
+test comments::table_input_tests::enter_in_a_cell_does_not_split_the_row ... ok
+test charts::object_text_tests::a_document_saved_with_the_json_in_the_text_still_opens_as_a_chart ... ok
+test charts::object_text_tests::the_chart_json_is_not_in_the_editor_text_find_or_word_count ... ok
+test comments::table_input_tests::pasting_lines_into_a_cell_joins_them_into_that_cell ... ok
+test comments::table_input_tests::a_pipe_typed_into_a_cell_stays_in_the_cell ... ok
+test comments::table_input_tests::typing_pipes_outside_a_table_is_left_alone ... ok
+test comments::tests::add_thread_anchors_and_generates_unique_ids ... ok
+test comments::tests::add_thread_rejects_empty_body_unknown_block_bad_range ... ok
+test charts::object_text_tests::a_chart_reads_as_its_title_in_markdown_and_html_and_survives_save_and_reopen ... ok
+test comments::tests::comment_anchor_uses_utf8_bytes_and_survives_paragraph_split_and_merge ... ok
+test comments::tests::deleting_a_repeat_before_the_commented_word_keeps_the_anchor_on_its_word ... ok
+test comments::tests::inserting_a_repeat_of_the_commented_word_before_it_moves_the_anchor ... ok
+test comments::tests::deleting_the_whole_commented_text_orphans_but_keeps_the_thread_manageable ... ok
+test comments::tests::insertion_at_the_end_does_not_extend_and_inside_does ... ok
+test comments::tests::comments_round_trip_through_content_json ... ok
+test comments::tests::legacy_content_without_comments_loads_empty ... ok
+test comments::tests::native_editor_deletion_uses_the_caret_to_place_the_change ... ok
+test comments::tests::native_editor_insertion_uses_the_caret_to_place_the_change ... ok
+test comments::tests::resolve_and_delete_find_by_id ... ok
+test comments::tests::threads_on_deleted_blocks_are_not_live ... ok
+test comments::tests::typing_before_emoji_and_combining_marks_keeps_valid_boundaries ... ok
+test comments::tests::insertion_before_comment_keeps_the_comment_on_the_same_words ... ok
+test alignment_start_tests::an_arabic_start_paragraph_exports_as_right_justified_in_docx ... ok
+test comments::tests::splitting_inside_the_comment_keeps_its_start_block_part ... ok
+test direction_tests::formats_one_and_two_default_missing_direction_to_auto ... ok
+test direction_tests::future_content_format_is_rejected ... ok
+test direction_tests::cloned_document_snapshot_retains_direction ... ok
+test comments::tests::partial_anchor_deletion_shrinks_and_complete_deletion_is_orphaned ... ok
+test direction_tests::split_copies_direction_and_merge_keeps_the_first_paragraph_direction ... ok
+test direction_tests::unknown_paragraph_direction_is_rejected_without_guessing ... ok
+test direction_tests::current_format_round_trips_paragraph_direction_and_logical_alignment ... ok
+test docx::gate_fixes_tests::docx_unsafe_hyperlink_scheme_flattens_without_failing_import ... ok
+test docx::gate_fixes_tests::explicit_zero_ilvl_is_not_overridden_by_style_suffix ... ok
+test docx::footnotes_tests::docx_import_reports_endnotes_but_not_supported_footnotes_as_lost ... ok
+test docx::gate_fixes_tests::pages_font_name_suffixes_model_bold_and_italic ... ok
+test docx::gate_fixes_tests::docx_hyperlinks_import_export_and_round_trip ... ok
+test docx::gate_fixes_tests::pages_list_bullet_2_with_direct_ilvl_zero_imports_level_one ... ok
+test docx::gate_fixes_tests::python_docx_style_linked_bullets_import_their_nesting_level ... ok
+test docx::gate_fixes_tests::docx_hyperlink_export_deduplicates_relationships ... ok
+test caret_move::rtl_caret_tests::a_hebrew_hit_inside_a_paragraph_is_relative_to_the_line_start ... ok
+test docx::gate_fixes_tests::nested_lists_export_their_ilvl_and_round_trip_levels ... ok
+test caret_move::rtl_caret_tests::a_pointer_on_the_left_of_hebrew_text_lands_on_the_glyph_drawn_there ... ok
+test caret_move::rtl_caret_tests::the_caret_at_the_start_of_a_hebrew_line_sits_at_its_right_edge ... ok
+test caret_move::rtl_caret_tests::selecting_the_first_hebrew_letter_highlights_the_glyph_drawn_on_the_right ... ok
+test caret_move::rtl_caret_tests::left_and_right_move_through_hebrew_in_the_order_it_is_drawn ... ok
+test caret_move::rtl_caret_tests::left_to_right_text_is_left_to_the_input_so_its_moves_do_not_change ... ok
+test alignment_start_tests::an_arabic_paragraph_with_start_is_flush_right_to_the_column_edge ... ok
+test alignment_start_tests::a_paragraph_that_starts_with_a_space_takes_its_direction_from_its_first_letter ... ok
+test caret_move::tests::up_on_the_first_line_and_down_on_the_last_go_to_the_ends ... ok
+test docx::footnotes_tests::docx_footnotes_export_import_in_document_order_with_utf8_and_table_anchors ... ok
+test alignment_start_tests::an_arabic_paragraph_with_explicit_left_is_flush_left ... ok
+test alignment_start_tests::an_english_paragraph_with_start_stays_flush_left ... ok
+test comments::table_layout_tests::what_follows_a_table_starts_below_the_rows_the_page_draws ... ok
+test caret_move::rtl_caret_tests::a_selection_across_a_right_to_left_run_highlights_each_drawn_piece_without_overlap ... ok
+test caret_move::tests::vertical_moves_follow_the_alignment_of_the_target_line ... ok
+test charts::object_text_tests::typing_in_another_paragraph_keeps_the_chart_and_the_chart_line_is_200_points_tall ... ok
+test caret_move::tests::tables_are_stepped_over ... ok
+test caret_move::tests::the_goal_column_persists_across_lines_of_different_length ... ok
+test docx::hostile_import_tests::default_namespace_document_imports ... ok
+test docx::hostile_import_tests::dropped_structure_revisions_import_with_inspector_disclosure ... ok
+test docx::hostile_import_tests::hostile_grid_span_is_rejected_before_allocation ... ok
+test docx::hostile_import_tests::malformed_revision_attributes_still_error_cleanly ... ok
+test docx::hostile_import_tests::inserted_table_row_and_numbering_markers_import ... ok
+test docx::footnotes_tests::docx_footnote_import_rejects_duplicate_definitions_and_oversized_bodies ... ok
+test docx::header_footer::tests::absent_header_footer_parts_import_as_defaults ... ok
+test docx::hostile_import_tests::renamed_namespace_prefixes_import_identically ... ok
+test docx::hostile_import_tests::libreoffice_rprchange_without_previous_rpr_imports_as_empty_before ... ok
+test docx::hostile_import_tests::vml_textbox_story_text_imports_instead_of_rejecting ... ok
+test docx::footnotes_tests::docx_footnote_import_rejects_dangling_duplicate_and_malformed_references ... ok
+test docx::hostile_import_tests::tracked_moves_import_as_deletion_and_insertion ... ok
+test docx::import::namespace::tests::default_namespace_gains_the_canonical_prefix ... ok
+test docx::import::namespace::tests::depth_bound_short_circuits_on_deep_nesting ... ok
+test docx::header_footer::tests::imported_header_line_breaks_are_rejected_instead_of_becoming_multiline_text ... ok
+test docx::inline_styles_tests::commented_inline_property_does_not_create_a_style_run ... ok
+test docx::import::namespace::tests::rejects_malformed_attribute_without_looping ... ok
+test docx::inline_styles_tests::imported_superscript_and_subscript_vertical_alignment_are_preserved ... ok
+test docx::import::namespace::tests::renames_prefixes_by_uri_and_leaves_decoys_text_and_comments_alone ... ok
+test docx::header_footer::tests::false_on_off_properties_do_not_enable_first_or_even_pages ... ok
+test caret_move::tests::home_goes_to_the_start_of_the_visible_line ... ok
+test docx::import::namespace::tests::relocates_shadowed_canonical_prefix_and_dedups_alias_declarations ... ok
+test docx::import::table::tests::paragraph_format_revisions_in_table_cells_fail_closed ... ok
+test docx::header_footer::tests::importing_header_footer_below_minimum_margin_widens_the_margin ... ok
+test caret_move::tests::end_on_a_wrapped_line_stops_at_that_lines_end_not_the_paragraphs ... ok
+test docx::inline_styles_tests::invalid_color_diagnostics_stay_concise_for_oversized_metadata ... ok
+test docx::inline_styles_tests::malformed_table_cell_color_is_reported_instead_of_dropped ... ok
+test docx::inline_styles_tests::malformed_docx_color_is_reported_instead_of_dropped ... ok
+test caret_move::tests::down_from_a_wrapped_heading_lands_on_its_second_visible_line ... ok
+test docx::inline_styles_tests::inline_attributes_accept_xml_whitespace_quotes_and_order ... ok
+test docx::inline_styles_tests::malformed_opening_attribute_fragment_fails_closed ... ok
+test docx::inline_styles_tests::malformed_duplicate_attribute_returns_clear_import_error ... ok
+test docx::header_footer::tests::word_header_paragraph_style_and_run_properties_import_their_text ... ok
+test docx::inline_styles_tests::malformed_or_translucent_colors_fail_export_without_changing_the_source ... ok
+test docx::inline_styles_tests::inline_property_tags_are_exact_and_attributes_do_not_leak_from_siblings ... ok
+test docx::header_footer::tests::multiple_docx_sections_collapse_to_the_last_when_the_model_has_one_header_footer_config ... ok
+test docx::inline_styles_tests::automatic_color_round_trips_and_unstyled_runs_stay_unstyled ... ok
+test docx::inline_styles_tests::relationship_tag_slice_respects_quoted_greater_than ... ok
+test docx::inline_styles_tests::explicit_default_size_overrides_heading_size_in_export ... ok
+test docx::header_footer::tests::large_settings_and_relationships_parts_import ... ok
+test docx::header_footer::tests::unsupported_header_footer_fields_keep_their_displayed_text ... ok
+test docx::header_footer::tests::exported_parts_and_fields_round_trip_canonical_settings ... ok
+test docx::revision_tests::docx_revision_import_installs_validated_paragraph_formats_atomically ... ok
+test docx::hostile_import_tests::tracked_changes_with_word_date_attributes_import ... ok
+test docx::revision_tests::overlapping_insertions_are_rejected_before_docx_output ... ok
+test docx::revision_tests::repeated_paragraph_format_revisions_fail_closed_for_one_ppr_change_limit ... ok
+test docx::inline_styles_tests::literal_entity_looking_font_family_round_trips_without_double_unescape ... ok
+test docx::header_footer::tests::even_and_odd_headers_import_the_default_variant_with_a_warning ... ok
+test docx::table_run_tests::merged_table_cells_import_grid_span_and_v_merge ... ok
+test docx::revision_tests::paragraph_mark_deletion_round_trips_and_collapses_the_imported_paragraphs ... ok
+test docx::revision_tests::cross_paragraph_deletion_round_trips_text_around_its_paragraph_mark ... ok
+test docx::revision_tests::tracked_paragraph_format_revisions_inside_tables_fail_closed ... ok
+test docx::table_run_tests::cell_horizontal_alignment_override_exports_as_paragraph_justification ... ok
+test docx::revision_tests::inline_and_paragraph_format_revisions_keep_separate_ooxml_properties ... ok
+test docx::revision_tests::cross_paragraph_formatting_round_trips_payload_styles_and_boundary ... ok
+test docx::inline_styles_tests::opaque_rgb_colors_survive_export_and_import ... ok
+test docx::revision_tests::cross_paragraph_text_revisions_round_trip_without_losing_deleted_payload ... ok
+test docx::revision_tests::paragraph_property_import_separates_live_and_previous_ppr_and_rejects_bad_changes ... ok
+test docx::table_run_tests::typed_table_import_keeps_run_styles_offsets_breaks_and_header_cells ... ok
+test docx::table_run_tests::typed_table_run_colors_are_validated_before_export_without_mutating_source ... ok
+test docx::revision_tests::paragraph_heading_and_empty_paragraph_format_revisions_round_trip ... ok
+test docx::revision_tests::table_cell_text_revision_round_trips_in_its_cell ... ok
+test docx::revision_tests::paragraph_mark_only_insertion_round_trips_as_a_ppr_revision ... ok
+test docx::revision_tests::paragraph_mark_deletion_keeps_hyperlinks_on_both_sides ... ok
+test docx::table_run_tests::typed_table_runs_export_default_foreground_as_automatic_color ... ok
+test docx::tests::a_complex_script_bold_tag_alone_does_not_make_latin_text_bold ... ok
+test docx::tests::a_soft_break_inside_a_table_cell_is_a_line_break_in_the_docx ... ok
+test docx::list_marker_tests::docx_preserves_default_list_markers_and_nested_mixed_numbered_runs ... ok
+test docx::tests::block_level_revision_wrappers_are_rejected_instead_of_flattened ... ok
+test docx::tests::a_chosen_family_is_written_for_every_script_slot_and_reads_back ... ok
+test docx::table_run_tests::typed_table_runs_export_strike_scripts_font_color_and_size ... ok
+test docx::tests::comments_are_anchored_and_resolved_state_is_kept ... ok
+test docx::tests::custom_page_geometry_exports_exact_twips ... ok
+test docx::list_marker_tests::round_trip_preserves_all_list_marker_styles_levels_and_restarts ... ok
+test docx::inline_styles_tests::nested_chart_relation_ignores_foreign_prefix_decoy ... ok
+test docx::table_run_tests::complex_script_axes_in_table_cells_import_export_and_round_trip ... ok
+test docx::header_footer::tests::first_page_content_and_external_relationships_degrade_instead_of_rejecting ... ok
+test docx::tests::alignment_lists_and_numbering_restart ... ok
+test docx::revision_tests::custom_author_property_preserves_future_author_and_is_validated ... ok
+test docx::tests::docx_import_resolves_bullet_and_decimal_lists_from_numbering_xml ... ok
+test docx::table_run_tests::merged_table_cells_survive_the_docx_export_import_round_trip ... ok
+test docx::inline_styles_tests::nested_picture_description_ignores_foreign_prefix_decoy ... ok
+test docx::tests::docx_warnings_name_only_what_is_lost ... ok
+test docx::tests::font_tests::complex_script_in_footnotes_emits_warning_and_imports_without_restyling_latin ... ok
+test docx::header_footer::tests::wrong_root_and_package_escaping_relationships_are_refused ... ok
+test docx::table_run_tests::typed_cell_styles_survive_the_public_docx_export_import_round_trip ... ok
+test docx::tests::docx_bidi_and_logical_start_alignment_survive_import_export ... ok
+test docx::tests::forbidden_xml_characters_are_dropped_not_written ... ok
+test docx::tests::every_part_is_well_formed_and_declared ... ok
+test docx::tests::font_tests::libreoffice_cs_properties_on_latin_runs_stay_unmodeled_but_arabic_runs_model_them ... ok
+test docx::tests::font_tests::complex_script_in_headers_and_footers_emits_fidelity_warning_without_crashing_or_restyling_latin ... ok
+test docx::tests::malformed_and_unrepresentable_docx_revisions_are_rejected ... ok
+test docx::tests::export_is_deterministic_and_empty_document_is_valid ... ok
+test docx::tests::docx_paragraph_without_bidi_property_remains_auto ... ok
+test docx::tests::markdown_table_becomes_a_real_table_with_header_row ... ok
+test docx::tests::headings_use_word_heading_styles_with_outline_levels ... ok
+test docx::tests::docx_list_marker_indents_do_not_become_user_paragraph_indents ... ok
+test docx::tests::no_comments_means_no_comment_parts ... ok
+test docx::tests::page_setup_becomes_section_properties ... ok
+test docx::tests::inline_runs_carry_bold_italic_underline_and_strike ... ok
+test docx::tests::runs_state_their_size_and_only_an_authored_font_family ... ok
+test docx::tests::font_tests::complex_script_formatting_is_modeled_without_restyling_latin_text ... ok
+test docx::tests::writes_interop_sample_when_requested ... ok
+test docx::xml::tests::attr_also_escapes_quotes_and_whitespace_controls ... ok
+test docx::xml::tests::run_children_map_tab_and_line_break_and_skip_empty_runs ... ok
+test docx::xml::tests::text_escapes_markup_and_drops_forbidden_characters ... ok
+test docx::tests::relationship_targets_exist ... ok
+test docx::tests::text_survives_escaping_unicode_tabs_and_breaks ... ok
+test equations::tests::insert_equation_block_stores_source_and_rendered_text ... ok
+test equations::tests::renders_common_latex_equations_cleanly ... ok
+test docx::tests::unrepresented_docx_paragraph_layout_degrades_instead_of_rejecting ... ok
+test docx::tests::black_document_background_round_trips_and_unsupported_backgrounds_warn ... ok
+test docx::tests::styles_and_numbering_used_by_the_body_are_defined ... ok
+test docx::tests::custom_page_geometry_round_trips_through_docx_import ... ok
+test docx::tests::justified_paragraph_alignment_round_trips_through_loomdoc_and_docx ... ok
+test export::export_image_error_tests::pdf_export_reports_picture_decode_failure_with_block_context ... ok
+test docx::tests::documents_round_trip_through_the_importer ... ok
+test docx::tests::imports_and_round_trips_unresolved_docx_text_and_format_revisions ... ok
+test docx::tests::font_tests::complex_script_axes_survive_docx_round_trip ... ok
+test docx::tests::paragraph_spacing_line_height_and_indents_round_trip_through_docx ... ok
+test docx::tests::test_import_docx_rich_document_fidelity ... ok
+test export::export_justification_tests::public_pdf_export_keeps_a_separator_between_list_marker_and_body ... ok
+test docx::tests::docx_start_end_left_and_right_alignments_round_trip_exactly ... ok
+test export::pdf_dump_tests::dump_the_pdf_when_asked ... ok
+test export::test_support::tests::identity_cm_does_not_clear_transformed_ctm_until_q_restores_it ... ok
+test export::test_support::tests::reader_decodes_nested_literals_escaped_parentheses_and_octal ... ok
+test export::test_support::tests::reader_refuses_unknown_matrix_and_advanced_following_run_positions ... ok
+test export::test_support::tests::reader_groups_positioned_glyphs_and_applies_actualtext_once ... ok
+test export::footnote_export::tests::pdf_draws_reference_inside_a_typed_table_cell ... ok
+test export::tests::a_freshly_inserted_empty_table_exports_visible_columns ... ok
+test export::test_support::tests::reader_matches_td_and_tm_and_keeps_multiple_absolute_fragments ... ok
+test export::tests::export_pdf_carries_non_latin_scripts_instead_of_question_marks ... ok
+test export::footnote_export::tests::pdf_draws_inline_marker_and_note_body_from_shared_plan ... ok
+test docx::tests::docx_dangling_comment_markers_and_records_are_rejected ... ok
+test docx::tests::docx_comments_round_trip_with_author_body_anchor_and_resolved_state ... ok
+test docx::tests::docx_import_rejects_malformed_geometry_and_collapses_sections ... ok
+test export::tests::export_pdf_does_not_inject_title_into_body ... ok
+test docx::header_footer::tests::page_and_total_page_fields_use_each_supported_docx_format ... ok
+test export::tests::export_pdf_draws_a_larger_run_at_its_own_size ... ok
+test export::header_footer_export::tests::pdf_repeats_page_fields_and_suppresses_the_first_page ... ok
+test export::tests::export_pdf_honors_center_and_right_alignment ... ok
+test export::tests::export_pdf_keeps_headings_bold_and_accents_readable ... ok
+test export::tests::export_pdf_uses_the_document_model_sizes_for_headings_and_body ... ok
+test docx::tests::docx_bidi_on_off_tokens_round_trip_to_canonical_direction ... ok
+test export_flow::tests::a_base_letter_and_its_mark_are_never_split_across_lines ... ok
+test export::tests::export_pdf_keeps_inline_bold_italic_and_underline_runs ... ok
+test docx::tests::font_tests::complex_script_scanner_ignores_matching_axes_and_handles_invalid_or_oversized_parts ... ok
+test export_flow::tests::empty_text_is_one_empty_line ... ok
+test export_flow::tests::a_bold_run_is_measured_in_bold ... ok
+test export_flow::tests::a_hard_break_ends_a_line_in_the_export_as_in_the_editor ... ok
+test export::tests::pie_and_line_charts_export_slice_percentages_and_line_strokes_in_pdf ... ok
+test export_flow::tests::a_long_word_is_broken_between_characters_inside_the_width ... ok
+test export::tests::export_pdf_draws_table_cells_in_aligned_columns_without_pipes ... ok
+test export::tests::semibold_runs_are_regular_in_the_pdf_as_in_the_editor ... ok
+test export_flow::tests::pdf_justification_geometry_expands_soft_wraps_only ... ok
+test export_flow::tests::pdf_justification_defers_left_to_right_lines_in_mixed_paragraphs ... ok
+test export_flow::tests::every_wrapped_line_fits_its_width ... ok
+test export::export_justification_tests::public_pdf_export_keeps_justified_words_on_their_logical_line ... ok
+test export_table::tests::a_soft_break_inside_a_table_cell_starts_a_new_line_in_the_pdf ... ok
+test export_table::tests::an_empty_table_is_drawn_as_a_visible_grid ... ok
+test export_table::tests::a_centred_typed_column_is_centred_in_the_pdf ... ok
+test export::footnote_export::tests::pdf_note_continuation_pages_stay_adjacent_to_their_reference_page ... ok
+test export_table::tests::an_underlined_typed_cell_run_draws_a_rule_under_its_text_in_the_pdf ... ok
+test export_table::tests::columns_are_the_typed_widths_scaled_to_the_text_column ... ok
+test export::tests::export_pdf_keeps_paragraph_text_when_a_table_follows ... ok
+test export_table::tests::docx_cells_keep_the_editor_column_alignment_bold_and_underline ... ok
+test export_table::tests::cells_take_the_fill_and_text_colour_of_the_table_style ... ok
+test export_table::tests::bold_and_italic_cell_runs_use_their_faces_and_centred_columns_are_centred ... ok
+test docx::header_footer::tests::malformed_or_oversized_header_footer_parts_are_refused ... ok
+test export_table::tests::typed_column_widths_are_the_split_word_draws ... ok
+test export_table::tests::the_cell_rules_are_drawn_in_the_editors_line_colour ... ok
+test fonts::tests::a_family_survives_saving_and_reopening_the_document ... ok
+test export_table::tests::the_header_row_has_a_filled_background_under_its_rules ... ok
+test export_table::tests::the_table_spans_the_text_column_like_the_editor ... ok
+test export_table::tests::a_wide_cell_wraps_and_keeps_every_word_without_an_ellipsis ... ok
+test export_table::tests::a_row_whose_cell_wraps_is_taller_than_a_one_line_row ... ok
+test fonts::tests::families_in_use_are_listed_once_in_first_use_order ... ok
+test export_table::tests::the_style_draws_the_header_bottom_border ... ok
+test export_flow::tests::the_kerned_samples_are_wrapped_where_only_kerned_widths_fit ... ok
+test fonts::tests::the_unnamed_family_inter_and_the_old_sans_are_the_document_font ... ok
+test footnotes::tests::document_footnote_actions_keep_unique_ids_and_validate_anchors ... ok
+test footnotes::tests::document_footnote_body_updates_and_removals_are_safe ... ok
+test docx::tests::font_tests::externally_authored_arial_survives_import_save_and_pdf_export ... ok
+test footnotes::tests::footnote_bodies_are_bounded_before_a_document_can_be_saved ... ok
+test footnotes::tests::document_footnote_caps_reject_mutations_without_changing_notes ... ok
+test footnotes::tests::invalid_ids_dangling_blocks_and_non_boundary_offsets_are_rejected ... ok
+test header_footer_tests::configured_headers_and_footers_require_nonoverlapping_page_margins ... ok
+test footnotes::tests::footnotes_round_trip_in_the_package_and_old_content_defaults_empty ... ok
+test header_footer_tests::current_format_requires_header_footer_settings ... ok
+test header_footer_tests::header_footer_changes_are_content_but_selection_is_view_state ... ok
+test export_table::tests::printed_text_stays_inside_its_column ... ok
+test header_footer_tests::header_footer_line_breaks_are_rejected_by_persistence_and_exports ... ok
+test export::export_shaped_tests::public_pdf_export_preserves_inline_rgba_and_background_paint ... ok
+test header_footer_tests::legacy_content_defaults_header_footer_settings ... ok
+test header_footer_tests::malformed_header_footer_types_names_and_duplicate_keys_are_rejected ... ok
+test header_footer_tests::page_number_formats_cover_later_pages ... ok
+test hyperlinks::tests::content_json_round_trips_special_chars_and_braces ... ok
+test hyperlinks::tests::hyperlink_table_set_lookup_remove ... ok
+test hyperlinks::tests::rebase_after_block_replace_retains_unchanged_and_drops_edited ... ok
+test hyperlinks::tests::rejects_javascript_scheme ... ok
+test image_wrap::tests::wrap_mutations_and_loomdoc_roundtrip ... ok
+test images::edit_guard_tests::deleting_the_whole_picture_line_still_removes_the_picture ... ok
+test images::edit_guard_tests::typing_at_the_end_of_a_picture_line_never_adds_text_to_the_picture ... ok
+test images::edit_guard_tests::typing_before_the_picture_never_becomes_part_of_it ... ok
+test images::edit_guard_tests::typing_between_the_picture_characters_is_refused_or_lands_beside_it ... ok
+test images::edit_guard_tests::typing_in_the_paragraph_before_a_picture_still_works ... ok
+test header_footer_tests::header_footer_config_survives_package_save_and_reopen ... ok
+test header_footer_tests::header_footer_text_and_config_limits_are_enforced ... ok
+test images::tests::a_picture_exports_as_a_word_drawing_with_its_bytes_in_the_package ... ok
+test images::tests::a_picture_inserted_last_leaves_a_paragraph_to_type_in ... ok
+test images::tests::a_picture_is_not_a_word_and_reads_as_its_name_in_text_exports ... ok
+test images::tests::a_picture_is_one_block_that_survives_save_and_reopen ... ok
+test images::tests::a_picture_scales_keeps_its_ratio_resets_and_takes_alt_text ... ok
+test images::tests::base64_round_trips_every_length ... ok
+test images::tests::deleting_the_first_of_two_pictures_keeps_the_second_ones_bytes ... ok
+test export_flow::tests::lines_break_at_the_same_bytes_as_the_editor_layout ... ok
+test images::tests::a_picture_exports_to_pdf_as_an_image_between_its_paragraphs ... ok
+test images::tests::replace_all_keeps_the_style_of_text_between_the_matches ... ok
+test images::tests::the_header_gives_size_and_garbage_is_refused ... ok
+test images::tests::typing_in_another_paragraph_keeps_every_picture ... ok
+test images::tests::write_a_picture_docx_for_word ... ignored
+test export::header_footer_export::tests::pdf_refuses_header_or_footer_text_that_cannot_fit_the_page ... ok
+test layout::break_tests::a_form_feed_starts_the_following_text_on_a_new_page ... ok
+test layout::break_tests::a_first_line_alone_at_the_bottom_of_a_page_moves_to_the_next ... ok
+test export::export_shaped_tests::public_pdf_export_uses_shared_geometry_for_mixed_inline_script_styles ... ok
+test header_footer_tests::header_footer_geometry_centers_the_text_line_and_bounds_mixed_script_width ... ok
+test layout::break_tests::a_vertical_tab_is_a_line_break_inside_one_paragraph ... ok
+test layout::break_tests::a_heading_never_ends_a_page_without_its_text ... ok
+test images::tests::pictures_survive_a_docx_round_trip_with_their_bytes_and_size ... ok
+test layout::break_tests::a_last_line_alone_at_the_top_of_a_page_pulls_a_line_with_it ... ok
+test export::export_shaped_tests::public_pdf_export_reproduces_fallback_synthetic_weight_and_slant ... ok
+test layout::break_tests::docx_writes_and_reads_back_soft_and_page_breaks ... ok
+test layout::break_tests::short_paragraphs_still_split_freely ... ok
+test images::tests::a_tall_picture_moves_to_the_next_page_instead_of_overflowing ... ok
+test layout::break_tests::pdf_honours_page_and_line_breaks ... ok
+test layout::footnote_layout::tests::a_reference_reserves_note_space_and_moves_following_body_lines ... ok
+test layout::footnote_layout::tests::body_and_note_lines_stay_inside_margins_without_overlap ... ok
+test export::tests::export_pdf_multi_page_does_not_duplicate_text ... ok
+test layout::footnote_layout::tests::reference_numbers_follow_document_order_not_storage_order ... ok
+test export::export_shaped_tests::public_pdf_export_uses_source_glyphs_for_mixed_rtl_scripts ... ok
+test layout::footnote_layout::tests::table_cell_reference_uses_the_table_rows_utf8_offsets ... ok
+test layout::footnote_layout::tests::table_cell_reference_at_a_later_row_start_keeps_its_anchor ... ok
+test layout::footnote_layout::tests::overflowing_note_continuations_follow_their_reference_before_later_body ... ok
+test layout::footnote_layout::tests::overflowing_note_continues_on_deterministic_note_only_pages ... ok
+test export::export_style_tests::public_pdf_export_draws_strikethrough_at_the_font_metric ... ok
+test layout::indent_tests::pdf_draws_an_indented_paragraph_further_in ... ok
+test export::export_style_tests::public_pdf_export_keeps_style_runs_in_one_line_and_resets_alpha ... ok
+test layout::layout_checks::counts_of_empty_and_single_blocks_match_the_joined_text ... ok
+test layout::layout_checks::flooring_inside_blocks_equals_flooring_in_the_joined_text ... ok
+test layout::layout_checks::flooring_to_a_grapheme_boundary_matches_whole_text_segmentation ... ok
+test export::export_style_tests::public_pdf_export_preserves_super_sub_and_strike_in_typed_cells ... ok
+test export::export_style_tests::public_pdf_export_preserves_super_sub_size_and_baseline_geometry ... ok
+test fonts::tests::a_generic_name_with_nothing_installed_still_names_a_real_family ... ok
+test layout::layout_checks::grapheme_positions_equal_counting_the_joined_text ... ok
+test layout::footnote_layout::tests::inline_markers_reserve_ordinal_advance_through_word_wraps_and_carets ... ok
+test export::tests::export_pdf_keeps_every_line_and_appended_bold_run_inside_the_right_margin ... ok
+test layout::layout_checks::layout_bounds_match_the_shaped_visual_line_width ... ok
+test layout::footnote_layout::tests::table_cell_reference_reserves_advance_for_wrap_caret_and_selection ... ok
+test fonts::tests::a_metric_compatible_stand_in_is_not_reported_missing ... ok
+test fonts::tests::a_missing_family_keeps_its_name_and_draws_in_a_stand_in ... ok
+test layout::indent_tests::left_indent_moves_every_line_and_narrows_its_wrap ... ok
+test export_table::tests::a_long_word_stays_whole_next_to_a_very_wide_cell_of_short_words ... ok
+test layout::list_indent_tests::every_marker_sits_left_of_its_text_inside_its_own_level_column ... ok
+test layout::footnote_layout::tests::moving_body_suffix_spills_repeatedly_in_document_order ... ok
+test layout::indent_tests::line_spacing_scales_the_line_box_and_the_default_is_unchanged ... ok
+test fonts::tests::an_installed_family_is_drawn_as_itself ... ok
+test fonts::tests::bundled_writer_catalog_prefers_noto_script_fallback_before_platform_fallbacks ... ok
+test layout::rtl_paragraph_tests::a_left_to_right_paragraph_without_alignment_keeps_its_flush_left_geometry ... ok
+test layout::rtl_paragraph_tests::a_right_to_left_paragraph_without_alignment_ends_at_the_right_edge_of_its_column ... ok
+test layout::list_indent_tests::the_caret_at_the_start_of_a_list_item_sits_on_its_text ... ok
+test layout::indent_tests::the_caret_at_the_start_of_an_indented_paragraph_sits_at_the_indent ... ok
+test layout::rtl_paragraph_tests::an_explicit_centre_alignment_on_a_right_to_left_paragraph_still_wins ... ok
+test layout::list_indent_tests::list_text_starts_right_of_body_text_and_each_level_steps_in_by_its_indent ... ok
+test layout::wrap_exclusion::tests::behind_and_in_front_do_not_exclude_text ... ok
+test layout::wrap_exclusion::tests::square_wrap_picks_largest_and_respects_sides ... ok
+test layout::wrap_exclusion::tests::top_and_bottom_pushes_below_image ... ok
+test list_levels::tests::a_caret_inside_an_item_changes_that_item_only ... ok
+test list_levels::tests::a_document_without_levels_saves_without_the_key_and_loads_at_level_zero ... ok
+test layout::rtl_paragraph_tests::an_explicit_right_alignment_on_a_right_to_left_paragraph_still_wins ... ok
+test layout::rtl_paragraph_tests::the_caret_at_the_end_of_a_right_to_left_paragraph_sits_at_the_left_edge_of_its_text ... ok
+test layout::rtl_paragraph_tests::the_caret_at_the_start_of_a_right_to_left_paragraph_sits_at_the_right_edge ... ok
+test list_levels::tests::bullet_glyphs_and_numbers_vary_by_level ... ok
+test list_levels::tests::a_selection_without_list_items_is_not_a_list_change ... ok
+test list_levels::tests::backspace_on_a_nested_item_moves_it_up_before_removing_its_marker ... ok
+test list_levels::tests::enter_on_an_empty_nested_item_reduces_its_level_then_leaves_the_list ... ok
+test list_levels::tests::levels_stop_at_the_first_and_the_deepest_level ... ok
+test list_levels::tests::a_file_saves_and_loads_each_level_and_omits_zero ... ok
+test list_levels::tests::markdown_indents_each_nested_item_two_spaces_per_level ... ok
+test list_levels::tests::numbers_restart_for_each_level_and_after_a_shallower_item ... ok
+test list_levels::tests::shifting_changes_only_the_list_items_the_selection_touches ... ok
+test list_levels::tests::splitting_a_nested_item_keeps_its_level_on_both_halves ... ok
+test list_levels::tests::a_level_on_a_paragraph_that_is_not_a_list_item_is_not_drawn ... ok
+test markdown::tests::blocks_are_separated_so_markdown_readers_do_not_merge_them ... ok
+test markdown::tests::line_and_page_breaks_are_written_as_html_breaks ... ok
+test page_setup::tests::content_json_rejects_unknown_names ... ok
+test page_setup::tests::content_json_round_trips_all_fields ... ok
+test page_setup::tests::custom_dimension_and_margin_edits_preserve_unedited_settings ... ok
+test list_levels::tests::a_numbered_run_continues_across_a_deeper_bullet_in_word ... ok
+test page_setup::tests::black_appearance_survives_loom_save_and_open ... ok
+test page_setup::tests::custom_geometry_requires_a_custom_setting_and_consistent_orientation ... ok
+test page_setup::tests::custom_orientation_swaps_dimensions_without_changing_margins ... ok
+test page_setup::tests::custom_geometry_validates_projects_and_round_trips ... ok
+test page_setup::tests::default_setup_projects_a4_portrait_normal_margins ... ok
+test page_setup::tests::invalid_or_incomplete_custom_geometry_is_rejected ... ok
+test page_setup::tests::landscape_swaps_dimensions_and_wide_margins_apply ... ok
+test page_setup::tests::square_custom_pages_allow_either_orientation ... ok
+test list_levels::tests::a_nested_level_is_indented_eighteen_points_per_level_in_the_layout ... ok
+test docx::hostile_import_tests::oversized_inflated_part_is_rejected_from_its_declared_size ... ok
+test paragraph_edit::tests::deleting_across_paragraphs_keeps_the_first_paragraphs_formatting ... ok
+test paragraph_edit::tests::enter_at_the_end_of_a_heading_starts_a_normal_paragraph ... ok
+test paragraph_edit::tests::enter_at_the_end_of_a_list_item_makes_a_new_item_of_the_same_kind ... ok
+test paragraph_edit::tests::enter_at_the_start_of_a_block_keeps_the_text_block_identity ... ok
+test paragraph_edit::tests::enter_on_an_empty_list_item_exits_the_list ... ok
+test list_levels::tests::word_export_writes_the_level_and_import_reads_it_back ... ok
+test paragraph_edit::tests::enter_in_a_paragraph_keeps_alignment_and_runs_on_the_right_characters ... ok
+test paragraph_edit::tests::insertion_and_deletion_rebase_or_drop_the_footnote_reference ... ok
+test paragraph_edit::tests::joining_two_paragraphs_keeps_the_first_ones_kind_style_and_runs ... ok
+test paragraph_edit::tests::joining_a_paragraph_with_a_following_heading_stays_a_paragraph ... ok
+test paragraph_edit::tests::enter_in_the_middle_of_a_heading_keeps_both_halves_headings_with_their_runs ... ok
+test paragraph_edit::tests::removing_a_list_marker_turns_the_item_into_a_paragraph_first ... ok
+test paragraph_edit::tests::splitting_and_merging_rebase_footnote_anchors_without_changing_ids ... ok
+test paragraph_edit::tests::merging_blocks_rejects_footnotes_that_would_share_one_anchor ... ok
+test paragraph_match::tests::identical_and_empty_inputs_match_in_place ... ok
+test paragraph_edit::tests::numbered_items_stay_in_one_list_after_enter_and_join ... ok
+test replace::tests::a_table_search_never_matches_the_separators ... ok
+test layout::list_indent_tests::every_line_of_a_wrapped_list_item_shares_the_text_column ... ok
+test replace::tests::find_counts_the_same_matches_that_replace_all_replaces_in_a_table ... ok
+test list_levels::tests::pdf_draws_each_level_further_in_with_its_marker ... ok
+test replace::tests::a_replacement_containing_a_pipe_is_escaped_inside_a_table ... ok
+test replace::tests::footnote_numbering_uses_block_order_anchor_offset_and_id_ties ... ok
+test replace::tests::overlapping_occurrences_are_one_match_read_left_to_right ... ok
+test replace::tests::match_counts_and_replacements_agree ... ok
+test replace::tests::paragraph_rebuild_keeps_notes_on_exact_unchanged_blocks ... ok
+test replace::tests::paragraph_rebuild_rebases_notes_inside_a_changed_block_locally ... ok
+test replace::tests::replace_all_does_not_consume_its_own_replacements ... ok
+test replace::tests::replace_all_changes_only_the_cell_text_of_a_table ... ok
+test replace::tests::replace_all_honours_case_sensitivity ... ok
+test replace::tests::replace_all_keeps_a_comment_on_a_replaced_word_attached_to_its_replacement ... ok
+test replace::tests::replace_all_rebases_comment_anchors_onto_the_same_words ... ok
+test replace::tests::unicode_matches_ignore_case_and_stay_non_overlapping ... ok
+test replace::tests::whole_word_only_checks_the_sides_where_the_query_has_a_word_character ... ok
+test replace::tests::whole_word_replace_all_changes_only_whole_words ... ok
+test replace::tests::replace_all_with_a_multibyte_replacement_stays_on_char_boundaries ... ok
+test replace::tests::replace_all_rebases_footnotes_between_multiple_matches ... ok
+test replace::tests::whole_word_skips_matches_inside_longer_words ... ok
+test revisions::tests::accepting_all_overlapping_revisions_keeps_current_text_and_next_id ... ok
+test revisions::tests::accepting_an_overlapping_parent_commits_its_text_for_later_resolution ... ok
+test revisions::tests::committed_inline_formatting_is_recorded_and_rejected ... ok
+test revisions::tests::committed_text_edits_rebase_anchors_while_recording_is_disabled ... ok
+test revisions::tests::deletion_reject_refuses_a_shifted_prefix_without_mutating ... ok
+test revisions::tests::failing_reject_all_keeps_document_and_revision_ids_unchanged ... ok
+test revisions::tests::later_overlapping_text_revisions_can_be_rejected_in_dependency_order ... ok
+test revisions::tests::older_content_defaults_tracked_changes_without_changing_existing_documents ... ok
+test fonts::tests::installing_a_catalogue_advances_the_epoch_and_a_scan_reuses_its_cache ... ok
+test revisions::tests::paragraph_break_edits_use_backward_compatible_multiblock_anchors ... ok
+test revisions::tests::recording_allocates_monotonic_ids_and_disabled_recording_does_not_advance ... ok
+test revisions::tests::paragraph_format_reject_preserves_an_invalidated_revision_atomically ... ok
+test revisions::tests::malformed_ids_utf8_ranges_authors_and_duplicate_fields_are_rejected ... ok
+test revisions::tests::reject_deletion_restores_its_rich_payload ... ok
+test revisions::tests::recording_an_insertion_requires_payload_to_match_current_inline_style ... ok
+test revisions::tests::reject_format_restores_only_the_recorded_style_range ... ok
+test revisions::tests::reject_insertion_splices_only_its_range_and_keeps_later_text ... ok
+test revisions::tests::rejection_conflict_keeps_document_and_revision_unchanged ... ok
+test revisions::tests::rejecting_all_overlapping_revisions_restores_the_pre_change_text ... ok
+test revisions::tests::replace_all_hunks_rebase_without_recording ... ok
+test revisions::tests::rejecting_format_keeps_later_non_overlapping_revision_valid ... ok
+test revisions::tests::replace_all_hunks_preserve_anchors_between_separated_matches ... ok
+test revisions::tests::paragraph_mark_and_soft_break_deletions_keep_distinct_boundary_ownership ... ok
+test revisions::tests::resolution_transactions_are_not_recorded_as_user_edits ... ok
+test revisions::tests::replacements_record_delete_and_insert_as_one_transaction ... ok
+test revisions::tests::text_transaction_rejects_a_stale_anchor_without_committing_metadata ... ok
+test revisions::tests::tracked_edits_reject_multi_cell_table_hunks_atomically ... ok
+test revisions::tests::table_cell_edits_rebase_and_reject_inside_the_cell ... ok
+test revisions::tests::tracked_changes_round_trip_persist_settings_ids_and_rich_payloads ... ok
+test pdf_export_view::tests::review_view_identifies_documents_without_pending_changes ... ok
+test revisions::tests::tracked_formatting_on_an_empty_paragraph_round_trips_and_rejects ... ok
+test search::tests::matches_ignore_case_and_overlap ... ok
+test search::document_tests::ascii_search_agrees_with_the_general_path ... ok
+test style_json::native_style_validation_tests::legacy_content_versions_accept_supported_colors_and_missing_fields ... ok
+test revisions::tests::tracked_paragraph_format_changes_are_recorded_across_blocks_and_resolved ... ok
+test style_json::native_style_validation_tests::complex_script_axes_round_trip_and_old_files_without_them_still_load ... ok
+test style_json::native_style_validation_tests::pdf_export_refuses_malformed_inline_and_table_colors ... ok
+test style_json::native_style_validation_tests::malformed_colors_in_later_and_covered_table_cells_are_rejected ... ok
+test table_geometry::tests::invalid_width_and_nonempty_shape_failure_are_reported ... ok
+test style_json::native_style_validation_tests::valid_rgb_rgba_and_automatic_colors_round_trip_in_native_packages ... ok
+test style_json::native_style_validation_tests::plus_signs_are_not_hexadecimal_color_digits ... ok
+test style_json::native_style_validation_tests::malformed_inline_and_typed_cell_colors_are_refused_before_save_or_load ... ok
+test table_text::tests::cell_conversion_preserves_whitespace_byte_ranges_alignment_and_inherited_style ... ok
+test table_text::tests::horizontal_alignment_override_belongs_to_its_cell ... ok
+test table_text::tests::table_script_and_strike_only_runs_are_preserved_as_character_styles ... ok
+test tables::editing::line_break_tests::a_line_break_in_an_edited_cell_becomes_a_space ... ok
+test tables::ops_tests::a_pipe_in_legacy_text_before_the_first_pipe_stays_in_its_cell ... ok
+test tables::ops_tests::a_table_exports_as_markdown_and_reads_back_as_the_same_table ... ok
+test tables::ops_tests::bold_on_a_cell_range_is_stored_on_each_selected_cell_only ... ok
+test tables::ops_tests::bold_on_a_merged_cell_skips_the_cells_it_covers ... ok
+test tables::ops_tests::bold_on_selected_text_inside_one_cell_changes_only_that_text ... ok
+test tables::ops_tests::caret_selection_stays_normalized ... ok
+test tables::ops_tests::delete_only_table_block_leaves_one_empty_editable_paragraph ... ok
+test tables::ops_tests::column_alignment_is_written_to_every_cell_of_that_column_only ... ok
+test tables::ops_tests::delete_table_cleans_up_table_footnotes_and_orphans_table_comments ... ok
+test tables::ops_tests::delete_table_in_middle_keeps_surrounding_paragraphs_and_places_caret_at_next_block ... ok
+test tables::ops_tests::delete_table_outside_table_returns_error_without_mutating_document ... ok
+test tables::ops_tests::delete_table_row_at_the_edges_keeps_the_caret_inside_the_table ... ok
+test tables::ops_tests::delete_trailing_table_places_caret_at_end_of_previous_paragraph ... ok
+test tables::ops_tests::delete_table_row_below_a_vertical_merge_keeps_spans_in_bounds ... ok
+test tables::ops_tests::enter_after_a_table_starts_a_paragraph_and_keeps_the_table ... ok
+test tables::ops_tests::insert_rejects_empty_geometry ... ok
+test tables::ops_tests::insert_table_after_offset_places_block_between_paragraphs ... ok
+test tables::ops_tests::insert_table_appends_block_and_moves_caret ... ok
+test style_json::native_style_validation_tests::wrong_json_types_for_inline_colors_are_rejected ... ok
+test tables::ops_tests::insert_table_places_caret_inside_first_cell ... ok
+test tables::ops_tests::merge_and_split_keep_the_grid_and_the_origin ... ok
+test tables::ops_tests::restyling_table_text_preserves_strike_and_script_run_boundaries ... ok
+test tables::ops_tests::structural_edits_keep_bold_and_alignment ... ok
+test tables::ops_tests::table_arrow_navigation_moves_between_cells ... ok
+test tables::ops_tests::table_blocks_export_empty_cells_as_markdown_gaps ... ok
+test tables::ops_tests::table_insert_and_delete_rows_and_columns ... ok
+test tables::ops_tests::table_style_and_options_are_stored_on_the_typed_table ... ok
+test tables::ops_tests::table_tab_navigates_and_appends_row_at_end ... ok
+test tables::ops_tests::text_outside_a_table_and_text_crossing_into_one_is_not_a_table_range ... ok
+test tables::ops_tests::typing_into_a_bold_empty_cell_produces_bold_text ... ok
+test tables::ops_tests::writer_table_converts_to_and_from_loom_objects_table ... ok
+test tables::row_height_tests::a_table_without_breaks_keeps_its_one_line_row ... ok
+test tables::row_height_tests::a_cell_line_break_is_written_as_br_in_markdown_and_html ... ok
+test tables::row_height_tests::a_cell_with_a_line_break_makes_the_table_rows_taller ... ok
+test tables::typed_tests::cell_edge_and_cross_cell_deletes_keep_the_grid ... ok
+test tables::typed_tests::a_lone_enter_in_a_cell_changes_nothing ... ok
+test tables::ops_tests::table_cells_count_as_words_and_characters_not_as_markdown ... ok
+test tables::typed_tests::deleting_a_table_column_drops_only_its_notes ... ok
+test style_json::native_style_validation_tests::malformed_color_diagnostics_do_not_echo_untrusted_values ... ok
+test tables::typed_tests::direct_table_text_changes_rebase_footnote_anchors ... ok
+test tables::typed_tests::direct_table_text_updates_preserve_anchors_in_unchanged_cells ... ok
+test tables::typed_tests::every_table_offset_maps_to_exactly_one_cell ... ok
+test tables::typed_tests::editor_text_uses_unit_and_record_separators ... ok
+test tables::typed_tests::grid_changing_editor_text_is_refused ... ok
+test tables::typed_tests::inserting_a_table_column_rebases_footnotes_by_cell ... ok
+test tables::typed_tests::inserting_a_table_row_rebases_footnotes_in_later_cells ... ok
+test tables::typed_tests::legacy_markdown_table_migrates_losslessly ... ok
+test fonts::tests::serif_and_monospace_resolve_to_the_installed_concrete_family ... ok
+test tables::typed_tests::legacy_migration_remaps_comments_and_selection ... ok
+test tables::typed_tests::layout_has_one_line_per_table_row ... ok
+test tables::typed_tests::merging_table_cells_preserves_empty_cell_anchors_separately ... ok
+test tables::typed_tests::legacy_migration_is_deterministic ... ok
+test tables::typed_tests::merging_table_cells_rebases_footnotes_with_their_text_and_split_keeps_them ... ok
+test tables::typed_tests::newer_format_and_untyped_flat_table_are_refused ... ok
+test tables::typed_tests::pasted_newlines_separators_and_pipes_stay_in_the_cell ... ok
+test tables::typed_tests::replace_selection_text_edits_the_cells_and_keeps_the_block_in_step ... ok
+test tables::typed_tests::exports_read_the_typed_table ... ok
+test tables::typed_tests::table_replace_all_keeps_invalid_table_unchanged ... ok
+test tables::typed_tests::typing_in_a_cell_edits_only_its_runs ... ok
+test tables::typed_tests::table_block_saves_typed_table_and_no_markdown ... ok
+test tables::typed_tests::table_replace_all_keeps_notes_between_changed_cells ... ok
+test tables::typed_tests::typing_in_a_table_rebases_a_footnote_at_the_caret ... ok
+test tests::block_formatting_and_alignment_operations ... ok
+test tests::block_spacing_formatting ... ok
+test tests::a_size_chosen_at_the_default_size_survives_save_and_reload ... ok
+test tests::advanced_search_and_replace_with_options ... ok
+test tests::break_config_and_kinds ... ok
+test tests::caret_movement_stays_on_extended_grapheme_boundaries ... ok
+test tests::citation_formatting_styles ... ok
+test tests::comments_revisions_bookmarks_and_tables_are_editable ... ok
+test tests::corrupted_content_rejected ... ok
+test tables::ops_tests::typing_in_a_table_cell_keeps_the_table_one_block ... ok
+test tests::count_matches_counts_occurrences ... ok
+test tests::document_outline_extraction ... ok
+test tests::custom_page_geometry_survives_package_save_and_open ... ok
+test tests::document_statistics_calculation ... ok
+test tests::format_block_range_splits_overlapping_runs ... ok
+test export::tests::export_pdf_emits_every_paginated_fragment ... ok
+test tests::estimate_pagination_calculates_pages_and_metrics ... ok
+test tests::find_word_boundaries_expansion ... ok
+test tests::footnote_numbering_markers ... ok
+test tests::docx_extraction_paragraphs_and_headings ... ok
+test tests::generate_toc_extracts_hierarchical_headings ... ok
+test tests::json_content_roundtrip ... ok
+test tests::legacy_alignment_only_json_still_loads_with_default_style_and_runs ... ok
+test tests::json_content_roundtrip_preserves_full_styles_and_runs ... ok
+test tests::line_break_penalty_optimization ... ok
+test tests::linked_table_paste_validation ... ok
+test tests::malformed_page_setup_json_is_rejected ... ok
+test tests::mail_merge_template_rendering ... ok
+test tests::markdown_export_does_not_inject_title ... ok
+test paragraph_match::tests::a_one_paragraph_edit_in_a_long_document_matches_the_reference ... ok
+test tests::markdown_separates_lists_and_tables_from_the_next_block ... ok
+test tests::docx_export_round_trips_through_import ... ok
+test tests::markdown_writes_run_formatting_and_escapes_formatting_characters ... ok
+test tests::multi_column_layout_and_drop_caps ... ok
+test tests::next_id_increments ... ok
+test tests::outline_numbering_hierarchies ... ok
+test tests::layout_exposes_zoom_scroll_visible_and_selection_geometry ... ok
+test tests::ocr_blocks_to_editable_paragraphs ... ok
+test tests::paper_sizes_and_reading_metrics ... ok
+test list_levels::tests::a_list_lines_text_starts_where_the_editor_starts_it ... ok
+test tests::plain_text_and_markdown ... ok
+test tests::readability_scoring_and_syllables ... ok
+test tests::remap_style_runs_does_not_duplicate_at_boundary ... ok
+test tests::replace_all_mutation ... ok
+test tests::replace_paragraphs_keeps_changed_metadata_across_a_nearby_insertion ... ok
+test tests::replace_paragraphs_matches_metadata_across_middle_insert_delete ... ok
+test tests::replace_paragraphs_preserves_runs_for_unchanged_and_remaps_them_on_change ... ok
+test tests::replace_paragraphs_preserves_single_newlines_and_empty_paragraphs ... ok
+test tests::replace_paragraphs_removes_all_blocks_for_empty_input ... ok
+test tests::replace_paragraphs_shifts_a_style_run_when_text_is_inserted_inside_it ... ok
+test tests::replacement_inherits_active_style_and_collapses_selection ... ok
+test tests::replacing_editor_text_keeps_selection_in_document_bounds ... ok
+test tests::layout_uses_block_metrics_for_heading_spacing_and_alignment ... ok
+test tests::split_and_merge_blocks_preserves_content_and_runs ... ok
+test tests::save_load_preserves_full_rich_state_and_selection ... ok
+test tests::selection_edge_cases_empty_collapsed_multiblock_utf8 ... ok
+test tests::save_load_roundtrip ... ok
+test tests::selection_bold_across_two_blocks_survives_replace_paragraphs_and_roundtrip ... ok
+test tests::split_and_merge_round_trip_preserves_content_and_runs ... ok
+test tests::selection_state_is_clamped_and_round_trips_with_rich_document ... ok
+test tests::watermark_and_line_numbering ... ok
+test tests::writer_document_integrity_digest ... ok
+test tests::word_diff_lcs_operations ... ok
+test tests::text_import_paragraph_detection ... ok
+test tests::to_html_string_generates_semantic_markup ... ok
+test tests::text_hyphenation_and_soft_hyphens ... ok
+test tests::to_content_json_is_deterministic_and_round_trips ... ok
+test tests::search_replace_toc_and_pagination_are_functional ... ok
+test text_metrics::justification::tests::final_explicit_break_and_single_word_lines_remain_natural ... ok
+test text_metrics::justification::tests::line_local_hits_clamp_to_a_nonzero_start_for_left_and_right_points ... ok
+test pdf_export_view::tests::selected_views_label_the_pdf_and_preserve_actual_revision_content ... ok
+test text_metrics::justification::tests::only_internal_ascii_space_runs_are_expanded ... ok
+test text_metrics::justification::tests::rtl_justification_is_deferred_without_changing_line_geometry ... ok
+test tests::truncated_saves_never_load_as_half_documents ... ok
+test text_metrics::kerning_tests::a_long_document_of_varied_words_is_measured_within_budget ... ok
+test docx::hostile_import_tests::deeply_nested_hostile_xml_is_rejected_not_crashing ... ok
+test layout::layout_checks::natural_wrapped_line_keeps_its_trailing_space_caret_stop ... ok
+test text_metrics::kerning_tests::a_selection_edge_inside_a_kerned_pair_is_where_the_glyph_is_drawn ... ok
+test text_metrics::justification_tests::heading_default_and_explicit_bold_have_identical_wrapping_and_caret_geometry ... ok
+test text_metrics::kerning_tests::a_word_is_shaped_once_and_remembered ... ok
+test text_metrics::kerning_tests::characters_inter_lacks_are_estimated_in_the_editor_and_drawn_by_the_pdf ... ok
+test text_metrics::kerning_tests::combining_sequences_measure_as_their_composed_letters ... ok
+test text_metrics::kerning_tests::kerned_pairs_make_a_line_narrower_than_the_sum_of_its_glyphs ... ok
+test text_metrics::kerning_tests::italic_runs_are_measured_in_the_italic_face ... ok
+test layout::layout_checks::justified_mixed_paragraph_defers_every_wrapped_line_with_spaces ... ok
+test text_metrics::kerning_tests::kerning_does_not_cross_a_change_of_style ... ok
+test tests::explicit_selection_rectangles_reuse_layout_without_changing_document_selection ... ok
+test tests::pagination_uses_heading_width_and_height_for_long_blocks ... ok
+test text_metrics::kerning_tests::positions_rise_to_the_width_and_every_boundary_maps_back_to_itself ... ok
+test layout::layout_checks::cached_flow_measurements_are_reused_for_caret_selection_and_projection_geometry ... ok
+test text_metrics::justification_tests::justified_gap_is_shared_by_caret_selection_and_vertical_hit_test ... ok
+test export::tests::the_pdf_breaks_lines_where_the_editor_does ... ok
+test text_metrics::kerning_tests::the_pdf_spaces_runs_by_the_widths_it_wraps_with ... ok
+test text_metrics::kerning_tests::a_run_measures_like_the_whole_line_shaped_at_once ... ok
+test text_metrics::tests::a_click_lands_on_the_nearest_character_boundary ... ok
+test text_metrics::tests::a_line_is_spaced_for_its_largest_run_and_no_smaller ... ok
+test text_metrics::tests::a_run_at_the_default_size_inherits_the_block_size ... ok
+test text_metrics::tests::a_run_is_measured_at_its_own_size_and_the_rest_at_the_block_size ... ok
+test text_metrics::tests::a_run_marked_as_set_to_12_pt_keeps_that_size_inside_11_pt_text ... ok
+test text_metrics::tests::bold_runs_are_wider_and_only_where_they_apply ... ok
+test text_metrics::tests::bold_text_wraps_earlier_than_plain_text ... ok
+test text_metrics::tests::combining_marks_add_no_width ... ok
+test text_metrics::tests::every_wrapped_line_fits_and_the_lines_cover_the_text ... ok
+test text_metrics::tests::hard_line_breaks_close_their_line_and_empty_text_is_one_empty_line ... ok
+test text_metrics::tests::long_words_break_inside_and_make_progress ... ok
+test text_metrics::tests::semibold_draws_as_regular_like_the_page_markup ... ok
+test text_metrics::tests::widths_are_the_shaped_advances_of_the_embedded_face_and_scale_with_size ... ok
+test layout::footnote_layout::tests::competing_notes_keep_openings_on_reference_page_and_continuations_in_order ... ok
+test images::tests::the_picture_line_is_as_tall_as_the_picture_and_never_wider_than_the_text ... ok
+test layout::layout_checks::justified_selection_and_upstream_caret_do_not_include_hanging_break_spaces ... ok
+test paragraph_match::tests::matches_equal_the_full_table_for_every_small_sequence_pair ... ok
+test layout::layout_checks::selection_rectangles_match_shaped_flow_for_every_caret_and_many_ranges ... ok
+test text_metrics::kerning_tests::nothing_kerns_against_a_space_that_precedes_it_in_any_face ... ok
+test export::footnote_export::tests::black_pdf_fills_blank_overflow_and_footnote_pages ... ok
+test layout::layout_checks::the_window_lists_pages_near_the_viewport_and_is_never_empty ... ok
+test layout::layout_checks::windowed_rectangles_are_the_full_ones_on_the_window_pages ... ok
+test layout::layout_checks::layout_and_pagination_match_the_reference_implementation ... ok
+test layout::layout_checks::an_edit_wraps_only_the_changed_block_and_counts_follow ... ok
+test layout::layout_checks::fallback_caret_keeps_explicit_rtl_justification_alignment ... ok
+test table_geometry::tests::typed_wrapping_grows_only_the_row_that_needs_more_height ... ok
+test text_metrics::family_tests::a_run_in_another_family_is_measured_in_that_family ... ok
+test text_metrics::family_tests::only_the_run_that_names_the_family_changes_width ... ok
+test text_metrics::family_tests::replacing_the_catalogue_re_measures_runs_and_layout ... ok
+test text_metrics::family_tests::the_pdf_ignores_the_families_runs_name ... ok
+test text_metrics::family_tests::wrapping_uses_the_family_widths ... ok
+test text_metrics::family_tests::the_old_generic_names_measure_as_documented ... ok
+test text_metrics::shaped_geometry_tests::crlf_is_one_mandatory_break_even_when_the_line_would_fit ... ok
+test text_metrics::shaped_geometry_tests::default_document_ink_and_explicit_black_share_stable_black_paint ... ok
+test text_metrics::shaped_geometry_tests::document_flow_keeps_the_same_shaped_line_for_width_caret_and_selection ... ok
+test text_metrics::shaped_geometry_tests::rtl_justification_expands_only_nonfinal_lines_and_right_aligns_the_rest ... ok
+test text_metrics::shaped_geometry_tests::script_fallback_wrapping_uses_shaped_widths_and_preserves_graphemes ... ok
+test text_metrics::shaped_geometry_tests::shaped_cell_wrapping_keeps_consecutive_and_trailing_explicit_lines ... ok
+test text_metrics::shaped_geometry_tests::soft_break_remains_in_source_range_without_becoming_a_painted_glyph ... ok
+test text_metrics::shaped_geometry_tests::writer_bidi_geometry_matches_one_contextually_shaped_styled_paragraph ... ok
+
+test result: ok. 652 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 18.85s
+
+     Running tests\interop_fixtures.rs (target\debug\build\loom-writer-core/88a14076db98dd6a\out\interop_fixtures-88a14076db98dd6a.exe)
+
+running 3 tests
+test import_libreoffice_authored_docx ... ignored, reads writer-lo-authored.docx from LOOM_INTEROP_OUT and verifies Loom imports LibreOffice-authored DOCX
+test write_writer_interop_fixtures ... ignored, writes interop fixtures; set LOOM_INTEROP_OUT and run with --ignored
+test a_chart_block_exports_as_a_chart_part_and_never_as_json_text ... ok
+
+test result: ok. 1 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\suite_gates.rs (target\debug\build\loom-writer-core/e04390e4077b6675\out\suite_gates-e04390e4077b6675.exe)
+
+running 4 tests
+test test_writer_table_keyboard_navigation_and_mutations ... ok
+test test_sheets_chart_pastes_as_writer_chart_block_and_exports_docx ... ok
+test test_sheets_range_pastes_as_writer_table_and_exports_docx_and_reimports ... ok
+test test_writer_100x20_table_keystroke_latency_under_16_7_ms ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.60s
+
+   Doc-tests loom_writer_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: 1 target failed:
+    `-p loom-writer-app --bin loom-writer`
