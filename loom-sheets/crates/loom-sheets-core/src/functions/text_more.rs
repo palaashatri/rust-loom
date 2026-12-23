@@ -42,7 +42,8 @@ fn same_run(a: &[char], b: &[char], ignore_case: bool) -> bool {
 /// Non-overlapping occurrences of `needle` in `text` as (start, end) offsets.
 fn occurrences(text: &[char], needle: &[char], ignore_case: bool) -> Vec<(usize, usize)> {
     let mut found = Vec::new();
-    if needle.is_empty() {
+    // Also keeps the table below no longer than the text, row after row.
+    if needle.is_empty() || needle.len() > text.len() {
         return found;
     }
     // Knuth-Morris-Pratt: the text is never rescanned, so a long delimiter

@@ -453,7 +453,8 @@ pub(crate) fn eval_workbook_node(
     let mut seen_blocks = BTreeSet::new();
     let mut dense_left = eval_context::MAX_DENSE_RANGE_CELLS;
     for (name, start, end) in range_blocks {
-        let key = (name.to_lowercase(), start.row, start.col, end.row, end.col);
+        // Substitution matches the sheet name as written, so this does too.
+        let key = (name.clone(), start.row, start.col, end.row, end.col);
         if !seen_blocks.insert(key) {
             continue;
         }
@@ -496,7 +497,7 @@ pub(crate) fn eval_workbook_node(
         let max_col = occupied.iter().map(|c| c.col).max().unwrap_or(right);
         let height = (max_row - min_row + 1) as usize;
         let width = (max_col - min_col + 1) as usize;
-        if height.saturating_mul(width) > eval_context::MAX_DENSE_RANGE_CELLS {
+        if height.saturating_mul(width) > dense_left {
             // Sparse far-apart occupied cells: flatten-based aggregates
             // (SUM and kin) iterate occupied cells only; shape-needing
             // consumers keep the dense #NUM! budget error.

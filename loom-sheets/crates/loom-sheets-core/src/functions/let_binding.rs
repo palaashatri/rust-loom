@@ -95,6 +95,15 @@ fn array_cells(expr: &Expr) -> usize {
         Expr::Unary(inner) => array_cells(inner),
         Expr::Binary { lhs, rhs, .. } => array_cells(lhs) + array_cells(rhs),
         Expr::Func { args, .. } => args.iter().map(array_cells).sum(),
+        // Evaluated bindings arrive as constants, arrays and all.
+        Expr::Constant(value) => value_cells(value),
+        _ => 1,
+    }
+}
+
+fn value_cells(value: &Value) -> usize {
+    match value {
+        Value::Array(items, ..) => items.iter().map(value_cells).sum(),
         _ => 1,
     }
 }

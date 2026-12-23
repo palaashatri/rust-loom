@@ -152,3 +152,16 @@ fn review_findings_stay_fixed() {
         Value::Error(_)
     ));
 }
+
+#[test]
+fn foreign_range_budget_and_sheet_name_case() {
+    assert_eq!(
+        cross_sheet("=SUM(D!A1:A2)+SUM(d!A1:A2)"),
+        cross_sheet("=2*SUM(D!A1:A2)")
+    );
+    // Over the shared budget the second range is summed sparsely.
+    assert_eq!(
+        cross_sheet("=SUM(D!A1:A250000,D!B1:B250000)"),
+        cross_sheet("=SUM(D!A1:A250000)+SUM(D!B1:B250000)")
+    );
+}
