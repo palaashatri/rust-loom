@@ -513,8 +513,36 @@ fn parse_document_body_and_references(
                                 mark_at = mend;
                             }
                         }
+                        let object = block.is_image() || block.kind == crate::CHART_BLOCK_KIND;
                         blocks.push(block);
                         next_id += 1;
+                        // A picture or chart block holds no prose, so words sharing
+                        // its paragraph become a paragraph of their own.
+                        if object {
+                            let mut text_hyperlinks = Vec::new();
+                            let text = parse_paragraph(
+                                body_xml,
+                                p_abs,
+                                next_id,
+                                None,
+                                &hyperlink_rels,
+                                root_tag,
+                                ParagraphOutput {
+                                    footnotes: &mut Vec::new(),
+                                    revisions: &mut Vec::new(),
+                                    paragraph_formats: &mut Vec::new(),
+                                    comment_anchors: &mut Vec::new(),
+                                    hyperlinks: &mut text_hyperlinks,
+                                },
+                            )?
+                            .and_then(|(block, _)| block)
+                            .filter(|block| !block.text.as_str().trim().is_empty());
+                            if let Some(block) = text {
+                                hyperlink_spans.extend(text_hyperlinks);
+                                blocks.push(block);
+                                next_id += 1;
+                            }
+                        }
                     } else if !local_references.is_empty() {
                         return Err("DOCX footnote reference has no paragraph block".into());
                     } else if !local_revisions.is_empty() {
@@ -836,7 +864,8 @@ fn validate_tracked_run_properties(
             continue;
         }
         let name = property.tag_name().name();
-        if allow_change && name == "rPrChange" {
+        // Proofing language and "no proofing" change nothing that is drawn.
+        if matches!(name, "lang" | "noProof") || allow_change && name == "rPrChange" {
             continue;
         }
         if !matches!(
@@ -1313,7 +1342,10 @@ fn parse_paragraph(
         false,
     )?;
     let mut paragraph_style = paragraph_style;
-    let direct_ilvl = num_pr_level(p_xml).map(|value| crate::list_levels::parse_list_level(&value));
+    // Read the live properties only: `w:pPrChange` and textboxes carry old or
+    // unrelated levels.
+    let direct_ilvl = num_pr_level(&paragraph_properties.current_xml)
+        .map(|value| crate::list_levels::parse_list_level(&value));
     let direct_num_id = paragraph_properties
         .current_xml
         .find("<w:numPr")

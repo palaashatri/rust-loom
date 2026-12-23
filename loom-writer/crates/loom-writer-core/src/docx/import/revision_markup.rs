@@ -308,7 +308,9 @@ fn collect_revision_runs_at_depth<'a, 'input>(
                     depth + 1,
                 )?;
             }
-            if runs.len() == count {
+            // An empty wrapper tracks nothing and is skipped; one holding
+            // content we cannot read still fails rather than losing it.
+            if runs.len() == count && node.children().any(|child| child.is_element()) {
                 return Err("DOCX tracked change has no supported text runs".into());
             }
             return Ok(());
