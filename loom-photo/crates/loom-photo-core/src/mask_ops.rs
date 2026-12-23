@@ -289,8 +289,8 @@ pub fn invert_selection_mask(
 ) -> (Rect, Vec<u8>) {
     let w = doc_w.max(1);
     let h = doc_h.max(1);
-    let mut mask = vec![255u8; (w * h) as usize];
-    if let Some(wm) = wand_mask.filter(|m| m.len() == (w * h) as usize) {
+    let mut mask = vec![255u8; (w as usize).saturating_mul(h as usize)];
+    if let Some(wm) = wand_mask.filter(|m| m.len() == (w as usize).saturating_mul(h as usize)) {
         for (dst, &src) in mask.iter_mut().zip(wm.iter()) {
             *dst = if src > 0 { 0 } else { 255 };
         }
