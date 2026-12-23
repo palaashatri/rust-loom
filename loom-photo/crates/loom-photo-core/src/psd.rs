@@ -25,10 +25,10 @@
 //! rasterized, adjustment/filter layers and transformed layers are
 //! flattened into the merged composite only (with warnings).
 
-use crate::psd_channels::{decode_plane, decode_planes, PlaneSpec};
-use crate::{
-    BlendMode, Layer, LayerKind, PhotoCanvas, PhotoDocument, RgbaImage, MAX_REFERENCE_PIXELS,
+use crate::psd_channels::{
+    budget_plane, check_pixel_count, decode_plane, decode_planes, PlaneSpec,
 };
+use crate::{BlendMode, Layer, LayerKind, PhotoCanvas, PhotoDocument, RgbaImage};
 /// Maps a core blend mode to its 4-byte PSD blend-mode key.
 pub fn blend_mode_to_key(mode: &BlendMode) -> [u8; 4] {
     match mode {
@@ -90,10 +90,10 @@ pub struct PsdMask {
 
 impl PsdMask {
     pub fn width(&self) -> usize {
-        (self.right - self.left).max(0) as usize
+        self.right.saturating_sub(self.left).max(0) as usize
     }
     pub fn height(&self) -> usize {
-        (self.bottom - self.top).max(0) as usize
+        self.bottom.saturating_sub(self.top).max(0) as usize
     }
 }
 
@@ -123,10 +123,10 @@ pub struct PsdLayer {
 
 impl PsdLayer {
     pub fn width(&self) -> i32 {
-        self.right - self.left
+        self.right.saturating_sub(self.left)
     }
     pub fn height(&self) -> i32 {
-        self.bottom - self.top
+        self.bottom.saturating_sub(self.top)
     }
 }
 
@@ -225,21 +225,6 @@ impl<'a> Reader<'a> {
     }
 }
 
-fn check_pixel_count(w: i64, h: i64, ctx: &str) -> Result<usize, String> {
-    if w < 0 || h < 0 {
-        return Err(format!("PSD {ctx} has a negative size ({w}x{h})"));
-    }
-    let pixels = (w as usize)
-        .checked_mul(h as usize)
-        .ok_or_else(|| format!("PSD {ctx} size overflow"))?;
-    if pixels > MAX_REFERENCE_PIXELS {
-        return Err(format!(
-            "PSD {ctx} has {pixels} pixels; limit is {MAX_REFERENCE_PIXELS}"
-        ));
-    }
-    Ok(pixels)
-}
-
 #[derive(Debug, Clone)]
 struct RawMask {
     top: i32,
@@ -323,6 +308,10 @@ fn parse_tagged_blocks(
                     | b"FXid"
                     | b"PxSD"
             );
+        // A long size needs 8 bytes; a shorter tail is padding.
+        if long_size && end.saturating_sub(r.pos) < 8 {
+            break;
+        }
         let size = if long_size {
             usize::try_from(r.u64(ctx)?)
                 .map_err(|_| format!("PSD tagged block {ctx} size exceeds addressable size"))?
@@ -416,6 +405,17 @@ fn parse_record(
         let default_color = r.u8("mask default color")?;
         let mflags = r.u8("mask flags")?;
         let mut real = None;
+        // Density and feather parameters (flag bit 4) precede the real-mask
+        // fields and must not be read as them.
+        if mflags & 0x10 != 0 && mask_end > r.pos {
+            let present = r.u8("mask parameters")?;
+            let skip: usize = [(1, 1), (2, 8), (4, 1), (8, 8)]
+                .iter()
+                .filter(|(bit, _)| present & bit != 0)
+                .map(|(_, bytes)| bytes)
+                .sum();
+            r.skip(skip.min(mask_end.saturating_sub(r.pos)), "mask parameters")?;
+        }
         if has_real_channel && mask_end - r.pos >= 18 {
             let rflags = r.u8("real mask flags")?;
             let rdefault = r.u8("real mask default color")?;
@@ -656,6 +656,12 @@ pub fn decode_psd(bytes: &[u8]) -> Result<PsdDecoded, String> {
     if layer_section_len > 0 {
         let info_len = r.section_len(is_psb, "layer info length")?;
         let info_end = r.pos.checked_add(info_len);
+        if info_len == 0 && bps == 2 {
+            warnings.push(
+                "16-bit layers stored in an Lr16 block are not imported; only the merged image is"
+                    .into(),
+            );
+        }
         if info_len > 0 {
             match info_end {
                 Some(end) if end <= layer_section_end => {}
@@ -672,6 +678,7 @@ pub fn decode_psd(bytes: &[u8]) -> Result<PsdDecoded, String> {
             for _ in 0..count {
                 records.push(parse_record(&mut r, &mut warnings, is_psb)?);
             }
+            let mut plane_pixels = 0usize;
             for (index, record) in records.iter().enumerate() {
                 let (lw, lh) = (
                     record.right as i64 - record.left as i64,
@@ -712,6 +719,7 @@ pub fn decode_psd(bytes: &[u8]) -> Result<PsdDecoded, String> {
                     } else {
                         (lw.max(0) as usize, lh.max(0) as usize)
                     };
+                    budget_plane(&mut plane_pixels, cw, ch)?;
                     let spec = PlaneSpec {
                         width: cw,
                         height: ch,
@@ -780,8 +788,8 @@ pub fn decode_psd(bytes: &[u8]) -> Result<PsdDecoded, String> {
                 "layer '{name}': group divider; layer groups are flattened in the subset"
             ));
         }
-        let lw = (record.right - record.left).max(0) as usize;
-        let lh = (record.bottom - record.top).max(0) as usize;
+        let lw = record.right.saturating_sub(record.left).max(0) as usize;
+        let lh = record.bottom.saturating_sub(record.top).max(0) as usize;
         // Channel-id conventions: modern files use -1 for transparency and
         // 0/1/2 for R/G/B; older files use 0 for transparency and 1/2/3
         // for R/G/B. Prefer the modern reading whenever -1 is present.
@@ -902,7 +910,9 @@ fn build_mask(
         (data, default_color)
     };
     let (left, top, right, bottom) = rect;
-    if (right - left).max(0) as usize * (bottom - top).max(0) as usize != data.len() {
+    if right.saturating_sub(left).max(0) as usize * bottom.saturating_sub(top).max(0) as usize
+        != data.len()
+    {
         warnings.push(format!(
             "layer '{name}': mask channel size does not match mask rectangle; mask ignored"
         ));
@@ -968,7 +978,7 @@ pub fn import_psd_named(bytes: &[u8], name_hint: Option<&str>) -> Result<PsdImpo
                 continue;
             }
             for x in 0..src.width as i32 {
-                let dx = psd_layer.left + x;
+                let dx = psd_layer.left.saturating_add(x);
                 if dx < 0 || dx >= doc_w {
                     continue;
                 }
@@ -985,12 +995,12 @@ pub fn import_psd_named(bytes: &[u8], name_hint: Option<&str>) -> Result<PsdImpo
             };
             let mut full_mask = vec![mask.default_color; (decoded.width * decoded.height) as usize];
             for y in 0..mask.height() as i32 {
-                let dy = origin_y + mask.top + y;
+                let dy = origin_y.saturating_add(mask.top).saturating_add(y);
                 if dy < 0 || dy >= doc_h {
                     continue;
                 }
                 for x in 0..mask.width() as i32 {
-                    let dx = origin_x + mask.left + x;
+                    let dx = origin_x.saturating_add(mask.left).saturating_add(x);
                     if dx < 0 || dx >= doc_w {
                         continue;
                     }
@@ -1075,6 +1085,13 @@ struct ExportLayer {
 pub fn export_psd_reported(canvas: &PhotoCanvas) -> Result<PsdExport, String> {
     canvas.document.validate()?;
     let doc = &canvas.document;
+    // Version 1 PSD stops at 30,000 pixels a side; other readers reject more.
+    if doc.width > 30_000 || doc.height > 30_000 {
+        return Err(format!(
+            "PSD export is limited to 30,000 pixels a side; this document is {}x{}",
+            doc.width, doc.height
+        ));
+    }
     let mut warnings: Vec<String> = Vec::new();
     let composite = canvas.composite()?;
     let canvas_transform_identity = doc.canvas_transform.is_identity();
@@ -1234,7 +1251,7 @@ pub fn export_psd_reported(canvas: &PhotoCanvas) -> Result<PsdExport, String> {
         let name_field_len = 1 + pascal.len();
         let pad = (4 - name_field_len % 4) % 4;
         extra.extend(std::iter::repeat(0u8).take(pad));
-        let needs_luni = layer.name.chars().any(|c| (c as u32) > 255) || layer.name.len() > 255;
+        let needs_luni = !layer.name.is_ascii() || layer.name.len() > 255;
         if needs_luni {
             let units: Vec<u16> = layer.name.encode_utf16().collect();
             let mut data: Vec<u8> = Vec::new();
