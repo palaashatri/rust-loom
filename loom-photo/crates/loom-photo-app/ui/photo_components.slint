@@ -438,7 +438,6 @@ export component PhotoCanvas inherits Rectangle {
 }
 
 export component PhotoStatusBar inherits LoomStatusBar {
-    in property <string> project-name: "";
     in property <string> dimensions: "";
     in property <string> cursor-readout: "";
     in-out property <float> zoom-value: 72.0;
@@ -454,6 +453,5 @@ export component PhotoStatusBar inherits LoomStatusBar {
     LoomStatusText { text: Math.round(root.zoom-value) + "%"; }
     LoomIconButton { icon: "zoom-in"; label: "Zoom In"; tooltip: "Zoom In"; clicked => { root.zoom-value = min(400.0, root.zoom-value + 25.0); } }
     LoomIconButton { icon: "zoom-fit"; label: "Fit to Window"; tooltip: "Fit to Window"; clicked => { root.zoom-fit(); } }
-    if root.project-name != "" : LoomStatusText { text: root.project-name; }
     LoomStatusText { text: root.status-right; }
 }

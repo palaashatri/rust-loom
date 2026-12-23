@@ -25,8 +25,9 @@ export component PhotoApp inherits Window {
     callback window-close;
     callback window-resize(int);
 
-  title: root.project-name + " \u{2014} Loom Photo"; default-font-family: Theme.ui-font-family; init => { Theme.application = "photo"; }
-  min-width: 1024px; min-height: 720px; preferred-width: 1280px; preferred-height: 800px; background: Theme.palette().canvas;
+  in property <bool> document-modified: false;
+  title: (root.document-modified ? "\u{2022} " : "") + root.project-name + " \u{2014} Loom Photo"; default-font-family: Theme.ui-font-family; init => { Theme.application = "photo"; }
+  min-width: 1024px; min-height: 680px; preferred-width: 1280px; preferred-height: 800px; background: Theme.palette().canvas;
   in property <bool> rtl: false; changed rtl => { Theme.rtl = root.rtl; }
   in property <bool> inspector-available: true; in property <bool> icon-only-toolbar: false;
   in property <bool> labeled-toolbar: false; in property <bool> overflow-toolbar: false;
@@ -309,7 +310,6 @@ export component PhotoApp inherits Window {
           active-adj-value <=> root.active-adj-value;
           curve-strength <=> root.curve-strength;
           has-preview: root.has-preview;
-          dimensions-text: root.dimensions-text;
           active-layer-id: root.active-layer-id;
           active-layer-kind: root.active-layer-kind;
           active-layer-transform-enabled: root.active-layer-transform-enabled;
@@ -383,7 +383,7 @@ export component PhotoApp inherits Window {
         }
       }
       PhotoStatusBar {
-        project-name: root.project-name; dimensions: root.dimensions-text; cursor-readout: root.cursor-readout;
+        dimensions: root.dimensions-text; cursor-readout: root.cursor-readout;
         zoom-value <=> root.zoom-value; status-left: root.status-left; status-right: root.status-right;
         zoom-fit => { root.zoom-value = 72.0; root.viewport-pan-x = 0px; root.viewport-pan-y = 0px; }
       }

@@ -1074,3 +1074,73 @@ mod wave_e_tests {
         assert_eq!(canvas.document.dpi, 72);
     }
 }
+
+#[test]
+fn title_marks_unsaved_work_and_a_slider_drag_is_bracketed() {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    set_platform();
+    let app = PhotoApp::new().expect("create PhotoApp");
+    // Save writes "saved.loomphoto" into the test's working directory.
+    let dir = std::env::temp_dir().join(format!("loom-photo-title-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let state = Rc::new(scripted_state());
+    wire_all_callbacks(&app, &state);
+    refresh_photo_with_state(&app, &state).expect("refresh");
+    assert!(!app.get_document_modified());
+    app.invoke_add_layer();
+    assert!(app.get_document_modified());
+    *state.save_path.borrow_mut() = Some(dir.join("title.loomphoto"));
+    assert!(save_current_project(&app, &state, false).expect("save"));
+    assert!(!app.get_document_modified());
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let drags = Rc::new(std::cell::Cell::new((0, 0)));
+    let studio = app.global::<PhotoStudioState>();
+    let count = drags.clone();
+    studio.on_slider_drag_started(move || count.set((count.get().0 + 1, count.get().1)));
+    let count = drags.clone();
+    studio.on_slider_drag_ended(move || count.set((count.get().0, count.get().1 + 1)));
+    let _ = loom_test_support::capture::snapshot_component(&app, 1280.0, 800.0, 1.0)
+        .expect("render PhotoApp");
+    let slider = ElementHandle::find_by_accessible_label(&app, "Layer Opacity")
+        .find(|element| element.accessible_role() == Some(AccessibleRole::Slider))
+        .expect("layer opacity slider");
+    let origin = slider.absolute_position();
+    let size = slider.size();
+    let y = origin.y + size.height / 2.0;
+    let at = |fraction: f32| slint::LogicalPosition::new(origin.x + size.width * fraction, y);
+    let button = PointerEventButton::Left;
+    app.window().dispatch_event(WindowEvent::PointerPressed {
+        position: at(0.5),
+        button,
+    });
+    app.window()
+        .dispatch_event(WindowEvent::PointerMoved { position: at(0.25) });
+    app.window().dispatch_event(WindowEvent::PointerReleased {
+        position: at(0.25),
+        button,
+    });
+    assert_eq!(drags.get(), (1, 1));
+}
+
+#[test]
+fn adding_an_adjustment_after_a_delete_keeps_layer_ids_unique() {
+    set_platform();
+    let app = PhotoApp::new().expect("create PhotoApp");
+    let state = Rc::new(scripted_state());
+    wire_all_callbacks(&app, &state);
+    app.invoke_add_adjustment();
+    app.invoke_add_adjustment();
+    let first = 1;
+    assert!(state.session.borrow_mut().remove_layer(first));
+    app.invoke_add_adjustment();
+    let session = state.session.borrow();
+    let ids: std::collections::HashSet<_> = session
+        .canvas
+        .document
+        .layers
+        .iter()
+        .map(|layer| layer.id.clone())
+        .collect();
+    assert_eq!(ids.len(), session.canvas.document.layers.len());
+}
