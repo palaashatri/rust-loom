@@ -719,7 +719,7 @@ fn initial_directory(path: Option<&Path>) -> Option<PathBuf> {
 
 fn open_request(state: &GuiState) -> OpenFileRequest {
     let mut filters = vec![state.deck_filter.clone()];
-    if let Ok(filter) = FileFilter::new("PowerPoint presentation", ["pptx"]) {
+    if let Ok(filter) = FileFilter::new("PowerPoint presentation", ["pptx", "pptm"]) {
         filters.push(filter);
     }
     OpenFileRequest {

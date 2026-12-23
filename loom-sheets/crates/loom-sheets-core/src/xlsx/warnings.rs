@@ -161,6 +161,7 @@ pub enum XlsxImportWarning {
     MissingDrawingParts,
     AbsoluteDrawingAnchors,
     PivotTables,
+    Macros,
     UnsupportedChart(XlsxChartType),
     DroppedChartPlot(XlsxChartType),
     DroppedChartSeries(XlsxChartType),
@@ -199,6 +200,7 @@ impl XlsxImportWarning {
             Self::MissingDrawingParts => "drawing objects with missing linked parts",
             Self::AbsoluteDrawingAnchors => "objects positioned with absolute anchors",
             Self::PivotTables => "Excel PivotTables (only their cached cell values are imported)",
+            Self::Macros => "VBA macros (they are not imported or saved)",
             Self::UnsupportedChart(chart_type) => chart_type.unsupported_label(),
             Self::DroppedChartPlot(chart_type) => chart_type.dropped_plot_label(),
             Self::DroppedChartSeries(chart_type) => chart_type.dropped_series_label(),
@@ -260,6 +262,9 @@ pub(super) fn detect_import_warnings(
         warnings.insert(XlsxImportWarning::ExternalLinks);
     }
     let paths = archive.paths();
+    if paths.iter().any(|path| path.ends_with("vbaProject.bin")) {
+        warnings.insert(XlsxImportWarning::Macros);
+    }
     if paths
         .iter()
         .any(|path| path.starts_with("xl/comments") || path.starts_with("xl/threadedComments/"))
