@@ -105,7 +105,7 @@ export component CommandPalette inherits Rectangle {
                 if (event.text == Key.PageUp) { root.move-selection(-8); return accept; }
                 if (event.text == Key.PageDown) { root.move-selection(8); return accept; }
                 if (event.text == Key.Return) {
-                    // Same rule as the pointer: only an existing, enabled row.
+                    // The pointer paths refuse disabled rows; so does the keyboard.
                     if (root.selected >= 0 && root.selected < root.commands.length
                         && root.commands[root.selected].enabled) {
                         root.command-invoked(root.selected);
