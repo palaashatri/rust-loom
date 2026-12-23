@@ -219,7 +219,9 @@ export component Icon inherits Rectangle {
             }
             else if (parent.icon == "info") { "M10 3 A7 7 0 1 1 10 17 A7 7 0 1 1 10 3 M10 6.5 L10 7 M10 9.5 L10 14"
             }
-            else { "M4 10 L16 10" }
+            else if (parent.icon == "generic") { "M4 10 L16 10" }
+            // Anything else is a typo: draw a crossed box so it cannot pass as an icon.
+            else { "M4 4 L16 4 L16 16 L4 16 Z M4 4 L16 16 M16 4 L4 16" }
     };
 }
 }
