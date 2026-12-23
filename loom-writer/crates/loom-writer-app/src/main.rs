@@ -3101,8 +3101,8 @@ fn wire_writer_shared_callbacks(
             }
         });
     }
-    markdown_export::wire(&app, &state);
-    mail_merge::wire(&app, &state);
+    markdown_export::wire(app, state);
+    mail_merge::wire(app, state);
     {
         let state = state.clone();
         let app_ref = app.as_weak();
