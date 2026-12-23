@@ -370,6 +370,8 @@ fn parse_part(source: &str) -> Result<PartContent, String> {
     let mut properties_depth = 0usize;
     let mut in_text = false;
     let mut in_instruction = false;
+    // Text a tracked deletion removed: it is not part of the header any more.
+    let mut in_deleted = false;
     let mut fields: Vec<Field> = Vec::new();
     let mut root_seen = false;
     let mut root_closed = false;
@@ -403,6 +405,7 @@ fn parse_part(source: &str) -> Result<PartContent, String> {
                         paragraph_depth += 1;
                     }
                     b"w:t" => in_text = true,
+                    b"w:delText" | b"w:delInstrText" => in_deleted = true,
                     b"w:instrText" => in_instruction = true,
                     b"w:jc" => set_alignment(
                         &mut paragraph_alignment,
@@ -456,13 +459,6 @@ fn parse_part(source: &str) -> Result<PartContent, String> {
                             bounded_instruction(tag_attribute(&tag, b"w:instr", decoder)?);
                         push_field(&mut output, &instruction, "", &mut fields)?;
                     }
-                    b"w:p" => {
-                        paragraph_depth = paragraph_depth.saturating_sub(1);
-                        if paragraph_depth == 0 {
-                            paragraph_start_len = output.len();
-                            paragraph_alignment = "left".into();
-                        }
-                    }
                     _ => {}
                 }
             }
@@ -472,6 +468,9 @@ fn parse_part(source: &str) -> Result<PartContent, String> {
                     .map_err(|_| "invalid header/footer text encoding".to_string())?;
                 let text = quick_xml::escape::unescape(decoded.as_ref())
                     .map_err(|_| "invalid XML entity in header/footer text".to_string())?;
+                if in_deleted {
+                    continue;
+                }
                 if in_instruction {
                     if let Some(field) = fields.last_mut() {
                         let room = 256usize.saturating_sub(field.instruction.len());
@@ -493,6 +492,7 @@ fn parse_part(source: &str) -> Result<PartContent, String> {
             Ok(Event::End(tag)) => match tag.name().as_ref() {
                 b"w:pPr" | b"w:rPr" => properties_depth = properties_depth.saturating_sub(1),
                 b"w:t" => in_text = false,
+                b"w:delText" | b"w:delInstrText" => in_deleted = false,
                 b"w:instrText" => in_instruction = false,
                 b"w:fldSimple" => {
                     if let Some(field) = fields.pop() {

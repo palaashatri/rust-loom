@@ -251,6 +251,7 @@ pub(super) fn build(
                 block,
                 revision,
                 &hyperlink_export,
+                &bookmark_elements(doc, block.id),
             ));
             previous_numbered_marker = None;
             continue;
@@ -759,9 +760,8 @@ impl RunProps {
         };
         props.color = Some(match style.color.as_deref() {
             None => RunColor::Automatic,
-            Some(color) => RunColor::Rgb(
-                docx_rgb(color).expect("inline colors are validated before DOCX body export"),
-            ),
+            // `validate_inline_colors` rejects anything else before we get here.
+            Some(color) => docx_rgb(color).map_or(RunColor::Automatic, RunColor::Rgb),
         });
         // A size set explicitly wins; the default size keeps the block kind's.
         let size = style.font_size;
@@ -1050,6 +1050,7 @@ fn deleted_paragraph_mark_xml(
     block: &RichBlock,
     revision: &RevisionRecord,
     hyperlinks: &HyperlinkExport,
+    bookmarks: &str,
 ) -> String {
     let split = revision.anchor.start;
     let text = block.text.as_str();
@@ -1070,6 +1071,7 @@ fn deleted_paragraph_mark_xml(
 
     xml.push_str("<w:p>");
     xml.push_str(&paragraph_properties(&first, None, &[revision], None));
+    xml.push_str(bookmarks);
     xml.push_str(&paragraph_content(
         &first,
         0,

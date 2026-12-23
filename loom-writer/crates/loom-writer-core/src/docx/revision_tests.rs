@@ -771,3 +771,26 @@ fn docx_revision_import_installs_validated_paragraph_formats_atomically() {
     assert!(!document.tracked_changes.recording());
     assert!(document.tracked_changes.revisions().is_empty());
 }
+
+#[test]
+fn a_bad_color_in_a_tracked_run_fails_the_export_instead_of_panicking() {
+    let mut doc = WriterDocument::new("tracked-color", "Tracked color");
+    doc.blocks = vec![RichBlock::new(1, "paragraph", "")];
+    doc.tracked_changes.set_recording(true);
+    let mut removed = payload("gone");
+    removed.runs.push(StyleRun {
+        start: 0,
+        end: 4,
+        style: CharacterStyle {
+            color: Some("#ff000080".into()),
+            ..CharacterStyle::default()
+        },
+    });
+    doc.record_revision(RevisionKind::Deletion, 1, 0..0, Some(removed), None)
+        .expect("revision records");
+
+    let Err(error) = export_docx(&doc) else {
+        panic!("a translucent tracked color was exported");
+    };
+    assert!(error.to_string().contains("color"), "{error}");
+}
