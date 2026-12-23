@@ -42,13 +42,31 @@ fn same_run(a: &[char], b: &[char], ignore_case: bool) -> bool {
 /// Non-overlapping occurrences of `needle` in `text` as (start, end) offsets.
 fn occurrences(text: &[char], needle: &[char], ignore_case: bool) -> Vec<(usize, usize)> {
     let mut found = Vec::new();
-    let mut at = 0;
-    while at + needle.len() <= text.len() {
-        if same_run(&text[at..at + needle.len()], needle, ignore_case) {
-            found.push((at, at + needle.len()));
-            at += needle.len();
-        } else {
-            at += 1;
+    if needle.is_empty() {
+        return found;
+    }
+    // Knuth-Morris-Pratt: the text is never rescanned, so a long delimiter
+    // cannot make this quadratic.
+    let same = |x: char, y: char| same_run(&[x], &[y], ignore_case);
+    let mut back = vec![0usize; needle.len()];
+    let mut len = 0;
+    for i in 1..needle.len() {
+        while len > 0 && !same(needle[i], needle[len]) {
+            len = back[len - 1];
+        }
+        len += usize::from(same(needle[i], needle[len]));
+        back[i] = len;
+    }
+    len = 0;
+    for (i, &c) in text.iter().enumerate() {
+        while len > 0 && !same(c, needle[len]) {
+            len = back[len - 1];
+        }
+        len += usize::from(same(c, needle[len]));
+        if len == needle.len() {
+            found.push((i + 1 - len, i + 1));
+            // Matches do not overlap.
+            len = 0;
         }
     }
     found

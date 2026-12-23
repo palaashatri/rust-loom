@@ -134,6 +134,7 @@ fn fill_sheet(
     // A dynamic-array formula (`=SEQUENCE(2,2)`) is stored with the values it
     // spilled. Loom spills such formulas itself, and stored values in the
     // spill range would block it, so the spilled cells are not imported.
+    let mut claimed = 0u64;
     let mut spilled = std::collections::HashSet::new();
     for cell in &parsed.cells {
         let Some(formula) = cell
@@ -155,10 +156,12 @@ fn fill_sheet(
             // array formulas cover are budgeted like a dense range.
             let area = u64::from(b.row.saturating_sub(a.row) + 1)
                 * u64::from(b.col.saturating_sub(a.col) + 1);
-            if area + spilled.len() as u64 > crate::eval_context::MAX_DENSE_RANGE_CELLS as u64 {
+            if area + claimed > crate::eval_context::MAX_DENSE_RANGE_CELLS as u64 {
                 warnings.insert(XlsxImportWarning::ArrayFormulas);
                 continue;
             }
+            // Charged per claim: overlapping claims cost the same work.
+            claimed += area;
             for row in a.row..=b.row {
                 for col in a.col..=b.col {
                     spilled.insert(CellRef { row, col });

@@ -448,7 +448,15 @@ pub(crate) fn eval_workbook_node(
     let mut taken: BTreeSet<(u32, u32)> =
         sheets[index].cells.keys().map(|c| (c.row, c.col)).collect();
     let mut rewritten = root.clone();
+    // One substitution covers every repeat of a range, and all full-shape
+    // ranges share one dense budget.
+    let mut seen_blocks = BTreeSet::new();
+    let mut dense_left = eval_context::MAX_DENSE_RANGE_CELLS;
     for (name, start, end) in range_blocks {
+        let key = (name.to_lowercase(), start.row, start.col, end.row, end.col);
+        if !seen_blocks.insert(key) {
+            continue;
+        }
         let Some(&target) = names.get(&name.to_lowercase()) else {
             // Only this reference is #REF!, so IF and IFERROR still work.
             rewritten =
@@ -463,7 +471,7 @@ pub(crate) fn eval_workbook_node(
         let bottom = start.row.max(end.row);
         let right = start.col.max(end.col);
         let requested = ((bottom - top) as usize + 1).saturating_mul((right - left) as usize + 1);
-        let dense = requested <= eval_context::MAX_DENSE_RANGE_CELLS;
+        let dense = requested <= dense_left;
         // Occupied means stored cells plus evaluated results (formula
         // values and spill placements) inside the requested rectangle.
         // A disjoint rectangle is genuinely empty: it must never fall
@@ -518,6 +526,7 @@ pub(crate) fn eval_workbook_node(
                 None => return (Value::Error(CalcError::Num), seen.map(RefCell::into_inner)),
             }
         }
+        dense_left = dense_left.saturating_sub(height * width);
         let (block_row, block_col) = claim_block(&mut taken, width, height);
         for dr in 0..height {
             for dc in 0..width {

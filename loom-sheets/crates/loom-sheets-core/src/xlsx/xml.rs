@@ -200,7 +200,7 @@ fn next_tag(xml: &str, mut from: usize) -> Option<(usize, usize)> {
     loop {
         let start = from + xml[from..].find('<')?;
         let rest = &xml[start..];
-        let skip = [("<!--", "-->"), ("<![CDATA[", "]]>")]
+        let skip = [("<!--", "-->"), ("<![CDATA[", "]]>"), ("<?", "?>")]
             .into_iter()
             .find(|(open, _)| rest.starts_with(open));
         if let Some((open, close)) = skip {

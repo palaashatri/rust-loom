@@ -322,9 +322,13 @@ fn iso_serial(raw: &str) -> Option<f64> {
     };
     let mut total = serial(date, crate::NumberFormat::DateIso)?;
     let time = time.trim_end_matches('Z');
-    let time = time.split_once('.').map_or(time, |(seconds, _)| seconds);
+    let (time, fraction) = time.split_once('.').unwrap_or((time, "0"));
     if !time.is_empty() {
         total += serial(time, crate::NumberFormat::Time)?;
+        if !fraction.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        total += format!("0.{fraction}").parse::<f64>().ok()? / 86_400.0;
     }
     Some(total)
 }
@@ -363,13 +367,15 @@ pub(super) fn parse_worksheet(
             match name.as_str() {
                 _ if foreign => {}
                 "c" if stack.last().is_some_and(|parent| parent == "row") => {
-                    let at = match find(&attrs, "r") {
-                        Some(reference) => parse_cell_ref(reference),
-                        None => (next_col < 16_384 && next_row > 0).then(|| CellRef {
-                            row: next_row - 1,
-                            col: next_col,
-                        }),
-                    };
+                    let at =
+                        match find(&attrs, "r") {
+                            Some(reference) => parse_cell_ref(reference),
+                            None => (next_col < 16_384 && (1..=1_048_576).contains(&next_row))
+                                .then(|| CellRef {
+                                    row: next_row - 1,
+                                    col: next_col,
+                                }),
+                        };
                     if let Some(at) = at {
                         next_col = at.col + 1;
                     }

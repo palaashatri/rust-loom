@@ -68,3 +68,9 @@ fn typed_input_rejects_malformed_numbers_dates_and_times() {
     assert_eq!(parse_user_input("$1.5e2").decimal_places, Some(1));
     assert_eq!(parse_user_input("1900-02-29").raw, "60");
 }
+
+#[test]
+fn review_findings_on_typed_input_stay_fixed() {
+    use loom_sheets_core::input_parse::parse_user_input;
+    assert_eq!(parse_user_input("+1 1/2").raw, "1.5");
+}

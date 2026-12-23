@@ -62,7 +62,11 @@ pub(crate) fn check_padding(cells: usize, pad: &Value) -> Result<(), CalcError> 
         Value::Text(text) if cells.saturating_mul(text.len()) > MAX_PAD_TEXT_BYTES => {
             Err(CalcError::Value)
         }
-        _ => Ok(()),
+        // An array or lambda pad would be deep-copied into every gap.
+        Value::Text(_) | Value::Number(_) | Value::Bool(_) | Value::Empty | Value::Error(_) => {
+            Ok(())
+        }
+        _ => Err(CalcError::Value),
     }
 }
 
@@ -398,15 +402,14 @@ fn wrap(args: &[Expr], lookup: Lookup, by_row: bool) -> Result<Value, CalcError>
     };
     check_size(rows, cols)?;
     check_padding(rows * cols - vector.cells.len().min(rows * cols), &pad)?;
-    let mut cells = vec![pad; rows * cols];
-    for (k, value) in vector.cells.iter().enumerate() {
-        let (r, c) = if by_row {
-            (k / size, k % size)
-        } else {
-            (k % size, k / size)
-        };
-        cells[r * cols + c] = value.clone();
-    }
+    // `pad` is cloned only into the gaps.
+    let cells = (0..rows * cols)
+        .map(|i| {
+            let (r, c) = (i / cols, i % cols);
+            let k = if by_row { r * size + c } else { c * size + r };
+            vector.cells.get(k).unwrap_or(&pad).clone()
+        })
+        .collect();
     Ok(spill(cells, rows, cols))
 }
 

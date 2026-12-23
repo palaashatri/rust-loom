@@ -114,3 +114,41 @@ fn recalculation_follows_dynamic_references_and_array_elements() {
         Value::Number(7.0)
     );
 }
+
+#[test]
+fn review_findings_stay_fixed() {
+    // An array pad would be copied into every gap.
+    assert_eq!(
+        value_at(&[("A1", "=ROWS(EXPAND(1,500,500,SEQUENCE(10000)))")], "A1"),
+        Value::Error(CalcError::Value)
+    );
+    assert_eq!(
+        value_at(&[("A1", "=SUM(WRAPROWS(SEQUENCE(3),2,0))")], "A1"),
+        Value::Number(6.0)
+    );
+    // The inner `x` hides the outer one, also for INDIRECT.
+    assert_eq!(
+        value_at(
+            &[
+                ("B1", "5"),
+                ("C1", "9"),
+                ("A1", "=LET(x,\"B1\",LET(x,\"C1\",INDIRECT(x)))"),
+            ],
+            "A1"
+        ),
+        Value::Number(9.0)
+    );
+    assert_eq!(
+        cross_sheet("=LET(flag,TRUE,IF(flag,INDIRECT(\"D!A\"&1),0))"),
+        cross_sheet("=D!A1")
+    );
+    let mut nested = String::from("=LET(a0,{1,1}");
+    for i in 1..25 {
+        nested.push_str(&format!(",a{i},{{a{p},a{p}}}", p = i - 1));
+    }
+    nested.push_str(",SUM(a24))");
+    assert!(matches!(
+        value_at(&[("A1", &nested)], "A1"),
+        Value::Error(_)
+    ));
+}

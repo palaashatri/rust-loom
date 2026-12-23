@@ -514,19 +514,55 @@ fn scope_indirect_args(expr: &Expr, bound: &[Expr]) -> Expr {
                     if !uses_binding(arg, bound) {
                         return walk(arg);
                     }
-                    let mut scoped = bound.to_vec();
-                    scoped.push(arg.clone());
-                    Expr::Func {
-                        name: "LET".to_string(),
-                        args: scoped,
-                    }
+                    with_bindings(arg, bound)
                 })
                 .collect(),
         },
-        Expr::Func { name, args } => Expr::Func {
-            name: name.clone(),
-            args: args.iter().map(walk).collect(),
-        },
+        // A nested LET hides an outer name from the point it rebinds it.
+        Expr::Func { name, args } if name == "LET" && args.len() >= 3 => {
+            let mut visible = bound.to_vec();
+            let mut out = Vec::with_capacity(args.len());
+            for pair in args.chunks(2) {
+                if let [key, value] = pair {
+                    out.push(key.clone());
+                    out.push(scope_indirect_args(value, &visible));
+                    visible = visible
+                        .chunks(2)
+                        .filter(|outer| !matches!((&outer[0], key), (Expr::Name(a), Expr::Name(b)) if a == b))
+                        .flatten()
+                        .cloned()
+                        .collect();
+                } else {
+                    out.push(scope_indirect_args(&pair[0], &visible));
+                }
+            }
+            Expr::Func {
+                name: name.clone(),
+                args: out,
+            }
+        }
+        Expr::Func { name, args } => {
+            // A lazy function's test is evaluated on its own to pick the
+            // branch, so it needs the bindings too.
+            let lazy = matches!(name.as_str(), "IF" | "IFS" | "IFERROR" | "IFNA")
+                && args.iter().any(contains_indirect);
+            let args = args
+                .iter()
+                .enumerate()
+                .map(|(at, arg)| {
+                    let test = lazy && if name == "IFS" { at % 2 == 0 } else { at == 0 };
+                    if test && !contains_indirect(arg) && uses_binding(arg, bound) {
+                        with_bindings(arg, bound)
+                    } else {
+                        walk(arg)
+                    }
+                })
+                .collect();
+            Expr::Func {
+                name: name.clone(),
+                args,
+            }
+        }
         Expr::ArrayConst { rows } => Expr::ArrayConst {
             rows: rows
                 .iter()
@@ -534,6 +570,25 @@ fn scope_indirect_args(expr: &Expr, bound: &[Expr]) -> Expr {
                 .collect(),
         },
         other => other.clone(),
+    }
+}
+
+/// `expr` as the calculation of a LET over `bound`.
+fn with_bindings(expr: &Expr, bound: &[Expr]) -> Expr {
+    let mut args = bound.to_vec();
+    args.push(expr.clone());
+    Expr::Func {
+        name: "LET".to_string(),
+        args,
+    }
+}
+
+fn contains_indirect(expr: &Expr) -> bool {
+    match expr {
+        Expr::Unary(inner) => contains_indirect(inner),
+        Expr::Binary { lhs, rhs, .. } => contains_indirect(lhs) || contains_indirect(rhs),
+        Expr::Func { name, args } => name == "INDIRECT" || args.iter().any(contains_indirect),
+        _ => false,
     }
 }
 

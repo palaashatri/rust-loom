@@ -289,7 +289,7 @@ fn try_fraction(s: &str) -> Option<ParsedUserInput> {
     // One leading sign covers the whole value: `-0 1/2` is -0.5.
     let (sign, body) = match s.strip_prefix('-') {
         Some(body) => (-1.0, body),
-        None => (1.0, s),
+        None => (1.0, s.strip_prefix('+').unwrap_or(s)),
     };
     let (whole, frac_part) = match body.split_once(' ') {
         Some((w, f)) => (w.trim(), f.trim()),
