@@ -1,4 +1,3 @@
-
 use super::*;
 
 fn fake_capabilities(filters: &[&str], accelerators: &[&str]) -> MediaCapabilities {
