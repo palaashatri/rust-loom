@@ -105,7 +105,11 @@ export component CommandPalette inherits Rectangle {
                 if (event.text == Key.PageUp) { root.move-selection(-8); return accept; }
                 if (event.text == Key.PageDown) { root.move-selection(8); return accept; }
                 if (event.text == Key.Return) {
-                    root.command-invoked(root.selected);
+                    // The pointer paths refuse disabled rows; so does the keyboard.
+                    if (root.selected >= 0 && root.selected < root.commands.length
+                        && root.commands[root.selected].enabled) {
+                        root.command-invoked(root.selected);
+                    }
                     return accept;
                 }
                 if (event.text == Key.Backspace) { root.backspace(); return accept; }
@@ -267,6 +271,7 @@ export component CommandPaletteTestWindow inherits Window {
     callback close-requested;
 
     background: transparent;
+    public function grab-focus() { palette.grab-focus(); }
 
     palette := CommandPalette {
         width: parent.width;
