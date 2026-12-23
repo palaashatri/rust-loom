@@ -212,7 +212,15 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {
     // full volume mid-write) remove the temporary sibling so no orphan is
     // left behind; the destination has not been touched yet.
     let write_outcome = (|| -> Result<()> {
-        let mut file = File::create(&tmp_path)?;
+        // `create_new` refuses a pre-planted symlink at the staging name, and
+        // 0600 keeps a private file private until the final mode is applied.
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        if existing_mode.is_some() {
+            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        }
+        let mut file = options.open(&tmp_path)?;
         check_fail_point(FailPoint::DuringWrite)?;
         file.write_all(data)?;
         file.flush()?;
@@ -257,9 +265,9 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {
         // `replace_existing` before any replacement was attempted.
         windows_replace::replace_existing(&final_path, &tmp_path)?;
     } else {
-        // A newly created target has nothing to preserve. Rename fails rather
+        // A newly created target has nothing to preserve. The move fails rather
         // than overwriting if another process creates it after the exists check.
-        if let Err(error) = fs::rename(&tmp_path, &final_path) {
+        if let Err(error) = windows_replace::move_file_without_replacing(&tmp_path, &final_path) {
             let _ = fs::remove_file(&tmp_path);
             return Err(error.into());
         }
@@ -504,6 +512,15 @@ impl RecoveryJournal {
             fs::create_dir_all(parent)?;
         }
 
+        if let Ok(meta) = fs::symlink_metadata(&self.path) {
+            if !meta.is_file() && !meta.is_dir() {
+                return Err(StorageError::UnsafePath(format!(
+                    "journal '{}' is not a regular file",
+                    self.path.display()
+                )));
+            }
+        }
+
         let mut file = OpenOptions::new()
             .create(true)
             .read(true)
@@ -629,9 +646,15 @@ fn rollback_journal_append(file: &mut File, original_len: u64) -> Result<()> {
     Ok(())
 }
 
+/// Magic of the legacy record, whose trailer is the SHA-256 of the payload only.
+const MAGIC_V1: &[u8; 4] = b"LOOM";
+/// Magic of the current record, whose trailer is the SHA-256 of every preceding
+/// byte of the record, so sequence, operation and lengths are authenticated too.
+const MAGIC_V2: &[u8; 4] = b"LOM2";
+
 fn encode_entry(e: &JournalEntry, out: &mut Vec<u8>) {
-    // Magic header (4 bytes: 'L', 'O', 'O', 'M')
-    out.extend_from_slice(b"LOOM");
+    let start = out.len();
+    out.extend_from_slice(MAGIC_V2);
     // Sequence number (u64 LE)
     out.extend_from_slice(&e.seq.to_le_bytes());
     // Op length (u32 LE) + op bytes
@@ -641,7 +664,8 @@ fn encode_entry(e: &JournalEntry, out: &mut Vec<u8>) {
     out.extend_from_slice(&(e.payload.len() as u32).to_le_bytes());
     out.extend_from_slice(&e.payload);
     // SHA-256 Checksum (32 bytes)
-    out.extend_from_slice(&e.checksum);
+    let trailer = sha256(&out[start..]);
+    out.extend_from_slice(&trailer);
 }
 
 struct JournalParseResult {
@@ -666,7 +690,9 @@ fn parse_journal_with_healing(
                 repaired_bytes: last_valid_pos,
             });
         }
-        if &data[pos..pos + 4] != b"LOOM" {
+        let magic = &data[pos..pos + 4];
+        let legacy = magic == MAGIC_V1;
+        if !legacy && magic != MAGIC_V2 {
             // Interior corruption
             return Err(StorageError::Corruption(format!(
                 "invalid journal entry magic at byte offset {pos}"
@@ -736,11 +762,19 @@ fn parse_journal_with_healing(
                 repaired_bytes: last_valid_pos,
             });
         }
-        let checksum: [u8; 32] = data[pos..pos + 32].try_into().unwrap();
+        let trailer: [u8; 32] = data[pos..pos + 32].try_into().unwrap();
+        let expected = if legacy {
+            sha256(&payload)
+        } else {
+            sha256(&data[entry_start..pos])
+        };
         pos += 32;
 
-        let expected_checksum = sha256(&payload);
-        if checksum != expected_checksum {
+        if trailer != expected {
+            // A bad trailer on the very last record is a torn append: heal it.
+            if pos == data.len() {
+                break;
+            }
             return Err(StorageError::Corruption(format!(
                 "checksum mismatch for entry sequence {seq} at offset {entry_start}"
             )));
@@ -749,8 +783,8 @@ fn parse_journal_with_healing(
         out.push(JournalEntry {
             seq,
             op,
+            checksum: sha256(&payload),
             payload,
-            checksum,
         });
 
         expected_seq += 1;
@@ -1202,6 +1236,40 @@ mod tests {
         }
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn journal_reads_legacy_records_authenticates_headers_and_heals_a_torn_trailer() {
+        let dir = std::env::temp_dir().join(format!("loom-journal-v2-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("journal.bin");
+        // A legacy record: magic, seq, op, payload, sha256(payload).
+        let mut legacy = b"LOOM".to_vec();
+        legacy.extend_from_slice(&1u64.to_le_bytes());
+        legacy.extend_from_slice(&1u32.to_le_bytes());
+        legacy.push(b'a');
+        legacy.extend_from_slice(&1u32.to_le_bytes());
+        legacy.push(b'x');
+        legacy.extend_from_slice(&sha256(b"x"));
+        fs::write(&path, &legacy).unwrap();
+        let mut journal = RecoveryJournal::open(&path).unwrap();
+        journal.append("b", b"y".to_vec()).unwrap();
+        journal.append("c", b"z".to_vec()).unwrap();
+        assert_eq!(RecoveryJournal::open(&path).unwrap().len(), 3);
+
+        // Tampering with an interior operation name is corruption.
+        let good = fs::read(&path).unwrap();
+        let mut tampered = good.clone();
+        tampered[legacy.len() + 16] = b'q';
+        fs::write(&path, &tampered).unwrap();
+        assert!(RecoveryJournal::open(&path).is_err());
+
+        // A damaged final trailer is a torn append: the tail is dropped.
+        let mut torn = good;
+        *torn.last_mut().unwrap() ^= 0xff;
+        fs::write(&path, &torn).unwrap();
+        assert_eq!(RecoveryJournal::open(&path).unwrap().len(), 2);
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

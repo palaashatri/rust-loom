@@ -23,7 +23,6 @@ use slint::{ComponentHandle, Image, Model, ModelRc, PhysicalSize, SharedString, 
 
 slint::include_modules!();
 
-mod window_chrome;
 mod audio_keyframes;
 mod journey;
 mod menus;
@@ -31,6 +30,7 @@ mod palette;
 mod procedural_controls;
 mod sequence_export;
 mod video_export;
+mod window_chrome;
 use journey::run_journey;
 use palette::{master_palette, PaletteAction};
 

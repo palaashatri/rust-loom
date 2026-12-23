@@ -1206,18 +1206,18 @@ mod tests {
         let radius = finite_or(settings.size_px, 0.0).clamp(0.0, 128.0);
         let expected: Vec<SampledParticle> = particles
             .into_iter()
-            .filter_map(|particle| {
+            .map(|particle| {
                 let opacity = if particle.max_life > 0.0 {
                     (particle.life / particle.max_life).clamp(0.0, 1.0)
                 } else {
                     0.0
                 };
-                Some(SampledParticle {
+                SampledParticle {
                     x: particle.x,
                     y: particle.y,
                     radius_px: radius,
                     opacity,
-                })
+                }
             })
             .collect();
         assert_eq!(sampled, expected);
