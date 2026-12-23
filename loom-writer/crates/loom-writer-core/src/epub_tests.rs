@@ -41,3 +41,40 @@ fn epub_has_mimetype_first_navigation_lists_and_escaped_text() {
         }
     }
 }
+
+#[test]
+fn table_cells_keep_emphasis_and_their_footnote_references() {
+    let mut doc = WriterDocument::new("draft", "Draft");
+    doc.blocks = vec![RichBlock::new(1, "paragraph", "")];
+    doc.insert_table_block(0, 1, 2).expect("table");
+    let block = doc
+        .blocks
+        .iter_mut()
+        .find(|b| b.table.is_some())
+        .expect("table");
+    let id = block.id;
+    let table = std::sync::Arc::make_mut(block.table.as_mut().expect("table"));
+    let mut run = loom_objects::TextRun::plain("bold");
+    run.bold = true;
+    table.rows[0].cells[0].content.runs = vec![run];
+    doc.footnotes.push(FootnoteEntry {
+        id: 3,
+        block_id: id,
+        offset: 0,
+        body: "in a cell".into(),
+    });
+    let book = PackageArchive::from_bytes(&export_epub(&doc).expect("export")).expect("zip");
+    let text = String::from_utf8(book.get("OEBPS/text.xhtml").expect("text").to_vec()).unwrap();
+    assert!(
+        text.contains("<b>bold</b><sup><a epub:type=\"noteref\" href=\"#fn3\">"),
+        "{text}"
+    );
+}
+
+#[test]
+fn timestamps_are_utc_calendar_dates() {
+    let at = |secs| utc_timestamp(UNIX_EPOCH + std::time::Duration::from_secs(secs));
+    assert_eq!(at(0), "1970-01-01T00:00:00Z");
+    assert_eq!(at(951_825_599), "2000-02-29T11:59:59Z");
+    assert_eq!(at(1_798_761_599), "2026-12-31T23:59:59Z");
+}
