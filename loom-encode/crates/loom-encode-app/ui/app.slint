@@ -228,10 +228,6 @@ export component EncodeApp inherits Window {
             if root.local-menu-visible : LocalMenuLabels { labels: root.local-menu-labels; open-index <=> root.local-menu-open-index; }
         }
         if root.local-menu-visible && !root.custom-chrome : LocalMenuBar { labels: root.local-menu-labels; open-index <=> root.local-menu-open-index; }
-        DocumentChrome {
-            title: root.queue-name;
-            trailing-text: root.job-labels.length == 1 ? "1 job" : root.job-labels.length + " jobs";
-        }
         if !root.backend-available || root.setup-error != "" : LoomToolNotice {
             message: root.setup-error != "" ? root.setup-error : "Encoding needs FFmpeg. You can still edit and save the queue.";
             choose-label: "Choose FFmpeg…";
