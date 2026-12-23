@@ -870,7 +870,27 @@ fn report_recovery(app: &MotionApp, state: &GuiState, success: impl Into<String>
     }
 }
 
+/// "name - Loom Motion", with a leading dot while there are unsaved edits.
+fn sync_title(app: &MotionApp, state: &GuiState) {
+    let name = state.save_path.borrow().as_deref().map_or_else(
+        || "Untitled".to_string(),
+        |path| {
+            path.file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into()
+        },
+    );
+    let unsaved = if *state.current.borrow() != *state.saved.borrow() {
+        "\u{2022} "
+    } else {
+        ""
+    };
+    app.set_window_title(format!("{unsaved}{name} - Loom Motion").into());
+}
+
 fn refresh_motion(app: &MotionApp, state: &GuiState) {
+    sync_title(app, state);
     let doc = state.current.borrow();
     let clock = state.clock.borrow();
     let time_secs = clock.frame_to_seconds(clock.current_frame) as f32;
@@ -1012,6 +1032,7 @@ fn save_current_motion(
         return Ok(false);
     };
 
+    sync_title(app, state);
     set_status(app, format!("Saved {}", path.display()));
     Ok(true)
 }
