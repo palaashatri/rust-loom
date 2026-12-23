@@ -914,3 +914,13 @@ mod wave_e_tests {
         assert!(!app.get_about_version().is_empty());
     }
 }
+
+#[test]
+fn window_title_marks_unsaved_edits() {
+    let (app, state) = test_app_and_state(ScriptedFileDialogs::default());
+    let saved = app.get_song_title();
+    assert!(!saved.starts_with('\u{2022}'));
+    state.session.borrow_mut().project.bpm += 1.0;
+    refresh(&app, &state);
+    assert_eq!(app.get_song_title(), format!("\u{2022} {saved}"));
+}
