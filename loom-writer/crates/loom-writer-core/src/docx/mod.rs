@@ -139,7 +139,19 @@ pub fn export_docx(doc: &WriterDocument) -> Result<DocxExport, ArchiveError> {
 }
 
 fn validate_inline_colors(doc: &WriterDocument) -> Result<(), ArchiveError> {
-    for run in doc.blocks.iter().flat_map(|block| block.runs.iter()) {
+    let revision_runs = doc
+        .tracked_changes
+        .revisions()
+        .iter()
+        .flat_map(|revision| [&revision.before, &revision.after])
+        .flatten()
+        .flat_map(|payload| payload.runs.iter());
+    for run in doc
+        .blocks
+        .iter()
+        .flat_map(|block| block.runs.iter())
+        .chain(revision_runs)
+    {
         if let Some(color) = run.style.color.as_deref() {
             validate_inline_color(color)?;
         }
@@ -175,6 +187,8 @@ mod footnotes_tests;
 mod gate_fixes_tests;
 #[cfg(test)]
 mod hostile_import_tests;
+#[cfg(test)]
+mod import_shape_tests;
 #[cfg(test)]
 mod inline_styles_tests;
 #[cfg(test)]
