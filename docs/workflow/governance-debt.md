@@ -73,7 +73,7 @@ A dedicated Sheets CI job is defined in `.github/workflows/ci.yml` for formattin
 
 ### GOV-07 — Retire macOS x86-64 and pin the build toolchain
 
-**GOV · OPEN (macOS x86-64 retired 2026-12-22; toolchain pin and edition 2024 remain).** macOS 27 dropped Intel Macs, and GitHub retires `macos-15-intel`, its last Intel runner, in fall 2027. The owner removed macOS x86-64 from CI and release builds on 2026-12-22. Loom also has no `rust-toolchain.toml`, is on edition 2021, and declares Slint `1.7` in `loom-present-app` beside `1.17.1` everywhere else.
+**GOV · OPEN (macOS x86-64 retired 2026-12-22; toolchain pin and edition 2024 remain).** macOS 27 dropped Intel Macs, and GitHub retires `macos-15-intel`, its last Intel runner, in fall 2027. The owner removed macOS x86-64 from CI and release builds on 2026-12-22. Loom also has no `rust-toolchain.toml` and is on edition 2021.
 
 **Scope:** `.github/workflows/{ci,cross-platform,release}.yml`, workspace manifests, an optional `rust-toolchain.toml`, and engineering §1 and platform-policy §18.
 
