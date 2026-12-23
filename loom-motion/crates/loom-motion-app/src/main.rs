@@ -23,7 +23,6 @@ use slint::{ComponentHandle, Image, Model, ModelRc, PhysicalSize, SharedString, 
 
 slint::include_modules!();
 
-mod window_chrome;
 mod audio_keyframes;
 mod journey;
 mod menus;
@@ -31,6 +30,7 @@ mod palette;
 mod procedural_controls;
 mod sequence_export;
 mod video_export;
+mod window_chrome;
 use journey::run_journey;
 use palette::{master_palette, PaletteAction};
 
@@ -627,8 +627,9 @@ fn responsive_toolbar_state(app: &MotionApp, width: u32) -> ResponsiveToolbarSta
     let width = width as f32;
     ResponsiveToolbarState {
         icon_only: width < policy.get_priority_1_icon_only_below(),
-        overflow: width < policy.get_priority_2_overflow_below(),
-        labeled: width >= policy.get_priority_2_overflow_below(),
+        // Five-command toolbars: labels and primary actions fit until icons take over.
+        overflow: width < policy.get_priority_1_icon_only_below(),
+        labeled: width >= policy.get_priority_1_icon_only_below(),
         inspector_action_labeled: width < policy.get_priority_1_icon_only_below(),
     }
 }
