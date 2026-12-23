@@ -452,26 +452,35 @@ pub(crate) fn eval_workbook_node(
     let mut rewritten = root.clone();
     for (name, start, end) in range_blocks {
         let Some(&target) = names.get(&name.to_lowercase()) else {
-            return (Value::Error(CalcError::Ref), seen.map(RefCell::into_inner));
+            // Only this reference is #REF!, so IF and IFERROR still work.
+            rewritten = substitute_range_with(
+                &rewritten,
+                &name,
+                &start,
+                &end,
+                Expr::Error(CalcError::Ref),
+            );
+            continue;
         };
+        // A range within the dense budget keeps its full shape, so positions
+        // (INDEX, MATCH) and blanks (COUNTBLANK) match the sheet. Only a
+        // larger one is trimmed, from the far corner, to the occupied cells.
+        let top = start.row.min(end.row);
+        let left = start.col.min(end.col);
+        let bottom = start.row.max(end.row);
+        let right = start.col.max(end.col);
+        let requested = ((bottom - top) as usize + 1).saturating_mul((right - left) as usize + 1);
+        let dense = requested <= eval_context::MAX_DENSE_RANGE_CELLS;
         // Occupied means stored cells plus evaluated results (formula
         // values and spill placements) inside the requested rectangle.
         // A disjoint rectangle is genuinely empty: it must never fall
         // back to reading A1 through a (0, 0, 0, 0) intersection.
-        let occupied = foreign_range_occupied(&sheets[target], &results[target], start, end);
-        if occupied.is_empty() {
-            if let Some(seen) = &seen {
-                let area = (start.row.max(end.row) - start.row.min(end.row) + 1) as usize;
-                let cols = (start.col.max(end.col) - start.col.min(end.col) + 1) as usize;
-                if area.saturating_mul(cols) <= eval_context::MAX_DENSE_RANGE_CELLS {
-                    for row in start.row.min(end.row)..=start.row.max(end.row) {
-                        for col in start.col.min(end.col)..=start.col.max(end.col) {
-                            seen.borrow_mut()
-                                .insert((target, CellRef { row, col }), Value::Empty);
-                        }
-                    }
-                }
-            }
+        let occupied = if dense {
+            BTreeSet::new()
+        } else {
+            foreign_range_occupied(&sheets[target], &results[target], start, end)
+        };
+        if !dense && occupied.is_empty() {
             rewritten = substitute_range_with(
                 &rewritten,
                 &name,
@@ -481,10 +490,9 @@ pub(crate) fn eval_workbook_node(
             );
             continue;
         }
-        let min_row = occupied.iter().map(|c| c.row).min().unwrap_or(0);
-        let max_row = occupied.iter().map(|c| c.row).max().unwrap_or(0);
-        let min_col = occupied.iter().map(|c| c.col).min().unwrap_or(0);
-        let max_col = occupied.iter().map(|c| c.col).max().unwrap_or(0);
+        let (min_row, min_col) = (top, left);
+        let max_row = occupied.iter().map(|c| c.row).max().unwrap_or(bottom);
+        let max_col = occupied.iter().map(|c| c.col).max().unwrap_or(right);
         let height = (max_row - min_row + 1) as usize;
         let width = (max_col - min_col + 1) as usize;
         if height.saturating_mul(width) > eval_context::MAX_DENSE_RANGE_CELLS {
