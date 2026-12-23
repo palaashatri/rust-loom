@@ -20,7 +20,9 @@ export component MotionApp inherits Window {
     callback window-close;
     callback window-resize(int);
 
-    title: "Loom Motion";
+    // File name and unsaved marker, set by `sync_title`.
+    in property <string> window-title: "Loom Motion";
+    title: root.window-title;
     min-width: 920px;
     min-height: 720px;
     preferred-width: 1280px;
