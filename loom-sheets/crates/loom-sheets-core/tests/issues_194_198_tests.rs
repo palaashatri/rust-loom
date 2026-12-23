@@ -142,15 +142,15 @@ fn review_findings_stay_fixed() {
         cross_sheet("=LET(flag,TRUE,IF(flag,INDIRECT(\"D!A\"&1),0))"),
         cross_sheet("=D!A1")
     );
-    let mut nested = String::from("=LET(a0,{1,1}");
+    let mut nested = String::from("=LET(q_0,{1,1}");
     for i in 1..25 {
-        nested.push_str(&format!(",a{i},{{a{p},a{p}}}", p = i - 1));
+        nested.push_str(&format!(",q_{i},{{q_{p},q_{p}}}", p = i - 1));
     }
-    nested.push_str(",SUM(a24))");
-    assert!(matches!(
+    nested.push_str(",SUM(q_24))");
+    assert_eq!(
         value_at(&[("A1", &nested)], "A1"),
-        Value::Error(_)
-    ));
+        Value::Error(CalcError::Num)
+    );
 }
 
 #[test]
@@ -172,4 +172,21 @@ fn textsplit_with_many_rows_and_a_long_delimiter_is_quick() {
     let started = std::time::Instant::now();
     value_at(&[("A1", formula)], "A1");
     assert!(started.elapsed() < std::time::Duration::from_secs(5));
+}
+
+#[test]
+fn ranges_past_the_shared_dense_budget_are_not_materialized() {
+    let sheets = [
+        sheet(
+            "Main",
+            &[("A1", "=SUM(D!A1:A250000)+INDEX(D!B1:B250000,250000)")],
+        ),
+        sheet("D", &[("A1", "1"), ("B250000", "2")]),
+    ];
+    let results = evaluate_workbook(&sheets);
+    // A dense second block would let INDEX answer; the sparse path cannot.
+    assert_eq!(
+        results[0][&CellRef::parse("A1").unwrap()],
+        Value::Error(CalcError::Num)
+    );
 }
