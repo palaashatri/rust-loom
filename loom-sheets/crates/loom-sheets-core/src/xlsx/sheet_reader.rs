@@ -4,7 +4,8 @@
 //! or has to report as lost.
 
 use quick_xml::events::{BytesStart, Event};
-use quick_xml::Reader;
+use quick_xml::name::{Namespace, ResolveResult};
+use quick_xml::{NsReader, Reader};
 
 use crate::CellRef;
 
@@ -288,7 +289,11 @@ fn cached_value(
             }
         }
         "inlineStr" => Cached::Text(decode_text(&builder.inline)),
-        "str" | "d" => Cached::Text(decode_text(&builder.value)),
+        "str" => Cached::Text(decode_text(&builder.value)),
+        "d" => iso_serial(raw).map_or_else(
+            || Cached::Text(decode_text(&builder.value)),
+            Cached::Number,
+        ),
         "b" => match raw {
             "" => Cached::Empty,
             "0" => Cached::Bool(false),
@@ -308,21 +313,46 @@ fn cached_value(
     })
 }
 
+/// The date serial of an ISO 8601 `t="d"` value, with or without a time.
+fn iso_serial(raw: &str) -> Option<f64> {
+    let (date, time) = raw.split_once('T').unwrap_or((raw, ""));
+    let serial = |text: &str, format: crate::NumberFormat| {
+        let parsed = crate::input_parse::parse_user_input(text);
+        (parsed.number_format == Some(format))
+            .then(|| parsed.raw.parse::<f64>().ok())
+            .flatten()
+    };
+    let mut total = serial(date, crate::NumberFormat::DateIso)?;
+    let time = time.trim_end_matches('Z');
+    let time = time.split_once('.').map_or(time, |(seconds, _)| seconds);
+    if !time.is_empty() {
+        total += serial(time, crate::NumberFormat::Time)?;
+    }
+    Some(total)
+}
+
 /// Parse one worksheet part.
 pub(super) fn parse_worksheet(
     path: &str,
     xml: &str,
     shared: &SharedStrings,
 ) -> Result<ParsedSheet, String> {
-    let mut reader = Reader::from_str(xml);
+    let mut reader = NsReader::from_str(xml);
     let mut sheet = ParsedSheet::default();
+    // Position for a `<row>` or `<c>` written without its `r` attribute.
+    let (mut next_row, mut next_col) = (0u32, 0u32);
     let mut stack: Vec<String> = Vec::new();
     let mut capture = Capture::None;
     let mut cell: Option<CellBuilder> = None;
     loop {
-        let event = reader
-            .read_event()
+        let (namespace, event) = reader
+            .read_resolved_event()
             .map_err(|error| format!("parse {path}: {error}"))?;
+        // Extension lists and fallbacks reuse names such as `col` and `pane`.
+        let foreign = !is_spreadsheet_ns(&namespace)
+            || stack
+                .iter()
+                .any(|open| open == "extLst" || open == "Fallback");
         let (start, opens) = match &event {
             Event::Start(start) => (Some(start), true),
             Event::Empty(start) => (Some(start), false),
@@ -333,8 +363,18 @@ pub(super) fn parse_worksheet(
             let attrs = attributes(start, path)?;
             let under_phonetic = stack.iter().any(|open| open == "rPh");
             match name.as_str() {
+                _ if foreign => {}
                 "c" if stack.last().is_some_and(|parent| parent == "row") => {
-                    let at = find(&attrs, "r").and_then(parse_cell_ref);
+                    let at = match find(&attrs, "r") {
+                        Some(reference) => parse_cell_ref(reference),
+                        None => (next_col < 16_384 && next_row > 0).then(|| CellRef {
+                            row: next_row - 1,
+                            col: next_col,
+                        }),
+                    };
+                    if let Some(at) = at {
+                        next_col = at.col + 1;
+                    }
                     let builder = CellBuilder {
                         at,
                         kind: find(&attrs, "t").unwrap_or("n").to_string(),
@@ -373,6 +413,10 @@ pub(super) fn parse_worksheet(
                 "v" if cell.is_some() && opens => capture = Capture::Value,
                 "t" if cell.is_some() && opens && !under_phonetic => capture = Capture::Inline,
                 "row" => {
+                    next_row = find(&attrs, "r")
+                        .and_then(|value| value.parse::<u32>().ok())
+                        .unwrap_or_else(|| next_row.saturating_add(1));
+                    next_col = 0;
                     // Only rows the model must remember (#131): a
                     // million-row sheet otherwise stores a RowInfo per
                     // row even when every row is at the default height
@@ -459,6 +503,7 @@ pub(super) fn parse_worksheet(
                 let name = local(end.name().as_ref());
                 stack.pop();
                 match name.as_str() {
+                    _ if !is_spreadsheet_ns(&namespace) => {}
                     "v" | "f" | "t" => capture = Capture::None,
                     "c" => {
                         if let Some(builder) = cell.take() {
@@ -473,6 +518,18 @@ pub(super) fn parse_worksheet(
         }
     }
     Ok(sheet)
+}
+
+/// Unprefixed parts without a namespace are accepted too.
+fn is_spreadsheet_ns(namespace: &ResolveResult<'_>) -> bool {
+    match namespace {
+        ResolveResult::Unbound => true,
+        ResolveResult::Bound(Namespace(uri)) => {
+            *uri == super::MAIN_NS.as_bytes()
+                || *uri == b"http://purl.oclc.org/ooxml/spreadsheetml/main"
+        }
+        ResolveResult::Unknown(_) => false,
+    }
 }
 
 fn append(builder: &mut CellBuilder, capture: Capture, text: &str) {
@@ -579,5 +636,23 @@ mod tests {
             sheet.cells[1].formula.as_ref().and_then(|f| f.body.clone()),
             Some("SUM(A2:A3)".to_string())
         );
+    }
+}
+
+#[cfg(test)]
+mod shape_tests {
+    use super::*;
+
+    #[test]
+    fn missing_references_foreign_elements_and_iso_dates() {
+        let xml = "<worksheet xmlns='http://schemas.openxmlformats.org/spreadsheetml/2006/main' \
+            xmlns:x='urn:other'><x:col min='1' max='1'/><sheetData><row><c><v>1</v></c>\
+            <c t='d'><v>2026-01-02T12:00:00</v></c></row><row r='5'><c r='B5'/><c><v>3</v></c>\
+            </row></sheetData><extLst><pane state='frozen' ySplit='2'/></extLst></worksheet>";
+        let parsed = parse_worksheet("sheet1.xml", xml, &SharedStrings::default()).unwrap();
+        let at: Vec<(u32, u32)> = parsed.cells.iter().map(|c| (c.at.row, c.at.col)).collect();
+        assert_eq!(at, [(0, 0), (0, 1), (4, 1), (4, 2)]);
+        assert!(matches!(parsed.cells[1].value, Cached::Number(n) if n == 46024.5));
+        assert!(parsed.columns.is_empty() && parsed.frozen_rows == 0);
     }
 }

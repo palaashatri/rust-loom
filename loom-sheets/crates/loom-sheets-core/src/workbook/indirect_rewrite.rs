@@ -476,21 +476,17 @@ fn rewrite_let_indirect(
             0,
         );
     };
-    let mut bindings: Vec<(String, Expr)> = Vec::new();
     let mut changed = 0usize;
     let mut new_args: Vec<Expr> = Vec::with_capacity(args.len());
     for pair in pairs.chunks(2) {
-        let substituted = substitute_let_names(&pair[1], &bindings);
-        let (rewritten, count) = rw(&substituted);
+        let scoped = scope_indirect_args(&pair[1], &new_args);
+        let (rewritten, count) = rw(&scoped);
         changed += count;
-        if let Expr::Name(bound) = &pair[0] {
-            bindings.push((bound.clone(), rewritten.clone()));
-        }
         new_args.push(pair[0].clone());
         new_args.push(rewritten);
     }
-    let substituted = substitute_let_names(calculation, &bindings);
-    let (rewritten, count) = rw(&substituted);
+    let scoped = scope_indirect_args(calculation, &new_args);
+    let (rewritten, count) = rw(&scoped);
     changed += count;
     new_args.push(rewritten);
     (
@@ -502,61 +498,63 @@ fn rewrite_let_indirect(
     )
 }
 
-fn substitute_let_names(expr: &Expr, bindings: &[(String, Expr)]) -> Expr {
+/// `INDIRECT` is resolved before the LET runs, so an argument naming a
+/// binding gets the bindings so far as its own LET. Every other use keeps the
+/// name: substituting it would evaluate `RAND()` twice and grow chains
+/// exponentially.
+fn scope_indirect_args(expr: &Expr, bound: &[Expr]) -> Expr {
+    let walk = |e: &Expr| scope_indirect_args(e, bound);
     match expr {
-        Expr::Name(name) => bindings
-            .iter()
-            .rev()
-            .find(|(bound, _)| bound == name)
-            .map_or_else(|| expr.clone(), |(_, replacement)| replacement.clone()),
-        Expr::Unary(inner) => Expr::Unary(Box::new(substitute_let_names(inner, bindings))),
+        Expr::Unary(inner) => Expr::Unary(Box::new(walk(inner))),
         Expr::Binary { lhs, op, rhs } => Expr::Binary {
-            lhs: Box::new(substitute_let_names(lhs, bindings)),
+            lhs: Box::new(walk(lhs)),
             op: *op,
-            rhs: Box::new(substitute_let_names(rhs, bindings)),
+            rhs: Box::new(walk(rhs)),
         },
-        Expr::Func { name, args } if name == "LET" => Expr::Func {
-            name: name.clone(),
-            args: substitute_nested_let_names(args, bindings),
-        },
-        Expr::Func { name, args } => Expr::Func {
+        Expr::Func { name, args } if name == "INDIRECT" => Expr::Func {
             name: name.clone(),
             args: args
                 .iter()
-                .map(|arg| substitute_let_names(arg, bindings))
+                .map(|arg| {
+                    if !uses_binding(arg, bound) {
+                        return walk(arg);
+                    }
+                    let mut scoped = bound.to_vec();
+                    scoped.push(arg.clone());
+                    Expr::Func {
+                        name: "LET".to_string(),
+                        args: scoped,
+                    }
+                })
                 .collect(),
+        },
+        Expr::Func { name, args } => Expr::Func {
+            name: name.clone(),
+            args: args.iter().map(walk).collect(),
         },
         Expr::ArrayConst { rows } => Expr::ArrayConst {
             rows: rows
                 .iter()
-                .map(|row| {
-                    row.iter()
-                        .map(|e| substitute_let_names(e, bindings))
-                        .collect()
-                })
+                .map(|row| row.iter().map(walk).collect())
                 .collect(),
         },
         other => other.clone(),
     }
 }
 
-fn substitute_nested_let_names(args: &[Expr], bindings: &[(String, Expr)]) -> Vec<Expr> {
-    let Some((calculation, pairs)) = args.split_last() else {
-        return Vec::new();
-    };
-    let mut scope: Vec<(String, Expr)> = bindings.to_vec();
-    let mut out = Vec::with_capacity(args.len());
-    for pair in pairs.chunks(2) {
-        out.push(pair[0].clone());
-        if let [_, value] = pair {
-            out.push(substitute_let_names(value, &scope));
-        }
-        if let Expr::Name(bound) = &pair[0] {
-            scope.retain(|(earlier, _)| earlier != bound);
-        }
+/// Whether `expr` reads any name in `bound` (LET's name/value pairs). A nested
+/// LET scopes its own names, so it is left alone.
+fn uses_binding(expr: &Expr, bound: &[Expr]) -> bool {
+    match expr {
+        Expr::Name(name) => bound
+            .chunks(2)
+            .any(|pair| matches!(pair.first(), Some(Expr::Name(n)) if n == name)),
+        Expr::Unary(inner) => uses_binding(inner, bound),
+        Expr::Binary { lhs, rhs, .. } => uses_binding(lhs, bound) || uses_binding(rhs, bound),
+        Expr::Func { name, .. } if name == "LET" => false,
+        Expr::Func { args, .. } => args.iter().any(|arg| uses_binding(arg, bound)),
+        _ => false,
     }
-    out.push(substitute_let_names(calculation, &scope));
-    out
 }
 
 /// Branch-aware check for whether `expr` can still evaluate an unrewritten

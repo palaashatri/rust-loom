@@ -604,9 +604,10 @@ pub(crate) fn formula_result(value: Value) -> Value {
 /// tracking for array functions nested inside scalar functions.
 fn expression_may_spill(expr: &Expr) -> bool {
     match expr {
-        Expr::IndirectRange { .. } => true,
-        Expr::Unary(inner) => expression_may_spill(inner),
-        Expr::Binary { lhs, rhs, .. } => expression_may_spill(lhs) || expression_may_spill(rhs),
+        Expr::IndirectRange { .. } | Expr::ArrayConst { .. } => true,
+        // An operator applied to a range broadcasts over it.
+        Expr::Unary(inner) => operand_may_spill(inner),
+        Expr::Binary { lhs, rhs, .. } => operand_may_spill(lhs) || operand_may_spill(rhs),
         Expr::Func { name, args } => {
             name.eq_ignore_ascii_case("OFFSET")
                 || crate::functions::ARRAY_RESULT_FUNCTIONS
@@ -616,6 +617,10 @@ fn expression_may_spill(expr: &Expr) -> bool {
         }
         _ => false,
     }
+}
+
+fn operand_may_spill(expr: &Expr) -> bool {
+    matches!(expr, Expr::Range { .. } | Expr::SheetRange { .. }) || expression_may_spill(expr)
 }
 
 /// Read a foreign cell: evaluated value when available, empty for blank
@@ -670,11 +675,15 @@ fn place_spill(
                 blocked = true;
                 break;
             };
+            if row >= crate::MAX_ROWS || col >= crate::MAX_COLUMNS {
+                blocked = true;
+                break;
+            }
             let cell = CellRef { row, col };
             let target = (owner.0, cell);
             let occupied = sheets[owner.0]
                 .raw(cell)
-                .map(|raw| !raw.trim().is_empty())
+                .map(|raw| !raw.is_empty())
                 .unwrap_or(false);
             let claimed = claims.get(&target).map(|o| *o != owner).unwrap_or(false);
             if occupied || claimed {
@@ -941,9 +950,9 @@ fn substitute_range_with(
 
 /// Functions whose result depends only on the flattened values of a range
 /// argument, never on its shape or blank positions.
-const SPARSE_AGGREGATES: [&str; 19] = [
+const SPARSE_AGGREGATES: [&str; 20] = [
     "SUM", "AVERAGE", "COUNT", "COUNTA", "MAX", "MIN", "PRODUCT", "SUMSQ", "GCD", "LCM", "STDEV.P",
-    "STDEV.S", "STDEVP", "STDEVS", "VAR.P", "VAR.S", "VARP", "VARS", "SUBTOTAL",
+    "STDEV.S", "STDEVP", "STDEV", "VAR.P", "VAR.S", "VARP", "VAR", "SUBTOTAL", "MEDIAN",
 ];
 
 /// Sparse replacement only as a direct aggregate argument (or verbatim in a
