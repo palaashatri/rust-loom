@@ -97,6 +97,7 @@ pub(crate) fn dispatch_command(app: &SheetsApp, id: &str) -> bool {
             app.global::<crate::DataToolsState>()
                 .invoke_open_named_ranges();
         }
+        "data.form_view" => app.global::<crate::FormViewState>().invoke_show(),
         "data.validation" | "sheets.validation" => {
             app.set_inspector_quiet_open(true);
             app.set_inspector_tab(1);
@@ -323,6 +324,7 @@ pub(crate) fn shortcut_for_id(id: &str) -> &'static str {
         "data.filter_column" | "sheets.filter-column" => sc("Cmd+Alt+Q", "Ctrl+Alt+Q"),
         "data.clear_filter" | "sheets.clear-filter" => sc("Cmd+Alt+E", "Ctrl+Alt+E"),
         "data.named_ranges" | "sheets.named-ranges" => sc("Cmd+Alt+H", "Ctrl+Alt+H"),
+        "data.form_view" => sc("Cmd+Alt+Shift+J", "Ctrl+Alt+Shift+J"),
         "data.validation" | "sheets.validation" => sc("Cmd+Alt+V", "Ctrl+Alt+V"),
         "table.fill_down" => sc("Cmd+D", "Ctrl+D"),
         "app.palette" => sc("Cmd+K", "Ctrl+K"),
@@ -472,6 +474,7 @@ pub(crate) fn dispatch_shortcut(app: &SheetsApp, key: &str, shift: bool, alt: bo
         ("e", false, true) => "data.clear_filter",
         ("h", false, true) => "data.named_ranges",
         ("v", false, true) => "data.validation",
+        ("j", true, true) => "data.form_view",
         ("d", false, false) => "table.fill_down",
         ("b", false, false) => "format.bold",
         ("i", false, false) => "format.italic",

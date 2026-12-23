@@ -24,6 +24,7 @@ use crate::{
     update_selection_range, DataToolsState, FilterValueItem, GuiState, SheetTransaction, SheetsApp,
 };
 
+mod form_view;
 mod named_ranges;
 mod validation;
 
@@ -620,6 +621,7 @@ pub(crate) fn register_data_tools_actions(
             }
         });
     }
+    form_view::wire(app, &state, &menu_service);
 }
 
 #[cfg(test)]
