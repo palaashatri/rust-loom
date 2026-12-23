@@ -36,6 +36,7 @@ mod launch_position;
 mod list_keys;
 mod list_level_actions;
 mod local_menu;
+mod mail_merge;
 mod markdown_export;
 mod markdown_paste;
 mod multi_click;
@@ -309,6 +310,11 @@ fn writer_command_catalog() -> Vec<CommandSpec> {
             .with_description("Export the current document as an e-book")
             .with_category("file")
             .with_order(55),
+        CommandSpec::new("file.mail_merge", "Mail Merge")
+            .with_undo_label("Mail Merge")
+            .with_description("Create one Word document per record of a CSV file")
+            .with_category("file")
+            .with_order(56),
         // Edit — undo/redo
         CommandSpec::new("edit.undo", "Undo")
             .with_undo_label("Undo")
@@ -918,6 +924,7 @@ fn sync_writer_registry_enablement(
         "writer.export-docx",
         "file.export_md",
         "file.export_epub",
+        "file.mail_merge",
     ] {
         registry.set_enabled(&CommandId::new(id), has_blocks);
     }
@@ -3095,6 +3102,7 @@ fn wire_writer_shared_callbacks(
         });
     }
     markdown_export::wire(&app, &state);
+    mail_merge::wire(&app, &state);
     {
         let state = state.clone();
         let app_ref = app.as_weak();

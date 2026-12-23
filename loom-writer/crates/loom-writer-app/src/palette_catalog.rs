@@ -79,6 +79,7 @@ pub(crate) enum PaletteAction {
     ExportDocx,
     ExportMarkdown,
     ExportEpub,
+    MailMerge,
     Undo,
     Redo,
     ToggleBold,
@@ -140,6 +141,7 @@ pub(crate) fn dispatch_palette_action(app: &WriterApp, action: PaletteAction) ->
         PaletteAction::ExportDocx => dispatch_command(app, "writer.export-docx"),
         PaletteAction::ExportMarkdown => dispatch_command(app, "file.export_md"),
         PaletteAction::ExportEpub => dispatch_command(app, "file.export_epub"),
+        PaletteAction::MailMerge => dispatch_command(app, "file.mail_merge"),
         PaletteAction::Undo => dispatch_command(app, "writer.undo"),
         PaletteAction::Redo => dispatch_command(app, "writer.redo"),
         PaletteAction::ToggleBold => dispatch_command(app, "writer.style.bold-all"),
@@ -222,6 +224,12 @@ pub(crate) fn master_palette(app: &WriterApp) -> Vec<PaletteCommand> {
             action: PaletteAction::ExportEpub,
             id: "file.export_epub",
             label: "Export EPUB (.epub)",
+            shortcut: "",
+        },
+        PaletteCommand {
+            action: PaletteAction::MailMerge,
+            id: "file.mail_merge",
+            label: "Mail Merge from CSV",
             shortcut: "",
         },
         PaletteCommand {

@@ -165,6 +165,7 @@ pub(crate) fn dispatch_command(app: &WriterApp, id: &str) -> bool {
         "file.export_docx" | "writer.export-docx" => app.invoke_export_docx(),
         "file.export_md" => app.invoke_export_markdown(),
         "file.export_epub" => app.invoke_export_epub(),
+        "file.mail_merge" => app.invoke_mail_merge(),
         "edit.undo" | "writer.undo" => app.invoke_undo(),
         "edit.redo" | "writer.redo" => app.invoke_redo(),
         "edit.cut" | "writer.cut" => app.invoke_cut(),
