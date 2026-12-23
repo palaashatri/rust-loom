@@ -1,5 +1,5 @@
 import {
-    DocumentChrome, ContextToolbar, LabeledToolbar, ToolbarGroup, ToolbarSpacer, DirectionalLayout,
+    ContextToolbar, LabeledToolbar, ToolbarGroup, ToolbarSpacer, DirectionalLayout,
     IconOnlyToolbarItem, IconOverLabelToolbarItem, Overflow, ToolkitStatusBar, CanvasSurface
 } from "toolkit.slint";
 import {
@@ -78,7 +78,7 @@ export component EncodeApp inherits Window {
     callback window-close;
     callback window-resize(int);
 
-    title: "Loom Encode";
+    title: root.queue-name + " \u{2014} Loom Encode";
     min-width: 900px;
     min-height: 680px;
     preferred-width: 1280px;
@@ -227,10 +227,6 @@ export component EncodeApp inherits Window {
             if root.local-menu-visible : LocalMenuLabels { labels: root.local-menu-labels; open-index <=> root.local-menu-open-index; }
         }
         if root.local-menu-visible && !root.custom-chrome : LocalMenuBar { labels: root.local-menu-labels; open-index <=> root.local-menu-open-index; }
-        DocumentChrome {
-            title: root.queue-name;
-            trailing-text: root.job-labels.length == 1 ? "1 job" : root.job-labels.length + " jobs";
-        }
         if !root.backend-available || root.setup-error != "" : Rectangle {
             background: Theme.palette().surface-sunken;
             border-width: 1px;

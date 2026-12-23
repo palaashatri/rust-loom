@@ -274,6 +274,8 @@ export component MotionApp inherits Window {
                 }
 
                 if root.rtl && root.inspector-expanded : MotionInspector {
+                    composition-width: root.composition-width;
+                    composition-height: root.composition-height;
                     compact-layout: root.compact-layout;
                     expanded <=> root.inspector-expanded;
                     inspector-tab <=> root.inspector-tab;
@@ -364,6 +366,8 @@ export component MotionApp inherits Window {
                 }
 
                 if !root.rtl && root.inspector-expanded : MotionInspector {
+                    composition-width: root.composition-width;
+                    composition-height: root.composition-height;
                     compact-layout: root.compact-layout;
                     expanded <=> root.inspector-expanded;
                     inspector-tab <=> root.inspector-tab;

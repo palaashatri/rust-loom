@@ -1,4 +1,4 @@
-import { DocumentChrome, DirectionalLayout, ContextToolbar, LabeledToolbar } from "toolkit.slint";
+import { DirectionalLayout, ContextToolbar, LabeledToolbar } from "toolkit.slint";
 import { PrimaryButton, CommandPalette, CommandPaletteItem } from "../../../../loom-core/crates/loom-ui/ui/components.slint";
 import {
     VideoToolbarBody, VideoMediaBin, VideoPreviewStage, VideoTransport,
@@ -17,7 +17,7 @@ export component VideoApp inherits Window {
     callback window-close;
     callback window-resize(int);
 
-    title: "Loom Video";
+    title: root.project-name + " \u{2014} Loom Video";
     min-width: 920px;
     min-height: 700px;
     preferred-width: 1280px;
@@ -193,10 +193,6 @@ export component VideoApp inherits Window {
         }
         if root.local-menu-visible && !root.custom-chrome : LocalMenuBar { labels: root.local-menu-labels; open-index <=> root.local-menu-open-index; }
 
-        DocumentChrome {
-            title: root.project-name;
-            trailing-text: root.project-format;
-        }
 
         if !root.backend-available || root.setup-error != "" : Rectangle {
             min-height: 122px;
@@ -429,7 +425,7 @@ export component VideoApp inherits Window {
 
         VideoStatusBar {
             leading: root.status-left;
-            trailing: root.status-right;
+            trailing: root.project-format + " \u{b7} " + root.status-right;
         }
         }
     }

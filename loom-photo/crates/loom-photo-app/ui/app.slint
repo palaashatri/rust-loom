@@ -25,7 +25,7 @@ export component PhotoApp inherits Window {
     callback window-close;
     callback window-resize(int);
 
-  title: "Loom Photo"; default-font-family: Theme.ui-font-family; init => { Theme.application = "photo"; }
+  title: root.project-name + " \u{2014} Loom Photo"; default-font-family: Theme.ui-font-family; init => { Theme.application = "photo"; }
   min-width: 1024px; min-height: 720px; preferred-width: 1280px; preferred-height: 800px; background: Theme.palette().canvas;
   in property <bool> rtl: false; changed rtl => { Theme.rtl = root.rtl; }
   in property <bool> inspector-available: true; in property <bool> icon-only-toolbar: false;

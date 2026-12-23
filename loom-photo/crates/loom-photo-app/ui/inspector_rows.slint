@@ -206,7 +206,7 @@ export component PhotoLayerRow inherits Rectangle {
             }
             Text {
                 text: root.layer-visible ? "●" : "○";
-                font-size: 13px;
+                font-size: Theme.tokens.typography.body;
                 color: root.layer-visible ? Theme.palette().accent : Theme.palette().ink-disabled;
                 horizontal-alignment: center;
                 vertical-alignment: center;
