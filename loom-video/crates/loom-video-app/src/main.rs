@@ -1188,7 +1188,7 @@ fn refresh(app: &VideoApp, state: &AppState) {
                 "Local FFmpeg media"
             }
         } else {
-            "Media backend unavailable"
+            "Editing only"
         }
         .into(),
     );
@@ -1269,7 +1269,7 @@ fn refresh_preview_surface(app: &VideoApp, state: &AppState) {
                 "Local FFmpeg media"
             }
         } else {
-            "Media backend unavailable"
+            "Editing only"
         }
         .into(),
     );
@@ -1928,7 +1928,7 @@ fn show_synthetic_preview(state: &AppState, weak: &slint::Weak<VideoApp>) {
             if state.media_tools().is_some() {
                 "Local FFmpeg · synthetic preview"
             } else {
-                "Media backend unavailable"
+                "Editing only"
             }
             .into(),
         );
