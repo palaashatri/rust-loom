@@ -68,6 +68,7 @@ pub fn evaluate_workbook(sheets: &[Sheet]) -> Vec<HashMap<CellRef, Value>> {
                 // dependency edges and foreign overlay understand (#127).
                 formula.root =
                     indirect_rewrite::rewrite_literal_indirect(&formula.root, &names, index);
+                formula.root = fold_foreign_offsets(&formula.root);
                 let edges =
                     workbook_dep_edges(sheets, &names, index, &formula.root, &mut range_cache);
                 deps.insert((index, cell), edges);
@@ -877,6 +878,36 @@ fn foreign_range_occupied(
             .copied(),
     );
     occupied
+}
+
+/// `OFFSET` over another sheet becomes the range it names, so the foreign
+/// overlay reads the right cells. Offsets that are not literals stay `#REF!`.
+fn fold_foreign_offsets(root: &Expr) -> Expr {
+    substitute_foreign(root, &|expr| {
+        let Expr::Func { name, args } = expr else {
+            return None;
+        };
+        let (sheet, base) = match (name.as_str(), args.first()?) {
+            ("OFFSET", Expr::SheetCell { sheet, cell }) => (sheet, Expr::Cell(*cell)),
+            ("OFFSET", Expr::SheetRange { sheet, start, end }) => (
+                sheet,
+                Expr::Range {
+                    start: *start,
+                    end: *end,
+                },
+            ),
+            _ => return None,
+        };
+        let mut local = args.clone();
+        local[0] = base;
+        let (start, end) = crate::eval::static_offset_range(&local)?;
+        let sheet = sheet.clone();
+        Some(if start == end {
+            Expr::SheetCell { sheet, cell: start }
+        } else {
+            Expr::SheetRange { sheet, start, end }
+        })
+    })
 }
 
 /// Replace one foreign range node with a synthetic local range.

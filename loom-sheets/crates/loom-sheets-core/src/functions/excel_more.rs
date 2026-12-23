@@ -725,7 +725,8 @@ fn dollar_fn(args: &[Expr], lookup: Lookup) -> Value {
         Err(e) => return Value::Error(e),
     };
     let formatted = format_grouped_number(n.abs(), decimals, true);
-    if n < 0.0 {
+    // An amount that rounds to zero carries no sign.
+    if n < 0.0 && formatted.bytes().any(|b| matches!(b, b'1'..=b'9')) {
         Value::Text(format!("(${formatted})"))
     } else {
         Value::Text(format!("${formatted}"))
