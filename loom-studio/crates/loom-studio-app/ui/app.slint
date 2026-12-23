@@ -420,6 +420,7 @@ export component StudioApp inherits Window {
                     workspace-mode-index: root.workspace-mode-index;
                     compact-layout: root.compact-layout;
                     input-available: root.input-available;
+                    add-track => { root.add-track(); }
                     select-track(index) => { root.select-track(index); }
                     mute-toggled(index) => { root.toggle-mute(index); }
                     solo-toggled(index) => { root.toggle-solo(index); }

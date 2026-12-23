@@ -178,6 +178,15 @@ export component VideoMediaBin inherits SidebarSurface {
             clicked => { root.import-media(root.import-path); }
         }
         Rectangle { height: 1px; background: Theme.palette().border; }
+        if root.media-bin-items.length == 0 : Text {
+            text: "No media imported yet. Choose a media file above, then import it.";
+            font-size: Theme.tokens.typography.caption;
+            color: Theme.palette().ink-secondary;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+            accessible-role: AccessibleRole.text;
+            accessible-label: self.text;
+        }
         for item[index] in root.media-bin-items : WorkspaceRow {
             label: item;
             height: 58px;
