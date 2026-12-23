@@ -56,7 +56,8 @@ component EncodeToolbarBody inherits DirectionalLayout {
         }
     }
 
-    if !root.labeled && !root.overflow : ToolbarGroup { labeled-slot: false;
+    // The primary action stays on the toolbar at every width.
+    if !root.labeled : ToolbarGroup { labeled-slot: false;
         IconOnlyToolbarItem {
             icon: root.running ? "stop" : "play";
             label: root.running ? "Cancel Queue" : "Start Queue";
@@ -78,7 +79,8 @@ export component EncodeApp inherits Window {
     callback window-close;
     callback window-resize(int);
 
-    title: root.queue-name + " \u{2014} Loom Encode";
+    in property <bool> unsaved: false;
+    title: (root.unsaved ? "\u{2022} " : "") + root.queue-name + " \u{2014} Loom Encode";
     min-width: 900px;
     min-height: 680px;
     preferred-width: 1280px;
