@@ -40,6 +40,8 @@ pub enum PaletteAction {
     ExportGif,
     TogglePreview,
     OpenPresenter,
+    RecordNarration,
+    ClearNarration,
     PrevSlide,
     NextSlide,
     ApplyTemplate(i32),
@@ -331,6 +333,18 @@ pub fn master_palette(app: &PresentApp) -> Vec<PaletteCommand> {
             shortcut: "P",
         },
         PaletteCommand {
+            action: PaletteAction::RecordNarration,
+            id: "present.record-narration",
+            label: "Record Narrated Slideshow",
+            shortcut: "",
+        },
+        PaletteCommand {
+            action: PaletteAction::ClearNarration,
+            id: "present.clear-narration",
+            label: "Remove Recorded Narration",
+            shortcut: "",
+        },
+        PaletteCommand {
             action: PaletteAction::PrevSlide,
             id: "present.prev",
             label: "Previous Slide",
@@ -553,6 +567,8 @@ pub fn wire_palette(app: &PresentApp) {
                         }
                         PaletteAction::TogglePreview => app.invoke_toggle_preview_mode(),
                         PaletteAction::OpenPresenter => app.invoke_open_presenter(),
+                        PaletteAction::RecordNarration => app.invoke_record_narration(false),
+                        PaletteAction::ClearNarration => app.invoke_record_narration(true),
                         PaletteAction::PrevSlide => app.invoke_prev_slide(),
                         PaletteAction::FindReplace => {
                             let _ = crate::command_dispatch::dispatch_command(&app, "edit.find");

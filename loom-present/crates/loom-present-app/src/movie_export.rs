@@ -152,7 +152,10 @@ impl Stage<'_> {
     }
 }
 
-fn record(session: &PresentationSession, reel: &mut Reel) -> Result<(u32, u32), String> {
+/// The frame size and each voice-over with the second it starts at.
+type Recorded = ((u32, u32), Vec<(f64, String)>);
+
+fn record(session: &PresentationSession, reel: &mut Reel) -> Result<Recorded, String> {
     set_platform();
     let wide = session.document.aspect_ratio_wide;
     let size = (if wide { 1280 } else { 960 }, 720);
@@ -167,6 +170,7 @@ fn record(session: &PresentationSession, reel: &mut Reel) -> Result<(u32, u32), 
         size,
     };
     let tick = 1.0 / f64::from(FPS);
+    let mut voices = Vec::new();
     for (index, slide) in session.document.slides.iter().enumerate() {
         if slide.hidden {
             continue;
@@ -183,6 +187,11 @@ fn record(session: &PresentationSession, reel: &mut Reel) -> Result<(u32, u32), 
                 }
             }
         }
+        let shown_at = reel.seconds();
+        let narration = session.document.narrations.get(&slide.id);
+        if let Some(narration) = narration {
+            voices.push((shown_at, narration.media.clone()));
+        }
         reel.push(first, tick)?;
         for (number, &length) in stages.iter().enumerate() {
             if number > 0 {
@@ -196,25 +205,53 @@ fn record(session: &PresentationSession, reel: &mut Reel) -> Result<(u32, u32), 
         }
         let end = stages.len().saturating_sub(1);
         let last_ms = stages.last().copied().unwrap_or(0);
-        reel.push(stage.render(index, &offsets(end, last_ms))?, HOLD_SECS)?;
+        // A narrated slide stays as long as it did while recording.
+        let hold = narration.map_or(HOLD_SECS, |n| {
+            (f64::from(n.ms) / 1000.0 - (reel.seconds() - shown_at)).max(tick)
+        });
+        reel.push(stage.render(index, &offsets(end, last_ms))?, hold)?;
     }
     if reel.frames.is_empty() {
         return Err("every slide is skipped, so there is nothing to export".into());
     }
-    Ok(size)
+    Ok((size, voices))
 }
 
-fn encode_args(list: &Path, soundtrack: Option<&Path>, seconds: f64, output: &Path) -> Vec<String> {
+/// Audio under the movie: each voice-over at its slide, over the soundtrack.
+#[derive(Default)]
+struct Audio {
+    voices: Vec<(f64, PathBuf)>,
+    soundtrack: Option<PathBuf>,
+}
+
+fn encode_args(list: &Path, audio: &Audio, seconds: f64, output: &Path) -> Vec<String> {
     let gif = output.extension().is_some_and(|e| e == "gif");
     let mut args: Vec<String> = ["-hide_banner", "-nostdin", "-y", "-f", "concat", "-i"]
         .map(String::from)
         .to_vec();
     args.push(list.to_string_lossy().into_owned());
-    if let Some(audio) = soundtrack {
+    let mut filters = Vec::new();
+    let mut mix = String::new();
+    for (input, (start, file)) in audio.voices.iter().enumerate() {
+        args.push("-i".into());
+        args.push(file.to_string_lossy().into_owned());
+        let delay = (start * 1000.0).round() as u64;
+        filters.push(format!("[{}:a]adelay={delay}:all=1[v{input}]", input + 1));
+        mix.push_str(&format!("[v{input}]"));
+    }
+    if let Some(soundtrack) = &audio.soundtrack {
         // Repeated under the whole movie; `-t` ends it.
         args.extend(["-stream_loop", "-1", "-i"].map(String::from));
-        args.push(audio.to_string_lossy().into_owned());
-        args.extend(["-c:a", "aac"].map(String::from));
+        args.push(soundtrack.to_string_lossy().into_owned());
+        mix.push_str(&format!("[{}:a]", audio.voices.len() + 1));
+    }
+    let inputs = audio.voices.len() + usize::from(audio.soundtrack.is_some());
+    if inputs > 0 {
+        filters.push(format!(
+            "{mix}amix=inputs={inputs}:duration=longest:normalize=0,apad[a]"
+        ));
+        args.extend(["-filter_complex".into(), filters.join(";")]);
+        args.extend(["-map", "0:v", "-map", "[a]", "-c:a", "aac"].map(String::from));
     }
     let codec: &[&str] = if gif {
         &[
@@ -263,22 +300,35 @@ pub(crate) fn export(
         frames: Vec::new(),
         last: None,
     };
-    record(session, &mut reel)?;
+    let (_, voices) = record(session, &mut reel)?;
     let list = reel.dir.0.join("list.txt");
     std::fs::write(&list, reel.list()).map_err(|e| e.to_string())?;
-    let soundtrack = match &session.document.soundtrack {
-        Some(id) if !gif => session
+    let mut audio = Audio::default();
+    // A GIF has no sound.
+    if !gif {
+        let file = |id: &String| {
+            session
+                .document
+                .media
+                .get(id)
+                .map(|media| crate::slide_media::file_in(&reel.dir, media))
+                .transpose()
+        };
+        for (start, id) in &voices {
+            audio.voices.extend(file(id)?.map(|path| (*start, path)));
+        }
+        audio.soundtrack = session
             .document
-            .media
-            .get(id)
-            .map(|media| crate::slide_media::file_in(&reel.dir, media))
-            .transpose()?,
-        _ => None,
-    };
+            .soundtrack
+            .as_ref()
+            .map(file)
+            .transpose()?
+            .flatten();
+    }
     let encoded = reel.dir.0.join(if gif { "out.gif" } else { "out.mp4" });
     CompiledRender {
         program: ffmpeg.to_path_buf(),
-        arguments: encode_args(&list, soundtrack.as_deref(), reel.seconds(), &encoded),
+        arguments: encode_args(&list, &audio, reel.seconds(), &encoded),
         output: encoded.clone(),
         backend: GpuBackend::Cpu,
         gpu_stages: Vec::new(),
@@ -425,5 +475,28 @@ mod tests {
             "{} distinct frames",
             reel.frames.len()
         );
+
+        // A recorded voice-over sets its slide's time and is mixed in.
+        let voice = dir.0.join("voice.m4a");
+        let made = Command::new(ffmpeg_path())
+            .args(["-loglevel", "error", "-f", "lavfi", "-i", "sine=duration=1"])
+            .arg(&voice)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let voice = std::fs::read(voice).unwrap();
+        let voice = loom_present_core::MediaAsset::from_bytes("v.m4a", voice).unwrap();
+        let first = session.document.slides[0].id.clone();
+        session.record_narration(&first, voice, 6000);
+        let unnarrated = reel.seconds();
+        let mut reel = Reel {
+            dir: TempDir::new("movie-test-voice").unwrap(),
+            frames: Vec::new(),
+            last: None,
+        };
+        let (_, voices) = record(&session, &mut reel).unwrap();
+        assert_eq!(voices.len(), 1);
+        assert!((reel.seconds() - unnarrated - 3.0).abs() < 0.2);
+        export(&session, &dir.0.join("voiced.mp4"), &ffmpeg_path()).expect("voiced");
     }
 }

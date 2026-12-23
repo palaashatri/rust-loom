@@ -173,6 +173,8 @@ pub(crate) fn dispatch_command(app: &PresentApp, id: &str) -> bool {
             .invoke_arrange_requested("back".into()),
         "view.inspector" => app.invoke_toggle_inspector(),
         "view.preview" => app.invoke_toggle_preview_mode(),
+        "view.record_narration" => app.invoke_record_narration(false),
+        "view.clear_narration" => app.invoke_record_narration(true),
         "view.presenter" => app.invoke_open_presenter(),
         "view.slide_sorter" => app.global::<ElementInk>().invoke_toggle_slide_sorter(),
         "format.copy_style" => app.global::<ElementInk>().invoke_copy_format_style(),
@@ -354,6 +356,8 @@ pub(crate) fn is_present_menu_command(id: &str) -> bool {
                 | "view.notes"
                 | "view.slide_sorter"
                 | "view.preview"
+                | "view.record_narration"
+                | "view.clear_narration"
                 | "view.presenter"
                 | "view.zoom_in"
                 | "view.zoom_out"

@@ -18,7 +18,7 @@ pub mod master_slides;
 mod media;
 pub mod morph;
 mod pdf_export;
-pub use media::{extensions as media_extensions, MediaAsset, MAX_MEDIA_BYTES};
+pub use media::{extensions as media_extensions, MediaAsset, Narration, MAX_MEDIA_BYTES};
 mod pictures;
 mod pptx_deck;
 pub mod pptx_export;
@@ -906,6 +906,9 @@ pub struct PresentationDocument {
     /// Audio that plays through the whole show.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub soundtrack: Option<String>,
+    /// Recorded voice-overs, keyed by slide id.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub narrations: std::collections::BTreeMap<String, Narration>,
 }
 
 fn default_aspect_ratio_wide() -> bool {
@@ -929,6 +932,7 @@ impl PresentationDocument {
             assets: Default::default(),
             media: Default::default(),
             soundtrack: None,
+            narrations: Default::default(),
         };
         let mut cover = Slide::new("slide-1", "Title Slide", "cover");
         cover.add_element(SlideElement {

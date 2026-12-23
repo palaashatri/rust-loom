@@ -4,6 +4,7 @@
 //! `ffplay` (shipped with FFmpeg) plays the sound.
 
 use std::cell::RefCell;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, TryRecvError};
@@ -163,6 +164,93 @@ pub(crate) fn command(app: &PresentApp, state: &GuiState, kind: &str) {
     }
 }
 
+/// The FFmpeg input that captures the default microphone.
+fn microphone() -> Result<Vec<String>, String> {
+    let input = if cfg!(windows) {
+        let run = Command::new(ffmpeg_path())
+            .args(["-hide_banner", "-list_devices", "true", "-f", "dshow", "-i"])
+            .arg("dummy")
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|_| "FFmpeg was not found. Install it or set LOOM_FFMPEG to its path.")?;
+        let name = dshow_microphone(&String::from_utf8_lossy(&run.stderr))
+            .ok_or("no microphone was found")?;
+        ["-f", "dshow", "-i", &format!("audio={name}")].map(String::from)
+    } else if cfg!(target_os = "macos") {
+        ["-f", "avfoundation", "-i", ":0"].map(String::from)
+    } else {
+        ["-f", "pulse", "-i", "default"].map(String::from)
+    };
+    Ok(input.to_vec())
+}
+
+/// The first capture device in FFmpeg's DirectShow listing.
+// shortcut: FFmpeg 4.4+ output and the first device only; add a picker when
+// people need another one.
+fn dshow_microphone(listing: &str) -> Option<String> {
+    listing
+        .lines()
+        .filter(|line| line.trim_end().ends_with("(audio)"))
+        .find_map(|line| line.split('"').nth(1).map(str::to_string))
+}
+
+/// FFmpeg capturing the narration of one slide.
+struct Recorder {
+    child: Child,
+    file: PathBuf,
+    slide: String,
+    started: Instant,
+}
+
+impl Recorder {
+    fn start(input: &[String], file: PathBuf, slide: String) -> Result<Self, String> {
+        let child = Command::new(ffmpeg_path())
+            .args(["-hide_banner", "-loglevel", "error", "-y"])
+            .args(input)
+            .args(["-c:a", "aac"])
+            .arg(&file)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("could not start recording: {e}"))?;
+        Ok(Self {
+            child,
+            file,
+            slide,
+            started: Instant::now(),
+        })
+    }
+
+    /// Ends the capture and returns the audio with the time the slide was up.
+    // shortcut: waits on the UI thread for FFmpeg to close the file (well under
+    // a second); move to a thread if slide changes while recording feel slow.
+    fn finish(mut self) -> Result<(String, MediaAsset, u32), String> {
+        let ms = u32::try_from(self.started.elapsed().as_millis()).unwrap_or(u32::MAX);
+        if let Some(mut stdin) = self.child.stdin.take() {
+            let _ = stdin.write_all(b"q\n");
+        }
+        let waiting = Instant::now();
+        while matches!(self.child.try_wait(), Ok(None)) {
+            if waiting.elapsed() > Duration::from_secs(5) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let bytes = std::fs::read(&self.file)
+            .map_err(|_| "the microphone could not be recorded".to_string())?;
+        let media = MediaAsset::from_bytes("narration.m4a", bytes)?;
+        Ok((std::mem::take(&mut self.slide), media, ms))
+    }
+}
+
+impl Drop for Recorder {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
 struct Video {
     element: usize,
     frames: Receiver<Vec<u8>>,
@@ -218,16 +306,25 @@ struct Playing {
     videos: Vec<Video>,
     sounds: Vec<Sound>,
     started: Option<Instant>,
+    /// Replaying a recording: when to move on.
+    advance_at: Option<Duration>,
 }
 
 struct Show {
     dir: TempDir,
     playing: Playing,
     soundtrack: Option<Sound>,
+    /// Set while recording: the microphone input.
+    microphone: Option<Vec<String>>,
+    recorder: Option<Recorder>,
+    takes: u32,
+    failure: Option<String>,
 }
 
 thread_local! {
     static SHOW: RefCell<Option<Show>> = const { RefCell::new(None) };
+    /// The microphone for the show that is about to start.
+    static RECORD_NEXT: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
     static TIMER: Timer = Timer::default();
 }
 
@@ -256,13 +353,99 @@ fn start_slide(show: &mut Show, document: &PresentationDocument) -> Result<(), S
         }
         show.playing.sounds.push(Sound::play(&file, false)?);
     }
+    if let Some(input) = &show.microphone {
+        show.takes += 1;
+        let file = show.dir.0.join(format!("take-{}.m4a", show.takes));
+        show.recorder = Some(Recorder::start(input, file, slide.id.clone())?);
+    } else if let Some(narration) = document.narrations.get(&slide.id) {
+        if let Some(media) = document.media.get(&narration.media) {
+            let file = file_in(&show.dir, media)?;
+            show.playing.sounds.push(Sound::play(&file, false)?);
+            show.playing.advance_at = Some(Duration::from_millis(u64::from(narration.ms)));
+        }
+    }
     Ok(())
+}
+
+/// Ends the take in progress, if any, and stores it in the deck.
+fn save_take(state: &GuiState) {
+    let recorder = SHOW.with(|cell| cell.borrow_mut().as_mut()?.recorder.take());
+    let Some(recorder) = recorder else {
+        return;
+    };
+    match recorder.finish() {
+        Ok((slide, media, ms)) => state
+            .session
+            .borrow_mut()
+            .record_narration(&slide, media, ms),
+        Err(error) => SHOW.with(|cell| {
+            if let Some(show) = cell.borrow_mut().as_mut() {
+                show.failure = Some(error);
+            }
+        }),
+    }
+}
+
+/// Starts the slideshow and records the voice-over and timing of each slide.
+pub(crate) fn record_show(app: &PresentApp) {
+    if app.get_is_preview_mode() {
+        return set_status(app, "Leave the slideshow before recording");
+    }
+    // Looked up first, so a missing microphone never starts an unrecorded show.
+    match microphone() {
+        Ok(input) => RECORD_NEXT.set(Some(input)),
+        Err(error) => return set_failure_status(app, format!("Cannot record: {error}")),
+    }
+    app.invoke_toggle_preview_mode();
+}
+
+pub(crate) fn clear_narration(app: &PresentApp, state: &GuiState) {
+    if state.session.borrow().document.narrations.is_empty() {
+        return set_status(app, "This deck has no recorded narration");
+    }
+    state.session.borrow_mut().clear_narrations();
+    refresh(app, state);
+    set_status(app, "Removed the recorded narration");
+}
+
+/// Leaving the slideshow: keeps the last take, then stops everything.
+pub(crate) fn end(app: &PresentApp, state: &GuiState) {
+    save_take(state);
+    let recorded = SHOW.with(|cell| {
+        let mut cell = cell.borrow_mut();
+        let show = cell.as_mut()?;
+        show.microphone.as_ref()?;
+        Some((show.takes, show.failure.take()))
+    });
+    stop();
+    match recorded {
+        Some((_, Some(error))) => set_failure_status(app, format!("Narration: {error}")),
+        Some(_) => {
+            refresh(app, state);
+            set_status(app, "Recorded the slideshow narration");
+        }
+        None => {}
+    }
 }
 
 fn tick(app: &PresentApp, state: &GuiState) {
     if !app.get_is_preview_mode() {
-        return stop();
+        return end(app, state);
     }
+    let changed = SHOW.with(|cell| {
+        let current = state.session.borrow();
+        let current = current
+            .document
+            .active_slide()
+            .map_or("", |s| s.id.as_str());
+        cell.borrow()
+            .as_ref()
+            .is_some_and(|show| show.playing.slide != current)
+    });
+    if changed {
+        save_take(state);
+    }
+    let mut advance = false;
     let session = state.session.borrow();
     let document = &session.document;
     let failed = SHOW.with(|cell| {
@@ -275,6 +458,11 @@ fn tick(app: &PresentApp, state: &GuiState) {
             }
         }
         let elapsed = show.playing.started.map_or(Duration::ZERO, |t| t.elapsed());
+        if let Some(at) = show.playing.advance_at.filter(|at| elapsed >= *at) {
+            advance = true;
+            // A slide with click builds needs one more step per build.
+            show.playing.advance_at = Some(at + Duration::from_secs(1));
+        }
         let due = (elapsed.as_secs_f64() * f64::from(FPS)) as u64 + 1;
         let images = app.get_element_images();
         for video in &mut show.playing.videos {
@@ -301,14 +489,22 @@ fn tick(app: &PresentApp, state: &GuiState) {
         }
         None
     });
+    drop(session);
     if let Some(error) = failed {
         set_failure_status(app, error);
+    }
+    if advance {
+        app.invoke_next_slide();
     }
 }
 
 /// Entering the slideshow: starts the soundtrack and follows the slides.
 pub(crate) fn start(app: &PresentApp, state: &std::rc::Rc<GuiState>) {
     stop();
+    let microphone = RECORD_NEXT.take();
+    if microphone.is_some() {
+        state.session.borrow_mut().checkpoint();
+    }
     let session = state.session.borrow();
     let document = &session.document;
     let soundtrack = document
@@ -320,7 +516,8 @@ pub(crate) fn start(app: &PresentApp, state: &std::rc::Rc<GuiState>) {
         .iter()
         .flat_map(|s| &s.elements)
         .any(|e| document.media_for(e).is_some());
-    if soundtrack.is_none() && !has_clips {
+    if soundtrack.is_none() && !has_clips && microphone.is_none() && document.narrations.is_empty()
+    {
         return;
     }
     let started = TempDir::new("show").and_then(|dir| {
@@ -331,6 +528,10 @@ pub(crate) fn start(app: &PresentApp, state: &std::rc::Rc<GuiState>) {
             dir,
             playing: Playing::default(),
             soundtrack,
+            microphone,
+            recorder: None,
+            takes: 0,
+            failure: None,
         })
     });
     match started {
@@ -361,9 +562,11 @@ pub(crate) fn stop() {
         dir,
         playing,
         soundtrack,
+        recorder,
+        ..
     }) = show
     {
-        drop((playing, soundtrack));
+        drop((playing, soundtrack, recorder));
         drop(dir);
     }
 }
@@ -402,5 +605,28 @@ mod tests {
             .recv_timeout(Duration::from_secs(20))
             .expect("a decoded frame");
         assert_eq!(frame.len(), 32 * 24 * 4);
+    }
+
+    #[test]
+    fn a_take_stops_on_request_and_keeps_its_audio() {
+        let listing = "[dshow @ 1] \"Cam\" (video)\n[dshow @ 1] \"Mic (USB)\" (audio)\n";
+        assert_eq!(dshow_microphone(listing).as_deref(), Some("Mic (USB)"));
+        if Command::new(ffmpeg_path())
+            .arg("-version")
+            .output()
+            .is_err()
+        {
+            eprintln!("skipping: FFmpeg is not installed");
+            return;
+        }
+        let dir = TempDir::new("take-test").unwrap();
+        // A live generator stands in for the microphone.
+        let input = ["-re", "-f", "lavfi", "-i", "sine"].map(String::from);
+        let take = Recorder::start(&input, dir.0.join("take.m4a"), "s1".into()).unwrap();
+        std::thread::sleep(Duration::from_millis(700));
+        let (slide, media, ms) = take.finish().unwrap();
+        assert_eq!(slide, "s1");
+        assert!((700..5000).contains(&ms), "{ms}");
+        assert!(!media.is_video() && media.bytes.len() > 100);
     }
 }

@@ -2242,10 +2242,23 @@ fn wire_app_callbacks(app: &PresentApp, state: &Rc<GuiState>) {
                     animation_playback::start_slide_builds(&app, &state, true);
                     slide_media::start(&app, &state);
                 } else {
-                    slide_media::stop();
+                    slide_media::end(&app, &state);
                     animation_playback::stop_builds(&app, &state);
                     morph_playback::cancel_and_restore(&app, &state);
                     presenter::close();
+                }
+            }
+        });
+    }
+    {
+        let state = state.clone();
+        let app_ref = app.as_weak();
+        app.on_record_narration(move |clear| {
+            if let Some(app) = app_ref.upgrade() {
+                if clear {
+                    slide_media::clear_narration(&app, &state);
+                } else {
+                    slide_media::record_show(&app);
                 }
             }
         });

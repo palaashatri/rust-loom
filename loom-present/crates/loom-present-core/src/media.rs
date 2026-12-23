@@ -100,6 +100,13 @@ impl MediaAsset {
     }
 }
 
+/// The recorded voice-over of one slide, and how long the slide stayed up.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Narration {
+    pub media: String,
+    pub ms: u32,
+}
+
 impl PresentationDocument {
     /// The clip a slide element plays.
     pub fn media_for(&self, element: &SlideElement) -> Option<&MediaAsset> {
@@ -113,11 +120,30 @@ impl PresentationDocument {
             .flat_map(|slide| &slide.elements)
             .filter_map(|element| element.effects.as_ref()?.media.as_deref())
             .chain(self.soundtrack.as_deref())
+            .chain(self.narrations.values().map(|n| n.media.as_str()))
             .collect()
     }
 }
 
 impl PresentationSession {
+    /// Stores one slide of a recording, replacing any earlier take. The caller
+    /// checkpoints once for the whole recording.
+    pub fn record_narration(&mut self, slide_id: &str, media: MediaAsset, ms: u32) {
+        let narration = Narration {
+            media: media.id.clone(),
+            ms,
+        };
+        self.document.media.insert(media.id.clone(), media);
+        self.document
+            .narrations
+            .insert(slide_id.to_string(), narration);
+    }
+
+    pub fn clear_narrations(&mut self) {
+        self.checkpoint();
+        self.document.narrations.clear();
+    }
+
     /// Places a clip on the active slide with its poster frame, as one
     /// undoable step. Returns the element id.
     pub fn insert_media(
@@ -228,6 +254,13 @@ mod tests {
         );
         assert_eq!(opened.document.soundtrack.as_ref(), Some(&tune.id));
         assert_eq!(*opened.document.media[&tune.id].bytes, vec![4, 5]);
+
+        let voice = MediaAsset::from_bytes("voice.m4a", vec![6]).unwrap();
+        session.record_narration("s1", voice.clone(), 1500);
+        let opened =
+            load_presentation_session(&save_presentation_session(&session).unwrap()).unwrap();
+        assert_eq!(opened.document.narrations["s1"].ms, 1500);
+        assert_eq!(*opened.document.media[&voice.id].bytes, vec![6]);
     }
 
     #[test]

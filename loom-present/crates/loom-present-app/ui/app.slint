@@ -300,6 +300,8 @@ export component PresentApp inherits Window {
     callback choose-theme-category(int);
     callback toggle-inspector;
     callback toggle-preview-mode;
+    // false records a narrated slideshow, true removes the recording.
+    callback record-narration(bool);
     callback open-presenter;
     /// Alt+letter or F10 opens the in-window menu.
     function open-menu-for-key(event: KeyEvent) -> bool {
