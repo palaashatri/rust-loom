@@ -830,10 +830,11 @@ fn slide_xml(
         let title_ph = element.element_type == ElementType::Title && !placeholder_used;
         placeholder_used |= title_ph;
         if element.element_type == ElementType::Picture {
-            let rid = picture_rids
-                .get(&element.id)
-                .map(String::as_str)
-                .unwrap_or("rId1");
+            // Without its media part there is nothing to point at, and any
+            // other relationship id would corrupt the file.
+            let Some(rid) = picture_rids.get(&element.id) else {
+                continue;
+            };
             let alt = document
                 .asset_for(element)
                 .map_or("Picture", |asset| asset.name.as_str());
@@ -1207,8 +1208,13 @@ pub fn export_pptx(session: &PresentationSession) -> Result<Vec<u8>, String> {
         "docProps/app.xml",
         Some("application/vnd.openxmlformats-officedocument.extended-properties+xml".into()),
         format!(
-            "{XML_DECL}<Properties xmlns=\"http://schemas.openxmlformats.org/officeDocument/2006/extended-properties\"><Application>Loom Present</Application><Slides>{}</Slides><PresentationFormat>Widescreen</PresentationFormat></Properties>",
-            document.slides.len()
+            "{XML_DECL}<Properties xmlns=\"http://schemas.openxmlformats.org/officeDocument/2006/extended-properties\"><Application>Loom Present</Application><Slides>{}</Slides><PresentationFormat>{}</PresentationFormat></Properties>",
+            document.slides.len(),
+            if document.aspect_ratio_wide {
+                "Widescreen"
+            } else {
+                "On-screen Show (4:3)"
+            }
         ),
     );
 
