@@ -165,3 +165,11 @@ fn foreign_range_budget_and_sheet_name_case() {
         cross_sheet("=SUM(D!A1:A250000)+SUM(D!B1:B250000)")
     );
 }
+
+#[test]
+fn textsplit_with_many_rows_and_a_long_delimiter_is_quick() {
+    let formula = "=ROWS(TEXTSPLIT(REPT(\";\",16000),REPT(\"x\",16000),\";\"))";
+    let started = std::time::Instant::now();
+    value_at(&[("A1", formula)], "A1");
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+}
