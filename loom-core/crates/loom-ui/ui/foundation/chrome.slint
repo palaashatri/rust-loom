@@ -76,9 +76,8 @@ export component LoomOverflowButton inherits LoomIconButton {
 export component LoomSectionHeader inherits Rectangle {
     in property <string> title: "Section";
     in property <string> detail: "";
-    // A section title lines up with its panel's padded content; only a panel's
-    // own title brings its own inset.
-    in property <bool> inset: false;
+    // Turn off inside content that is already padded, so the title is not indented twice.
+    in property <bool> inset: true;
     min-height: Theme.tokens.metrics.panel-header-height;
     max-height: Theme.tokens.metrics.panel-header-height;
     background: transparent;
@@ -131,7 +130,6 @@ export component LoomPanel inherits Rectangle {
         spacing: 0px;
         padding: 0px;
         if root.title != "" : LoomSectionHeader {
-            inset: true;
             title: root.title;
             detail: root.detail;
         }
