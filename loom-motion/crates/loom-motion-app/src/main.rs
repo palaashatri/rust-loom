@@ -520,7 +520,7 @@ fn apply_motion_at(
     app.set_composition_width(projection.width as f32);
     app.set_composition_height(projection.height as f32);
     app.set_timecode_text(SharedString::from(format!(
-        "00:00:00:00 ({} fps • {:.0}s)",
+        "{} fps • {:.0}s",
         fps, duration
     )));
     app.set_timecode_display(format_timecode(frame, fps as f64).into());
