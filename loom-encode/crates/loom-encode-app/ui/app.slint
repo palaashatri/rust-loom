@@ -3,7 +3,7 @@ import {
     IconOnlyToolbarItem, IconOverLabelToolbarItem, Overflow, ToolkitStatusBar, CanvasSurface
 } from "toolkit.slint";
 import {
-    PrimaryButton, SidebarSurface, InspectorSurface, WorkspaceRow, PaneTabs, Field,
+    SidebarSurface, InspectorSurface, WorkspaceRow, PaneTabs, Field,
     MetricChip, Slider, SegmentedControl, StatusPill, CommandPalette, CommandPaletteItem
 } from "components.slint";
 import { Icon } from "icons.slint";
@@ -11,7 +11,7 @@ import { Theme, ResponsivePolicy } from "theme.slint";
 import { EncodeQueue } from "encode_queue.slint";
 import { EncodeProgress } from "encode_progress.slint";
 import { EncodeInspector } from "encode_inspector.slint";
-import { LoomTitleBar, LoomWindowResizeEdges, LocalMenuLabels, LoomButton, LocalMenu, LocalMenuBar, LocalMenuEntry, LocalMenuPopup } from "foundation.slint";
+import { LoomTitleBar, LoomWindowResizeEdges, LocalMenuLabels, LoomButton, LocalMenu, LocalMenuBar, LocalMenuEntry, LocalMenuPopup, LoomToolNotice } from "foundation.slint";
 export { Theme, ResponsivePolicy } from "theme.slint";
 export { LocalMenu, LocalMenuEntry } from "foundation.slint";
 
@@ -123,6 +123,7 @@ export component EncodeApp inherits Window {
     in property <string> selected-status: "";
     in property <string> report-summary: "Conformance pending";
     callback choose-backend;
+    callback open-download-page;
     callback check-backend;
     in property <string> setup-error: "";
     in property <bool> backend-available: false;
@@ -227,39 +228,17 @@ export component EncodeApp inherits Window {
             if root.local-menu-visible : LocalMenuLabels { labels: root.local-menu-labels; open-index <=> root.local-menu-open-index; }
         }
         if root.local-menu-visible && !root.custom-chrome : LocalMenuBar { labels: root.local-menu-labels; open-index <=> root.local-menu-open-index; }
-        if !root.backend-available || root.setup-error != "" : Rectangle {
-            background: Theme.palette().surface-sunken;
-            border-width: 1px;
-            border-color: Theme.palette().border;
-            VerticalLayout {
-                padding: Theme.tokens.space.md;
-                spacing: Theme.tokens.space.xs;
-                Text {
-                    text: "Encoding needs FFmpeg";
-                    color: Theme.palette().ink;
-                    font-size: Theme.tokens.typography.body;
-                    font-weight: 650;
-                    wrap: word-wrap;
-                }
-                Text {
-                    text: "Choose your FFmpeg executable to enable encoding. You can keep editing and saving your queue while the encoder is unavailable.";
-                    color: Theme.palette().ink;
-                    font-size: Theme.tokens.typography.body;
-                    wrap: word-wrap;
-                }
-                if root.setup-error != "" : Text {
-                    text: root.setup-error;
-                    color: Theme.palette().ink;
-                    font-size: Theme.tokens.typography.body;
-                    wrap: word-wrap;
-                }
-                HorizontalLayout {
-                    spacing: Theme.tokens.space.sm;
-                    PrimaryButton { min-width: 180px; text: "Choose executable…"; clicked => { root.choose-backend(); } }
-                    PrimaryButton { min-width: 120px; text: "Check again"; clicked => { root.check-backend(); } }
-                    Text { text: "Get FFmpeg: ffmpeg.org/download.html"; color: Theme.palette().ink-secondary; wrap: word-wrap; }
-                }
-            }
+        DocumentChrome {
+            title: root.queue-name;
+            trailing-text: root.job-labels.length == 1 ? "1 job" : root.job-labels.length + " jobs";
+        }
+        if !root.backend-available || root.setup-error != "" : LoomToolNotice {
+            message: root.setup-error != "" ? root.setup-error : "Encoding needs FFmpeg. You can still edit and save the queue.";
+            choose-label: "Choose FFmpeg…";
+            link-label: "Get FFmpeg";
+            choose => { root.choose-backend(); }
+            check-again => { root.check-backend(); }
+            open-link => { root.open-download-page(); }
         }
 
         if root.labeled-toolbar : LabeledToolbar {

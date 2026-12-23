@@ -210,7 +210,7 @@ export component VideoMediaBin inherits SidebarSurface {
             }
         }
         Rectangle { vertical-stretch: 1; background: transparent; }
-        Rectangle {
+        if root.backend-available : Rectangle {
             min-height: 70px;
             border-radius: Theme.tokens.metrics.radius-medium;
             background: Theme.palette().surface-sunken;
@@ -220,7 +220,7 @@ export component VideoMediaBin inherits SidebarSurface {
                 padding: Theme.tokens.space.md;
                 spacing: Theme.tokens.space.sm;
                 Text {
-                    text: root.backend-available ? "FFmpeg / FFprobe" : "Install FFmpeg tools";
+                    text: "FFmpeg / FFprobe";
                     font-size: Theme.tokens.typography.body;
                     font-weight: 650;
                     color: Theme.palette().ink;

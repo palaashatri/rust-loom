@@ -2123,6 +2123,11 @@ fn wire_application(app: &VideoApp, state: Arc<AppState>) {
     {
         let state = state.clone();
         let app_ref = app.as_weak();
+        app.on_open_download_page(|| {
+            if let Err(error) = loom_desktop::open_url("https://ffmpeg.org/download.html") {
+                eprintln!("Could not open the download page: {error}");
+            }
+        });
         app.on_choose_backend(move || {
             if let Some(app) = app_ref.upgrade() {
                 if state.exporting.load(Ordering::Acquire) {
