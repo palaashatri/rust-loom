@@ -25,6 +25,7 @@ pub(crate) const SUPPORTED_COMMANDS: &[&str] = &[
     "file.export_docx",
     "file.export_md",
     "file.export_epub",
+    "file.mail_merge",
     "edit.undo",
     "edit.redo",
     "edit.cut",
@@ -202,6 +203,7 @@ pub(crate) fn writer_menu_bar() -> loom_desktop::MenuBar {
             ),
             MenuItem::action("file.export_md", "Export to Markdown..."),
             MenuItem::action("file.export_epub", "Export to EPUB..."),
+            MenuItem::action("file.mail_merge", "Mail Merge..."),
         ],
         vec![
             MenuItem::Separator,
