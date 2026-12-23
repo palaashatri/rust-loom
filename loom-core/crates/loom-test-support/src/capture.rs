@@ -21,10 +21,11 @@
 //! thread-local), so unit tests in multiple threads can each capture their
 //! own window.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::error::Error;
 use std::fmt;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use image::RgbaImage;
 use slint::platform::software_renderer::{
@@ -74,9 +75,24 @@ impl Error for CaptureError {}
 struct CapturePlatform;
 
 impl Platform for CapturePlatform {
+    fn duration_since_start(&self) -> Duration {
+        CLOCK_START.with(Instant::elapsed) + CLOCK_OFFSET.with(Cell::get)
+    }
+
     fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, PlatformError> {
         Ok(WINDOW.with(|w| w.clone()))
     }
+}
+
+thread_local! {
+    static CLOCK_START: Instant = Instant::now();
+    static CLOCK_OFFSET: Cell<Duration> = const { Cell::new(Duration::ZERO) };
+}
+
+/// Move this thread's UI clock forward, so timer tests need not sleep.
+pub fn advance_time(by: Duration) {
+    CLOCK_OFFSET.with(|offset| offset.set(offset.get() + by));
+    slint::platform::update_timers_and_animations();
 }
 
 /// Install the capture platform on the calling thread.
