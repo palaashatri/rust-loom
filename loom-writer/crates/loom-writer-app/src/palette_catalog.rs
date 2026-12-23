@@ -78,6 +78,7 @@ pub(crate) enum PaletteAction {
     ExportPdf,
     ExportDocx,
     ExportMarkdown,
+    ExportEpub,
     Undo,
     Redo,
     ToggleBold,
@@ -138,6 +139,7 @@ pub(crate) fn dispatch_palette_action(app: &WriterApp, action: PaletteAction) ->
         PaletteAction::ExportPdf => dispatch_command(app, "writer.export-pdf"),
         PaletteAction::ExportDocx => dispatch_command(app, "writer.export-docx"),
         PaletteAction::ExportMarkdown => dispatch_command(app, "file.export_md"),
+        PaletteAction::ExportEpub => dispatch_command(app, "file.export_epub"),
         PaletteAction::Undo => dispatch_command(app, "writer.undo"),
         PaletteAction::Redo => dispatch_command(app, "writer.redo"),
         PaletteAction::ToggleBold => dispatch_command(app, "writer.style.bold-all"),
@@ -214,6 +216,12 @@ pub(crate) fn master_palette(app: &WriterApp) -> Vec<PaletteCommand> {
             action: PaletteAction::ExportMarkdown,
             id: "file.export_md",
             label: "Export Markdown (.md)",
+            shortcut: "",
+        },
+        PaletteCommand {
+            action: PaletteAction::ExportEpub,
+            id: "file.export_epub",
+            label: "Export EPUB (.epub)",
             shortcut: "",
         },
         PaletteCommand {
