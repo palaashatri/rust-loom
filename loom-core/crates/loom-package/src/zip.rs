@@ -463,7 +463,10 @@ impl PackageArchive {
         let mut out = Vec::new();
         let mut offsets: Vec<(String, u32, LocalHeader)> = Vec::with_capacity(self.entries.len());
         let leading = self.entries.get_key_value(first);
-        let rest = self.entries.iter().filter(|(path, _)| path.as_str() != first);
+        let rest = self
+            .entries
+            .iter()
+            .filter(|(path, _)| path.as_str() != first);
         for (path, data) in leading.into_iter().chain(rest) {
             if path.len() > self.limits.max_path_len {
                 return Err(ArchiveError::PathTooLong(path.clone()));
