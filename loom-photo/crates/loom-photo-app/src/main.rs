@@ -19,7 +19,6 @@ use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 slint::include_modules!();
-mod window_chrome;
 mod canvas_tools;
 mod desktop_polish;
 mod effects;
@@ -31,6 +30,7 @@ mod macos_chrome;
 mod menus;
 mod palette;
 mod photo_features;
+mod window_chrome;
 use photo_features::photo_tool_state;
 mod pixelmator_callbacks;
 mod pro_callbacks;
@@ -517,8 +517,9 @@ fn responsive_toolbar_state(app: &PhotoApp, width: u32) -> ResponsiveToolbarStat
     let width = width as f32;
     ResponsiveToolbarState {
         icon_only: width < policy.get_priority_1_icon_only_below(),
-        overflow: width < policy.get_priority_2_overflow_below(),
-        labeled: width >= policy.get_priority_2_overflow_below(),
+        // Five-command toolbars: labels and primary actions fit until icons take over.
+        overflow: width < policy.get_priority_1_icon_only_below(),
+        labeled: width >= policy.get_priority_1_icon_only_below(),
         inspector_action_labeled: width < policy.get_priority_1_icon_only_below(),
     }
 }

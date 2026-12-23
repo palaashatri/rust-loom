@@ -24,10 +24,10 @@ use loom_test_support::journey::{record_keyboard_palette_journey, PaletteProbe};
 use slint::private_unstable_api::re_exports::DataTransfer;
 use slint::{ComponentHandle, Model, ModelRc, PhysicalSize, SharedString, VecModel};
 
-mod window_chrome;
 mod history;
 mod media_setup;
 mod menus;
+mod window_chrome;
 
 use history::QueueHistory;
 
@@ -685,8 +685,9 @@ fn responsive_toolbar_state(app: &EncodeApp, width: u32) -> ResponsiveToolbarSta
     let width = width as f32;
     ResponsiveToolbarState {
         icon_only: width < policy.get_priority_1_icon_only_below(),
-        overflow: width < policy.get_priority_2_overflow_below(),
-        labeled: width >= policy.get_priority_2_overflow_below(),
+        // Five-command toolbars: labels and primary actions fit until icons take over.
+        overflow: width < policy.get_priority_1_icon_only_below(),
+        labeled: width >= policy.get_priority_1_icon_only_below(),
     }
 }
 
