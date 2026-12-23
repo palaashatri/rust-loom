@@ -30,9 +30,7 @@ pub fn evaluate_workbook(sheets: &[Sheet]) -> Vec<HashMap<CellRef, Value>> {
     // First-wins sheet index by lowercased name.
     let mut names: HashMap<String, usize> = HashMap::new();
     for (index, sheet) in sheets.iter().enumerate() {
-        names
-            .entry(sheet.name.to_ascii_lowercase())
-            .or_insert(index);
+        names.entry(sheet.name.to_lowercase()).or_insert(index);
     }
 
     // First pass: literal cells (non-formula) on every sheet.
@@ -397,7 +395,7 @@ pub(crate) fn workbook_dep_edges(
     let mut foreign_singles: Vec<(String, CellRef)> = Vec::new();
     collect_foreign_nodes(root, &mut foreign_ranges, &mut foreign_singles);
     for (name, dep) in foreign_singles {
-        if let Some(&target) = names.get(&name.to_ascii_lowercase()) {
+        if let Some(&target) = names.get(&name.to_lowercase()) {
             if sheets[target]
                 .cells
                 .get(&dep)
@@ -409,7 +407,7 @@ pub(crate) fn workbook_dep_edges(
         }
     }
     for (name, start, end) in foreign_ranges {
-        if let Some(&target) = names.get(&name.to_ascii_lowercase()) {
+        if let Some(&target) = names.get(&name.to_lowercase()) {
             for node in range_formula_nodes(sheets, cache, target, start, end) {
                 edges.insert(node);
             }
@@ -450,28 +448,42 @@ pub(crate) fn eval_workbook_node(
     let mut taken: BTreeSet<(u32, u32)> =
         sheets[index].cells.keys().map(|c| (c.row, c.col)).collect();
     let mut rewritten = root.clone();
+    // One substitution covers every repeat of a range, and all full-shape
+    // ranges share a total, so many large ones cannot multiply the memory.
+    let mut seen_blocks = BTreeSet::new();
+    let mut dense_left = 4 * eval_context::MAX_DENSE_RANGE_CELLS;
     for (name, start, end) in range_blocks {
-        let Some(&target) = names.get(&name.to_ascii_lowercase()) else {
-            return (Value::Error(CalcError::Ref), seen.map(RefCell::into_inner));
+        // Substitution matches the sheet name as written, so this does too.
+        let key = (name.clone(), start.row, start.col, end.row, end.col);
+        if !seen_blocks.insert(key) {
+            continue;
+        }
+        let Some(&target) = names.get(&name.to_lowercase()) else {
+            // Only this reference is #REF!, so IF and IFERROR still work.
+            rewritten =
+                substitute_range_with(&rewritten, &name, &start, &end, Expr::Error(CalcError::Ref));
+            continue;
         };
+        // A range within the dense budget keeps its full shape, so positions
+        // (INDEX, MATCH) and blanks (COUNTBLANK) match the sheet. Only a
+        // larger one is trimmed, from the far corner, to the occupied cells.
+        let top = start.row.min(end.row);
+        let left = start.col.min(end.col);
+        let bottom = start.row.max(end.row);
+        let right = start.col.max(end.col);
+        let requested = ((bottom - top) as usize + 1).saturating_mul((right - left) as usize + 1);
+        let limit = dense_left.min(eval_context::MAX_DENSE_RANGE_CELLS);
+        let dense = requested <= limit;
         // Occupied means stored cells plus evaluated results (formula
         // values and spill placements) inside the requested rectangle.
         // A disjoint rectangle is genuinely empty: it must never fall
         // back to reading A1 through a (0, 0, 0, 0) intersection.
-        let occupied = foreign_range_occupied(&sheets[target], &results[target], start, end);
-        if occupied.is_empty() {
-            if let Some(seen) = &seen {
-                let area = (start.row.max(end.row) - start.row.min(end.row) + 1) as usize;
-                let cols = (start.col.max(end.col) - start.col.min(end.col) + 1) as usize;
-                if area.saturating_mul(cols) <= eval_context::MAX_DENSE_RANGE_CELLS {
-                    for row in start.row.min(end.row)..=start.row.max(end.row) {
-                        for col in start.col.min(end.col)..=start.col.max(end.col) {
-                            seen.borrow_mut()
-                                .insert((target, CellRef { row, col }), Value::Empty);
-                        }
-                    }
-                }
-            }
+        let occupied = if dense {
+            BTreeSet::new()
+        } else {
+            foreign_range_occupied(&sheets[target], &results[target], start, end)
+        };
+        if !dense && occupied.is_empty() {
             rewritten = substitute_range_with(
                 &rewritten,
                 &name,
@@ -481,13 +493,12 @@ pub(crate) fn eval_workbook_node(
             );
             continue;
         }
-        let min_row = occupied.iter().map(|c| c.row).min().unwrap_or(0);
-        let max_row = occupied.iter().map(|c| c.row).max().unwrap_or(0);
-        let min_col = occupied.iter().map(|c| c.col).min().unwrap_or(0);
-        let max_col = occupied.iter().map(|c| c.col).max().unwrap_or(0);
+        let (min_row, min_col) = (top, left);
+        let max_row = occupied.iter().map(|c| c.row).max().unwrap_or(bottom);
+        let max_col = occupied.iter().map(|c| c.col).max().unwrap_or(right);
         let height = (max_row - min_row + 1) as usize;
         let width = (max_col - min_col + 1) as usize;
-        if height.saturating_mul(width) > eval_context::MAX_DENSE_RANGE_CELLS {
+        if height.saturating_mul(width) > limit {
             // Sparse far-apart occupied cells: flatten-based aggregates
             // (SUM and kin) iterate occupied cells only; shape-needing
             // consumers keep the dense #NUM! budget error.
@@ -517,14 +528,14 @@ pub(crate) fn eval_workbook_node(
                 None => return (Value::Error(CalcError::Num), seen.map(RefCell::into_inner)),
             }
         }
+        dense_left = dense_left.saturating_sub(height * width);
         let (block_row, block_col) = claim_block(&mut taken, width, height);
         for dr in 0..height {
             for dc in 0..width {
                 let row = min_row + dr as u32;
                 let col = min_col + dc as u32;
                 let value = resolve_foreign(names, results, &name, CellRef { row, col });
-                if let (Some(seen), Some(&target)) = (&seen, names.get(&name.to_ascii_lowercase()))
-                {
+                if let (Some(seen), Some(&target)) = (&seen, names.get(&name.to_lowercase())) {
                     seen.borrow_mut()
                         .insert((target, CellRef { row, col }), value.clone());
                 }
@@ -551,7 +562,7 @@ pub(crate) fn eval_workbook_node(
         // Substitution replaces every matching node at once, so a repeated
         // cell simply finds nothing left to replace on later passes.
         let value = resolve_foreign(names, results, &name, cell);
-        if let (Some(seen), Some(&target)) = (&seen, names.get(&name.to_ascii_lowercase())) {
+        if let (Some(seen), Some(&target)) = (&seen, names.get(&name.to_lowercase())) {
             seen.borrow_mut().insert((target, cell), value.clone());
         }
         let fresh = claim_cell(&mut taken);
@@ -604,9 +615,10 @@ pub(crate) fn formula_result(value: Value) -> Value {
 /// tracking for array functions nested inside scalar functions.
 fn expression_may_spill(expr: &Expr) -> bool {
     match expr {
-        Expr::IndirectRange { .. } => true,
-        Expr::Unary(inner) => expression_may_spill(inner),
-        Expr::Binary { lhs, rhs, .. } => expression_may_spill(lhs) || expression_may_spill(rhs),
+        Expr::IndirectRange { .. } | Expr::ArrayConst { .. } => true,
+        // An operator applied to a range broadcasts over it.
+        Expr::Unary(inner) => operand_may_spill(inner),
+        Expr::Binary { lhs, rhs, .. } => operand_may_spill(lhs) || operand_may_spill(rhs),
         Expr::Func { name, args } => {
             name.eq_ignore_ascii_case("OFFSET")
                 || crate::functions::ARRAY_RESULT_FUNCTIONS
@@ -618,6 +630,10 @@ fn expression_may_spill(expr: &Expr) -> bool {
     }
 }
 
+fn operand_may_spill(expr: &Expr) -> bool {
+    matches!(expr, Expr::Range { .. } | Expr::SheetRange { .. }) || expression_may_spill(expr)
+}
+
 /// Read a foreign cell: evaluated value when available, empty for blank
 /// cells, `#REF!` for unknown sheets.
 fn resolve_foreign(
@@ -626,7 +642,7 @@ fn resolve_foreign(
     name: &str,
     cell: CellRef,
 ) -> Value {
-    match names.get(&name.to_ascii_lowercase()) {
+    match names.get(&name.to_lowercase()) {
         Some(&target) => results[target].get(&cell).cloned().unwrap_or(Value::Empty),
         None => Value::Error(CalcError::Ref),
     }
@@ -670,11 +686,15 @@ fn place_spill(
                 blocked = true;
                 break;
             };
+            if row >= crate::MAX_ROWS || col >= crate::MAX_COLUMNS {
+                blocked = true;
+                break;
+            }
             let cell = CellRef { row, col };
             let target = (owner.0, cell);
             let occupied = sheets[owner.0]
                 .raw(cell)
-                .map(|raw| !raw.trim().is_empty())
+                .map(|raw| !raw.is_empty())
                 .unwrap_or(false);
             let claimed = claims.get(&target).map(|o| *o != owner).unwrap_or(false);
             if occupied || claimed {
@@ -941,9 +961,9 @@ fn substitute_range_with(
 
 /// Functions whose result depends only on the flattened values of a range
 /// argument, never on its shape or blank positions.
-const SPARSE_AGGREGATES: [&str; 19] = [
+const SPARSE_AGGREGATES: [&str; 20] = [
     "SUM", "AVERAGE", "COUNT", "COUNTA", "MAX", "MIN", "PRODUCT", "SUMSQ", "GCD", "LCM", "STDEV.P",
-    "STDEV.S", "STDEVP", "STDEVS", "VAR.P", "VAR.S", "VARP", "VARS", "SUBTOTAL",
+    "STDEV.S", "STDEVP", "STDEV", "VAR.P", "VAR.S", "VARP", "VAR", "SUBTOTAL", "MEDIAN",
 ];
 
 /// Sparse replacement only as a direct aggregate argument (or verbatim in a

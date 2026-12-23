@@ -129,12 +129,7 @@ pub(super) struct XmlElement<'a> {
 pub(super) fn elements<'a>(xml: &'a str, wanted: &str) -> std::vec::IntoIter<XmlElement<'a>> {
     let mut found = Vec::new();
     let mut cursor = 0;
-    while let Some(relative) = xml[cursor..].find('<') {
-        let start = cursor + relative;
-        let Some(end_relative) = xml[start..].find('>') else {
-            break;
-        };
-        let end = start + end_relative;
+    while let Some((start, end)) = next_tag(xml, cursor) {
         let raw = &xml[start + 1..end];
         if raw.starts_with('/') || raw.starts_with('!') || raw.starts_with('?') {
             cursor = end + 1;
@@ -175,9 +170,7 @@ pub(super) fn elements<'a>(xml: &'a str, wanted: &str) -> std::vec::IntoIter<Xml
 fn matching_close(xml: &str, body_start: usize, wanted: &str) -> Option<(usize, usize)> {
     let mut cursor = body_start;
     let mut depth = 1usize;
-    while let Some(relative) = xml[cursor..].find('<') {
-        let start = cursor + relative;
-        let end = start + xml[start..].find('>')?;
+    while let Some((start, end)) = next_tag(xml, cursor) {
         let raw = &xml[start + 1..end];
         if let Some(stripped) = raw.strip_prefix('/') {
             let name = stripped.trim();
@@ -198,6 +191,33 @@ fn matching_close(xml: &str, body_start: usize, wanted: &str) -> Option<(usize, 
         cursor = end + 1;
     }
     None
+}
+
+/// The next tag at or after `from`, as the offsets of its `<` and `>`.
+/// Comments and CDATA are skipped, and a `>` inside a quoted attribute does
+/// not end the tag.
+fn next_tag(xml: &str, mut from: usize) -> Option<(usize, usize)> {
+    loop {
+        let start = from + xml[from..].find('<')?;
+        let rest = &xml[start..];
+        let skip = [("<!--", "-->"), ("<![CDATA[", "]]>"), ("<?", "?>")]
+            .into_iter()
+            .find(|(open, _)| rest.starts_with(open));
+        if let Some((open, close)) = skip {
+            from = start + open.len() + rest[open.len()..].find(close)? + close.len();
+            continue;
+        }
+        let mut quote = None;
+        for (offset, byte) in rest.bytes().enumerate() {
+            match (quote, byte) {
+                (None, b'>') => return Some((start, start + offset)),
+                (None, b'"' | b'\'') => quote = Some(byte),
+                (Some(open), _) if byte == open => quote = None,
+                _ => {}
+            }
+        }
+        return None;
+    }
 }
 
 fn local_name(name: &str) -> &str {
@@ -380,5 +400,18 @@ mod wave_c3_xml_tests {
             rel_attr(tag.attrs, &prefixes, "id").as_deref(),
             Some("rId2")
         );
+    }
+}
+
+#[cfg(test)]
+mod scanner_tests {
+    use super::*;
+
+    #[test]
+    fn comments_cdata_and_quoted_brackets_are_not_markup() {
+        let xml = "<!-- > <a>no</a> --><![CDATA[> <a>no</a>]]><a b=\"x>y\">yes</a>";
+        let found: Vec<_> = elements(xml, "a").collect();
+        assert_eq!(found.len(), 1);
+        assert_eq!((found[0].attrs, found[0].body), ("b=\"x>y\"", "yes"));
     }
 }

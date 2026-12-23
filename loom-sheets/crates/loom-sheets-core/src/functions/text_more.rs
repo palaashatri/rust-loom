@@ -2,6 +2,7 @@
 //! match left to right without overlap; a negative instance counts from the
 //! end; `match_mode` 1 ignores case.
 
+use crate::functions::dynamic_arrays::{check_padding, check_size};
 use crate::functions_util::{arg_text, opt_number, spill, to_bool};
 use crate::{eval_expr, CalcError, CellRef, Expr, Value};
 
@@ -41,13 +42,32 @@ fn same_run(a: &[char], b: &[char], ignore_case: bool) -> bool {
 /// Non-overlapping occurrences of `needle` in `text` as (start, end) offsets.
 fn occurrences(text: &[char], needle: &[char], ignore_case: bool) -> Vec<(usize, usize)> {
     let mut found = Vec::new();
-    let mut at = 0;
-    while at + needle.len() <= text.len() {
-        if same_run(&text[at..at + needle.len()], needle, ignore_case) {
-            found.push((at, at + needle.len()));
-            at += needle.len();
-        } else {
-            at += 1;
+    // Also keeps the table below no longer than the text, row after row.
+    if needle.is_empty() || needle.len() > text.len() {
+        return found;
+    }
+    // Knuth-Morris-Pratt: the text is never rescanned, so a long delimiter
+    // cannot make this quadratic.
+    let same = |x: char, y: char| same_run(&[x], &[y], ignore_case);
+    let mut back = vec![0usize; needle.len()];
+    let mut len = 0;
+    for i in 1..needle.len() {
+        while len > 0 && !same(needle[i], needle[len]) {
+            len = back[len - 1];
+        }
+        len += usize::from(same(needle[i], needle[len]));
+        back[i] = len;
+    }
+    len = 0;
+    for (i, &c) in text.iter().enumerate() {
+        while len > 0 && !same(c, needle[len]) {
+            len = back[len - 1];
+        }
+        len += usize::from(same(c, needle[len]));
+        if len == needle.len() {
+            found.push((i + 1 - len, i + 1));
+            // Matches do not overlap.
+            len = 0;
         }
     }
     found
@@ -162,6 +182,9 @@ fn text_split(args: &[Expr], lookup: Lookup) -> Result<Value, CalcError> {
     }
     let width = rows.iter().map(Vec::len).max().unwrap_or(0);
     let height = rows.len();
+    check_size(height, width)?;
+    let filled: usize = rows.iter().map(Vec::len).sum();
+    check_padding(width * height - filled, &pad)?;
     let mut cells = Vec::with_capacity(width * height);
     for row in &rows {
         for col in 0..width {
