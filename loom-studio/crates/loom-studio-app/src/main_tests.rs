@@ -331,7 +331,7 @@ fn physical_arrangement_pointer_selects_and_focuses_region_commands() {
     // Materialize the deterministic scene before dispatching a native-style
     // pointer event; this is the same software window used by screenshots.
     snapshot_component(&app, 1280.0, 800.0, 1.0).expect("render arrangement");
-    let position = slint::LogicalPosition { x: 640.0, y: 210.0 };
+    let position = slint::LogicalPosition { x: 640.0, y: 170.0 };
     app.window()
         .dispatch_event(slint::platform::WindowEvent::PointerMoved { position });
     app.window()
@@ -377,7 +377,7 @@ fn physical_arrangement_pointer_selects_and_focuses_region_commands() {
 fn secondary_pointer_opens_context_actions_and_routes_typed_move() {
     let (app, state) = test_app_and_state(ScriptedFileDialogs::default());
     snapshot_component(&app, 1280.0, 800.0, 1.0).expect("render arrangement");
-    let position = slint::LogicalPosition { x: 640.0, y: 210.0 };
+    let position = slint::LogicalPosition { x: 640.0, y: 170.0 };
     app.window()
         .dispatch_event(slint::platform::WindowEvent::PointerMoved { position });
     app.window()
@@ -405,7 +405,7 @@ fn secondary_pointer_opens_context_actions_and_routes_typed_move() {
 fn context_menu_dismisses_when_selection_changes() {
     let (app, state) = test_app_and_state(ScriptedFileDialogs::default());
     snapshot_component(&app, 1280.0, 800.0, 1.0).expect("render arrangement");
-    let position = slint::LogicalPosition { x: 640.0, y: 210.0 };
+    let position = slint::LogicalPosition { x: 640.0, y: 170.0 };
     app.window()
         .dispatch_event(slint::platform::WindowEvent::PointerMoved { position });
     app.window()
