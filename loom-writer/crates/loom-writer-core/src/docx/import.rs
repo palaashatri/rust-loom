@@ -112,6 +112,11 @@ fn num_pr_level(p_xml: &str) -> Option<String> {
     extract_attribute_value(&snippet[at..], "w:val")
 }
 
+#[cfg(test)]
+pub(super) fn normalize_for_test(xml: &str) -> String {
+    namespace::normalize_xml_prefixes(xml).expect("normalizes")
+}
+
 /// Inspects a `.docx` package archive for unsupported constructs.
 pub fn inspect_docx_unsupported(docx_bytes: &[u8]) -> Result<Vec<String>, String> {
     let archive = namespace::open_normalized_docx_archive(docx_bytes)?;
@@ -689,10 +694,7 @@ fn parse_picture(p_xml: &str, id: u64, archive: &PackageArchive) -> Option<RichB
         .map(|b| String::from_utf8_lossy(b).to_string())
         .unwrap_or_default();
     let target = parse_rels(&rels_xml).get(&rid)?.clone();
-    let path = match target.strip_prefix('/') {
-        Some(absolute) => absolute.to_string(),
-        None => format!("word/{target}"),
-    };
+    let path = super::header_footer::resolve_target(&target).ok()?;
     let name = extract_attribute_value(drawing, "descr")
         .filter(|descr| !descr.trim().is_empty())
         .or_else(|| path.rsplit('/').next().map(str::to_string))
@@ -1306,12 +1308,10 @@ fn parse_paragraph(
                         .unwrap_or_default();
                     let rels = parse_rels(&rels_xml);
                     if let Some(target) = rels.get(&rid) {
-                        let chart_path = if target.starts_with('/') {
-                            target.trim_start_matches('/').to_string()
-                        } else {
-                            format!("word/{target}")
-                        };
-                        if let Some(chart_bytes) = archive.get(&chart_path) {
+                        let chart_path = super::header_footer::resolve_target(target);
+                        if let Some(chart_bytes) =
+                            chart_path.ok().and_then(|path| archive.get(path.as_str()))
+                        {
                             if let Ok(chart_xml) = std::str::from_utf8(chart_bytes) {
                                 if let Ok(chart) = loom_objects::chart_ooxml::c_chart_xml_to_chart(
                                     chart_xml,

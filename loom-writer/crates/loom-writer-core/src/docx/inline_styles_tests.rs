@@ -521,3 +521,32 @@ fn nested_chart_relation_ignores_foreign_prefix_decoy() {
         "nested chart with its real r:id must still import"
     );
 }
+
+#[test]
+fn words_sharing_a_paragraph_with_a_chart_survive() {
+    let chart = Chart::from_data(
+        "c",
+        None,
+        ChartType::Column,
+        vec!["Q1".to_string()],
+        vec![ChartSeries {
+            name: "Sales".to_string(),
+            values: vec![3.0],
+            color: None,
+        }],
+    );
+    let mut source = WriterDocument::new("chart-text", "Chart");
+    source.insert_chart_block(0, chart).expect("insert chart");
+    let exported = export_docx(&source).expect("DOCX exports");
+    let rewritten = rewritten_document_part(&exported.bytes, |xml| {
+        let at = xml.find("<w:drawing").expect("chart drawing");
+        let run = xml[..at].rfind("<w:r>").expect("chart run");
+        format!("{}<w:r><w:t>beside</w:t></w:r>{}", &xml[..run], &xml[run..])
+    });
+    let imported = import_docx(&rewritten).expect("DOCX imports");
+    assert!(imported.blocks.iter().any(|block| block.kind == "chart"));
+    assert!(imported
+        .blocks
+        .iter()
+        .any(|block| block.text.as_str() == "beside"));
+}

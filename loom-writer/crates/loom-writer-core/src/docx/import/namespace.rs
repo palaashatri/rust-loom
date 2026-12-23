@@ -210,6 +210,7 @@ pub(super) fn normalize_xml_prefixes(xml: &str) -> Result<String, String> {
     let mut frames: Vec<Frame> = Vec::new();
     let mut next_reloc_id = 1usize;
     let mut cursor = 0usize;
+    let spells_reserved = xml.contains("loom_ns_");
     while cursor < xml.len() {
         let Some(relative) = xml[cursor..].find('<') else {
             out.push_str(&xml[cursor..]);
@@ -242,7 +243,13 @@ pub(super) fn normalize_xml_prefixes(xml: &str) -> Result<String, String> {
             break;
         };
         let tag = &xml[start..=tag_end];
-        out.push_str(&rewrite_tag(tag, xml, &mut frames, &mut next_reloc_id)?);
+        out.push_str(&rewrite_tag(
+            tag,
+            xml,
+            &mut frames,
+            &mut next_reloc_id,
+            &spells_reserved,
+        )?);
         cursor = tag_end + 1;
     }
     Ok(out)
@@ -272,6 +279,7 @@ fn fresh_relocated_prefix(
     frames: &[Frame],
     own: &[Binding],
     next_reloc_id: &mut usize,
+    spells_reserved: &bool,
 ) -> String {
     loop {
         let candidate = format!("loom_ns_{}", *next_reloc_id);
@@ -284,7 +292,10 @@ fn fresh_relocated_prefix(
         let used_in_own = own
             .iter()
             .any(|b| b.output_prefix == candidate || b.source_prefix == candidate);
-        if !used_in_frames && !used_in_own && !xml.contains(&candidate) {
+        // Scanning for every candidate would be quadratic on a part that
+        // shadows a prefix on each element; the generated name only needs the
+        // scan when the part spells the reserved prefix at all.
+        if !used_in_frames && !used_in_own && !(*spells_reserved && xml.contains(&candidate)) {
             return candidate;
         }
     }
@@ -351,6 +362,7 @@ fn rewrite_tag(
     xml: &str,
     frames: &mut Vec<Frame>,
     next_reloc_id: &mut usize,
+    spells_reserved: &bool,
 ) -> Result<String, String> {
     if let Some(after_slash) = tag.strip_prefix("</") {
         let name_len = after_slash
@@ -447,7 +459,7 @@ fn rewrite_tag(
             let output_prefix = if let Some(canon) = canonical_prefix(&uri) {
                 canon.to_string()
             } else if is_canonical_prefix(prefix) {
-                fresh_relocated_prefix(xml, frames, &own, next_reloc_id)
+                fresh_relocated_prefix(xml, frames, &own, next_reloc_id, spells_reserved)
             } else {
                 prefix.to_string()
             };

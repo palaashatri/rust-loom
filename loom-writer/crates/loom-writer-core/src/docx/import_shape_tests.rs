@@ -88,3 +88,55 @@ fn a_nested_table_does_not_end_the_outer_one() {
     assert_eq!(table.rows[1].cells[1].content.text(), "B2");
     assert_eq!(doc.blocks[1].text.as_str(), "after");
 }
+
+#[test]
+fn nested_list_levels_and_reprefixed_chart_math_and_dc_parts_import() {
+    let doc = import_body(
+        "<w:p><w:pPr><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"1\"/></w:numPr></w:pPr>\
+         <w:r><w:t>i</w:t></w:r><w:r><w:pict><w:txbxContent><w:p><w:pPr><w:numPr>\
+         <w:ilvl w:val=\"3\"/><w:numId w:val=\"1\"/></w:numPr></w:pPr></w:p></w:txbxContent>\
+         </w:pict></w:r></w:p>",
+    );
+    assert_eq!(doc.blocks[0].style.list_level, 0);
+    let out = super::import::normalize_for_test(
+        r#"<x:a xmlns:x="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:y="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:z="http://purl.org/dc/elements/1.1/"><y:oMath/><z:title>t</z:title></x:a>"#,
+    );
+    assert!(
+        out.contains("<c:a") && out.contains("<m:oMath") && out.contains("<dc:title>"),
+        "{out}"
+    );
+}
+
+#[test]
+fn producer_numbered_footnote_separators_and_formatted_comments_import() {
+    let notes = format!(
+        r#"<w:footnotes xmlns:w="{W}"><w:footnote w:type="separator" w:id="0"><w:p><w:r><w:separator/></w:r></w:p></w:footnote><w:footnote w:type="continuationSeparator" w:id="1"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote><w:footnote w:type="continuationNotice" w:id="3"><w:p/></w:footnote><w:footnote w:id="2"><w:p><w:r><w:t>n</w:t></w:r></w:p></w:footnote></w:footnotes>"#
+    );
+    let comments = format!(
+        r#"<w:comments xmlns:w="{W}"><w:comment w:id="0" w:author="a"><w:p><w:r><w:rPr><w:b/><w:lang w:val="en-US"/></w:rPr><w:t>c</w:t></w:r></w:p></w:comment></w:comments>"#
+    );
+    let document = format!(
+        r#"<w:document xmlns:w="{W}"><w:body><w:p><w:commentRangeStart w:id="0"/><w:r><w:t>x</w:t></w:r><w:commentRangeEnd w:id="0"/><w:r><w:commentReference w:id="0"/></w:r><w:r><w:footnoteReference w:id="2"/></w:r></w:p></w:body></w:document>"#
+    );
+    let kind = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    let rels = format!(
+        r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{kind}/comments" Target="comments.xml"/><Relationship Id="rId2" Type="{kind}/footnotes" Target="footnotes.xml"/></Relationships>"#
+    );
+    let mut archive = PackageArchive::new();
+    for (path, xml) in [
+        ("word/document.xml", document),
+        ("word/comments.xml", comments),
+        ("word/footnotes.xml", notes),
+        ("word/_rels/document.xml.rels", rels),
+    ] {
+        archive.add(path, xml.into_bytes()).expect("add part");
+    }
+    let bytes = archive.to_bytes().expect("package");
+    let doc = import_docx(&bytes).expect("document imports");
+    assert_eq!((doc.comments.len(), doc.footnotes.len()), (1, 1));
+    let warnings = super::inspect_docx_unsupported(&bytes).expect("inspect");
+    assert!(
+        warnings.iter().any(|w| w.contains("Comment formatting")),
+        "{warnings:?}"
+    );
+}

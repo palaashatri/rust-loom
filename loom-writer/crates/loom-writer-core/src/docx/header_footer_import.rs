@@ -313,7 +313,7 @@ fn read_reference(
     parse_part(part_xml).map(Some)
 }
 
-fn resolve_target(target: &str) -> Result<String, String> {
+pub(in crate::docx) fn resolve_target(target: &str) -> Result<String, String> {
     if target.is_empty()
         || target
             .chars()

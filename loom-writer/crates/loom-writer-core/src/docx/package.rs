@@ -325,7 +325,10 @@ fn validate_custom_property_package(
         return Err("DOCX custom properties are missing their package relationship".into());
     };
     if custom_rels.next().is_some()
-        || relationship.attribute("Target") != Some("docProps/custom.xml")
+        || !matches!(
+            relationship.attribute("Target"),
+            Some("docProps/custom.xml" | "/docProps/custom.xml")
+        )
         || relationship.attribute("TargetMode").is_some()
     {
         return Err("DOCX custom properties have an invalid package relationship".into());
