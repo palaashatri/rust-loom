@@ -123,17 +123,16 @@ export component LoomButton inherits Rectangle {
         }
     }
 
-    // Inside the button, so clipping parents cannot cut it; the inner line shows on the primary fill.
+    // An outer ring remains distinguishable from the primary button's fill.
     if focus.has-focus : Rectangle {
-        border-radius: root.border-radius;
+        x: -3px;
+        y: -3px;
+        width: root.width + 6px;
+        height: root.height + 6px;
+        border-radius: root.border-radius + 3px;
         border-width: Theme.tokens.metrics.focus-ring;
         border-color: Theme.palette().focus;
-        if root.primary : Rectangle {
-            width: parent.width - 2 * Theme.tokens.metrics.focus-ring;
-            height: parent.height - 2 * Theme.tokens.metrics.focus-ring;
-            border-width: 1px;
-            border-color: Theme.palette().accent-ink;
-        }
+        background: transparent;
     }
 
     focus := FocusScope {
