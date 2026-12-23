@@ -291,4 +291,13 @@ fn form_view_saves_a_record_as_one_undo_step() {
     form.invoke_done();
     assert_eq!(raw("A5"), Some("Delta".into()));
     assert!(!form.get_open());
+
+    // Escape from the focused field discards the draft.
+    dispatch_command(&app, "data.form_view");
+    form.invoke_edit(0, "Discarded".into());
+    let escape: slint::SharedString = slint::platform::Key::Escape.into();
+    app.window()
+        .dispatch_event(slint::platform::WindowEvent::KeyPressed { text: escape });
+    assert!(!form.get_open());
+    assert_eq!(raw("A2"), Some("Gamma".into()));
 }

@@ -127,6 +127,13 @@ pub(crate) const MUTATING: &[&str] = &[
 /// Each group says why.
 #[cfg(test)]
 pub(crate) const ALLOWED: &[&str] = &[
+    // Form view: every write goes through `form_view::save`, which asks the guard.
+    "show",
+    "edit",
+    "previous",
+    "next",
+    "add",
+    "done",
     "bounds_drag_started",
     "bounds_drag_moved",
     "bounds_drag_cancelled",

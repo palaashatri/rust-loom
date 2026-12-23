@@ -67,6 +67,8 @@ export component FormViewModal inherits Rectangle {
                             value: field.value;
                             edited(text) => { FormViewState.edit(index, text); }
                             accepted => { FormViewState.next(); }
+                            // The field takes Escape itself.
+                            cancelled => { FormViewState.open = false; }
                             init => { if (index == 0) { self.focus-input(); } }
                         }
                     }

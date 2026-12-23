@@ -621,7 +621,7 @@ pub(crate) fn register_data_tools_actions(
             }
         });
     }
-    form_view::wire(app, &state, &menu_service);
+    form_view::wire(app, state, menu_service);
 }
 
 #[cfg(test)]
