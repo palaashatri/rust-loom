@@ -659,6 +659,10 @@ impl Parser {
     }
 
     fn parse_negated(&mut self) -> Result<Expr, CalcError> {
+        // Unary plus changes nothing, not even a text operand's type.
+        while let Some(Token::Plus) = self.peek() {
+            self.pos += 1;
+        }
         if let Some(Token::Minus) = self.peek() {
             self.pos += 1;
             self.enter_depth()?;

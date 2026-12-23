@@ -11,8 +11,8 @@ use crate::{eval_expr, CalcError, CellRef, Expr, Value};
 
 type Lookup<'a> = &'a dyn Fn(CellRef) -> Value;
 
-/// Largest block these functions build, in cells.
-const MAX_CELLS: usize = 1_000_000;
+/// Most text a block may hold through repeated padding.
+const MAX_PAD_TEXT_BYTES: usize = 16 * 1024 * 1024;
 
 /// A row-major rectangle of values.
 struct Block {
@@ -43,16 +43,29 @@ fn block(expr: &Expr, lookup: Lookup) -> Result<Block, CalcError> {
     Ok(Block { cells, rows, cols })
 }
 
-/// Refuse an empty block as `#CALC!`, and one beyond the sheet or the cell
-/// budget as `#VALUE!`.
-fn check_size(rows: usize, cols: usize) -> Result<(), CalcError> {
+/// Refuse an empty block as `#CALC!`, and one beyond the sheet or the dense
+/// cell budget as `#VALUE!`. Cells count against the evaluation op budget.
+pub(crate) fn check_size(rows: usize, cols: usize) -> Result<(), CalcError> {
     if rows == 0 || cols == 0 {
         return Err(CalcError::Calc);
     }
-    if rows > 1_048_576 || cols > 16_384 || rows * cols > MAX_CELLS {
+    if rows > 1_048_576
+        || cols > 16_384
+        || rows * cols > crate::eval_context::MAX_DENSE_RANGE_CELLS
+    {
         return Err(CalcError::Value);
     }
-    Ok(())
+    crate::eval_context::consume_ops(rows * cols)
+}
+
+/// Refuse a long `pad` value copied into too many cells.
+pub(crate) fn check_padding(cells: usize, pad: &Value) -> Result<(), CalcError> {
+    match pad {
+        Value::Text(text) if cells.saturating_mul(text.len()) > MAX_PAD_TEXT_BYTES => {
+            Err(CalcError::Value)
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Dispatch the dynamic-array functions from the main evaluator.
@@ -386,6 +399,7 @@ fn wrap(args: &[Expr], lookup: Lookup, by_row: bool) -> Result<Value, CalcError>
         (size, slices)
     };
     check_size(rows, cols)?;
+    check_padding(rows * cols - vector.cells.len().min(rows * cols), &pad)?;
     let mut cells = vec![pad; rows * cols];
     for (k, value) in vector.cells.iter().enumerate() {
         let (r, c) = if by_row {
@@ -466,6 +480,7 @@ fn expand(args: &[Expr], lookup: Lookup) -> Result<Value, CalcError> {
         Some(expr) => eval_expr(expr, lookup),
         None => Value::Error(CalcError::NA),
     };
+    check_padding(rows * cols - array.rows * array.cols, &pad)?;
     let mut cells = Vec::with_capacity(rows * cols);
     for row in 0..rows {
         for col in 0..cols {

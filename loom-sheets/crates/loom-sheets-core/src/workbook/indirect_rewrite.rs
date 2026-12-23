@@ -37,7 +37,14 @@ pub(crate) fn rewrite_literal_indirect(
                     .collect(),
             }
         }
-        Expr::Func { name, args } if matches!(name.as_str(), "IF" | "IFS" | "IFERROR") => {
+        // Lazy branches stay dynamic: rewriting them would add dependencies
+        // (and false cycles) for calls that may never run.
+        Expr::Func { name, args }
+            if matches!(
+                name.as_str(),
+                "IF" | "IFS" | "IFERROR" | "IFNA"
+            ) =>
+        {
             let mut new_args = args.clone();
             if let Some(first) = new_args.first_mut() {
                 *first = rewrite_literal_indirect(first, names, active);
@@ -106,7 +113,7 @@ fn literal_indirect(call: &Expr, names: &HashMap<String, usize>, active: usize) 
                 start: *start,
                 end: *end,
             }),
-            Expr::SheetCell { sheet, cell } => match names.get(&sheet.to_ascii_lowercase()) {
+            Expr::SheetCell { sheet, cell } => match names.get(&sheet.to_lowercase()) {
                 Some(&target) if target != active => Some(Expr::SheetCell {
                     sheet: sheet.clone(),
                     cell: *cell,
@@ -115,7 +122,7 @@ fn literal_indirect(call: &Expr, names: &HashMap<String, usize>, active: usize) 
                 None => Some(Expr::Error(CalcError::Ref)),
             },
             Expr::SheetRange { sheet, start, end } => {
-                match names.get(&sheet.to_ascii_lowercase()) {
+                match names.get(&sheet.to_lowercase()) {
                     Some(&target) if target != active => Some(Expr::SheetRange {
                         sheet: sheet.clone(),
                         start: *start,
@@ -341,7 +348,7 @@ fn rewrite_dynamic_indirect_expr(
                 changed,
             )
         }
-        Expr::Func { name, args } if name == "IFERROR" && args.len() == 2 => {
+        Expr::Func { name, args } if matches!(name.as_str(), "IFERROR" | "IFNA") && args.len() == 2 => {
             let (head, head_changed) = rw(&args[0]);
             let (value, seen) =
                 super::eval_workbook_node(sheets, names, results, node.0, &head, true);
@@ -356,7 +363,7 @@ fn rewrite_dynamic_indirect_expr(
                     rewritten_this_pass,
                 );
             let mut changed = head_changed;
-            let tail = if matches!(value, Value::Error(_)) && !defer {
+            let tail = if takes_fallback(name, &value) && !defer {
                 let (rewritten, count) = rw(&args[1]);
                 changed += count;
                 rewritten
@@ -609,13 +616,13 @@ fn has_active_pending_indirect(
             }
             false
         }
-        Expr::Func { name, args } if name == "IFERROR" && args.len() == 2 => {
+        Expr::Func { name, args } if matches!(name.as_str(), "IFERROR" | "IFNA") && args.len() == 2 => {
             if has_active_pending_indirect(&args[0], sheet_idx, sheets, names, results) {
                 return true;
             }
             let (value, _) =
                 super::eval_workbook_node(sheets, names, results, sheet_idx, &args[0], false);
-            matches!(value, Value::Error(_))
+            takes_fallback(name, &value)
                 && has_active_pending_indirect(&args[1], sheet_idx, sheets, names, results)
         }
         Expr::Func { args, .. } => args
@@ -630,6 +637,14 @@ fn has_active_pending_indirect(
             row.iter()
                 .any(|elem| has_active_pending_indirect(elem, sheet_idx, sheets, names, results))
         }),
+        _ => false,
+    }
+}
+
+/// Whether IFERROR / IFNA goes on to evaluate its second argument.
+fn takes_fallback(name: &str, value: &Value) -> bool {
+    match value {
+        Value::Error(error) => name == "IFERROR" || *error == CalcError::NA,
         _ => false,
     }
 }
@@ -728,7 +743,7 @@ fn dynamic_indirect_replacement(
                 start: *start,
                 end: *end,
             }),
-            Expr::SheetCell { sheet, cell } => match names.get(&sheet.to_ascii_lowercase()) {
+            Expr::SheetCell { sheet, cell } => match names.get(&sheet.to_lowercase()) {
                 Some(&target) if target != node.0 => Some(Expr::SheetCell {
                     sheet: sheet.clone(),
                     cell: *cell,
@@ -737,7 +752,7 @@ fn dynamic_indirect_replacement(
                 None => Some(Expr::Error(CalcError::Ref)),
             },
             Expr::SheetRange { sheet, start, end } => {
-                match names.get(&sheet.to_ascii_lowercase()) {
+                match names.get(&sheet.to_lowercase()) {
                     Some(&target) if target != node.0 => Some(Expr::SheetRange {
                         sheet: sheet.clone(),
                         start: *start,

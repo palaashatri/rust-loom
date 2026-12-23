@@ -1,6 +1,6 @@
 //! Lookup functions: XLOOKUP, ROWS, COLUMNS.
 
-use crate::functions::wildcard_match;
+use crate::functions_text::wildcard_match;
 use crate::functions_logic::values_equal;
 use crate::functions_util::{grid, to_number};
 use crate::{eval_expr, CalcError, CellRef, Expr, Value};

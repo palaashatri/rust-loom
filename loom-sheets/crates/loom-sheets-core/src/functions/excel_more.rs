@@ -599,8 +599,8 @@ fn is_even_odd_fn(args: &[Expr], lookup: Lookup, even: bool) -> Value {
         Value::Bool(_) => Value::Error(CalcError::Value),
         other => match crate::functions_util::to_number(other) {
             Ok(n) => {
-                let trunc = n.trunc() as i64;
-                Value::Bool(if even { trunc % 2 == 0 } else { trunc % 2 != 0 })
+                // Float remainder is exact; an `as i64` cast saturates.
+                Value::Bool((n.trunc() % 2.0 == 0.0) == even)
             }
             Err(e) => Value::Error(e),
         },

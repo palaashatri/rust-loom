@@ -110,6 +110,12 @@ fn substitute(expr: &Expr, bindings: &Bindings) -> Expr {
             name: name.clone(),
             args: args.iter().map(|arg| substitute(arg, bindings)).collect(),
         },
+        Expr::ArrayConst { rows } => Expr::ArrayConst {
+            rows: rows
+                .iter()
+                .map(|row| row.iter().map(|e| substitute(e, bindings)).collect())
+                .collect(),
+        },
         other => other.clone(),
     }
 }

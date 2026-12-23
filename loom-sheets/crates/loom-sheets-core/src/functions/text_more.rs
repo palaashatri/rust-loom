@@ -2,6 +2,7 @@
 //! match left to right without overlap; a negative instance counts from the
 //! end; `match_mode` 1 ignores case.
 
+use crate::functions::dynamic_arrays::{check_padding, check_size};
 use crate::functions_util::{arg_text, opt_number, spill, to_bool};
 use crate::{eval_expr, CalcError, CellRef, Expr, Value};
 
@@ -162,6 +163,9 @@ fn text_split(args: &[Expr], lookup: Lookup) -> Result<Value, CalcError> {
     }
     let width = rows.iter().map(Vec::len).max().unwrap_or(0);
     let height = rows.len();
+    check_size(height, width)?;
+    let filled: usize = rows.iter().map(Vec::len).sum();
+    check_padding(width * height - filled, &pad)?;
     let mut cells = Vec::with_capacity(width * height);
     for row in &rows {
         for col in 0..width {

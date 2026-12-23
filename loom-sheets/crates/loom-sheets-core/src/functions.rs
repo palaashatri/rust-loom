@@ -1,6 +1,7 @@
 //! Extended spreadsheet formula functions: lookups, text, conditional
 //! aggregations, financial functions, and date functions.
 
+use crate::functions_text::wildcard_match;
 use crate::{eval_expr, CalcError, CellRef, Value};
 
 mod date_more;
@@ -150,6 +151,18 @@ fn eval_hyperlink_fn(raw_args: &[crate::Expr], lookup: &dyn Fn(CellRef) -> Value
     }
 }
 
+/// The optional count of LEFT / RIGHT (default 1), coerced like any number.
+fn count_arg(args: &[crate::Expr], lookup: &dyn Fn(CellRef) -> Value) -> Result<usize, CalcError> {
+    if args.len() < 2 {
+        return Ok(1);
+    }
+    let count = crate::functions_util::arg_number(args, 1, lookup)?;
+    if count < 0.0 {
+        return Err(CalcError::Value);
+    }
+    Ok(count as usize)
+}
+
 #[inline(never)]
 /// LEFT(text, [count]). Extracted from the dispatcher (see [`eval_extended_function`]).
 fn eval_left_fn(raw_args: &[crate::Expr], lookup: &dyn Fn(CellRef) -> Value) -> Option<Value> {
@@ -160,13 +173,9 @@ fn eval_left_fn(raw_args: &[crate::Expr], lookup: &dyn Fn(CellRef) -> Value) -> 
         Ok(text) => text,
         Err(error) => return Some(Value::Error(error)),
     };
-    let n = if raw_args.len() == 2 {
-        match eval_expr(&raw_args[1], lookup) {
-            Value::Number(x) if x >= 0.0 => x as usize,
-            _ => return Some(Value::Error(CalcError::Value)),
-        }
-    } else {
-        1
+    let n = match count_arg(raw_args, lookup) {
+        Ok(n) => n,
+        Err(error) => return Some(Value::Error(error)),
     };
     let chars: String = text.chars().take(n).collect();
     Some(Value::Text(chars))
@@ -182,13 +191,9 @@ fn eval_right_fn(raw_args: &[crate::Expr], lookup: &dyn Fn(CellRef) -> Value) ->
         Ok(text) => text,
         Err(error) => return Some(Value::Error(error)),
     };
-    let n = if raw_args.len() == 2 {
-        match eval_expr(&raw_args[1], lookup) {
-            Value::Number(x) if x >= 0.0 => x as usize,
-            _ => return Some(Value::Error(CalcError::Value)),
-        }
-    } else {
-        1
+    let n = match count_arg(raw_args, lookup) {
+        Ok(n) => n,
+        Err(error) => return Some(Value::Error(error)),
     };
     let total = text.chars().count();
     let skip = total.saturating_sub(n);
@@ -206,13 +211,15 @@ fn eval_mid_fn(raw_args: &[crate::Expr], lookup: &dyn Fn(CellRef) -> Value) -> O
         Ok(text) => text,
         Err(error) => return Some(Value::Error(error)),
     };
-    let start = match eval_expr(&raw_args[1], lookup) {
-        Value::Number(x) if x >= 1.0 => (x as usize) - 1,
-        _ => return Some(Value::Error(CalcError::Value)),
+    let start = match crate::functions_util::arg_number(raw_args, 1, lookup) {
+        Ok(x) if x >= 1.0 => (x as usize) - 1,
+        Ok(_) => return Some(Value::Error(CalcError::Value)),
+        Err(error) => return Some(Value::Error(error)),
     };
-    let count = match eval_expr(&raw_args[2], lookup) {
-        Value::Number(x) if x >= 0.0 => x as usize,
-        _ => return Some(Value::Error(CalcError::Value)),
+    let count = match crate::functions_util::arg_number(raw_args, 2, lookup) {
+        Ok(x) if x >= 0.0 => x as usize,
+        Ok(_) => return Some(Value::Error(CalcError::Value)),
+        Err(error) => return Some(Value::Error(error)),
     };
     let chars: String = text.chars().skip(start).take(count).collect();
     Some(Value::Text(chars))
@@ -519,15 +526,10 @@ fn eval_sumif_fn(
                     "COUNTIF" => Value::Number(count as f64),
                     "SUMIF" => Value::Number(total),
                     "AVERAGEIF" => {
-                        let denom = if raw_args.len() == 3 {
-                            numeric_count
-                        } else {
-                            count
-                        };
-                        if denom == 0 {
+                        if numeric_count == 0 {
                             Value::Error(CalcError::DivZero)
                         } else {
-                            Value::Number(total / denom as f64)
+                            Value::Number(total / numeric_count as f64)
                         }
                     }
                     _ => Value::Error(CalcError::Name),
@@ -1063,16 +1065,13 @@ fn eval_unique_fn(raw_args: &[crate::Expr], lookup: &dyn Fn(CellRef) -> Value) -
         *counts.entry(key).or_insert(0) += 1;
     }
     let mut kept: Vec<Vec<Value>> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for row in matrix {
-        let count = counts.get(&row_key(&row)).copied().unwrap_or(0);
-        if (!exactly_once && count >= 1) || (exactly_once && count == 1) {
-            // First-appearance order; drop later duplicates.
-            if kept
-                .iter()
-                .all(|kept_row| row_key(kept_row) != row_key(&row))
-            {
-                kept.push(row);
-            }
+        let key = row_key(&row);
+        let count = counts.get(&key).copied().unwrap_or(0);
+        // First-appearance order; drop later duplicates.
+        if (!exactly_once || count == 1) && seen.insert(key) {
+            kept.push(row);
         }
     }
     if kept.is_empty() {
@@ -1237,33 +1236,6 @@ pub(crate) fn criteria_matches(value: &Value, criteria: &str) -> bool {
     }
 }
 
-/// Case-insensitive wildcard match: `*` spans any run, `?` one character.
-pub(crate) fn wildcard_match(pattern: &str, text: &str) -> bool {
-    let pattern: Vec<char> = pattern.to_uppercase().chars().collect();
-    let text: Vec<char> = text.to_uppercase().chars().collect();
-    fn go(pattern: &[char], text: &[char]) -> bool {
-        if pattern.is_empty() {
-            return text.is_empty();
-        }
-        if pattern[0] == '*' {
-            return (0..=text.len()).any(|skip| go(&pattern[1..], &text[skip..]));
-        }
-        if text.is_empty() {
-            return false;
-        }
-        // `~` makes the next wildcard character literal.
-        if pattern[0] == '~' && pattern.len() > 1 {
-            return pattern[1] == text[0] && go(&pattern[2..], &text[1..]);
-        }
-        if pattern[0] == '?' || pattern[0] == text[0] {
-            go(&pattern[1..], &text[1..])
-        } else {
-            false
-        }
-    }
-    go(&pattern, &text)
-}
-
 /// Read an argument as a value matrix for spill producers: ranges expand to
 /// lookup grids, single cells and scalars become 1x1, and nested arrays pass
 /// through with their dimensions.
@@ -1330,12 +1302,21 @@ fn transpose_grid(matrix: Vec<Vec<Value>>) -> Vec<Vec<Value>> {
     out
 }
 
-/// Join key for row identity in UNIQUE: display text per cell.
+/// Row identity for UNIQUE: typed per cell (`1` is not `"1"`), text compared
+/// without case, and length-prefixed so cells cannot run into each other.
 fn row_key(row: &[Value]) -> String {
     row.iter()
-        .map(|value| value.display())
-        .collect::<Vec<_>>()
-        .join("\0")
+        .map(|value| {
+            let (kind, body) = match value {
+                Value::Text(text) => ('t', text.to_lowercase()),
+                Value::Number(_) => ('n', value.display()),
+                Value::Bool(_) => ('b', value.display()),
+                Value::Empty => ('e', String::new()),
+                _ => ('o', value.display()),
+            };
+            format!("{kind}{}:{body}", body.len())
+        })
+        .collect()
 }
 
 /// Total ordering for SORT keys: numbers numerically, everything else by

@@ -31,7 +31,7 @@ pub fn evaluate_workbook(sheets: &[Sheet]) -> Vec<HashMap<CellRef, Value>> {
     let mut names: HashMap<String, usize> = HashMap::new();
     for (index, sheet) in sheets.iter().enumerate() {
         names
-            .entry(sheet.name.to_ascii_lowercase())
+            .entry(sheet.name.to_lowercase())
             .or_insert(index);
     }
 
@@ -397,7 +397,7 @@ pub(crate) fn workbook_dep_edges(
     let mut foreign_singles: Vec<(String, CellRef)> = Vec::new();
     collect_foreign_nodes(root, &mut foreign_ranges, &mut foreign_singles);
     for (name, dep) in foreign_singles {
-        if let Some(&target) = names.get(&name.to_ascii_lowercase()) {
+        if let Some(&target) = names.get(&name.to_lowercase()) {
             if sheets[target]
                 .cells
                 .get(&dep)
@@ -409,7 +409,7 @@ pub(crate) fn workbook_dep_edges(
         }
     }
     for (name, start, end) in foreign_ranges {
-        if let Some(&target) = names.get(&name.to_ascii_lowercase()) {
+        if let Some(&target) = names.get(&name.to_lowercase()) {
             for node in range_formula_nodes(sheets, cache, target, start, end) {
                 edges.insert(node);
             }
@@ -451,7 +451,7 @@ pub(crate) fn eval_workbook_node(
         sheets[index].cells.keys().map(|c| (c.row, c.col)).collect();
     let mut rewritten = root.clone();
     for (name, start, end) in range_blocks {
-        let Some(&target) = names.get(&name.to_ascii_lowercase()) else {
+        let Some(&target) = names.get(&name.to_lowercase()) else {
             return (Value::Error(CalcError::Ref), seen.map(RefCell::into_inner));
         };
         // Occupied means stored cells plus evaluated results (formula
@@ -523,7 +523,7 @@ pub(crate) fn eval_workbook_node(
                 let row = min_row + dr as u32;
                 let col = min_col + dc as u32;
                 let value = resolve_foreign(names, results, &name, CellRef { row, col });
-                if let (Some(seen), Some(&target)) = (&seen, names.get(&name.to_ascii_lowercase()))
+                if let (Some(seen), Some(&target)) = (&seen, names.get(&name.to_lowercase()))
                 {
                     seen.borrow_mut()
                         .insert((target, CellRef { row, col }), value.clone());
@@ -551,7 +551,7 @@ pub(crate) fn eval_workbook_node(
         // Substitution replaces every matching node at once, so a repeated
         // cell simply finds nothing left to replace on later passes.
         let value = resolve_foreign(names, results, &name, cell);
-        if let (Some(seen), Some(&target)) = (&seen, names.get(&name.to_ascii_lowercase())) {
+        if let (Some(seen), Some(&target)) = (&seen, names.get(&name.to_lowercase())) {
             seen.borrow_mut().insert((target, cell), value.clone());
         }
         let fresh = claim_cell(&mut taken);
@@ -626,7 +626,7 @@ fn resolve_foreign(
     name: &str,
     cell: CellRef,
 ) -> Value {
-    match names.get(&name.to_ascii_lowercase()) {
+    match names.get(&name.to_lowercase()) {
         Some(&target) => results[target].get(&cell).cloned().unwrap_or(Value::Empty),
         None => Value::Error(CalcError::Ref),
     }

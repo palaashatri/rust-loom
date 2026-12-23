@@ -136,7 +136,7 @@ pub(crate) fn enter_session(sheets: &[Sheet], active_sheet: usize) -> EvalGuard 
     let mut sheets_names = HashMap::new();
     for (idx, s) in sheets.iter().enumerate() {
         sheets_names
-            .entry(s.name.to_ascii_lowercase())
+            .entry(s.name.to_lowercase())
             .or_insert(idx);
     }
     let session = EvalSession {
@@ -175,7 +175,7 @@ pub(crate) fn record_spilled_cell(sheet_idx: usize, cell: CellRef) {
                 set.insert(cell);
             }
             // A placement can change values a cached histogram counted.
-            session.criteria_cache.clear();
+            session.clear_criteria_cache();
         }
     });
 }
@@ -186,7 +186,7 @@ pub(crate) fn set_temp_overlay(cells: impl IntoIterator<Item = CellRef>) {
             session.temp_overlay = cells.into_iter().collect();
             // Synthetic overlay cells reuse local coordinates; a cached
             // histogram must never leak across overlays.
-            session.criteria_cache.clear();
+            session.clear_criteria_cache();
         }
     });
 }
@@ -195,7 +195,7 @@ pub(crate) fn clear_temp_overlay() {
     SESSION.with(|s| {
         if let Some(session) = s.borrow_mut().as_mut() {
             session.temp_overlay.clear();
-            session.criteria_cache.clear();
+            session.clear_criteria_cache();
         }
     });
 }
@@ -245,7 +245,7 @@ pub(crate) fn is_active_sheet(name: &str) -> bool {
     SESSION.with(|s| {
         s.borrow().as_ref().is_some_and(|sess| {
             sess.sheets_names
-                .get(&name.to_ascii_lowercase())
+                .get(&name.to_lowercase())
                 .is_some_and(|&idx| idx == sess.active_sheet)
         })
     })
@@ -258,7 +258,7 @@ pub(crate) fn sheet_exists(name: &str) -> bool {
     SESSION.with(|s| {
         s.borrow()
             .as_ref()
-            .is_some_and(|sess| sess.sheets_names.contains_key(&name.to_ascii_lowercase()))
+            .is_some_and(|sess| sess.sheets_names.contains_key(&name.to_lowercase()))
     })
 }
 
@@ -267,7 +267,7 @@ pub(crate) fn raw_cell(sheet_opt: Option<&str>, cell: CellRef) -> Option<String>
         let borrow = s.borrow();
         let sess = borrow.as_ref()?;
         let idx = match sheet_opt {
-            Some(name) => *sess.sheets_names.get(&name.to_ascii_lowercase())?,
+            Some(name) => *sess.sheets_names.get(&name.to_lowercase())?,
             None => sess.active_sheet,
         };
         sess.sheets_cells
