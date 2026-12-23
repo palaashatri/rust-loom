@@ -259,3 +259,45 @@ fn bug_s1_to_s4_regression_tests() {
     assert!(!app.get_welcome_open());
     assert!(app.global::<crate::PivotBuilderState>().get_open());
 }
+
+#[test]
+fn form_view_saves_a_record_as_one_undo_step() {
+    let (app, state, _menu) = test_app_and_state();
+    let raw = |a1: &str| {
+        let cell = CellRef::parse(a1).expect("a1");
+        state.current.borrow().raw(cell).map(str::to_string)
+    };
+    dispatch_command(&app, "data.form_view");
+    let form = app.global::<crate::FormViewState>();
+    assert!(form.get_open());
+    assert_eq!((form.get_record(), form.get_total()), (0, 3));
+    assert_eq!(
+        i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, "Form view").count(),
+        1
+    );
+
+    form.invoke_edit(0, "Gamma".into());
+    form.invoke_edit(1, "11".into());
+    form.invoke_next();
+    assert_eq!(
+        (raw("A2"), raw("B2")),
+        (Some("Gamma".into()), Some("11".into()))
+    );
+    assert_eq!(form.get_record(), 1);
+    assert_eq!(state.undo_stack.borrow().len(), 1);
+
+    form.invoke_add();
+    form.invoke_edit(0, "Delta".into());
+    form.invoke_done();
+    assert_eq!(raw("A5"), Some("Delta".into()));
+    assert!(!form.get_open());
+
+    // Escape from the focused field discards the draft.
+    dispatch_command(&app, "data.form_view");
+    form.invoke_edit(0, "Discarded".into());
+    let escape: slint::SharedString = slint::platform::Key::Escape.into();
+    app.window()
+        .dispatch_event(slint::platform::WindowEvent::KeyPressed { text: escape });
+    assert!(!form.get_open());
+    assert_eq!(raw("A2"), Some("Gamma".into()));
+}
