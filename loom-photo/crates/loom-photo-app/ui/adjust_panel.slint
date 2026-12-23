@@ -125,21 +125,21 @@ export component PhotoAdjustPanel inherits VerticalLayout {
     LoomSectionHeader { title: "Color Adjustments"; }
     HorizontalLayout {
         spacing: 4px;
-        LoomButton { label: "+Bright"; size: "sm"; selected: root.brightness-enabled; clicked => { root.add-typed-adjustment("brightness"); } }
-        LoomButton { label: "+Cont"; size: "sm"; selected: root.contrast-enabled; clicked => { root.add-typed-adjustment("contrast"); } }
-        LoomButton { label: "+Sat"; size: "sm"; selected: root.saturation-enabled; clicked => { root.add-typed-adjustment("saturation"); } }
+        LoomButton { label: "Brightness"; size: "sm"; horizontal-stretch: 1; selected: root.brightness-enabled; clicked => { root.add-typed-adjustment("brightness"); } }
+        LoomButton { label: "Contrast"; size: "sm"; horizontal-stretch: 1; selected: root.contrast-enabled; clicked => { root.add-typed-adjustment("contrast"); } }
+        LoomButton { label: "Saturation"; size: "sm"; horizontal-stretch: 1; selected: root.saturation-enabled; clicked => { root.add-typed-adjustment("saturation"); } }
     }
     HorizontalLayout {
         spacing: 4px;
-        LoomButton { label: "+Exp"; size: "sm"; clicked => { root.add-typed-adjustment("exposure"); } }
-        LoomButton { label: "+Temp"; size: "sm"; clicked => { root.add-typed-adjustment("temperature"); } }
-        LoomButton { label: "+Tint"; size: "sm"; clicked => { root.add-typed-adjustment("tint"); } }
+        LoomButton { label: "Exposure"; size: "sm"; horizontal-stretch: 1; clicked => { root.add-typed-adjustment("exposure"); } }
+        LoomButton { label: "Temperature"; size: "sm"; horizontal-stretch: 1; clicked => { root.add-typed-adjustment("temperature"); } }
+        LoomButton { label: "Tint"; size: "sm"; horizontal-stretch: 1; clicked => { root.add-typed-adjustment("tint"); } }
     }
     HorizontalLayout {
         spacing: 4px;
-        LoomButton { label: "+Gamma"; size: "sm"; clicked => { root.add-typed-adjustment("gamma"); } }
-        LoomButton { label: "+Sepia"; size: "sm"; clicked => { root.add-typed-adjustment("sepia"); } }
-        LoomButton { label: "+Inv"; size: "sm"; clicked => { root.add-typed-adjustment("invert"); } }
+        LoomButton { label: "Gamma"; size: "sm"; horizontal-stretch: 1; clicked => { root.add-typed-adjustment("gamma"); } }
+        LoomButton { label: "Sepia"; size: "sm"; horizontal-stretch: 1; clicked => { root.add-typed-adjustment("sepia"); } }
+        LoomButton { label: "Invert"; size: "sm"; horizontal-stretch: 1; clicked => { root.add-typed-adjustment("invert"); } }
     }
     if root.active-adj-enabled : PhotoPropertyRow {
         label: root.active-adj-label;
@@ -153,7 +153,7 @@ export component PhotoAdjustPanel inherits VerticalLayout {
         changed(v) => { root.active-adjustment-changed(v); }
     }
     if !root.brightness-enabled && !root.contrast-enabled && !root.saturation-enabled && !root.active-adj-enabled : Text {
-        text: "Click +Bright / +Cont / +Sat or select an adjustment layer to edit.";
+        text: "Choose an adjustment above, or select an adjustment layer to edit.";
         font-size: Theme.tokens.typography.caption;
         color: Theme.palette().ink-disabled;
         wrap: word-wrap;

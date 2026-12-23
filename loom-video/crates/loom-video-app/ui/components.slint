@@ -1,3 +1,4 @@
+import { LoomButton } from "foundation.slint";
 // Video-specific workspace surfaces. The shared shell, controls, and theme
 // remain owned by loom-ui; these components keep Video's timeline state and
 // command callbacks local to the application.
@@ -171,9 +172,9 @@ export component VideoMediaBin inherits SidebarSurface {
             placeholder: "Choose a media file…";
             value <=> root.import-path;
         }
-        ToolbarButton {
+        LoomButton {
             icon: "import";
-            text: "Import Local Media";
+            label: "Import Local Media";
             enabled: root.backend-available;
             clicked => { root.import-media(root.import-path); }
         }

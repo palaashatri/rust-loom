@@ -1,3 +1,4 @@
+import { LoomButton } from "foundation.slint";
 import { InspectorSurface, Field, SegmentedControl, Toggle } from "components.slint";
 import { ToolbarButton } from "toolkit.slint";
 import { Theme } from "theme.slint";
@@ -87,10 +88,10 @@ export component EncodeInspector inherits InspectorSurface {
                     value <=> root.selected-source;
                     edited(value) => { root.source-changed(value); }
                 }
-                ToolbarButton {
+                LoomButton {
                     icon: "folder-open";
-                    text: "Choose source…";
-                    label: "Choose source file";
+                    label: "Choose source…";
+                    accessible-name: "Choose source file";
                     horizontal-stretch: 1;
                     enabled: !root.running;
                     clicked => { root.choose-source(); }
@@ -135,10 +136,10 @@ export component EncodeInspector inherits InspectorSurface {
                     value <=> root.selected-output;
                     edited(value) => { root.output-changed(value); }
                 }
-                ToolbarButton {
+                LoomButton {
                     icon: "folder-open";
-                    text: "Choose destination…";
-                    label: "Choose output file";
+                    label: "Choose destination…";
+                    accessible-name: "Choose output file";
                     horizontal-stretch: 1;
                     enabled: !root.running;
                     clicked => { root.choose-output(); }
