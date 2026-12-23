@@ -2,6 +2,7 @@
 //! STDEV.P, VAR, VAR.S, VAR.P, MODE, MODE.SNGL, COUNTBLANK, SUMIFS, COUNTIFS,
 //! AVERAGEIFS.
 
+use crate::functions::excel_more::resolve_offsets;
 use crate::functions::{criteria_matches, criteria_text, expand_cells};
 use crate::functions_util::{arg_number, numbers, opt_number};
 use crate::{eval_expr, CalcError, CellRef, Expr, Value};
@@ -20,9 +21,9 @@ pub(crate) fn eval_stats_function(name: &str, args: &[Expr], lookup: Lookup) -> 
         "VAR" | "VAR.S" => spread(args, lookup, true, false),
         "VAR.P" => spread(args, lookup, false, false),
         "MODE" | "MODE.SNGL" => mode(args, lookup),
-        "COUNTBLANK" => countblank(args, lookup),
-        "SUMIFS" => ifs(args, lookup, IfsKind::Sum),
-        "COUNTIFS" => ifs(args, lookup, IfsKind::Count),
+        "COUNTBLANK" => countblank(&resolve_offsets(args, lookup), lookup),
+        "SUMIFS" => ifs(&resolve_offsets(args, lookup), lookup, IfsKind::Sum),
+        "COUNTIFS" => ifs(&resolve_offsets(args, lookup), lookup, IfsKind::Count),
         "AVERAGEIFS" => ifs(args, lookup, IfsKind::Average),
         "MINIFS" => ifs(args, lookup, IfsKind::Min),
         "MAXIFS" => ifs(args, lookup, IfsKind::Max),
@@ -96,9 +97,15 @@ fn mode(args: &[Expr], lookup: Lookup) -> Calc {
         return Err(CalcError::Value);
     }
     let values = numbers(args, lookup)?;
+    // `+ 0.0` folds -0 into 0, so both count as the same number.
+    let key = |value: f64| (value + 0.0).to_bits();
+    let mut counts = std::collections::HashMap::new();
+    for value in &values {
+        *counts.entry(key(*value)).or_insert(0usize) += 1;
+    }
     let mut best: Option<(f64, usize)> = None;
     for value in &values {
-        let count = values.iter().filter(|other| *other == value).count();
+        let count = counts[&key(*value)];
         if count > 1 && best.map_or(true, |(_, top)| count > top) {
             best = Some((*value, count));
         }

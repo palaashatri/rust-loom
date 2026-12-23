@@ -49,3 +49,68 @@ fn a_missing_sheet_only_fails_the_branch_that_reads_it() {
         Value::Error(CalcError::Ref)
     );
 }
+
+fn value_at(cells: &[(&str, &str)], at: &str) -> Value {
+    loom_sheets_core::evaluate(&sheet("S", cells))[&CellRef::parse(at).unwrap()].clone()
+}
+
+#[test]
+fn audit_leftovers() {
+    let data = [("A2", "1"), ("A3", "2")];
+    let with = |formula: &str| {
+        let mut cells = data.to_vec();
+        cells.push(("C1", formula));
+        value_at(&cells, "C1")
+    };
+    assert_eq!(
+        with("=COUNTIF(OFFSET(A2,0,0,2,1),\">0\")"),
+        Value::Number(2.0)
+    );
+    assert_eq!(
+        with("=SUMIF(OFFSET(A2,0,0,2,1),\">1\")"),
+        Value::Number(2.0)
+    );
+    assert_eq!(with("=COUNTBLANK(OFFSET(A2,0,0,4,1))"), Value::Number(2.0));
+    assert_eq!(with("=$A$2+A$3+$A3"), Value::Number(5.0));
+    for bad in ["=$SUM(1,2)", "=1+$2", "=1==1"] {
+        assert_eq!(with(bad), Value::Error(CalcError::Parse), "{bad}");
+    }
+    for bad in [
+        "=XLOOKUP(1,{1,2},{3,4},0,99)",
+        "=XLOOKUP(1,{1,2},{3,4},0,0,7)",
+    ] {
+        assert_eq!(with(bad), Value::Error(CalcError::Value), "{bad}");
+    }
+    assert_eq!(with("=MODE(1,2,2,3,3)"), Value::Number(2.0));
+    assert_eq!(
+        with("=TEXT(1,\"0.\"&REPT(\"0\",400))=\"NaN.\""),
+        Value::Bool(false)
+    );
+    assert_ne!(with("=FIXED(1E+305,10)"), Value::Text("inf".into()));
+}
+
+#[test]
+fn recalculation_follows_dynamic_references_and_array_elements() {
+    let mut s = sheet(
+        "S",
+        &[
+            ("A1", "=INDIRECT(B1)"),
+            ("B1", "C1"),
+            ("C1", "1"),
+            ("D1", "=SUM({C1,2})"),
+        ],
+    );
+    let mut cache = loom_sheets_core::CalculationCache::default();
+    cache.rebuild(&s);
+    let c1 = CellRef::parse("C1").unwrap();
+    s.set_raw(c1, "5");
+    cache.recalculate(&s, &[c1]);
+    assert_eq!(
+        cache.values[&CellRef::parse("A1").unwrap()],
+        Value::Number(5.0)
+    );
+    assert_eq!(
+        cache.values[&CellRef::parse("D1").unwrap()],
+        Value::Number(7.0)
+    );
+}

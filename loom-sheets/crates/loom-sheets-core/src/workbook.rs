@@ -30,9 +30,7 @@ pub fn evaluate_workbook(sheets: &[Sheet]) -> Vec<HashMap<CellRef, Value>> {
     // First-wins sheet index by lowercased name.
     let mut names: HashMap<String, usize> = HashMap::new();
     for (index, sheet) in sheets.iter().enumerate() {
-        names
-            .entry(sheet.name.to_lowercase())
-            .or_insert(index);
+        names.entry(sheet.name.to_lowercase()).or_insert(index);
     }
 
     // First pass: literal cells (non-formula) on every sheet.
@@ -453,13 +451,8 @@ pub(crate) fn eval_workbook_node(
     for (name, start, end) in range_blocks {
         let Some(&target) = names.get(&name.to_lowercase()) else {
             // Only this reference is #REF!, so IF and IFERROR still work.
-            rewritten = substitute_range_with(
-                &rewritten,
-                &name,
-                &start,
-                &end,
-                Expr::Error(CalcError::Ref),
-            );
+            rewritten =
+                substitute_range_with(&rewritten, &name, &start, &end, Expr::Error(CalcError::Ref));
             continue;
         };
         // A range within the dense budget keeps its full shape, so positions
@@ -531,8 +524,7 @@ pub(crate) fn eval_workbook_node(
                 let row = min_row + dr as u32;
                 let col = min_col + dc as u32;
                 let value = resolve_foreign(names, results, &name, CellRef { row, col });
-                if let (Some(seen), Some(&target)) = (&seen, names.get(&name.to_lowercase()))
-                {
+                if let (Some(seen), Some(&target)) = (&seen, names.get(&name.to_lowercase())) {
                     seen.borrow_mut()
                         .insert((target, CellRef { row, col }), value.clone());
                 }

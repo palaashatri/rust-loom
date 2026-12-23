@@ -297,6 +297,23 @@ pub(crate) fn offset_target_range(
     ))
 }
 
+/// `args` with each `OFFSET(...)` replaced by the reference it names, for
+/// functions that need cells rather than values.
+pub(crate) fn resolve_offsets(args: &[Expr], lookup: Lookup) -> Vec<Expr> {
+    args.iter()
+        .map(|arg| match arg {
+            Expr::Func { name, args } if name == "OFFSET" => {
+                match offset_target_range(args, lookup) {
+                    Ok((start, end)) if start == end => Expr::Cell(start),
+                    Ok((start, end)) => Expr::IndirectRange { start, end },
+                    Err(error) => Expr::Error(error),
+                }
+            }
+            other => other.clone(),
+        })
+        .collect()
+}
+
 fn offset_fn(args: &[Expr], lookup: Lookup) -> Value {
     let (start, end) = match offset_target_range(args, lookup) {
         Ok(range) => range,
@@ -635,7 +652,13 @@ fn type_fn(args: &[Expr], lookup: Lookup) -> Value {
 
 fn format_grouped_number(n: f64, decimals: i32, commas: bool) -> String {
     let factor = 10f64.powi(decimals);
-    let rounded = (n * factor).round() / factor;
+    let scaled = n * factor;
+    // Too large to scale: there is nothing to round away.
+    let rounded = if scaled.is_finite() {
+        scaled.round() / factor
+    } else {
+        n
+    };
     let neg = rounded < 0.0;
     let abs = rounded.abs();
     let formatted = if decimals >= 0 {

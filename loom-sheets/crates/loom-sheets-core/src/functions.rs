@@ -6,7 +6,7 @@ use crate::{eval_expr, CalcError, CellRef, Value};
 
 mod date_more;
 mod dynamic_arrays;
-mod excel_more;
+pub(crate) mod excel_more;
 
 pub(crate) use excel_more::offset_target_range;
 mod finance_more;
@@ -106,7 +106,10 @@ pub(crate) fn eval_extended_function(
         "LOWER" => eval_lower_fn(raw_args, lookup),
         "TRIM" => eval_trim_fn(raw_args, lookup),
         "IFERROR" => eval_iferror_fn(raw_args, lookup),
-        "SUMIF" | "COUNTIF" | "AVERAGEIF" => eval_sumif_fn(name, raw_args, lookup),
+        "SUMIF" | "COUNTIF" | "AVERAGEIF" => {
+            let args = crate::functions::excel_more::resolve_offsets(raw_args, lookup);
+            eval_sumif_fn(name, &args, lookup)
+        }
         "TEXTJOIN" => eval_textjoin_fn(raw_args, lookup),
         "PMT" | "FV" | "PV" => eval_pmt_fn(name, raw_args, lookup),
         "SEQUENCE" => eval_sequence_fn(raw_args, lookup),

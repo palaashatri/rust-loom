@@ -22,7 +22,10 @@ fn hostile_formulas_return_errors_quickly() {
     assert_eq!(one(split), Value::Error(CalcError::Value));
     let pad = "=ROWS(EXPAND(1,500,500,REPT(\"a\",32767)))";
     assert_eq!(one(pad), Value::Error(CalcError::Value));
-    assert_eq!(one("=DDB(100,10,1E+12,1E+12)"), Value::Error(CalcError::Num));
+    assert_eq!(
+        one("=DDB(100,10,1E+12,1E+12)"),
+        Value::Error(CalcError::Num)
+    );
     let stars = "=COUNTIF(A1,REPT(\"*a\",60)&\"b\")";
     let a = "a".repeat(2000);
     assert_eq!(eval(&[("A1", &a), ("Z1", stars)], "Z1"), Value::Number(0.0));
@@ -80,7 +83,10 @@ fn accented_sheet_names_are_case_insensitive() {
     let mut data = Sheet::new("Données");
     data.set_raw(CellRef::parse("A1").unwrap(), "7");
     let values = loom_sheets_core::workbook::evaluate_workbook(&[main, data]);
-    assert_eq!(values[0][&CellRef::parse("A1").unwrap()], Value::Number(7.0));
+    assert_eq!(
+        values[0][&CellRef::parse("A1").unwrap()],
+        Value::Number(7.0)
+    );
 }
 
 #[test]

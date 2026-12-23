@@ -49,9 +49,7 @@ pub(crate) fn check_size(rows: usize, cols: usize) -> Result<(), CalcError> {
     if rows == 0 || cols == 0 {
         return Err(CalcError::Calc);
     }
-    if rows > 1_048_576
-        || cols > 16_384
-        || rows * cols > crate::eval_context::MAX_DENSE_RANGE_CELLS
+    if rows > 1_048_576 || cols > 16_384 || rows * cols > crate::eval_context::MAX_DENSE_RANGE_CELLS
     {
         return Err(CalcError::Value);
     }

@@ -1,5 +1,5 @@
-use loom_sheets_core::workbook::evaluate_workbook;
 use loom_sheets_core::input_parse::parse_user_input;
+use loom_sheets_core::workbook::evaluate_workbook;
 use loom_sheets_core::{evaluate, CellRef, Sheet, Value};
 
 fn at(cell: &str) -> CellRef {
@@ -29,7 +29,12 @@ fn let_bindings_are_evaluated_once_around_indirect() {
 
 #[test]
 fn array_constants_and_broadcasts_spill() {
-    let cells = [("A1", "1"), ("A2", "2"), ("B1", "=A1:A2*2"), ("D1", "={1,2}")];
+    let cells = [
+        ("A1", "1"),
+        ("A2", "2"),
+        ("B1", "=A1:A2*2"),
+        ("D1", "={1,2}"),
+    ];
     let values = evaluate_workbook(&[sheet("S", &cells)]);
     assert_eq!(values[0][&at("B2")], Value::Number(4.0));
     assert_eq!(values[0][&at("E1")], Value::Number(2.0));
@@ -44,8 +49,17 @@ fn array_constants_and_broadcasts_spill() {
 #[test]
 fn typed_input_rejects_malformed_numbers_dates_and_times() {
     for text in [
-        "(-$5)", "($-5)", "$1,2", "$12,34,5", "2026-02-31", "04/31/2026", "1 -1/2",
-        "-1 -1/2", "1e3 1/2", "+14:+30", "2026-+01-+02",
+        "(-$5)",
+        "($-5)",
+        "$1,2",
+        "$12,34,5",
+        "2026-02-31",
+        "04/31/2026",
+        "1 -1/2",
+        "-1 -1/2",
+        "1e3 1/2",
+        "+14:+30",
+        "2026-+01-+02",
     ] {
         assert_eq!(parse_user_input(text).raw, text);
     }

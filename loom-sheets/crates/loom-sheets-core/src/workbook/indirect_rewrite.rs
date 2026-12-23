@@ -39,12 +39,7 @@ pub(crate) fn rewrite_literal_indirect(
         }
         // Lazy branches stay dynamic: rewriting them would add dependencies
         // (and false cycles) for calls that may never run.
-        Expr::Func { name, args }
-            if matches!(
-                name.as_str(),
-                "IF" | "IFS" | "IFERROR" | "IFNA"
-            ) =>
-        {
+        Expr::Func { name, args } if matches!(name.as_str(), "IF" | "IFS" | "IFERROR" | "IFNA") => {
             let mut new_args = args.clone();
             if let Some(first) = new_args.first_mut() {
                 *first = rewrite_literal_indirect(first, names, active);
@@ -121,20 +116,18 @@ fn literal_indirect(call: &Expr, names: &HashMap<String, usize>, active: usize) 
                 Some(_) => Some(Expr::Cell(*cell)),
                 None => Some(Expr::Error(CalcError::Ref)),
             },
-            Expr::SheetRange { sheet, start, end } => {
-                match names.get(&sheet.to_lowercase()) {
-                    Some(&target) if target != active => Some(Expr::SheetRange {
-                        sheet: sheet.clone(),
-                        start: *start,
-                        end: *end,
-                    }),
-                    Some(_) => Some(Expr::IndirectRange {
-                        start: *start,
-                        end: *end,
-                    }),
-                    None => Some(Expr::Error(CalcError::Ref)),
-                }
-            }
+            Expr::SheetRange { sheet, start, end } => match names.get(&sheet.to_lowercase()) {
+                Some(&target) if target != active => Some(Expr::SheetRange {
+                    sheet: sheet.clone(),
+                    start: *start,
+                    end: *end,
+                }),
+                Some(_) => Some(Expr::IndirectRange {
+                    start: *start,
+                    end: *end,
+                }),
+                None => Some(Expr::Error(CalcError::Ref)),
+            },
             _ => Some(Expr::Error(CalcError::Ref)),
         },
         Err(_) => Some(Expr::Error(CalcError::Ref)),
@@ -348,7 +341,9 @@ fn rewrite_dynamic_indirect_expr(
                 changed,
             )
         }
-        Expr::Func { name, args } if matches!(name.as_str(), "IFERROR" | "IFNA") && args.len() == 2 => {
+        Expr::Func { name, args }
+            if matches!(name.as_str(), "IFERROR" | "IFNA") && args.len() == 2 =>
+        {
             let (head, head_changed) = rw(&args[0]);
             let (value, seen) =
                 super::eval_workbook_node(sheets, names, results, node.0, &head, true);
@@ -614,7 +609,9 @@ fn has_active_pending_indirect(
             }
             false
         }
-        Expr::Func { name, args } if matches!(name.as_str(), "IFERROR" | "IFNA") && args.len() == 2 => {
+        Expr::Func { name, args }
+            if matches!(name.as_str(), "IFERROR" | "IFNA") && args.len() == 2 =>
+        {
             if has_active_pending_indirect(&args[0], sheet_idx, sheets, names, results) {
                 return true;
             }
@@ -749,20 +746,18 @@ fn dynamic_indirect_replacement(
                 Some(_) => Some(Expr::Cell(*cell)),
                 None => Some(Expr::Error(CalcError::Ref)),
             },
-            Expr::SheetRange { sheet, start, end } => {
-                match names.get(&sheet.to_lowercase()) {
-                    Some(&target) if target != node.0 => Some(Expr::SheetRange {
-                        sheet: sheet.clone(),
-                        start: *start,
-                        end: *end,
-                    }),
-                    Some(_) => Some(Expr::IndirectRange {
-                        start: *start,
-                        end: *end,
-                    }),
-                    None => Some(Expr::Error(CalcError::Ref)),
-                }
-            }
+            Expr::SheetRange { sheet, start, end } => match names.get(&sheet.to_lowercase()) {
+                Some(&target) if target != node.0 => Some(Expr::SheetRange {
+                    sheet: sheet.clone(),
+                    start: *start,
+                    end: *end,
+                }),
+                Some(_) => Some(Expr::IndirectRange {
+                    start: *start,
+                    end: *end,
+                }),
+                None => Some(Expr::Error(CalcError::Ref)),
+            },
             _ => Some(Expr::Error(CalcError::Ref)),
         },
         Err(_) => Some(Expr::Error(CalcError::Ref)),

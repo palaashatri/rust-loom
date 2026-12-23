@@ -290,10 +290,8 @@ fn cached_value(
         }
         "inlineStr" => Cached::Text(decode_text(&builder.inline)),
         "str" => Cached::Text(decode_text(&builder.value)),
-        "d" => iso_serial(raw).map_or_else(
-            || Cached::Text(decode_text(&builder.value)),
-            Cached::Number,
-        ),
+        "d" => iso_serial(raw)
+            .map_or_else(|| Cached::Text(decode_text(&builder.value)), Cached::Number),
         "b" => match raw {
             "" => Cached::Empty,
             "0" => Cached::Bool(false),

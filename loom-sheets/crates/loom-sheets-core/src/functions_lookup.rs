@@ -1,7 +1,7 @@
 //! Lookup functions: XLOOKUP, ROWS, COLUMNS.
 
-use crate::functions_text::wildcard_match;
 use crate::functions_logic::values_equal;
+use crate::functions_text::wildcard_match;
 use crate::functions_util::{grid, to_number};
 use crate::{eval_expr, CalcError, CellRef, Expr, Value};
 
@@ -74,6 +74,10 @@ fn eval_xlookup(raw_args: &[Expr], lookup: &dyn Fn(CellRef) -> Value) -> Option<
     } else {
         1
     };
+
+    if !(-1..=2).contains(&match_mode) || !matches!(search_mode, -2 | -1 | 1 | 2) {
+        return Some(Value::Error(CalcError::Value));
+    }
 
     // Find the matching index in lookup_array
     let index = find_lookup_index(&lookup_value, &lookup_array, match_mode, search_mode);

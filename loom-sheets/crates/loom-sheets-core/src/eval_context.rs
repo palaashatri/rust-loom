@@ -135,9 +135,7 @@ pub(crate) fn enter_session(sheets: &[Sheet], active_sheet: usize) -> EvalGuard 
     };
     let mut sheets_names = HashMap::new();
     for (idx, s) in sheets.iter().enumerate() {
-        sheets_names
-            .entry(s.name.to_lowercase())
-            .or_insert(idx);
+        sheets_names.entry(s.name.to_lowercase()).or_insert(idx);
     }
     let session = EvalSession {
         active_sheet,
