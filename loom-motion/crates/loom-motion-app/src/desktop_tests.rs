@@ -737,3 +737,22 @@ mod wave_e_tests {
         assert!(!app.get_about_version().is_empty());
     }
 }
+
+#[test]
+fn window_title_names_the_file_and_marks_unsaved_edits() {
+    set_platform();
+    let app = MotionApp::new().expect("create MotionApp");
+    let dialogs = Rc::new(ScriptedFileDialogs::new(
+        std::iter::empty::<Option<PathBuf>>(),
+        std::iter::empty::<Option<PathBuf>>(),
+    ));
+    let state = test_state_with_dialogs(dialogs, Some(PathBuf::from("intro.loommotion")));
+    sync_title(&app, &state);
+    assert_eq!(app.get_window_title(), "intro - Loom Motion");
+    state
+        .current
+        .borrow_mut()
+        .add_layer(MotionLayer::new("new", "New", "VectorShape"));
+    sync_title(&app, &state);
+    assert_eq!(app.get_window_title(), "\u{2022} intro - Loom Motion");
+}
