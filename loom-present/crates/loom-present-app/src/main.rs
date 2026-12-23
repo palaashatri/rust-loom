@@ -999,6 +999,9 @@ fn main() -> Result<(), String> {
         println!("{}", cli::version_text());
         return Ok(());
     }
+    if let Some(output) = &args.export_movie {
+        return movie_export::run_cli(args.open.as_deref(), output);
+    }
     if let Some(output) = &args.screenshot {
         return render_headless(&args, output);
     }
@@ -2372,6 +2375,15 @@ fn wire_app_callbacks(app: &PresentApp, state: &Rc<GuiState>) {
     {
         let state = state.clone();
         let app_ref = app.as_weak();
+        app.on_export_movie(move |gif| {
+            if let Some(app) = app_ref.upgrade() {
+                movie_export::run_dialog(&app, &state, gif);
+            }
+        });
+    }
+    {
+        let state = state.clone();
+        let app_ref = app.as_weak();
         app.on_toggle_inspector(move || {
             if let Some(app) = app_ref.upgrade() {
                 app.set_show_inspector(!app.get_show_inspector());
@@ -2444,6 +2456,7 @@ mod font_picker;
 mod journey;
 mod modal_wiring;
 mod morph_playback;
+mod movie_export;
 mod print_preview;
 mod shape_paths;
 mod start_hub;

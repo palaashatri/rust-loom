@@ -84,6 +84,7 @@ fn scale_factor_is_independent_of_text_scale() {
     let args = |extra: &[&str]| {
         let mut parsed = Args {
             screenshot: None,
+            export_movie: None,
             smoke: false,
             palette: false,
             journey: None,

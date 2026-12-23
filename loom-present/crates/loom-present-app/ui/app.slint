@@ -238,6 +238,7 @@ export component PresentApp inherits Window {
     callback save-changes-cancel;
     callback export-pdf;
     callback export-pptx;
+    callback export-movie(bool);
     callback undo;
     callback redo;
     callback copy;
@@ -726,3 +727,4 @@ export component PresentApp inherits Window {
         resize(direction) => { root.window-resize(direction); }
     }
 }
+export { ExportStage } from "export_stage.slint";

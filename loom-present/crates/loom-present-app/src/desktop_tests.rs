@@ -1552,6 +1552,8 @@ fn the_file_menu_keeps_new_from_sample_with_new_and_groups_the_exports_apart() {
         "file.print_preview",
         "file.export_pdf",
         "file.export_pptx",
+        "file.export_movie",
+        "file.export_gif",
     ];
     if !cfg!(target_os = "macos") {
         expected.extend(["-", "app.quit"]);
