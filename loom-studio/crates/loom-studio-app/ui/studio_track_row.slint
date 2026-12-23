@@ -1,4 +1,4 @@
-import { ToolbarButton } from "toolkit.slint";
+import { LoomButton } from "foundation.slint";
 import { Icon } from "icons.slint";
 import { Theme } from "theme.slint";
 import { RegionCaption, RegionPeaks } from "region_peaks.slint";
@@ -118,23 +118,32 @@ export component StudioTrackRow inherits Rectangle {
                 padding-left: Theme.tokens.space.sm;
                 padding-right: Theme.tokens.space.sm;
                 cross-axis-alignment: center;
-                ToolbarButton {
-                    text: "M";
-                    checked: root.mute;
-                    accessible-label: "Mute " + root.track-label;
+                LoomButton {
+                    label: "M";
+                    selected: root.mute;
+                    accessible-checkable: true;
+                    accessible-checked: root.mute;
+                    size: "sm";
+                    accessible-name: "Mute " + root.track-label;
                     clicked => { root.mute-toggled(); }
                 }
-                ToolbarButton {
-                    text: "S";
-                    checked: root.solo;
-                    accessible-label: "Solo " + root.track-label;
+                LoomButton {
+                    label: "S";
+                    selected: root.solo;
+                    accessible-checkable: true;
+                    accessible-checked: root.solo;
+                    size: "sm";
+                    accessible-name: "Solo " + root.track-label;
                     clicked => { root.solo-toggled(); }
                 }
-                ToolbarButton {
-                    text: "R";
-                    checked: root.record-arm;
+                LoomButton {
+                    label: "R";
+                    selected: root.record-arm;
+                    accessible-checkable: true;
+                    accessible-checked: root.record-arm;
+                    size: "sm";
                     enabled: root.input-available;
-                    accessible-label: "Record arm " + root.track-label;
+                    accessible-name: "Record arm " + root.track-label;
                     clicked => { root.record-arm-toggled(); }
                 }
                 VerticalLayout {
