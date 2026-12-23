@@ -449,9 +449,9 @@ pub(crate) fn eval_workbook_node(
         sheets[index].cells.keys().map(|c| (c.row, c.col)).collect();
     let mut rewritten = root.clone();
     // One substitution covers every repeat of a range, and all full-shape
-    // ranges share one dense budget.
+    // ranges share a total, so many large ones cannot multiply the memory.
     let mut seen_blocks = BTreeSet::new();
-    let mut dense_left = eval_context::MAX_DENSE_RANGE_CELLS;
+    let mut dense_left = 4 * eval_context::MAX_DENSE_RANGE_CELLS;
     for (name, start, end) in range_blocks {
         // Substitution matches the sheet name as written, so this does too.
         let key = (name.clone(), start.row, start.col, end.row, end.col);
@@ -472,7 +472,8 @@ pub(crate) fn eval_workbook_node(
         let bottom = start.row.max(end.row);
         let right = start.col.max(end.col);
         let requested = ((bottom - top) as usize + 1).saturating_mul((right - left) as usize + 1);
-        let dense = requested <= dense_left;
+        let limit = dense_left.min(eval_context::MAX_DENSE_RANGE_CELLS);
+        let dense = requested <= limit;
         // Occupied means stored cells plus evaluated results (formula
         // values and spill placements) inside the requested rectangle.
         // A disjoint rectangle is genuinely empty: it must never fall
@@ -497,7 +498,7 @@ pub(crate) fn eval_workbook_node(
         let max_col = occupied.iter().map(|c| c.col).max().unwrap_or(right);
         let height = (max_row - min_row + 1) as usize;
         let width = (max_col - min_col + 1) as usize;
-        if height.saturating_mul(width) > dense_left {
+        if height.saturating_mul(width) > limit {
             // Sparse far-apart occupied cells: flatten-based aggregates
             // (SUM and kin) iterate occupied cells only; shape-needing
             // consumers keep the dense #NUM! budget error.

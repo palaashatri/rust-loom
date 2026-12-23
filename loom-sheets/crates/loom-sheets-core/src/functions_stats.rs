@@ -24,9 +24,9 @@ pub(crate) fn eval_stats_function(name: &str, args: &[Expr], lookup: Lookup) -> 
         "COUNTBLANK" => countblank(&resolve_offsets(args, lookup), lookup),
         "SUMIFS" => ifs(&resolve_offsets(args, lookup), lookup, IfsKind::Sum),
         "COUNTIFS" => ifs(&resolve_offsets(args, lookup), lookup, IfsKind::Count),
-        "AVERAGEIFS" => ifs(args, lookup, IfsKind::Average),
-        "MINIFS" => ifs(args, lookup, IfsKind::Min),
-        "MAXIFS" => ifs(args, lookup, IfsKind::Max),
+        "AVERAGEIFS" => ifs(&resolve_offsets(args, lookup), lookup, IfsKind::Average),
+        "MINIFS" => ifs(&resolve_offsets(args, lookup), lookup, IfsKind::Min),
+        "MAXIFS" => ifs(&resolve_offsets(args, lookup), lookup, IfsKind::Max),
         _ => return None,
     };
     Some(match result {

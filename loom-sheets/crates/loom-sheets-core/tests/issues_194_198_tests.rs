@@ -176,17 +176,32 @@ fn textsplit_with_many_rows_and_a_long_delimiter_is_quick() {
 
 #[test]
 fn ranges_past_the_shared_dense_budget_are_not_materialized() {
+    let formula = "=SUM(D!A1:A250000)+SUM(D!B1:B250000)+SUM(D!C1:C250000)\
+                   +SUM(D!D1:D250000)+INDEX(D!E1:E250000,250000)";
     let sheets = [
-        sheet(
-            "Main",
-            &[("A1", "=SUM(D!A1:A250000)+INDEX(D!B1:B250000,250000)")],
-        ),
-        sheet("D", &[("A1", "1"), ("B250000", "2")]),
+        sheet("Main", &[("A1", formula)]),
+        sheet("D", &[("A1", "1"), ("E250000", "2")]),
     ];
     let results = evaluate_workbook(&sheets);
-    // A dense second block would let INDEX answer; the sparse path cannot.
+    // A dense fifth block would let INDEX answer; the sparse path cannot.
     assert_eq!(
         results[0][&CellRef::parse("A1").unwrap()],
         Value::Error(CalcError::Num)
+    );
+}
+
+#[test]
+fn two_large_ranges_that_each_fit_are_both_read_in_full() {
+    let sheets = [
+        sheet(
+            "Main",
+            &[("A1", "=SUMIF(D!A1:A130000,\">0\",D!B1:B130000)")],
+        ),
+        sheet("D", &[("A130000", "1"), ("B130000", "7")]),
+    ];
+    let results = evaluate_workbook(&sheets);
+    assert_eq!(
+        results[0][&CellRef::parse("A1").unwrap()],
+        Value::Number(7.0)
     );
 }
