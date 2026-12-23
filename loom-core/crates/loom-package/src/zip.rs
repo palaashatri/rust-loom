@@ -453,10 +453,18 @@ impl PackageArchive {
 
     /// Serialize to a ZIP file image (stored method).
     pub fn to_bytes(&self) -> Result<Vec<u8>, ArchiveError> {
+        self.to_bytes_with_first("")
+    }
+
+    /// Like [`Self::to_bytes`], with the entry at `first` written ahead of the
+    /// others. EPUB requires its `mimetype` entry to lead the file.
+    pub fn to_bytes_with_first(&self, first: &str) -> Result<Vec<u8>, ArchiveError> {
         let crc = Crc32::new();
         let mut out = Vec::new();
         let mut offsets: Vec<(String, u32, LocalHeader)> = Vec::with_capacity(self.entries.len());
-        for (path, data) in &self.entries {
+        let leading = self.entries.get_key_value(first);
+        let rest = self.entries.iter().filter(|(path, _)| path.as_str() != first);
+        for (path, data) in leading.into_iter().chain(rest) {
             if path.len() > self.limits.max_path_len {
                 return Err(ArchiveError::PathTooLong(path.clone()));
             }
