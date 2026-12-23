@@ -41,6 +41,7 @@ export component RangeSlider inherits Rectangle {
         x: 0px; y: 12px; width: root.width; height: 4px; border-radius: 2px;
         background: Theme.palette().surface-sunken; border-width: 1px; border-color: Theme.palette().border;
         Rectangle {
+            x: 0px;
             width: root.maximum > root.minimum ? clamp((root.value - root.minimum) / (root.maximum - root.minimum) * parent.width, 0px, parent.width) : 0px;
             height: parent.height; border-radius: 2px; background: root.enabled ? Theme.palette().accent : Theme.palette().ink-disabled;
         }
