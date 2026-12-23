@@ -95,6 +95,10 @@ component StudioToolbarBody inherits DirectionalLayout {
         IconOnlyToolbarItem { icon: "link"; label: "Loop"; checked: root.is-looping; clicked => { root.is-looping = !root.is-looping; root.toggle-loop(); } }
         IconOnlyToolbarItem { icon: "clock"; label: "Metronome"; checked: root.metronome-on; clicked => { root.metronome-on = !root.metronome-on; root.toggle-metronome(); } }
         IconOnlyToolbarItem { icon: "plus"; label: "Add Track"; clicked => { root.add-track(); } }
+    }
+
+    // The primary action stays out of overflow: it fits at the minimum width.
+    if !root.labeled : ToolbarGroup { labeled-slot: false;
         IconOnlyToolbarItem {
             icon: "export";
             label: "Bounce WAV";
@@ -115,7 +119,7 @@ export component StudioApp inherits Window {
 
     title: root.song-title + " \u{2014} Loom Studio";
     min-width: 920px;
-    min-height: 720px;
+    min-height: 680px;
     preferred-width: 1280px;
     preferred-height: 800px;
     background: Theme.palette().canvas;
