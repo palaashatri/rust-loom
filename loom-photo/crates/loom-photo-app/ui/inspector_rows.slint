@@ -49,6 +49,7 @@ export component PhotoRangeSlider inherits Rectangle {
         border-color: Theme.palette().border;
 
         Rectangle {
+            x: 0px;
             width: root.maximum > root.minimum
                 ? clamp((root.value - root.minimum) / (root.maximum - root.minimum) * parent.width, 0px, parent.width)
                 : 0px;
