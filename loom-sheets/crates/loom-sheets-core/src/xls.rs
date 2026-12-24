@@ -1,22 +1,28 @@
-//! Import of Excel 97-2003 `.xls` workbooks: cell values only.
+//! Import of Excel 97-2003 `.xls` workbooks: values and formulas.
 //!
-//! Formulas are not imported: the reader decodes their references wrongly,
-//! so each formula cell keeps the result Excel saved for it.
+//! A formula is kept only when Loom computes the result Excel saved for it;
+//! otherwise that result is imported, so no number changes unannounced.
 
+use std::collections::BTreeSet;
 use std::io::Cursor;
 
 use calamine::{Data, ExcelDateTime, Reader, Xls};
 
-use crate::{Cell, CellRef, CellStyle, NumberFormat, Sheet, XlsxImport, XlsxImportWarning};
+use crate::{Cell, CellRef, CellStyle, NumberFormat, Sheet, Value, XlsxImport, XlsxImportWarning};
 
 /// Read every worksheet of an `.xls` file.
 pub fn import_xls_sheets(bytes: &[u8]) -> Result<XlsxImport, String> {
     let mut book: Xls<_> = Xls::new(Cursor::new(bytes)).map_err(|e| format!("xls: {e}"))?;
     let mut sheets = Vec::new();
+    // Every formula cell with the result Excel saved for it.
+    let mut formulas: Vec<(usize, CellRef, Cell)> = Vec::new();
     for name in book.sheet_names() {
         let values = book
             .worksheet_range(&name)
             .map_err(|e| format!("xls sheet {name:?}: {e}"))?;
+        let formula_text = book
+            .worksheet_formula(&name)
+            .map_err(|e| format!("xls formulas of {name:?}: {e}"))?;
         let mut sheet = Sheet::new(&name);
         let origin = values.start().unwrap_or_default();
         for (row, col, data) in values.used_cells() {
@@ -35,12 +41,70 @@ pub fn import_xls_sheets(bytes: &[u8]) -> Result<XlsxImport, String> {
             }
             sheet.cells.insert(cell, content);
         }
+        let origin = formula_text.start().unwrap_or_default();
+        for (row, col, text) in formula_text.used_cells() {
+            if text.is_empty() {
+                continue;
+            }
+            let cell = cell_at(origin, row, col)?;
+            // A formula whose saved result is empty text has no value cell.
+            let saved = sheet.cells.get(&cell).cloned().unwrap_or(Cell::literal(""));
+            formulas.push((sheets.len(), cell, saved));
+            sheet.cells.insert(cell, Cell::new(format!("={text}")));
+        }
         sheets.push(sheet);
+    }
+
+    let mut warnings = BTreeSet::from([XlsxImportWarning::XlsUnreadContent]);
+    // Replacing one formula can change what another computes, so repeat.
+    loop {
+        let results = crate::workbook::evaluate_workbook(&sheets);
+        let before = formulas.len();
+        formulas.retain(|(index, cell, saved)| {
+            let formula = sheets[*index].cells.get(cell).map(|c| c.raw.clone());
+            let result = results[*index].get(cell);
+            let kept = matches_saved(result, saved)
+                || formula.is_some_and(|raw| recalculates(&raw, result));
+            if !kept {
+                sheets[*index].cells.insert(*cell, saved.clone());
+                warnings.insert(XlsxImportWarning::XlsFormulasAsValues);
+            }
+            kept
+        });
+        if formulas.len() == before {
+            break;
+        }
     }
     Ok(XlsxImport {
         sheets,
-        warnings: vec![XlsxImportWarning::XlsValuesOnly],
+        warnings: warnings.into_iter().collect(),
     })
+}
+
+/// A working formula whose result is expected to move since it was saved.
+fn recalculates(formula: &str, result: Option<&Value>) -> bool {
+    let upper = formula.to_ascii_uppercase();
+    ["NOW(", "TODAY(", "RAND(", "RANDBETWEEN("]
+        .iter()
+        .any(|name| upper.contains(name))
+        && !matches!(result, None | Some(Value::Error(_)))
+}
+
+fn matches_saved(result: Option<&Value>, saved: &Cell) -> bool {
+    match result {
+        None | Some(Value::Empty) => saved.text && saved.raw.is_empty(),
+        Some(Value::Number(n)) => {
+            !saved.text
+                && saved
+                    .raw
+                    .parse::<f64>()
+                    .is_ok_and(|was| (n - was).abs() <= was.abs().max(1.0) * 1e-9)
+        }
+        Some(Value::Text(text)) => saved.text && *text == saved.raw,
+        Some(Value::Bool(flag)) => saved.raw == if *flag { "TRUE" } else { "FALSE" },
+        Some(Value::Error(error)) => saved.text && saved.raw == format!("#{}", error.code()),
+        Some(_) => false,
+    }
 }
 
 fn cell_at(origin: (u32, u32), row: usize, col: usize) -> Result<CellRef, String> {

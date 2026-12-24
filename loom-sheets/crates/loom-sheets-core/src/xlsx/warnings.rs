@@ -165,8 +165,10 @@ pub enum XlsxImportWarning {
     UnsupportedChart(XlsxChartType),
     DroppedChartPlot(XlsxChartType),
     DroppedChartSeries(XlsxChartType),
-    /// An `.xls` import reads cell values only.
-    XlsValuesOnly,
+    /// What an `.xls` import never reads.
+    XlsUnreadContent,
+    /// `.xls` formulas Loom computes differently, kept as their saved values.
+    XlsFormulasAsValues,
 }
 
 impl XlsxImportWarning {
@@ -203,8 +205,11 @@ impl XlsxImportWarning {
             Self::AbsoluteDrawingAnchors => "objects positioned with absolute anchors",
             Self::PivotTables => "Excel PivotTables (only their cached cell values are imported)",
             Self::Macros => "VBA macros (they are not imported or saved)",
-            Self::XlsValuesOnly => {
-                "formulas (their saved results are imported as values), formatting other than dates, column widths, merged cells, charts, images, comments, names and macros"
+            Self::XlsUnreadContent => {
+                "formatting other than dates, column widths, merged cells, charts, images, comments, defined names and macros"
+            }
+            Self::XlsFormulasAsValues => {
+                "some formulas Loom cannot reproduce (their saved results are imported as values)"
             }
             Self::UnsupportedChart(chart_type) => chart_type.unsupported_label(),
             Self::DroppedChartPlot(chart_type) => chart_type.dropped_plot_label(),
