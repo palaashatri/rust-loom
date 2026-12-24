@@ -301,3 +301,19 @@ fn form_view_saves_a_record_as_one_undo_step() {
     assert!(!form.get_open());
     assert_eq!(raw("A2"), Some("Gamma".into()));
 }
+
+#[test]
+fn form_view_blocks_commands_and_closes_when_the_workbook_is_replaced() {
+    let (app, state, menu) = test_app_and_state();
+    dispatch_command(&app, "data.form_view");
+    let form = app.global::<crate::FormViewState>();
+    form.invoke_edit(0, "Draft".into());
+
+    // A repeat from the native menu must not reset the drafts or act on the sheet.
+    assert!(!dispatch_command(&app, "data.form_view"));
+    assert!(!dispatch_command(&app, "file.new"));
+    assert_eq!(form.get_fields().row_data(0).unwrap().value, "Draft");
+
+    crate::open_operations::begin_new_workbook(&app, &state, &menu);
+    assert!(!form.get_open());
+}

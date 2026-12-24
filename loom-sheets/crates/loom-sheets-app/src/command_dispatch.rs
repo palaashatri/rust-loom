@@ -16,6 +16,24 @@ pub(crate) fn dispatch_command(app: &SheetsApp, id: &str) -> bool {
     if app.get_xlsx_import_warning_open() {
         return false;
     }
+    // Form view holds a record index into this sheet: a command that sorts,
+    // switches or replaces it would save the drafts somewhere else.
+    // Quitting and the commands that only write the workbook out stay available,
+    // so paused recovery can be fixed without giving up the drafts.
+    if app.global::<crate::FormViewState>().get_open()
+        && !matches!(
+            id,
+            "app.quit"
+                | "loom sheets.quit"
+                | "file.save"
+                | "sheets.save"
+                | "file.save_as"
+                | "sheets.save-as"
+                | "sheets.retry-recovery"
+        )
+    {
+        return false;
+    }
 
     match id {
         "app.quit" | "loom sheets.quit" => app

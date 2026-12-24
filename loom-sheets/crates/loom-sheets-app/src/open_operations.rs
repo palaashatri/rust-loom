@@ -479,6 +479,7 @@ pub(super) fn replace_opened_workbook(
     crate::object_actions::cancel_active_gesture(app, state);
     state.advance_object_context();
     state.open_operations.borrow_mut().document_replaced();
+    app.global::<crate::FormViewState>().set_open(false);
     let active = active.min(sheets.len().saturating_sub(1));
     *state.current.borrow_mut() = sheets[active].clone();
     *state.sheets.borrow_mut() = sheets;
@@ -514,6 +515,7 @@ pub(super) fn begin_new_workbook(
     crate::object_actions::cancel_active_gesture(app, state);
     state.advance_object_context();
     state.open_operations.borrow_mut().document_replaced();
+    app.global::<crate::FormViewState>().set_open(false);
     let sheet = blank_sheet();
     *state.current.borrow_mut() = sheet.clone();
     *state.sheets.borrow_mut() = vec![sheet];
@@ -711,7 +713,10 @@ pub(super) fn process_completions(
     state: &GuiState,
     menu_service: &Arc<loom_desktop::NativeMenuBar>,
 ) -> usize {
-    if state.save_operations.borrow().is_active() {
+    // A finished Open waits for Form View to close: Done then makes the form's
+    // record part of the workbook, so the Save/Discard question covers it.
+    if state.save_operations.borrow().is_active() || app.global::<crate::FormViewState>().get_open()
+    {
         return 0;
     }
     let completions = state.open_operations.borrow().drain();
