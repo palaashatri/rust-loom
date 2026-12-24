@@ -1,0 +1,1 @@
+for d in writer sheets present photo encode studio motion video; do echo "== $d"; (cd loom-$d && cargo build -p loom-$d-app 2>&1 | grep -E "^error|Finished|^  error" -A7 | grep -v "doesn't inherit" | head -30); done

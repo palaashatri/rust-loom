@@ -1,0 +1,62 @@
+   Compiling loom-studio-app v0.1.0 (C:\Users\<user>\code\rust-loom\loom-studio\crates\loom-studio-app)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 37.00s
+     Running unittests src\main.rs (target\debug\build\loom-studio-app/c95c5614030e4981\out\loom_studio-c95c5614030e4981.exe)
+
+running 25 tests
+test main_tests::wave_e_tests::studio_help_dispatch_opens_shortcuts_palette_and_about_dialog ... ok
+test main_tests::wave_e_tests::studio_help_menu_is_enabled_and_projected_into_local_menu ... ok
+test main_tests::compact_layout_boundary_keeps_reference_width_stable ... ok
+test main_tests::responsive_policy_transition_probes_are_exact ... ok
+test main_tests::cancelled_open_leaves_current_session_untouched ... ok
+test main_tests::toggle_metronome_updates_state_and_ui ... ok
+test main_tests::new_song_creates_untitled_clean_state ... ok
+test main_tests::missing_audio_device_shows_friendly_message_not_backend_error ... ok
+test main_tests::open_song_with_dialog_loads_path_and_updates_state ... ok
+test main_tests::midi_asset_is_named_and_counted_as_midi_not_audio ... ok
+test main_tests::dirty_state_tracks_session_edits_until_saved ... ok
+test main_tests::new_and_open_record_replacement_recovery_boundaries ... ok
+test main_tests::refresh_updates_bound_region_model_without_replacing_it ... ok
+test main_tests::export_job_can_be_cancelled_and_preserves_destination ... ok
+test main_tests::physical_arrangement_pointer_selects_and_focuses_region_commands ... FAILED
+test main_tests::secondary_pointer_opens_context_actions_and_routes_typed_move ... FAILED
+test main_tests::context_menu_dismisses_when_selection_changes ... FAILED
+test main_tests::save_as_prompts_dialog_and_updates_path ... ok
+test main_tests::generated_wav_fixture_imports_decodes_and_reports_missing_truthfully ... ok
+test main_tests::order_changing_gesture_keeps_stable_region_identity ... ok
+test main_tests::arrangement_selection_gesture_coalesces_and_cancel_rolls_back ... ok
+test main_tests::save_untitled_prompts_dialog_and_writes_file ... ok
+test main_tests::mixer_and_record_arm_callbacks_update_projection_and_reject_invalid_edits ... ok
+test main_tests::import_job_adds_a_selected_region_and_device_failure_is_visible ... ok
+test main_tests::arrangement_keyboard_dispatch_reaches_region_commands ... ok
+
+failures:
+
+---- main_tests::physical_arrangement_pointer_selects_and_focuses_region_commands stdout ----
+
+thread 'main_tests::physical_arrangement_pointer_selects_and_focuses_region_commands' (54640) panicked at crates\loom-studio-app\src\main_tests.rs:347:5:
+assertion `left == right` failed
+  left: None
+ right: Some("region-vocal")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- main_tests::secondary_pointer_opens_context_actions_and_routes_typed_move stdout ----
+
+thread 'main_tests::secondary_pointer_opens_context_actions_and_routes_typed_move' (31048) panicked at crates\loom-studio-app\src\main_tests.rs:388:5:
+assertion failed: app.get_context_menu_open()
+
+---- main_tests::context_menu_dismisses_when_selection_changes stdout ----
+
+thread 'main_tests::context_menu_dismisses_when_selection_changes' (33396) panicked at crates\loom-studio-app\src\main_tests.rs:416:5:
+assertion failed: app.get_context_menu_open()
+
+
+failures:
+    main_tests::context_menu_dismisses_when_selection_changes
+    main_tests::physical_arrangement_pointer_selects_and_focuses_region_commands
+    main_tests::secondary_pointer_opens_context_actions_and_routes_typed_move
+
+test result: FAILED. 22 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.85s
+
+error: test failed, to rerun pass `-p loom-studio-app --bin loom-studio`
+error: 1 target failed:
+    `-p loom-studio-app --bin loom-studio`

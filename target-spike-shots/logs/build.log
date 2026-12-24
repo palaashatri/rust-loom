@@ -1,0 +1,74 @@
+== writer
+error: failed to run custom build command for `loom-writer-app v0.1.0 (C:\Users\<user>\code\rust-loom\loom-writer\crates\loom-writer-app)`
+
+Caused by:
+  process didn't exit successfully: `C:\Users\<user>\code\rust-loom\loom-writer\target\debug\build\loom-writer-app/e01024aa1b2ec774\out\build_script_build` (exit code: 101)
+  --- stdout
+  cargo:rerun-if-env-changed=SLINT_STYLE
+  cargo:rerun-if-env-changed=SLINT_EMIT_DEBUG_INFO
+  cargo:rerun-if-changed=C:\Users\<user>\code\rust-loom\loom-writer\crates\loom-writer-app\ui\app.slint
+--
+  error: The binding for the property 'width' is part of a binding loop (width -> width -> width -> width -> width -> layoutinfo-h -> layoutinfo-h -> layoutinfo-h -> layoutinfo-h -> root.layoutinfo-h -> content.layoutinfo-h -> content.min-width -> flickable.viewport-width -> flickable-viewport.width -> content.width -> width -> width)
+     --> C:\Users\<user>\code\rust-loom\loom-writer\crates\loom-writer-app\ui\text_formatting.slint:516:45
+      |
+  516 |         if root.baseline-options-expanded : VerticalLayout {
+      |                                             ^^^^^^^^^^^^^^^
+      |
+  error: The binding for the property 'width' is part of a binding loop (width -> width -> width -> width -> width -> layoutinfo-h -> layoutinfo-h -> layoutinfo-h -> layoutinfo-h -> root.layoutinfo-h -> content.layoutinfo-h -> content.min-width -> flickable.viewport-width -> flickable-viewport.width -> content.width -> width -> width)
+     --> C:\Users\<user>\code\rust-loom\loom-writer\crates\loom-writer-app\ui\text_formatting.slint:517:13
+      |
+  517 |             VerticalLayout {
+      |             ^^^^^^^^^^^^^^^
+  error: The binding for the property 'width' is part of a binding loop (width -> width -> width -> width -> width -> layoutinfo-h -> layoutinfo-h -> layoutinfo-h -> layoutinfo-h -> root.layoutinfo-h -> content.layoutinfo-h -> content.min-width -> flickable.viewport-width -> flickable-viewport.width -> content.width -> width -> width)
+     --> C:\Users\<user>\code\rust-loom\loom-writer\crates\loom-writer-app\ui\text_formatting.slint:521:33
+      |
+  521 |                 if !Theme.rtl : HorizontalLayout {
+      |                                 ^^^^^^^^^^^^^^^^^
+  error: The binding for the property 'width' is part of a binding loop (width -> width -> width -> width -> width -> layoutinfo-h -> layoutinfo-h -> layoutinfo-h -> layoutinfo-h -> root.layoutinfo-h -> content.layoutinfo-h -> content.min-width -> flickable.viewport-width -> flickable-viewport.width -> content.width -> width -> width)
+     --> C:\Users\<user>\code\rust-loom\loom-writer\crates\loom-writer-app\ui\text_formatting.slint:524:32
+      |
+  524 |                         width: (parent.width - Theme.tokens.space.xs) / 2;
+      |                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+== sheets
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2m 30s
+== present
+error: failed to run custom build command for `loom-present-app v0.1.0 (C:\Users\<user>\code\rust-loom\loom-present\crates\loom-present-app)`
+
+Caused by:
+  process didn't exit successfully: `C:\Users\<user>\code\rust-loom\loom-present\target\debug\build\loom-present-app/5538b7345d04d7fa\out\build_script_build` (exit code: 101)
+  --- stdout
+  cargo:rerun-if-env-changed=SLINT_STYLE
+  cargo:rerun-if-env-changed=SLINT_EMIT_DEBUG_INFO
+  cargo:rerun-if-changed=C:\Users\<user>\code\rust-loom\loom-present\crates\loom-present-app\ui\app.slint
+--
+  error: The binding for the property 'width' is part of a binding loop (width -> width -> width -> root.layoutinfo-h -> layoutinfo-h -> content-col.layoutinfo-h -> content-col.min-width -> flickable.viewport-width -> scroller.viewport-width -> content-col.width -> width)
+     --> C:\Users\<user>\code\rust-loom\loom-present\crates\loom-present-app\ui\inspector.slint:201:113
+      |
+  201 | ...   if root.selection-count > 0 && ElementInk.format-sub-tab == 0 && ElementInk.available : PresentStyleFillSection { }
+      |                                                                                               ^^^^^^^^^^^^^^^^^^^^^^^^
+      |
+  error: The binding for the property 'width' is part of a binding loop (width -> width -> width -> root.layoutinfo-h -> layoutinfo-h -> content-col.layoutinfo-h -> content-col.min-width -> flickable.viewport-width -> scroller.viewport-width -> content-col.width -> width)
+     --> C:\Users\<user>\code\rust-loom\loom-present\crates\loom-present-app\ui\format_section.slint:273:16
+      |
+  273 |         width: parent.width;
+      |                ^^^^^^^^^^^^^
+  error: The binding for the property 'layoutinfo-h' is part of a binding loop (width -> width -> width -> root.layoutinfo-h -> layoutinfo-h -> content-col.layoutinfo-h -> content-col.min-width -> flickable.viewport-width -> scroller.viewport-width -> content-col.width -> width)
+     --> C:\Users\<user>\code\rust-loom\loom-present\crates\loom-present-app\ui\format_section.slint:237:51
+      |
+  237 | export component PresentStyleFillSection inherits VerticalLayout {
+      |                                                   ^^^^^^^^^^^^^^^
+  error: The binding for the property 'layoutinfo-h' is part of a binding loop (width -> width -> width -> root.layoutinfo-h -> layoutinfo-h -> content-col.layoutinfo-h -> content-col.min-width -> flickable.viewport-width -> scroller.viewport-width -> content-col.width -> width)
+     --> C:\Users\<user>\code\rust-loom\loom-present\crates\loom-present-app\ui\inspector.slint:119:50
+      |
+  119 |                     if root.inspector-tab == 0 : VerticalLayout {
+      |                                                  ^^^^^^^^^^^^^^^
+== photo
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 37s
+== encode
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 47.83s
+== studio
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 46.68s
+== motion
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 53.80s
+== video
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 45.13s

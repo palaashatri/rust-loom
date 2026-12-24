@@ -1,0 +1,410 @@
+warning: unused workspace dependency `loom-command`
+  --> Cargo.toml:18:1
+   |
+18 | loom-command = { path = "../loom-core/crates/loom-command" }
+   | ^^^^^^^^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `loom-command`
+warning: workspace (manifest) generated 1 warning
+   Compiling i-slint-backend-testing v1.17.1
+warning: loom-ui@0.1.0: warning: Exported component 'ButtonsSection' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:   --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\foundation\gallery.slint:22:21
+warning: loom-ui@0.1.0:    |
+warning: loom-ui@0.1.0: 22 |     GallerySection, ButtonsSection, FieldsSection, ChoiceSection, NavigationSection,
+warning: loom-ui@0.1.0:    |                     ^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0:    |
+warning: loom-ui@0.1.0: warning: Exported component 'CanvasSection' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:   --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\foundation\gallery.slint:26:48
+warning: loom-ui@0.1.0:    |
+warning: loom-ui@0.1.0: 26 |     RowsSection, OverlaysSection, DataSection, CanvasSection,
+warning: loom-ui@0.1.0:    |                                                ^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'ChoiceSection' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:   --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\foundation\gallery.slint:22:52
+warning: loom-ui@0.1.0:    |
+warning: loom-ui@0.1.0: 22 |     GallerySection, ButtonsSection, FieldsSection, ChoiceSection, NavigationSection,
+warning: loom-ui@0.1.0:    |                                                    ^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'DataSection' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:   --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\foundation\gallery.slint:26:35
+warning: loom-ui@0.1.0:    |
+warning: loom-ui@0.1.0: 26 |     RowsSection, OverlaysSection, DataSection, CanvasSection,
+warning: loom-ui@0.1.0:    |                                   ^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'FieldsSection' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:   --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\foundation\gallery.slint:22:37
+warning: loom-ui@0.1.0:    |
+warning: loom-ui@0.1.0: 22 |     GallerySection, ButtonsSection, FieldsSection, ChoiceSection, NavigationSection,
+warning: loom-ui@0.1.0:    |                                     ^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'GallerySection' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:   --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\foundation\gallery.slint:22:5
+warning: loom-ui@0.1.0:    |
+warning: loom-ui@0.1.0: 22 |     GallerySection, ButtonsSection, FieldsSection, ChoiceSection, NavigationSection,
+warning: loom-ui@0.1.0:    |     ^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'NavigationSection' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:   --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\foundation\gallery.slint:22:67
+warning: loom-ui@0.1.0:    |
+warning: loom-ui@0.1.0: 22 |     GallerySection, ButtonsSection, FieldsSection, ChoiceSection, NavigationSection,
+warning: loom-ui@0.1.0:    |                                                                   ^^^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'OverlaysSection' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:   --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\foundation\gallery.slint:26:18
+warning: loom-ui@0.1.0:    |
+warning: loom-ui@0.1.0: 26 |     RowsSection, OverlaysSection, DataSection, CanvasSection,
+warning: loom-ui@0.1.0:    |                  ^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'RowsSection' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:   --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\foundation\gallery.slint:26:5
+warning: loom-ui@0.1.0:    |
+warning: loom-ui@0.1.0: 26 |     RowsSection, OverlaysSection, DataSection, CanvasSection,
+warning: loom-ui@0.1.0:    |     ^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Cannot specify both 'height' and 'min-height'
+warning: loom-ui@0.1.0:    --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\smoke.slint:206:17
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 206 |         height: 48px;
+warning: loom-ui@0.1.0:     |                 ^^^^^
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: warning: Cannot specify both 'height' and 'max-height'
+warning: loom-ui@0.1.0:    --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\smoke.slint:206:17
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 206 |         height: 48px;
+warning: loom-ui@0.1.0:     |                 ^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'AppHeader' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:536:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 536 | export component AppHeader inherits Rectangle {
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: warning: Exported component 'AppleToolbarItem' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:710:5
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 710 |     AppleToolbarItem, ToolbarOverflowButton, OverflowMenuButton, PanelHeader, SidebarSurface,
+warning: loom-ui@0.1.0:     |     ^^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'CanvasBackdrop' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:640:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 640 | export component CanvasBackdrop inherits Rectangle {
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'CollapsiblePanel' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:296:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 296 | export component CollapsiblePanel inherits Rectangle {
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'CommandPalette' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:703:30
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 703 | export { CommandPaletteItem, CommandPalette, CommandPaletteTestWindow } from "command_palette.slint";
+warning: loom-ui@0.1.0:     |                              ^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'ContextToolbar' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:714:46
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 714 |     PropertyRow, Field, StatusBar, Overflow, ContextToolbar, LabeledToolbar
+warning: loom-ui@0.1.0:     |                                              ^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'DirectionalLayout' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:709:5
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 709 |     DirectionalLayout, Toolbar, ToolbarGroup, ToolbarSpacer, ToolbarButton, ToolbarIconButton,
+warning: loom-ui@0.1.0:     |     ^^^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'EmptyState' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:388:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 388 | export component EmptyState inherits Rectangle {
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'Field' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:714:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 714 |     PropertyRow, Field, StatusBar, Overflow, ContextToolbar, LabeledToolbar
+warning: loom-ui@0.1.0:     |                  ^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'FormulaBar' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:713:46
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 713 |     IconOverLabelToolbarItem, SheetTabStrip, FormulaBar, InspectorSection,
+warning: loom-ui@0.1.0:     |                                              ^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'Hairline' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:602:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 602 | export component Hairline inherits Rectangle {
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'IconButton' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:81:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0:  81 | export component IconButton inherits IconOnlyToolbarItem { }
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'IconOnlyToolbarItem' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:712:46
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 712 |     TabStrip, ToolkitStatusBar, TitleChrome, IconOnlyToolbarItem,
+warning: loom-ui@0.1.0:     |                                              ^^^^^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'IconOverLabelToolbarItem' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:713:5
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 713 |     IconOverLabelToolbarItem, SheetTabStrip, FormulaBar, InspectorSection,
+warning: loom-ui@0.1.0:     |     ^^^^^^^^^^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'InspectorSection' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:713:58
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 713 |     IconOverLabelToolbarItem, SheetTabStrip, FormulaBar, InspectorSection,
+warning: loom-ui@0.1.0:     |                                                          ^^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'InspectorSurface' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:711:5
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 711 |     InspectorSurface, SearchField, SegmentedControl, Toggle, RangeSlider,
+warning: loom-ui@0.1.0:     |     ^^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'LabeledToolbar' doesn't inherit Window. This is deprecated
+warning: loom-ui@0.1.0:    --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:714:62
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 714 |     PropertyRow, Field, StatusBar, Overflow, ContextToolbar, LabeledToolbar
+warning: loom-ui@0.1.0:     |                                                              ^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'MetricChip' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:661:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 661 | export component MetricChip inherits Rectangle {
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'ModalDialog' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:189:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 189 | export component ModalDialog inherits Rectangle {
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'Overflow' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:714:36
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 714 |     PropertyRow, Field, StatusBar, Overflow, ContextToolbar, LabeledToolbar
+warning: loom-ui@0.1.0:     |                                    ^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'OverflowMenuButton' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:710:46
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 710 |     AppleToolbarItem, ToolbarOverflowButton, OverflowMenuButton, PanelHeader, SidebarSurface,
+warning: loom-ui@0.1.0:     |                                              ^^^^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'PaneTabs' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:652:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 652 | export component PaneTabs inherits TabStrip {
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'Panel' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:413:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 413 | export component Panel inherits Rectangle {
+warning: loom-ui@0.1.0:     |                  ^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'PanelHeader' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:710:66
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 710 |     AppleToolbarItem, ToolbarOverflowButton, OverflowMenuButton, PanelHeader, SidebarSurface,
+warning: loom-ui@0.1.0:     |                                                                  ^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'PrimaryButton' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:85:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0:  85 | export component PrimaryButton inherits LoomButton {
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'PropertyRow' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:714:5
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 714 |     PropertyRow, Field, StatusBar, Overflow, ContextToolbar, LabeledToolbar
+warning: loom-ui@0.1.0:     |     ^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'RailButton' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:578:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 578 | export component RailButton inherits Rectangle {
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'RangeSlider' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:711:62
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 711 |     InspectorSurface, SearchField, SegmentedControl, Toggle, RangeSlider,
+warning: loom-ui@0.1.0:     |                                                              ^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'SearchField' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:711:23
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 711 |     InspectorSurface, SearchField, SegmentedControl, Toggle, RangeSlider,
+warning: loom-ui@0.1.0:     |                       ^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'SegmentedControl' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:711:36
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 711 |     InspectorSurface, SearchField, SegmentedControl, Toggle, RangeSlider,
+warning: loom-ui@0.1.0:     |                                    ^^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'SheetTabStrip' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:713:31
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 713 |     IconOverLabelToolbarItem, SheetTabStrip, FormulaBar, InspectorSection,
+warning: loom-ui@0.1.0:     |                               ^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'SidebarSurface' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:710:79
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 710 |     AppleToolbarItem, ToolbarOverflowButton, OverflowMenuButton, PanelHeader, SidebarSurface,
+warning: loom-ui@0.1.0:     |                                                                               ^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'Slider' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:92:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0:  92 | export component Slider inherits RangeSlider { }
+warning: loom-ui@0.1.0:     |                  ^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'StatusBar' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:714:25
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 714 |     PropertyRow, Field, StatusBar, Overflow, ContextToolbar, LabeledToolbar
+warning: loom-ui@0.1.0:     |                         ^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'StatusPill' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:481:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 481 | export component StatusPill inherits Rectangle {
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'Switch' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:95:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0:  95 | export component Switch inherits Toggle {
+warning: loom-ui@0.1.0:     |                  ^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'TabControl' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:101:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 101 | export component TabControl inherits Rectangle {
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'TabStrip' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:712:5
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 712 |     TabStrip, ToolkitStatusBar, TitleChrome, IconOnlyToolbarItem,
+warning: loom-ui@0.1.0:     |     ^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'TitleChrome' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:712:33
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 712 |     TabStrip, ToolkitStatusBar, TitleChrome, IconOnlyToolbarItem,
+warning: loom-ui@0.1.0:     |                                 ^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'Toggle' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:711:54
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 711 |     InspectorSurface, SearchField, SegmentedControl, Toggle, RangeSlider,
+warning: loom-ui@0.1.0:     |                                                      ^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'ToolButton' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:77:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0:  77 | export component ToolButton inherits ToolbarButton { }
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'Toolbar' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:709:24
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 709 |     DirectionalLayout, Toolbar, ToolbarGroup, ToolbarSpacer, ToolbarButton, ToolbarIconButton,
+warning: loom-ui@0.1.0:     |                        ^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'ToolbarButton' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:709:62
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 709 |     DirectionalLayout, Toolbar, ToolbarGroup, ToolbarSpacer, ToolbarButton, ToolbarIconButton,
+warning: loom-ui@0.1.0:     |                                                              ^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'ToolbarGroup' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:709:33
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 709 |     DirectionalLayout, Toolbar, ToolbarGroup, ToolbarSpacer, ToolbarButton, ToolbarIconButton,
+warning: loom-ui@0.1.0:     |                                 ^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'ToolbarIconButton' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:709:77
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 709 |     DirectionalLayout, Toolbar, ToolbarGroup, ToolbarSpacer, ToolbarButton, ToolbarIconButton,
+warning: loom-ui@0.1.0:     |                                                                             ^^^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'ToolbarOverflowButton' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:710:23
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 710 |     AppleToolbarItem, ToolbarOverflowButton, OverflowMenuButton, PanelHeader, SidebarSurface,
+warning: loom-ui@0.1.0:     |                       ^^^^^^^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'ToolbarSpacer' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:709:47
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 709 |     DirectionalLayout, Toolbar, ToolbarGroup, ToolbarSpacer, ToolbarButton, ToolbarIconButton,
+warning: loom-ui@0.1.0:     |                                               ^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'ToolkitStatusBar' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:712:15
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 712 |     TabStrip, ToolkitStatusBar, TitleChrome, IconOnlyToolbarItem,
+warning: loom-ui@0.1.0:     |               ^^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'TransportButton' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:682:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 682 | export component TransportButton inherits Rectangle {
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'WorkspaceRow' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:619:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 619 | export component WorkspaceRow inherits Rectangle {
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^^^
+warning: loom-ui@0.1.0: warning: Exported component 'WorkspaceToolbar' doesn't inherit Window. No code will be generated for it
+warning: loom-ui@0.1.0:    --> C:\Users\<user>\code\rust-loom\loom-core\crates\loom-ui\ui\components.slint:616:18
+warning: loom-ui@0.1.0:     |
+warning: loom-ui@0.1.0: 616 | export component WorkspaceToolbar inherits Toolbar { }
+warning: loom-ui@0.1.0:     |                  ^^^^^^^^^^^^^^^^
+   Compiling loom-photo-app v0.1.0 (C:\Users\<user>\code\rust-loom\loom-photo\crates\loom-photo-app)
+warning: unused dependency `loom-ui`
+  --> crates\loom-photo-app\Cargo.toml:18:1
+   |
+18 | loom-ui.workspace = true
+   | ^^^^^^^
+   |
+   = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `loom-ui`
+warning: `loom-photo-app` (manifest) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 33.99s
+     Running unittests src\main.rs (target\debug\build\loom-photo-app/22d1fe57496f6ac6\out\loom_photo-22d1fe57496f6ac6.exe)
+
+running 55 tests
+test desktop_tests::failed_backdrop_dependent_merge_pushes_no_undo_entry ... ok
+test desktop_tests::pan_tool_is_a_viewport_mode_separate_from_brush ... ok
+test desktop_tests::dialog_requests_keep_projects_imports_and_exports_separate ... ok
+test desktop_tests::imported_rasters_never_become_project_save_paths ... ok
+test desktop_tests::scripted_dialog_backend_drives_all_photo_file_operations ... ok
+test lifecycle::tests::clean_close_quits_on_linux_and_windows_but_hides_only_on_macos ... ok
+test desktop_tests::responsive_policy_transition_probes_are_exact ... ok
+test desktop_tests::photo_help_dispatch_opens_welcome_about_and_shortcuts_palette ... ok
+test desktop_tests::photo_overflow_palette_exposes_zoom_and_inspector ... ok
+test desktop_tests::photo_help_menu_is_enabled_and_projected_into_local_menu ... ok
+test desktop_tests::photo_toolbar_inspector_toggle_reprojects_checked_state ... ok
+test desktop_tests::photo_overflow_palette_invocation_mutates_zoom_and_inspector_state ... ok
+test audit_tests::test_deep_audit_macos_global_menu_bar_command_projection ... ok
+test desktop_tests::photo_menu_uses_canonical_commands_and_disables_unhandled_items ... ok
+test parity_tests::histogram_image_renders_live_tonal_distribution ... ok
+test desktop_tests::transformed_layer_crop_callback_maps_document_selection_to_source_pixels ... ok
+test parity_tests::jpeg_quality_setting_changes_encoded_output ... ok
+test desktop_tests::layer_bounds_selection_is_disabled_without_a_pixel_payload ... ok
+test desktop_tests::photo_menu_projection_tracks_history_layer_boundaries_and_inspector ... ok
+test desktop_tests::wave_e_tests::compare_original_button_fits_inside_1280_window_and_png_defaults_to_72_dpi ... ok
+test parity_tests::no_layer_id_collision_after_delete_and_readd ... ok
+test desktop_tests::about_modal_owns_keyboard_and_card_clicks_do_not_dismiss_it ... FAILED
+test desktop_tests::inspector_scroll_state_accepts_lower_content_positions ... ok
+test desktop_tests::photo_palette_invocation_uses_visible_action_after_boundary_change ... ok
+test desktop_tests::inspector_tab_change_clamps_scroll_for_shorter_content ... ok
+test desktop_tests::photo_menu_sink_preserves_source_mutates_once_and_guards_boundaries ... ok
+test parity_tests::release_frame_bench_gate ... ok
+test parity_tests::inspector_toggle_flips_once_and_layers_toggle_works ... ok
+test parity_tests::marquee_drag_creates_undoable_selection ... ok
+test audit_tests::test_deep_audit_blend_modes_opacity_and_adjustments ... ok
+test desktop_tests::imported_raster_canvas_preserves_payload_identity_through_reopen ... ok
+test parity_tests::brush_stroke_paints_active_pixel_layer_and_undoes_cleanly ... ok
+test desktop_tests::photo_palette_move_commands_follow_layer_boundaries ... ok
+test parity_tests::flip_and_rotate_90_cw_mutate_layer_pixels ... ok
+test parity_tests::before_after_compare_toggles_preview_without_mutating_document ... ok
+test parity_tests::layer_masks_add_radial_invert_remove_roundtrip ... ok
+test desktop_tests::adjustment_callbacks_are_scoped_to_the_active_adjustment_layer ... ok
+test parity_tests::theme_catalog_supports_all_studio_themes ... ok
+test parity_tests::tool_mapping_wand_and_marquee_are_not_swapped ... ok
+test parity_tests::regression_pr71_dirty_revision_redo_and_dialogs ... ok
+test parity_tests::regression_pr71_clone_marquee_handle_scale_and_local_menu ... ok
+test parity_tests::all_eight_blend_modes_and_typed_adjustments_persist_across_reopen ... ok
+test parity_tests::multi_layer_with_mask_rotate_90_cw_stays_valid ... ok
+test audit_tests::test_deep_audit_transforms_crops_and_selection ... ok
+test audit_tests::test_deep_audit_persistence_and_export_roundtrip ... ok
+test audit_tests::test_deep_audit_layer_stack_lifecycle_and_reordering ... ok
+test desktop_tests::no_photo_icon_button_is_named_action ... ok
+test parity_tests::pixelmator_pro_studio_callbacks_and_repair_tool ... ok
+test desktop_tests::photo_edit_callbacks_mutate_selection_transform_crop_and_adjustment ... ok
+test parity_tests::filter_panel_readback_and_live_edit_undo_as_one_drag_gesture ... ok
+test parity_tests::clamped_filter_display_sync_leaves_stored_spec_and_history_untouched ... ok
+test parity_tests::auto_enhance_and_creative_filters_stack_and_undo ... ok
+test parity_tests::perf_1080p_interactive_latency_and_single_gesture_checkpoint ... ok
+test parity_tests::filter_panel_edit_covers_sharpen_vignette_and_noise ... ok
+test parity_tests::exhaustive_all_callbacks_smoke_and_mutation_check ... ok
+
+failures:
+
+---- desktop_tests::about_modal_owns_keyboard_and_card_clicks_do_not_dismiss_it stdout ----
+
+thread 'desktop_tests::about_modal_owns_keyboard_and_card_clicks_do_not_dismiss_it' (46508) panicked at crates\loom-photo-app\src\desktop_tests.rs:529:5:
+backdrop click must dismiss About
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    desktop_tests::about_modal_owns_keyboard_and_card_clicks_do_not_dismiss_it
+
+test result: FAILED. 54 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 27.86s
+
+error: test failed, to rerun pass `-p loom-photo-app --bin loom-photo`
+error: 1 target failed:
+    `-p loom-photo-app --bin loom-photo`
