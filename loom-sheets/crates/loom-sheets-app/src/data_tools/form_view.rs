@@ -5,11 +5,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use loom_desktop::NativeMenuBar;
-use loom_sheets_core::{CellRef, Sheet};
+use loom_sheets_core::{workbook::evaluate_workbook, CellRef, Sheet};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
 use super::commit_sheet_metadata_edit;
-use crate::{evaluate_current, FormField, FormViewState, GuiState, SheetsApp};
+use crate::{FormField, FormViewState, GuiState, SheetsApp};
 
 /// shortcut: wider tables show their first 50 columns, raise if someone needs more.
 const MAX_FIELDS: u32 = 50;
@@ -80,12 +80,6 @@ fn show_record(app: &SheetsApp, state: &GuiState, record: u32) {
 /// Writes the shown drafts as one undo step. False leaves the form where it is.
 fn save(app: &SheetsApp, state: &Rc<GuiState>, menu_service: &Arc<NativeMenuBar>) -> bool {
     let form = app.global::<FormViewState>();
-    if crate::close_operations::reject_admission(app, state)
-        || crate::mutation_guard::refused(app, state)
-    {
-        form.set_recovery_paused(app.get_recovery_paused());
-        return false;
-    }
     // An untouched field keeps the cell as it is now: a Save made while the
     // form is open may have changed it.
     let drafts: Vec<Option<String>> = form
@@ -93,18 +87,19 @@ fn save(app: &SheetsApp, state: &Rc<GuiState>, menu_service: &Arc<NativeMenuBar>
         .iter()
         .map(|field| (field.value != field.shown).then(|| field.value.to_string()))
         .collect();
+    // With nothing typed there is nothing to refuse, so the form can be left.
+    if drafts.iter().all(Option::is_none) {
+        return true;
+    }
+    if crate::close_operations::reject_admission(app, state)
+        || crate::mutation_guard::refused(app, state)
+    {
+        form.set_recovery_paused(app.get_recovery_paused());
+        return false;
+    }
     let changes = changed_cells(&state.current.borrow(), form.get_record() as u32, &drafts);
-    let values = evaluate_current(state);
-    let invalid = changes.iter().find_map(|(cell, draft)| {
-        let problem = state
-            .current
-            .borrow()
-            .validate_cell_input(*cell, draft, &values)
-            .err()?;
-        Some(format!("{}: {problem}", cell.to_a1()))
-    });
-    // A rule may read cells this same record changes, such as a list's source.
-    let invalid = invalid.or_else(|| broken_after(&state.current.borrow(), &changes));
+    // Rules are judged on the record as it would be written, as a whole.
+    let invalid = broken_after(state, form.get_record() as u32, &changes);
     if let Some(message) = invalid {
         form.set_message(message.into());
         return false;
@@ -120,16 +115,33 @@ fn save(app: &SheetsApp, state: &Rc<GuiState>, menu_service: &Arc<NativeMenuBar>
     true
 }
 
-/// The first rule the record would break once all of it is written.
-fn broken_after(sheet: &Sheet, changes: &[(CellRef, String)]) -> Option<String> {
-    let mut after = sheet.clone();
+/// The first rule writing the whole record would break: on a typed field, or on
+/// an untouched one that was valid until now.
+fn broken_after(state: &GuiState, record: u32, changes: &[(CellRef, String)]) -> Option<String> {
+    let (mut sheets, active) = crate::workbook_sheets(state);
+    // Across the workbook, as a list may read another sheet.
+    let before = evaluate_workbook(&sheets).swap_remove(active);
+    let current = state.current.borrow();
+    let (header, columns, _) = table(&current)?;
     let (mut undo, mut redo) = (Vec::new(), Vec::new());
     for (cell, draft) in changes {
-        crate::commit_formula_edit(&mut after, &mut undo, &mut redo, *cell, draft);
+        crate::commit_formula_edit(&mut sheets[active], &mut undo, &mut redo, *cell, draft);
     }
-    let values = loom_sheets_core::evaluate(&after);
-    changes.iter().find_map(|(cell, draft)| {
-        let problem = after.validate_cell_input(*cell, draft, &values).err()?;
+    let values = evaluate_workbook(&sheets).swap_remove(active);
+    let after = &sheets[active];
+    columns.into_iter().find_map(|col| {
+        let cell = CellRef {
+            row: header + 1 + record,
+            col,
+        };
+        let problem = match changes.iter().find(|(changed, _)| *changed == cell) {
+            Some((_, draft)) => after.validate_cell_input(cell, draft, &values).err()?,
+            None => {
+                let raw = current.raw(cell).unwrap_or_default();
+                current.validate_cell_input(cell, raw, &before).ok()?;
+                after.validate_cell_input(cell, raw, &values).err()?
+            }
+        };
         Some(format!("{}: {problem}", cell.to_a1()))
     })
 }
@@ -141,6 +153,14 @@ pub(super) fn wire(app: &SheetsApp, state: &Rc<GuiState>, menu_service: &Arc<Nat
         let Some(app) = weak.upgrade() else { return };
         if table(&shared.current.borrow()).is_none() {
             app.set_status_left("Form view needs a table: type column names first".into());
+            return;
+        }
+        // Saving a record redraws the formula bar, and a formula draft could
+        // move the table under the form.
+        if crate::open_operations::has_formula_draft(&app) {
+            app.set_status_left(
+                "Finish the cell edit (Enter or Escape) before opening Form view".into(),
+            );
             return;
         }
         show_record(&app, &shared, 0);
