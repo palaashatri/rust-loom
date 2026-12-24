@@ -71,7 +71,7 @@ pub(crate) fn collect_dep_targets(
     }
 }
 
-fn static_offset_range(args: &[Expr]) -> Option<(CellRef, CellRef)> {
+pub(crate) fn static_offset_range(args: &[Expr]) -> Option<(CellRef, CellRef)> {
     if !(3..=5).contains(&args.len()) {
         return None;
     }
