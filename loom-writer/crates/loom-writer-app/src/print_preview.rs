@@ -904,7 +904,7 @@ pub(crate) fn export_pdf(app: &WriterApp, state: &GuiState) -> Result<Option<Pat
                 .file_name()
                 .and_then(|n| n.to_str())
                 .unwrap_or("document.pdf");
-            let msg = format!("Exported {name} ({})", view.name());
+            let msg = crate::protection::unprotected(format!("Exported {name} ({})", view.name()));
             preview.set_status_message(SharedString::from(msg.as_str()));
             app.set_status_left(SharedString::from(msg.as_str()));
             crate::window_chrome::push_toast(app, msg, "success");

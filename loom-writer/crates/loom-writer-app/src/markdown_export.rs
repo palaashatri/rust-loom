@@ -93,7 +93,7 @@ fn run(app: &WriterApp, state: &GuiState, format: &Format) {
     };
     let status = match state.dialogs.save_file(&request) {
         Ok(Some(path)) => match export_file(&path, &state.current.borrow(), format) {
-            Ok(path) => format!("Exported {}", path.display()),
+            Ok(path) => crate::protection::unprotected(format!("Exported {}", path.display())),
             Err(error) => format!("Export failed: {error}"),
         },
         Ok(None) => "Export cancelled".into(),

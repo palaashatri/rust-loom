@@ -61,11 +61,11 @@ fn run(state: &GuiState) -> Result<String, String> {
     };
     let written = merge_to_files(&state.current.borrow(), &csv, &base)?;
     let folder = base.parent().unwrap_or(Path::new("."));
-    Ok(format!(
+    Ok(crate::protection::unprotected(format!(
         "Merged {} documents into {}",
         written.len(),
         folder.display()
-    ))
+    )))
 }
 
 /// Connect the mail-merge callback.
