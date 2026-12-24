@@ -44,6 +44,29 @@ pub(crate) fn forget() {
     STATE.with_borrow_mut(|state| *state = State::default());
 }
 
+/// `status` for an export that is written in the clear although the document
+/// has a password. The warning leads, so an eliding status bar keeps it.
+pub(crate) fn unprotected(status: String) -> String {
+    if STATE.with_borrow(|state| state.password.is_some()) {
+        format!("Warning: not password-protected. {status}")
+    } else {
+        status
+    }
+}
+
+pub(crate) fn is_encrypted_file(path: &Path) -> bool {
+    std::fs::read(path).is_ok_and(|bytes| protect::is_encrypted(&bytes))
+}
+
+/// A recovered draft whose file has been encrypted since would otherwise be
+/// saved over it in the clear: it loses the path, so Save asks for one.
+pub(crate) fn detach_protected_source(
+    mut draft: crate::recovery_draft::RecoveredDraft,
+) -> crate::recovery_draft::RecoveredDraft {
+    draft.source = draft.source.filter(|path| !is_encrypted_file(path));
+    draft
+}
+
 /// The bytes to write for the open document.
 pub(crate) fn seal(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
     STATE.with_borrow(|state| match &state.password {
@@ -94,7 +117,7 @@ pub(crate) fn open_settings(app: &WriterApp) {
 /// Ask for the password if `path` is encrypted; `true` when it is, so the
 /// caller's ordinary open must not run.
 pub(crate) fn prompt_if_encrypted(app: &WriterApp, path: &Path) -> bool {
-    if !std::fs::read(path).is_ok_and(|bytes| protect::is_encrypted(&bytes)) {
+    if !is_encrypted_file(path) {
         return false;
     }
     STATE.with_borrow_mut(|state| state.opening = Some(path.to_path_buf()));

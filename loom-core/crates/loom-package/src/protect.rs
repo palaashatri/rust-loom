@@ -39,8 +39,21 @@ pub fn is_encrypted(bytes: &[u8]) -> bool {
             .is_ok_and(|file| file.exists("/EncryptionInfo"))
 }
 
+/// A real encrypted package holds about ten directory entries.
+const MAX_ENTRIES: usize = 256;
+
+/// `office-crypto` recurses once per sibling entry, so a long chain overflows
+/// the stack, which `catch_unwind` cannot catch.
+fn few_entries(bytes: &[u8]) -> bool {
+    cfb::CompoundFile::open(Cursor::new(bytes))
+        .is_ok_and(|file| file.walk().nth(MAX_ENTRIES).is_none())
+}
+
 /// The ZIP package inside an encrypted container.
 pub fn decrypt(bytes: &[u8], password: &str) -> Result<Vec<u8>, ProtectError> {
+    if !few_entries(bytes) {
+        return Err(ProtectError::Unsupported);
+    }
     let owned = bytes.to_vec();
     // The reader parses untrusted input; a panic there is a bad file, not a crash.
     let plain = std::panic::catch_unwind(|| office_crypto::decrypt_from_bytes(owned, password))
@@ -88,5 +101,20 @@ mod tests {
         assert!(decrypt(&sealed[..sealed.len() / 2], "pässword").is_err());
         assert!(decrypt(b"not a container", "x").is_err());
         assert!(encrypt(&package, "").is_err());
+    }
+
+    /// Without the entry cap this aborts the test process with a stack
+    /// overflow: the reader recurses once per sibling.
+    #[test]
+    fn refuses_a_container_with_a_long_sibling_chain() {
+        let mut file = cfb::CompoundFile::create(Cursor::new(Vec::new())).expect("create");
+        for index in 0..5_000 {
+            file.create_stream(format!("/s{index:05}")).expect("stream");
+        }
+        file.create_stream("/EncryptionInfo").expect("stream");
+        file.flush().expect("flush");
+        let bytes = file.into_inner().into_inner();
+        assert!(is_encrypted(&bytes));
+        assert_eq!(decrypt(&bytes, "x"), Err(ProtectError::Unsupported));
     }
 }

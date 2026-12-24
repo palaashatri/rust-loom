@@ -53,3 +53,35 @@ fn password_save_reopen_and_remove() {
     assert!(!protection::suppresses_recovery());
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn exports_discards_and_recovered_drafts_respect_protection() {
+    let dir = std::env::temp_dir().join(format!("loom-protect-export-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("create test directory");
+    let dialogs: Rc<dyn FileDialogService> =
+        Rc::new(loom_desktop::ScriptedFileDialogs::new([], []));
+    let mut document = WriterDocument::new("protect-export", "Secret");
+    document
+        .blocks
+        .push(RichBlock::new(1, "paragraph", "classified"));
+    let (app, state) = test_state(document.clone(), dialogs);
+    wire_writer_shared_callbacks(&app, &state, None);
+    protection::open_settings(&app);
+    app.global::<PasswordState>()
+        .invoke_submit("open sesame".into(), "open sesame".into());
+
+    let (path, _) = docx_export::export_docx_file(&dir.join("copy.docx"), &document).expect("docx");
+    assert!(protection::is_encrypted_file(&path));
+    assert!(protection::unprotected("Exported x".into()).starts_with("Warning:"));
+
+    let draft = protection::detach_protected_source(recovery_draft::RecoveredDraft {
+        document: document.clone(),
+        source: Some(path),
+    });
+    assert_eq!(draft.source, None);
+
+    replace_opened_document(&app, &state, dir.join("other.docx"), document);
+    assert!(!document_is_dirty(&state) && !app.get_document_dirty());
+    assert_eq!(protection::unprotected("Exported x".into()), "Exported x");
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -166,6 +166,7 @@ fn open_quick_start_sample(app: &WriterApp, state: &GuiState) {
     state.compatibility_save.set(false);
     *state.history.borrow_mut() = EditorHistory::new();
     status_notice::set_startup_open_error(None);
+    protection::forget();
     apply_state(app, state);
     app.set_status_left("Opened the Quick Start sample".into());
     recovery::end_replaced_session(app);
@@ -1166,6 +1167,8 @@ pub(crate) fn replace_opened_document(
     *state.history.borrow_mut() = EditorHistory::new();
     status_notice::set_recovery_notice(None);
     status_notice::set_startup_open_error(None);
+    // Before the dirty state is computed: a discarded password change must not count.
+    protection::forget();
     apply_state(app, state);
     recovery::end_replaced_session(app);
 }
@@ -3592,7 +3595,8 @@ fn run_gui_with_dialogs(args: &Args, dialogs: Rc<dyn FileDialogService>) -> Resu
     // document opened from the command line.  Opening a requested file only
     // changes which document wins; it must never disable the safety net.
     let recovered = initialize_recovery_for_gui(&app, args.open.as_deref().map(Path::new))
-        .and_then(|startup| startup.draft);
+        .and_then(|startup| startup.draft)
+        .map(protection::detach_protected_source);
     let document_filter =
         FileFilter::new("Loom Writer document", ["loomdoc"]).map_err(|error| error.to_string())?;
     let pdf_filter = FileFilter::new("PDF document", ["pdf"]).map_err(|error| error.to_string())?;
@@ -3604,9 +3608,11 @@ fn run_gui_with_dialogs(args: &Args, dialogs: Rc<dyn FileDialogService>) -> Resu
     // and report the failure in the status line once the window is up,
     // mirroring Sheets. The blank fallback carries no save path to the
     // unreadable file, so Save can never overwrite it in place.
-    let protected_launch = args.open.as_deref().map(Path::new).filter(|path| {
-        std::fs::read(path).is_ok_and(|bytes| loom_package::protect::is_encrypted(&bytes))
-    });
+    let protected_launch = args
+        .open
+        .as_deref()
+        .map(Path::new)
+        .filter(|path| protection::is_encrypted_file(path));
     let open = args.open.as_deref().filter(|_| protected_launch.is_none());
     let (initial_document, initial_saved_document, prepared_docx, startup_open_error) =
         match docx_actions::startup_documents_with_prepared_docx(
