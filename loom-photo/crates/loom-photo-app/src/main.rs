@@ -245,6 +245,7 @@ fn refresh_photo_with_cache(
                     session.canvas.layer_image(&layer.id),
                     document.width,
                     document.height,
+                    Theme::get(app).get_is_dark(),
                 );
                 PhotoLayerItem {
                     id: layer.id.as_str().into(),
@@ -676,6 +677,7 @@ pub(crate) fn refresh_photo_mode(
         let session = state.session.borrow();
         refresh_photo_with_cache(app, &session, Some(&state.cached_histogram_bins), mode)?;
     }
+    app.set_document_modified(photo_is_dirty(state));
     if mode == RefreshMode::Full {
         macos_chrome::sync_macos_window(
             app,
@@ -825,6 +827,8 @@ fn save_current_project(
         .map_err(|error| format!("failed to atomic write '{}': {error}", path.display()))?;
     *state.save_path.borrow_mut() = Some(path.clone());
     mark_clean(state);
+    // The title and the macOS edited dot still show the unsaved state.
+    let _ = refresh_photo_with_state(app, state);
     match desktop_polish::checkpoint_recovery_bytes(bytes) {
         Ok(()) => set_status(app, format!("Saved {}", path.display())),
         Err(error) => set_status(
@@ -919,12 +923,8 @@ fn add_adjustment_layer(state: &Rc<GuiState>, app: &PhotoApp) -> Result<(), Stri
     {
         let mut session = state.session.borrow_mut();
         let count = session.canvas.document.layers.len() + 1;
-        session.add_adjustment(
-            format!("adjustment-{count}"),
-            format!("Brightness {count}"),
-            "brightness",
-            0.0,
-        );
+        let id = layer_ops::next_unique_layer_id(&session.canvas.document, "adjustment");
+        session.add_adjustment(id, format!("Brightness {count}"), "brightness", 0.0);
     }
     mark_mutated(state);
     refresh_photo_with_state(app, state)

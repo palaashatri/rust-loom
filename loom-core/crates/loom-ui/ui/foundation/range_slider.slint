@@ -17,6 +17,10 @@ export component RangeSlider inherits Rectangle {
     // visible window [value, value + fraction * range] exactly (#84).
     in property <float> thumb-fraction: 1.0;
     callback changed(float);
+    // Bracket one pointer drag, so a host can record it as a single undo step.
+    callback drag-started;
+    callback drag-ended;
+    property <bool> dragging: false;
     height: Theme.tokens.metrics.control-height;
     min-width: 120px;
     background: transparent;
@@ -62,8 +66,13 @@ export component RangeSlider inherits Rectangle {
         pointer-event(event) => {
             if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
                 focus.focus();
+                root.dragging = true;
+                root.drag-started();
                 root.grab-offset = clamp(self.mouse-x - thumb.x, 0px, root.thumb-width);
                 root.value = root.minimum + clamp((self.mouse-x - root.grab-offset) / max(1px, root.width - root.thumb-width), 0.0, 1.0) * (root.maximum - root.minimum); root.changed(root.value);
+            } else if (root.dragging && ((event.button == PointerEventButton.left && event.kind == PointerEventKind.up) || event.kind == PointerEventKind.cancel)) {
+                root.dragging = false;
+                root.drag-ended();
             }
         }
         moved => {

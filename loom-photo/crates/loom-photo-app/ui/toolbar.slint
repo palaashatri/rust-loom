@@ -140,13 +140,6 @@ export component PhotoActionToolbar inherits LoomToolbar {
             clicked => { root.redo(); }
         }
         LoomIconButton {
-            icon: "layers";
-            label: "Toggle Layers Sidebar";
-            tooltip: "Toggle Layers Sidebar";
-            selected: root.layers-visible;
-            clicked => { root.toggle-layers(); }
-        }
-        LoomIconButton {
             icon: "eye";
             label: "Before / After Compare (\\)";
             tooltip: "Before / After Compare (\\)";

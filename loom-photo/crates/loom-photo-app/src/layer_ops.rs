@@ -369,6 +369,7 @@ pub(crate) fn render_layer_thumbnail(
     image: Option<&RgbaImage>,
     doc_w: u32,
     doc_h: u32,
+    dark_theme: bool,
 ) -> Image {
     const TW: u32 = 36;
     const TH: u32 = 28;
@@ -441,11 +442,15 @@ pub(crate) fn render_layer_thumbnail(
         };
         for ty in 0..TH {
             for tx in 0..TW {
-                let bg = [42, 46, 54, 255];
+                let (bg, edge) = if dark_theme {
+                    ([42, 46, 54, 255], [70, 76, 88, 255])
+                } else {
+                    ([233, 233, 238, 255], [208, 208, 216, 255])
+                };
                 let border = tx == 0 || ty == 0 || tx == TW - 1 || ty == TH - 1;
                 let center_dot = (tx as i32 - 18).abs() <= 5 && (ty as i32 - 14).abs() <= 5;
                 let c = if border {
-                    [70, 76, 88, 255]
+                    edge
                 } else if center_dot {
                     accent
                 } else {
