@@ -317,3 +317,23 @@ fn form_view_blocks_commands_and_closes_when_the_workbook_is_replaced() {
     crate::open_operations::begin_new_workbook(&app, &state, &menu);
     assert!(!form.get_open());
 }
+
+#[test]
+fn form_view_keeps_a_newer_cell_and_closing_finishes_the_record() {
+    let (app, state, _menu) = test_app_and_state();
+    let a2 = CellRef { row: 1, col: 0 };
+    let form = app.global::<crate::FormViewState>();
+    dispatch_command(&app, "data.form_view");
+    // The cell changes under the form, as a Save committing a draft does.
+    state.current.borrow_mut().set_raw(a2, "Bea");
+    form.invoke_done();
+    assert_eq!(state.current.borrow().raw(a2), Some("Bea"));
+
+    dispatch_command(&app, "data.form_view");
+    form.invoke_edit(0, "Cy".into());
+    crate::close_operations::wire_window_close_handler(&app, &state);
+    app.window()
+        .dispatch_event(slint::platform::WindowEvent::CloseRequested);
+    assert!(!form.get_open());
+    assert_eq!(state.current.borrow().raw(a2), Some("Cy"));
+}

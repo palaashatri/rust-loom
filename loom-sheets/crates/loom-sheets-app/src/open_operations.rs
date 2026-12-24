@@ -279,6 +279,8 @@ pub(crate) struct OpenOperations {
     coordinator: OpenOperationCoordinator,
     completions: OpenCompletionQueue,
     pending_candidate: Option<OpenFileCompletion>,
+    /// Loaded while Form View was open; delivered once it closes.
+    deferred: Vec<OpenFileCompletion>,
     native_write_epoch: u64,
 }
 
@@ -430,8 +432,10 @@ impl OpenOperations {
         self.pending_candidate = None;
     }
 
-    fn drain(&self) -> Vec<OpenFileCompletion> {
-        std::iter::from_fn(|| self.completions.try_receive()).collect()
+    fn drain(&mut self) -> Vec<OpenFileCompletion> {
+        let mut completions = std::mem::take(&mut self.deferred);
+        completions.extend(std::iter::from_fn(|| self.completions.try_receive()));
+        completions
     }
 
     fn hold_candidate(&mut self, completion: OpenFileCompletion) {
@@ -713,13 +717,20 @@ pub(super) fn process_completions(
     state: &GuiState,
     menu_service: &Arc<loom_desktop::NativeMenuBar>,
 ) -> usize {
-    // A finished Open waits for Form View to close: Done then makes the form's
-    // record part of the workbook, so the Save/Discard question covers it.
-    if state.save_operations.borrow().is_active() || app.global::<crate::FormViewState>().get_open()
-    {
+    if state.save_operations.borrow().is_active() {
         return 0;
     }
-    let completions = state.open_operations.borrow().drain();
+    let mut completions = state.open_operations.borrow_mut().drain();
+    // A loaded workbook waits for Form View to close: Done then makes the
+    // form's record part of this one, so the Save/Discard question covers it.
+    // A failure replaces nothing and is reported at once.
+    if app.global::<crate::FormViewState>().get_open() {
+        let (waiting, failed) = completions
+            .into_iter()
+            .partition(|completion| completion.result.is_ok());
+        state.open_operations.borrow_mut().deferred = waiting;
+        completions = failed;
+    }
     let count = completions.len();
     for completion in completions {
         handle_completion(app, state, menu_service, completion);
