@@ -5,6 +5,8 @@ import { Theme } from "theme.slint";
 export struct FormField {
     label: string,
     value: string,
+    // What the field read, so saving writes only what was typed in the form.
+    shown: string,
 }
 
 // One table record shown as a form. The model holds the drafts; `record` is the
