@@ -152,7 +152,7 @@ fn load(path: &Path, video: bool) -> Result<(MediaAsset, ImageAsset), String> {
 
 /// The Media popover: `audio` and `video` put a clip on the slide,
 /// `soundtrack` and `remove-soundtrack` set the show's background audio.
-pub(crate) fn media_action(app: &PresentApp, state: &GuiState, kind: &str) {
+pub(crate) fn media_action(app: &PresentApp, state: &std::rc::Rc<GuiState>, kind: &str) {
     if kind == "remove-soundtrack" {
         state.session.borrow_mut().set_soundtrack(None);
         refresh(app, state);
@@ -183,10 +183,69 @@ pub(crate) fn media_action(app: &PresentApp, state: &GuiState, kind: &str) {
         Ok(None) => return set_status(app, "Insert media cancelled"),
         Err(error) => return set_failure_status(app, format!("Media dialog failed: {error}")),
     };
-    let inserted = load(&path, video).and_then(|(media, image)| {
+    add_in_background(app, state, path, video, kind == "soundtrack");
+}
+
+/// Reads the file and renders its poster off the UI thread, then adds it to the
+/// deck, unless another slide or deck is on screen by then.
+fn add_in_background(
+    app: &PresentApp,
+    state: &std::rc::Rc<GuiState>,
+    path: PathBuf,
+    video: bool,
+    soundtrack: bool,
+) {
+    if LOAD.with(Timer::running) {
+        return set_status(app, "Still reading the previous file");
+    }
+    let target = on_screen(&state.session.borrow().document);
+    let (send, loaded) = std::sync::mpsc::channel();
+    let mut worker = Some(std::thread::spawn(move || {
+        let _ = send.send(load(&path, video));
+    }));
+    set_status(app, "Reading the media file...");
+    let weak = slint::ComponentHandle::as_weak(app);
+    let state = state.clone();
+    LOAD.with(|timer| {
+        timer.start(TimerMode::Repeated, Duration::from_millis(30), move || {
+            let result = match loaded.try_recv() {
+                Ok(result) => result,
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => Err("the file could not be read".into()),
+            };
+            LOAD.with(Timer::stop);
+            // Its temporary folder is gone once the thread has ended.
+            if let Some(worker) = worker.take() {
+                let _ = worker.join();
+            }
+            if let Some(app) = weak.upgrade() {
+                add_loaded(&app, &state, &target, soundtrack, result);
+            }
+        });
+    });
+}
+
+/// The deck and slide a picked file is meant for.
+fn on_screen(document: &PresentationDocument) -> (String, String) {
+    let slide = document.active_slide().map_or("", |s| s.id.as_str());
+    (document.id.clone(), slide.to_string())
+}
+
+fn add_loaded(
+    app: &PresentApp,
+    state: &GuiState,
+    target: &(String, String),
+    soundtrack: bool,
+    loaded: Result<(MediaAsset, ImageAsset), String>,
+) {
+    let inserted = loaded.and_then(|(media, image)| {
         let name = media.name.clone();
         let mut session = state.session.borrow_mut();
-        if kind == "soundtrack" {
+        let (deck, slide) = on_screen(&session.document);
+        if deck != target.0 || (!soundtrack && slide != target.1) {
+            return Err(format!("the slide changed while '{name}' was being read"));
+        }
+        if soundtrack {
             session.set_soundtrack(Some(media));
             Ok(format!("{name} now plays through the slideshow"))
         } else {
@@ -378,6 +437,7 @@ thread_local! {
     /// The microphone for the show that is about to start.
     static RECORD_NEXT: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
     static TIMER: Timer = Timer::default();
+    static LOAD: Timer = Timer::default();
 }
 
 /// Plays the slide on screen and, when recording, starts its take. Returns the
@@ -767,6 +827,14 @@ mod tests {
         let error = start_slide(&mut show, &session.document).unwrap_err();
         assert!(error.contains("ffplay"), "{error}");
         assert!(show.recorder.is_some());
+    }
+
+    #[test]
+    fn a_picked_file_is_not_added_once_another_slide_is_on_screen() {
+        let mut document = PresentationDocument::new("d", "D");
+        let target = on_screen(&document);
+        document.id = "other".into();
+        assert_ne!(on_screen(&document), target);
     }
 
     #[test]
