@@ -73,17 +73,19 @@ fn show_record(app: &SheetsApp, state: &GuiState, record: u32) {
     form.set_total(table(&sheet).map_or(0, |(_, _, total)| total as i32));
     form.set_record(record as i32);
     form.set_message(Default::default());
+    form.set_recovery_paused(false);
     form.set_fields(ModelRc::new(VecModel::from(fields)));
 }
 
 /// Writes the shown drafts as one undo step. False leaves the form where it is.
 fn save(app: &SheetsApp, state: &Rc<GuiState>, menu_service: &Arc<NativeMenuBar>) -> bool {
+    let form = app.global::<FormViewState>();
     if crate::close_operations::reject_admission(app, state)
         || crate::mutation_guard::refused(app, state)
     {
+        form.set_recovery_paused(app.get_recovery_paused());
         return false;
     }
-    let form = app.global::<FormViewState>();
     // An untouched field keeps the cell as it is now: a Save made while the
     // form is open may have changed it.
     let drafts: Vec<Option<String>> = form
@@ -101,6 +103,8 @@ fn save(app: &SheetsApp, state: &Rc<GuiState>, menu_service: &Arc<NativeMenuBar>
             .err()?;
         Some(format!("{}: {problem}", cell.to_a1()))
     });
+    // A rule may read cells this same record changes, such as a list's source.
+    let invalid = invalid.or_else(|| broken_after(&state.current.borrow(), &changes));
     if let Some(message) = invalid {
         form.set_message(message.into());
         return false;
@@ -116,6 +120,20 @@ fn save(app: &SheetsApp, state: &Rc<GuiState>, menu_service: &Arc<NativeMenuBar>
     true
 }
 
+/// The first rule the record would break once all of it is written.
+fn broken_after(sheet: &Sheet, changes: &[(CellRef, String)]) -> Option<String> {
+    let mut after = sheet.clone();
+    let (mut undo, mut redo) = (Vec::new(), Vec::new());
+    for (cell, draft) in changes {
+        crate::commit_formula_edit(&mut after, &mut undo, &mut redo, *cell, draft);
+    }
+    let values = loom_sheets_core::evaluate(&after);
+    changes.iter().find_map(|(cell, draft)| {
+        let problem = after.validate_cell_input(*cell, draft, &values).err()?;
+        Some(format!("{}: {problem}", cell.to_a1()))
+    })
+}
+
 pub(super) fn wire(app: &SheetsApp, state: &Rc<GuiState>, menu_service: &Arc<NativeMenuBar>) {
     let form = app.global::<FormViewState>();
     let (weak, shared) = (app.as_weak(), Rc::clone(state));
@@ -127,6 +145,13 @@ pub(super) fn wire(app: &SheetsApp, state: &Rc<GuiState>, menu_service: &Arc<Nat
         }
         show_record(&app, &shared, 0);
         app.global::<FormViewState>().set_open(true);
+    });
+    let weak = app.as_weak();
+    form.on_retry_recovery(move || {
+        let Some(app) = weak.upgrade() else { return };
+        app.invoke_retry_recovery();
+        app.global::<FormViewState>()
+            .set_recovery_paused(app.get_recovery_paused());
     });
     let weak = app.as_weak();
     form.on_edit(move |index, value| {

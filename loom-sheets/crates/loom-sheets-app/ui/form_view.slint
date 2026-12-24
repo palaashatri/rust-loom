@@ -16,6 +16,8 @@ export global FormViewState {
     in-out property <int> record: 0;
     in-out property <int> total: 0;
     in-out property <string> message: "";
+    // A save was refused because recovery is paused; offer the retry here.
+    in-out property <bool> recovery-paused: false;
     in-out property <[FormField]> fields: [];
 
     callback show();
@@ -24,6 +26,7 @@ export global FormViewState {
     callback next();
     callback add();
     callback done();
+    callback retry-recovery();
 }
 
 export component FormViewModal inherits Rectangle {
@@ -79,6 +82,10 @@ export component FormViewModal inherits Rectangle {
                     text: FormViewState.message;
                     color: Theme.palette().danger;
                     wrap: word-wrap;
+                }
+                if FormViewState.recovery-paused : LoomButton {
+                    label: "Retry recovery";
+                    clicked => { FormViewState.retry-recovery(); }
                 }
                 HorizontalLayout {
                     spacing: Theme.tokens.space.sm;
