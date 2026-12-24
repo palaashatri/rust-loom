@@ -73,10 +73,7 @@ pub(crate) fn startup_documents_with_prepared_docx(
             .map(crate::template_document)
             .unwrap_or_else(crate::blank_startup_document),
         Some(path) => {
-            if path
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("docx"))
-            {
+            if crate::save_flow::is_word_path(&path) {
                 let prepared = prepare_docx_import(&path)?;
                 let fresh = if prepared.warnings.is_empty() {
                     prepared.document.clone()

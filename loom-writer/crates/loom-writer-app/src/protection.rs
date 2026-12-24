@@ -119,10 +119,7 @@ fn open_with(
 ) -> Result<(), String> {
     let bytes = std::fs::read(path).map_err(|error| format!("read {}: {error}", path.display()))?;
     let package = protect::decrypt(&bytes, password).map_err(|error| error.to_string())?;
-    if path
-        .extension()
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("docx"))
-    {
+    if crate::save_flow::is_word_path(path) {
         let mut prepared = docx_actions::prepare_docx_bytes(path, &package)?;
         prepared.password = Some(password.to_owned());
         docx_actions::open_prepared_docx_import(app, state, prepared, menu_service, false);

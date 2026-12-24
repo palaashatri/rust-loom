@@ -41,7 +41,7 @@ pub(super) fn load_file(path: &Path) -> Result<WriterDocument, String> {
     if loom_package::protect::is_encrypted(&bytes) {
         return Err(format!("{} is password protected", path.display()));
     }
-    if has_extension(path, "docx") {
+    if is_word_path(path) {
         loom_writer_core::import_docx(&bytes)
             .map_err(|error| format!("import docx {}: {error}", path.display()))
     } else {
@@ -59,8 +59,8 @@ pub(super) fn save_file(path: &Path, document: &WriterDocument) -> Result<(), St
 }
 
 pub(super) fn writer_open_request(state: &GuiState) -> OpenFileRequest {
-    let docx_filter = FileFilter::new("Word document (.docx)", ["docx"])
-        .expect("the built-in DOCX extension is valid");
+    let docx_filter = FileFilter::new("Word document (.docx, .docm)", ["docx", "docm"])
+        .expect("the built-in Word extensions are valid");
     OpenFileRequest {
         title: "Open Writer Document".into(),
         initial_directory: crate::initial_directory(state.save_path.borrow().as_deref()),
@@ -574,6 +574,12 @@ fn save_format(path: &Path) -> Option<SaveFormat> {
     }
 }
 
+/// Word packages Writer can read. A `.docm` opens without its macros (the
+/// import warns) and is only ever saved under another extension.
+pub(crate) fn is_word_path(path: &Path) -> bool {
+    has_extension(path, "docx") || has_extension(path, "docm")
+}
+
 fn has_extension(path: &Path, expected: &str) -> bool {
     path.extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case(expected))
@@ -602,6 +608,25 @@ mod tests {
     };
     use std::path::Path;
     use std::sync::Arc;
+
+    #[test]
+    fn docm_opens_like_docx_and_is_never_written_back() {
+        let path = std::env::temp_dir().join(format!("loom-docm-{}.docm", std::process::id()));
+        let mut document = WriterDocument::new("docm", "Macros");
+        document
+            .blocks
+            .push(RichBlock::new(1, "paragraph", "body text"));
+        let export = loom_writer_core::export_docx(&document).expect("export");
+        std::fs::write(&path, export.bytes).expect("write");
+        let loaded = super::load_file(&path);
+        std::fs::remove_file(&path).expect("remove");
+        let loaded = loaded.expect("open a .docm");
+        assert!(loaded
+            .blocks
+            .iter()
+            .any(|block| block.text.as_str() == "body text"));
+        assert!(normalize_save_path(&path).is_err());
+    }
 
     #[test]
     fn extension_resolution_rejects_conflicting_or_unsupported_suffixes() {
