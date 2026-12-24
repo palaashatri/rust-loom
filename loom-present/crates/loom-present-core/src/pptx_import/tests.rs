@@ -310,8 +310,7 @@ fn roundtrip_line_decorations_fld_and_aspect_ratio() {
     assert_eq!(joined, "A 1 B");
 
     // Malformed <a:fld> with inverted tags reaches parse_shape_runs and does not panic
-    let malformed_fld =
-        "<p:sp><p:txBody><a:p><a:fld></a:t><a:t>X</a:fld></a:p></p:txBody></p:sp>";
+    let malformed_fld = "<p:sp><p:txBody><a:p><a:fld></a:t><a:t>X</a:fld></a:p></p:txBody></p:sp>";
     assert!(parse_shape_runs(malformed_fld).is_empty());
 
     // Line stroke color survives export/import
