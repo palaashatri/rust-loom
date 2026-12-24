@@ -200,6 +200,12 @@ pub(super) fn parse_number_format(code: Option<&str>) -> ParsedNumberFormat {
     if has_fraction_slash {
         return ParsedNumberFormat::lossy(NumberFormat::Number, decimals);
     }
+    // The prefix form this app writes reads back as it was.
+    for format in [NumberFormat::CurrencyEuro, NumberFormat::CurrencyPound] {
+        if body.starts_with(format.currency_symbol()) {
+            return ParsedNumberFormat::exact(format, decimals);
+        }
+    }
     let foreign_symbol = pattern
         .currency_symbols
         .iter()
@@ -221,6 +227,17 @@ mod tests {
     fn parsed(code: &str) -> (NumberFormat, Option<u8>, bool) {
         let result = parse_number_format(Some(code));
         (result.format, result.decimals, result.lossy)
+    }
+
+    #[test]
+    fn exported_euro_and_pound_codes_read_back() {
+        for (code, format) in [
+            ("€#,##0.00", NumberFormat::CurrencyEuro),
+            ("£#,##0", NumberFormat::CurrencyPound),
+        ] {
+            let (read, _, lossy) = parsed(code);
+            assert_eq!((read, lossy), (format, false), "{code}");
+        }
     }
 
     #[test]

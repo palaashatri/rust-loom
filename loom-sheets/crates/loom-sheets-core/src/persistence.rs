@@ -314,6 +314,8 @@ fn number_format_as_str(format: NumberFormat) -> &'static str {
     match format {
         NumberFormat::General => "general",
         NumberFormat::Currency => "currency",
+        NumberFormat::CurrencyEuro => "currency-eur",
+        NumberFormat::CurrencyPound => "currency-gbp",
         NumberFormat::Percentage => "percentage",
         NumberFormat::Number => "number",
         NumberFormat::Scientific => "scientific",
@@ -585,6 +587,8 @@ fn parse_number_format(raw: Option<&str>) -> Result<NumberFormat, String> {
     match raw.unwrap_or("general") {
         "general" => Ok(NumberFormat::General),
         "currency" => Ok(NumberFormat::Currency),
+        "currency-eur" => Ok(NumberFormat::CurrencyEuro),
+        "currency-gbp" => Ok(NumberFormat::CurrencyPound),
         "percentage" => Ok(NumberFormat::Percentage),
         "number" => Ok(NumberFormat::Number),
         "scientific" => Ok(NumberFormat::Scientific),
