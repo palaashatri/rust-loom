@@ -16,6 +16,13 @@ pub(crate) fn dispatch_command(app: &SheetsApp, id: &str) -> bool {
     if app.get_xlsx_import_warning_open() {
         return false;
     }
+    // Form view holds a record index into this sheet: a command that sorts,
+    // switches or replaces it would save the drafts somewhere else.
+    if app.global::<crate::FormViewState>().get_open()
+        && !matches!(id, "app.quit" | "loom sheets.quit")
+    {
+        return false;
+    }
 
     match id {
         "app.quit" | "loom sheets.quit" => app
