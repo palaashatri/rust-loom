@@ -589,7 +589,7 @@ fn render_headless(args: &Args, output: &str) -> Result<(), String> {
     macos_chrome::apply_ui_font(&app, true);
     apply_theme(&app, &args.theme);
     configure_responsive_layout(&app, args.size);
-    let session = PhotoSession::new(initial_canvas(args)?);
+    let session = PhotoSession::new(initial_canvas(args)?.0);
     if let Some(tab) = args.tab.as_deref() {
         let idx = match tab.trim().to_ascii_lowercase().as_str() {
             "layers" => 1,
@@ -1370,7 +1370,10 @@ fn main() -> Result<(), String> {
     let mut open_error: Option<String> = None;
     let initial = if args.open.is_some() {
         match initial_canvas(&args) {
-            Ok(canvas) => canvas,
+            Ok((canvas, notice)) => {
+                open_error = notice;
+                canvas
+            }
             Err(error) => {
                 // Keep the window open with an actionable message instead of
                 // exiting before any window appears (issue #106).

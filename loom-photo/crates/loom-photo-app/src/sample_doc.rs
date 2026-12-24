@@ -163,7 +163,8 @@ pub(crate) fn load_project(path: &Path) -> Result<PhotoCanvas, String> {
     })
 }
 
-pub(crate) fn load_raster_canvas(path: &Path) -> Result<PhotoCanvas, String> {
+/// The canvas plus anything the user has to be told about how it was imported.
+pub(crate) fn load_raster_canvas(path: &Path) -> Result<(PhotoCanvas, Option<String>), String> {
     let bytes = std::fs::read(path)
         .map_err(|error| format!("failed to read image '{}': {error}", path.display()))?;
     let name = path
@@ -178,7 +179,11 @@ pub(crate) fn load_raster_canvas(path: &Path) -> Result<PhotoCanvas, String> {
         bytes.starts_with(b"8BPS") || extension.is_some_and(|ext| ext.eq_ignore_ascii_case("psd"));
     if is_psd {
         let import = loom_photo_core::psd::import_psd_named(&bytes, Some(name))?;
-        return Ok(import.canvas);
+        let notice = import
+            .warnings
+            .into_iter()
+            .find(|w| w == loom_photo_core::psd::FLATTENED_WARNING);
+        return Ok((import.canvas, notice));
     }
     let image = loom_photo_core::dng::decode_raster_any(&bytes, extension)?;
     let digest = image.pixel_digest();
@@ -189,15 +194,15 @@ pub(crate) fn load_raster_canvas(path: &Path) -> Result<PhotoCanvas, String> {
     document.layers[0].source_digest = Some(digest);
     let mut canvas = PhotoCanvas::new(document)?;
     canvas.set_layer_image(&layer_id, image)?;
-    Ok(canvas)
+    Ok((canvas, None))
 }
 
-pub(crate) fn initial_canvas(args: &Args) -> Result<PhotoCanvas, String> {
+pub(crate) fn initial_canvas(args: &Args) -> Result<(PhotoCanvas, Option<String>), String> {
     match args.open.as_deref() {
         Some(path) => {
             let path = Path::new(path);
             if super::is_native_project(path) {
-                load_project(path)
+                load_project(path).map(|canvas| (canvas, None))
             } else {
                 // A raster handed over at launch (file manager "Open With",
                 // dock drop, `--open photo.png`) goes through the same image
@@ -205,6 +210,6 @@ pub(crate) fn initial_canvas(args: &Args) -> Result<PhotoCanvas, String> {
                 load_raster_canvas(path)
             }
         }
-        None => sample_canvas(),
+        None => sample_canvas().map(|canvas| (canvas, None)),
     }
 }
