@@ -1,0 +1,43 @@
+   Compiling loom-encode-app v0.1.0 (C:\Users\<user>\code\rust-loom\loom-encode\crates\loom-encode-app)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 26.87s
+     Running unittests src\main.rs (target\debug\build\loom-encode-app/4d3c7f009ab74318\out\loom_encode-4d3c7f009ab74318.exe)
+
+running 35 tests
+test history::tests::selection_drift_after_edit_is_restored_by_redo ... ok
+test history::tests::insert_and_remove_record_single_job_deltas ... ok
+test history::tests::single_job_update_stores_only_the_changed_job ... ok
+test history::tests::meta_only_checkpoint_roundtrips_selection_and_name ... ok
+test history::tests::length_jump_falls_back_to_replace_and_roundtrips ... ok
+test history::tests::empty_stacks_and_redo_clearing_match_clone_history ... ok
+test main_tests::tests::dialog_requests_omit_empty_parent_for_bare_filenames ... ok
+test main_tests::tests::drop_targets_expose_default_accessible_chooser_actions ... ok
+test history::tests::cap_evicts_oldest_entries ... ok
+test main_tests::tests::dropped_file_uri_preserves_root_and_decodes_escapes ... ok
+test history::tests::multi_job_update_and_swap_roundtrip_exactly ... ok
+test main_tests::tests::queue_reorder_controls_have_a_non_clipping_hit_target ... ok
+test main_tests::tests::loom_ffmpeg_override_only_honors_nonempty_values ... ok
+test history::tests::move_records_indices_only_and_restores_meta ... ok
+test main_tests::tests::responsive_policy_transition_probes_are_exact ... ok
+test main_tests::tests::unavailable_backend_guidance_matches_recovery_actions ... ok
+test main_tests::tests::undo_after_save_point_marks_dirty_and_redo_cleans ... ok
+test main_tests::tests::new_queue_creates_untitled_clean_state ... ok
+test main_tests::tests::responsive_layout_switches_at_the_compact_breakpoint ... ok
+test main_tests::tests::cancelled_open_leaves_current_queue_untouched ... ok
+test main_tests::tests::dirty_state_tracks_queue_edits_until_saved ... ok
+test main_tests::wave_e_tests::encode_help_menu_is_enabled_and_projected_into_local_menu ... ok
+test main_tests::tests::undo_restores_pre_edit_meta_and_redo_restores_selection_drift ... ok
+test main_tests::wave_e_tests::encode_help_dispatch_opens_shortcuts_palette_and_about_dialog ... ok
+test main_tests::wave_e_tests::encode_inspector_tabs_fit_and_switch_at_1280_and_900 ... ok
+test main_tests::tests::open_queue_with_dialog_loads_path_and_updates_state ... ok
+test main_tests::tests::noop_edits_do_not_checkpoint ... ok
+test main_tests::tests::add_move_remove_callbacks_keep_selection_and_undo_coherent ... ok
+test main_tests::tests::save_as_prompts_dialog_and_updates_path ... ok
+test main_tests::tests::undo_redo_chain_restores_exact_queues_and_new_edit_clears_redo ... ok
+test main_tests::tests::invalid_backend_selection_preserves_queue_and_reports_error ... ok
+test main_tests::tests::queue_configuration_callbacks_update_typed_fields_and_history ... ok
+test main_tests::tests::save_untitled_prompts_dialog_and_writes_file ... ok
+test main_tests::tests::generated_media_encodes_through_start_queue_and_missing_input_fails_cleanly ... ok
+test main_tests::tests::history_cap_evicts_oldest_entries ... ok
+
+test result: ok. 35 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.65s
+
