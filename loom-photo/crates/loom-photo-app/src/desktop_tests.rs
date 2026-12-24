@@ -141,7 +141,7 @@ fn imported_raster_canvas_preserves_payload_identity_through_reopen() {
         std::env::temp_dir().join(format!("loom-photo-import-test-{}.png", std::process::id()));
     let source = sample_raster_payload().expect("sample payload");
     std::fs::write(&path, source).expect("write sample payload");
-    let canvas = load_raster_canvas(&path).expect("decode imported raster");
+    let (canvas, _) = load_raster_canvas(&path).expect("decode imported raster");
     let layer = canvas.document.active_layer().expect("imported layer");
     assert!(layer.id.starts_with("layer-imported-"));
     assert_eq!(
@@ -1069,7 +1069,7 @@ mod wave_e_tests {
         ));
         let img = loom_photo_core::RgbaImage::transparent(2, 2).unwrap();
         std::fs::write(&png_path, loom_photo_core::encode_png(&img).unwrap()).unwrap();
-        let canvas = crate::sample_doc::load_raster_canvas(&png_path).unwrap();
+        let (canvas, _) = crate::sample_doc::load_raster_canvas(&png_path).unwrap();
         let _ = std::fs::remove_file(&png_path);
         assert_eq!(canvas.document.dpi, 72);
     }

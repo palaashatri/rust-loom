@@ -986,6 +986,10 @@ fn build_mask(
     })
 }
 
+/// Import warning for a file whose layers did not fit in memory.
+pub const FLATTENED_WARNING: &str = "Layers were flattened into one to fit in memory; \
+check the picture, the original file is unchanged";
+
 /// Imports a PSD as a multi-layer [`PhotoCanvas`], embedding each layer
 /// rectangle into a document-sized transparent image (the core canvas model
 /// stores document-sized layer payloads and masks).
@@ -1000,13 +1004,21 @@ fn canvas_from_decoded(
     let mut warnings = std::mem::take(&mut decoded.warnings);
     // shortcut: every canvas layer is document-sized, so bound the total;
     // lift it when the core stores layer-bounded buffers.
-    let mut total = 0u64;
+    let (mut total, mut over_budget) = (0u64, None);
     for layer in decoded.layers.iter().filter(|l| !l.is_group_divider) {
         if layer.image.is_some() {
             let per_pixel = if layer.mask.is_some() { 5 } else { 4 };
             let pixels = u64::from(decoded.width) * u64::from(decoded.height);
-            charge(&mut total, per_pixel * pixels)?;
+            over_budget = over_budget.or(charge(&mut total, per_pixel * pixels).err());
         }
+    }
+    if let Some(error) = over_budget {
+        // Refuse only when there is nothing flattened to fall back on.
+        if decoded.merged.is_none() {
+            return Err(error);
+        }
+        warnings.push(FLATTENED_WARNING.into());
+        decoded.layers.clear();
     }
     let name = name_hint
         .map(str::trim)
@@ -1466,6 +1478,20 @@ mod tests {
         assert_eq!(decode_psd(&bytes).unwrap().layers.len(), 6);
         let err = import_psd(&bytes).unwrap_err();
         assert!(err.contains("memory"), "{err}");
+    }
+
+    #[test]
+    fn too_many_layers_fall_back_to_the_merged_image() {
+        // 135 one-pixel layers on 2000x2000 need just over 2 GiB as canvas layers.
+        let layers: Vec<_> = (0..135).map(|_| hollow_layer((0, 0, 1, 1), &[])).collect();
+        let planes = [10, 20, 30].map(|v| solid_plane(2000, 2000, v)).to_vec();
+        let bytes = build_psd(2000, 2000, &layers, Some(([0; 4], 0)), Some(planes));
+        let import = import_psd(&bytes).unwrap();
+        assert!(import.warnings.iter().any(|w| w == FLATTENED_WARNING));
+        let layers = &import.canvas.document.layers;
+        assert_eq!(layers.len(), 1);
+        let image = import.canvas.layer_image(&layers[0].id).unwrap();
+        assert_eq!(image.pixel(1999, 1999), Some([10, 20, 30, 255]));
     }
 
     #[test]
