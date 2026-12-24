@@ -927,5 +927,11 @@ fn a_finished_open_waits_for_form_view_and_keeps_its_record() {
         );
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
+    // An error completion drains too, so check that the file arrived.
+    assert!(!state.open_operations.borrow().is_current(operation));
+    assert_eq!(
+        state.current.borrow().raw(CellRef { row: 0, col: 0 }),
+        Some("loaded")
+    );
     std::fs::remove_file(&path).ok();
 }
