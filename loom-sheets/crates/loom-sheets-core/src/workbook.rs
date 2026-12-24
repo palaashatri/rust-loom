@@ -9,6 +9,7 @@
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use crate::cycles::cycle_members;
 use crate::{
     collect_dep_targets, eval_context, eval_expr, parse_formula, parse_literal, CalcError, CellRef,
     Expr, Sheet, Value,
@@ -181,6 +182,13 @@ pub fn evaluate_workbook(sheets: &[Sheet]) -> Vec<HashMap<CellRef, Value>> {
             let mut evaluated: HashSet<Node> = HashSet::new();
             let mut visiting: HashSet<Node> = HashSet::new();
             let mut stack: Vec<Frame> = pending.iter().rev().cloned().map(Frame::Expand).collect();
+            // Every formula of a cycle is circular, IFERROR inside it included.
+            for node in cycle_members(&deps) {
+                if rerun.contains(&node) {
+                    results[node.0].insert(node.1, Value::Error(CalcError::Circular));
+                    evaluated.insert(node);
+                }
+            }
             while let Some(frame) = stack.pop() {
                 match frame {
                     Frame::Expand(node) => {

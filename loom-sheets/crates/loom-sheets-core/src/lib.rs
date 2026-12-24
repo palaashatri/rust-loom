@@ -20,6 +20,7 @@ pub mod banded;
 pub mod categories;
 pub mod cell_controls;
 pub mod conditional_format;
+mod cycles;
 pub mod data_tools;
 pub mod dates;
 mod eval;
