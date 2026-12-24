@@ -337,3 +337,36 @@ fn form_view_keeps_a_newer_cell_and_closing_finishes_the_record() {
     assert!(!form.get_open());
     assert_eq!(state.current.borrow().raw(a2), Some("Cy"));
 }
+
+#[test]
+fn form_view_refuses_a_record_that_breaks_its_own_list_rule() {
+    let (app, state, _menu) = test_app_and_state();
+    {
+        let mut sheet = state.current.borrow_mut();
+        // A2 must be one of the values in B2:B4; B2 currently offers it.
+        sheet.set_str("B2", "Alpha");
+        let list = loom_sheets_core::CellRange::new(
+            CellRef { row: 1, col: 1 },
+            CellRef { row: 3, col: 1 },
+        );
+        let rule = loom_sheets_core::DataValidationRule::new(
+            loom_sheets_core::ValidationCriteria::RangeList(list),
+            "not in the list",
+        );
+        let a2 = CellRef { row: 1, col: 0 };
+        sheet.set_validation(loom_sheets_core::CellRange::new(a2, a2), rule);
+    }
+    let form = app.global::<crate::FormViewState>();
+    dispatch_command(&app, "data.form_view");
+    form.invoke_edit(0, "Beta".into());
+    form.invoke_edit(1, "Gamma".into());
+    form.invoke_done();
+    assert!(
+        form.get_open(),
+        "Beta is no longer listed after this record"
+    );
+    assert_eq!(
+        state.current.borrow().raw(CellRef { row: 1, col: 0 }),
+        Some("Alpha")
+    );
+}
