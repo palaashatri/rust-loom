@@ -15,6 +15,7 @@ use crate::{
     Expr, Sheet, Value,
 };
 
+mod foreign_offset;
 pub(crate) mod indirect_rewrite;
 
 /// A node in the combined workbook dependency graph.
@@ -69,7 +70,7 @@ pub fn evaluate_workbook(sheets: &[Sheet]) -> Vec<HashMap<CellRef, Value>> {
                 // dependency edges and foreign overlay understand (#127).
                 formula.root =
                     indirect_rewrite::rewrite_literal_indirect(&formula.root, &names, index);
-                formula.root = fold_foreign_offsets(&formula.root);
+                formula.root = foreign_offset::fold(&formula.root);
                 let edges =
                     workbook_dep_edges(sheets, &names, index, &formula.root, &mut range_cache);
                 deps.insert((index, cell), edges);
@@ -438,6 +439,19 @@ pub(crate) fn eval_workbook_node(
     track_reads: bool,
 ) -> (Value, Option<HashMap<Node, Value>>) {
     let seen = track_reads.then(|| RefCell::new(HashMap::<Node, Value>::new()));
+    // An `OFFSET` over another sheet with computed arguments names its range
+    // only now; the reads made finding it trigger a rerun like any other.
+    let resolved = foreign_offset::is_used(root).then(|| {
+        foreign_offset::resolve(root, &|arg| {
+            let (value, reads) =
+                eval_workbook_node(sheets, names, results, index, arg, track_reads);
+            if let (Some(seen), Some(reads)) = (&seen, reads) {
+                seen.borrow_mut().extend(reads);
+            }
+            value
+        })
+    });
+    let root = resolved.as_ref().unwrap_or(root);
     let mut range_blocks: Vec<(String, CellRef, CellRef)> = Vec::new();
     let mut single_cells: Vec<(String, CellRef)> = Vec::new();
     collect_foreign_nodes(root, &mut range_blocks, &mut single_cells);
@@ -888,36 +902,6 @@ fn foreign_range_occupied(
     occupied
 }
 
-/// `OFFSET` over another sheet becomes the range it names, so the foreign
-/// overlay reads the right cells. Offsets that are not literals stay `#REF!`.
-fn fold_foreign_offsets(root: &Expr) -> Expr {
-    substitute_foreign(root, &|expr| {
-        let Expr::Func { name, args } = expr else {
-            return None;
-        };
-        let (sheet, base) = match (name.as_str(), args.first()?) {
-            ("OFFSET", Expr::SheetCell { sheet, cell }) => (sheet, Expr::Cell(*cell)),
-            ("OFFSET", Expr::SheetRange { sheet, start, end }) => (
-                sheet,
-                Expr::Range {
-                    start: *start,
-                    end: *end,
-                },
-            ),
-            _ => return None,
-        };
-        let mut local = args.clone();
-        local[0] = base;
-        let (start, end) = crate::eval::static_offset_range(&local)?;
-        let sheet = sheet.clone();
-        Some(if start == end {
-            Expr::SheetCell { sheet, cell: start }
-        } else {
-            Expr::SheetRange { sheet, start, end }
-        })
-    })
-}
-
 /// Replace one foreign range node with a synthetic local range.
 fn substitute_range(
     root: &Expr,
@@ -1188,6 +1172,27 @@ mod tests {
         let via_workbook = evaluate_workbook(std::slice::from_ref(&sheet));
         assert_eq!(via_workbook.len(), 1);
         assert_eq!(via_workbook[0], direct);
+    }
+
+    #[test]
+    fn offset_over_another_sheet_takes_computed_arguments() {
+        let mut main = Sheet::new("Main");
+        let mut data = Sheet::new("Data");
+        for (cell, raw) in [("A1", "=OFFSET(Data!A1,B1,0)"), ("B1", "=1+1")] {
+            main.set_raw(CellRef::parse(cell).unwrap(), raw);
+        }
+        main.set_raw(
+            CellRef::parse("A2").unwrap(),
+            "=SUM(OFFSET(Data!A1,0,0,Data!B1,1))",
+        );
+        // The target and the height are formulas evaluated later.
+        for (cell, raw) in [("A1", "1"), ("A2", "2"), ("A3", "=A2*10"), ("B1", "=1+2")] {
+            data.set_raw(CellRef::parse(cell).unwrap(), raw);
+        }
+        let results = evaluate_workbook(&[main, data]);
+        let at = |cell| results[0][&CellRef::parse(cell).unwrap()].clone();
+        assert_eq!(at("A1"), Value::Number(20.0));
+        assert_eq!(at("A2"), Value::Number(23.0));
     }
 
     #[test]
