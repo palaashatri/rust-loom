@@ -1049,3 +1049,22 @@ fn legacy_single_sheet_package_loads_as_one_tab() {
     );
     std::fs::remove_file(&path).ok();
 }
+
+#[test]
+fn an_xls_file_opens_as_an_import_with_its_loss_warning() {
+    let path = std::env::temp_dir().join(format!("loom-import-{}.xls", std::process::id()));
+    std::fs::write(
+        &path,
+        include_bytes!("../../../loom-sheets-core/tests/fixtures/basic.xls"),
+    )
+    .expect("write xls");
+    let loaded = crate::workbook_io::load_workbook_with_report(&path).expect("load xls");
+    std::fs::remove_file(&path).ok();
+    assert_eq!(loaded.workbook.sheets.len(), 2);
+    assert_eq!(
+        loaded.warnings,
+        [loom_sheets_core::XlsxImportWarning::XlsUnreadContent]
+    );
+    // Saving must ask for a Loom workbook, never write over the .xls.
+    assert!(!crate::open_operations::is_native_workbook(&path));
+}
