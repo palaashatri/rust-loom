@@ -47,7 +47,7 @@ export component StudioMixer inherits InspectorSurface {
         Text {
             text: root.selection-label;
             color: Theme.palette().ink-secondary;
-            font-size: Theme.tokens.typography.micro;
+            font-size: Theme.tokens.typography.caption;
             overflow: elide;
         }
         if root.active-track-index < root.track-labels.length : VerticalLayout {
@@ -152,7 +152,7 @@ export component StudioMixer inherits InspectorSurface {
         Text {
             text: "Third-party CLAP/VST3 hosting is not enabled in this build. No plugin is loaded or executed implicitly.";
             wrap: word-wrap;
-            color: Theme.palette().ink-disabled;
+            color: Theme.palette().ink-secondary;
             font-size: Theme.tokens.typography.caption;
         }
     }

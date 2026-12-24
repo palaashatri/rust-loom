@@ -1,6 +1,6 @@
 import { LoomButton } from "foundation.slint";
 import { SidebarSurface, Slider, SegmentedControl, Field } from "components.slint";
-import { ToolbarButton, IconOnlyToolbarItem } from "toolkit.slint";
+import { IconOnlyToolbarItem } from "toolkit.slint";
 import { Theme } from "theme.slint";
 
 /// Library/device rail for Studio.  All controls stay in a vertical flow so
@@ -138,9 +138,9 @@ export component StudioLibrary inherits SidebarSurface {
         }
 
         Rectangle { vertical-stretch: 1; background: transparent; }
-        ToolbarButton {
+        LoomButton {
             icon: "plus";
-            text: "Add Track";
+            label: "Add Track";
             horizontal-stretch: 1;
             clicked => { root.add-track(); }
         }

@@ -157,7 +157,7 @@ export component StudioTrackRow inherits Rectangle {
                         overflow: elide;
                     }
                     Text {
-                        text: root.track-kind + " · " + root.region-count + " regions";
+                        text: root.track-kind + " · " + root.region-count + (root.region-count == 1 ? " region" : " regions");
                         color: Theme.palette().ink-secondary;
                         font-size: Theme.tokens.typography.micro;
                         overflow: elide;
@@ -176,7 +176,7 @@ export component StudioTrackRow inherits Rectangle {
 
         stage := Rectangle {
             horizontal-stretch: 1;
-            background: Theme.palette().media-stage;
+            background: Theme.palette().surface-sunken;
             clip: true;
             property <length> timeline-width: max(0px, stage.width * root.timeline-zoom);
             property <length> timeline-offset: clamp(

@@ -489,7 +489,10 @@ fn export_audio_request(save_path: Option<&Path>) -> SaveFileRequest {
 fn refresh(app: &StudioApp, state: &GuiState) {
     let session = state.session.borrow();
     let project = &session.project;
-    app.set_song_title(project.name.as_str().into());
+    // Project only: every asset change also edits it, and comparing PCM here is too slow.
+    let unsaved = *project != *state.saved_project.borrow();
+    let marker = if unsaved { "\u{2022} " } else { "" };
+    app.set_song_title(format!("{marker}{}", project.name).into());
     app.set_bpm_val(project.bpm);
     let (mode, mode_index) = match project.mode {
         WorkspaceMode::Quick => ("Quick", 0),
