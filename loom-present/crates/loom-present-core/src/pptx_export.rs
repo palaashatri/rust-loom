@@ -97,8 +97,14 @@ fn is_dark(rrggbb: &str) -> bool {
 fn relationships(entries: &[(&str, &str, String)]) -> String {
     let mut xml = format!("{XML_DECL}<Relationships xmlns=\"{REL_NS}\">");
     for (id, kind, target) in entries {
+        // A full URI names a relationship type outside the standard set.
+        let kind = if kind.starts_with("http") {
+            kind.to_string()
+        } else {
+            format!("{REL_TYPE}/{kind}")
+        };
         xml.push_str(&format!(
-            "<Relationship Id=\"{id}\" Type=\"{REL_TYPE}/{kind}\" Target=\"{target}\"/>"
+            "<Relationship Id=\"{id}\" Type=\"{kind}\" Target=\"{target}\"/>"
         ));
     }
     xml.push_str("</Relationships>");
@@ -1116,12 +1122,28 @@ pub fn export_pptx(session: &PresentationSession) -> Result<Vec<u8>, String> {
             .unwrap_or_default();
         let mut picture_rids = BTreeMap::new();
         let mut picture_rels: Vec<(String, String)> = Vec::new();
+        // (poster relationship, the `p:nvPr` that makes it play)
+        let mut clips: Vec<(String, String)> = Vec::new();
+        let mut clip_rels: Vec<(String, &str, String)> = Vec::new();
         for element in &slide.elements {
             let Some(asset) = document.asset_for(element) else {
                 continue;
             };
             let rid = format!("rId{}", 10 + picture_rels.len());
             picture_rids.insert(element.id.clone(), rid.clone());
+            if let Some(clip) = document.media_for(element) {
+                let n = clips.len();
+                let (link, embed) = (format!("rIdClip{n}"), format!("rIdMedia{n}"));
+                let video = clip.is_video();
+                clips.push((rid.clone(), crate::pptx_media::nv_pr(video, &link, &embed)));
+                let target = format!("../media/{}", clip.id);
+                clip_rels.push((link, if video { "video" } else { "audio" }, target.clone()));
+                clip_rels.push((embed, crate::pptx_media::MEDIA_REL, target));
+                if media.insert(clip.id.clone()) {
+                    media_parts.push((format!("ppt/media/{}", clip.id), clip.bytes.to_vec()));
+                    media_types.insert(clip.extension(), clip.mime());
+                }
+            }
             picture_rels.push((rid, format!("../media/{}", asset.id)));
             if media.insert(asset.id.clone()) {
                 media_parts.push((format!("ppt/media/{}", asset.id), asset.bytes.to_vec()));
@@ -1148,10 +1170,16 @@ pub fn export_pptx(session: &PresentationSession) -> Result<Vec<u8>, String> {
                 }
             }
         }
+        let mut xml = slide_xml(document, slide, &transition, &picture_rids, &chart_rids);
+        for (rid, nv_pr) in &clips {
+            let plain = format!("<p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed=\"{rid}\"/>");
+            let playing = format!("{nv_pr}</p:nvPicPr><p:blipFill><a:blip r:embed=\"{rid}\"/>");
+            xml = xml.replace(&plain, &playing);
+        }
         add(
             &format!("ppt/slides/slide{number}.xml"),
             Some(format!("{CT}.slide+xml")),
-            slide_xml(document, slide, &transition, &picture_rids, &chart_rids),
+            xml,
         );
         let mut rels = vec![(
             "rId1",
@@ -1163,6 +1191,9 @@ pub fn export_pptx(session: &PresentationSession) -> Result<Vec<u8>, String> {
         }
         for (rid, target) in &chart_rels {
             rels.push((rid.as_str(), "chart", target.clone()));
+        }
+        for (rid, kind, target) in &clip_rels {
+            rels.push((rid.as_str(), kind, target.clone()));
         }
         if !slide.speaker_notes.trim().is_empty() {
             rels.push((

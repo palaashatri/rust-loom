@@ -15,12 +15,15 @@ pub mod group_lock;
 pub mod image_edit;
 pub mod list_text;
 pub mod master_slides;
+mod media;
 pub mod morph;
 mod pdf_export;
+pub use media::{extensions as media_extensions, MediaAsset, Narration, MAX_MEDIA_BYTES};
 mod pictures;
 mod pptx_deck;
 pub mod pptx_export;
 mod pptx_layout;
+mod pptx_media;
 mod pptx_titles;
 mod pptx_xml;
 pub mod presenter_model;
@@ -897,6 +900,15 @@ pub struct PresentationDocument {
     /// Embedded picture data keyed by asset id.
     #[serde(skip)]
     pub assets: std::collections::BTreeMap<String, ImageAsset>,
+    /// Embedded audio and video, keyed by asset id.
+    #[serde(skip)]
+    pub media: std::collections::BTreeMap<String, MediaAsset>,
+    /// Audio that plays through the whole show.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub soundtrack: Option<String>,
+    /// Recorded voice-overs, keyed by slide id.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub narrations: std::collections::BTreeMap<String, Narration>,
 }
 
 fn default_aspect_ratio_wide() -> bool {
@@ -918,6 +930,9 @@ impl PresentationDocument {
             master: MasterSlide::default(),
             presenter_display: PresenterDisplayConfig::default(),
             assets: Default::default(),
+            media: Default::default(),
+            soundtrack: None,
+            narrations: Default::default(),
         };
         let mut cover = Slide::new("slide-1", "Title Slide", "cover");
         cover.add_element(SlideElement {
@@ -1097,6 +1112,7 @@ pub fn save_presentation(doc: &PresentationDocument) -> Result<Vec<u8>, String> 
         sha256: Checksum::from_bytes(zip::sha256(&json)),
     }];
     pictures::write_assets(doc, &mut arch, &mut entries)?;
+    media::write_media(doc, &mut arch, &mut entries)?;
     let manifest = Manifest {
         schema: SchemaVersion::CURRENT,
         kind: PackageKind::Present,
@@ -1130,6 +1146,7 @@ pub fn load_presentation(bytes: &[u8]) -> Result<PresentationDocument, String> {
     let mut document: PresentationDocument =
         serde_json::from_slice(content).map_err(|e| format!("parse payload: {e}"))?;
     pictures::read_assets(&mut document, &arch)?;
+    media::read_media(&mut document, &arch)?;
     Ok(document)
 }
 
@@ -1843,6 +1860,7 @@ pub fn save_presentation_session(session: &PresentationSession) -> Result<Vec<u8
         sha256: Checksum::from_bytes(zip::sha256(&json)),
     }];
     pictures::write_assets(&session.document, &mut archive, &mut entries)?;
+    media::write_media(&session.document, &mut archive, &mut entries)?;
     let manifest = Manifest {
         schema: SchemaVersion::CURRENT,
         kind: PackageKind::Present,
@@ -1878,6 +1896,7 @@ pub fn load_presentation_session(bytes: &[u8]) -> Result<PresentationSession, St
             .map_err(|error| format!("parse presentation session: {error}"))?;
         let mut document = persisted.document;
         pictures::read_assets(&mut document, &archive)?;
+        media::read_media(&mut document, &archive)?;
         let mut session = PresentationSession::new(document);
         session.theme = persisted.theme;
         session.transitions = persisted.transitions;

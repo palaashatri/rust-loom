@@ -1,6 +1,6 @@
 import { LoomIconButton, LoomSplitHandle, LoomPanelLayout } from "foundation.slint";
 import { Theme } from "theme.slint";
-import { PresentSlideCanvas, ObjectPart } from "slide_canvas.slint";
+import { PresentSlideCanvas, ObjectPart, ElementVisualMeta } from "slide_canvas.slint";
 
 /// Per-element rows of one slide, in the form the slide canvas draws.
 /// `key` fingerprints the slide so unchanged thumbnails are not rewritten.
@@ -16,6 +16,7 @@ export struct ThumbRows {
     types: [int],
     images: [image],
     parts: [[ObjectPart]],
+    meta: [ElementVisualMeta],
     has-bg-color: bool,
     bg-color: color,
     has-dynamic-bg: bool,
@@ -60,6 +61,7 @@ export component MiniSlide inherits Rectangle {
         element-types: root.rows.types;
         element-images: root.rows.images;
         element-parts: root.rows.parts;
+        element-meta: root.rows.meta;
         has-slide-bg: root.rows.has-bg-color;
         slide-bg: root.rows.bg-color;
         has-dynamic-bg: root.live-dynamic-bg ? true : root.rows.has-dynamic-bg;
@@ -210,6 +212,10 @@ component PresentSlideThumbnail inherits Rectangle {
 export component PresentSlideStrip inherits FocusScope {
     in property <[string]> titles: [];
     in property <[ThumbRows]> thumbs: [];
+    /// The slides that have a row (all but collapsed children), top to bottom.
+    in property <[int]> visible-slides: [];
+    /// Each slide's row; a collapsed child has its header's.
+    in property <[int]> slide-rows: [];
     in property <int> active-index: 0;
     in property <bool> can-move-up: false;
     in property <bool> can-move-down: false;
@@ -238,7 +244,7 @@ export component PresentSlideStrip inherits FocusScope {
     property <length> pitch: max(root.row-height + Theme.tokens.space.sm, 1px);
     // Two rows of margin above and four below the visible ones.
     property <int> first-row: max(0, floor(-strip-flick.viewport-y / root.pitch) - 2);
-    property <int> row-count: min(min(root.titles.length, ceil(strip-flick.height / root.pitch) + 6), 32);
+    property <int> row-count: min(min(root.visible-slides.length, ceil(strip-flick.height / root.pitch) + 6), 32);
 
     // Dragging a thumbnail. `drag-from` is the slide under the pointer since
     // the press (-1 when none); `dragging` turns on once the pointer has moved
@@ -253,8 +259,10 @@ export component PresentSlideStrip inherits FocusScope {
     // The gap the slide would be dropped into: 0 is before the first slide, the
     // slide count is after the last. `drop-target` is the slide's index once
     // moved; equal to `drag-from` means the drop changes nothing.
-    property <int> drop-gap: root.dragging ? max(0, min(root.titles.length, round((root.pointer-y - strip-flick.viewport-y) / root.pitch))) : -1;
-    property <int> drop-target: root.drop-gap > root.drag-from ? root.drop-gap - 1 : root.drop-gap;
+    property <int> drop-gap: root.dragging ? max(0, min(root.visible-slides.length, round((root.pointer-y - strip-flick.viewport-y) / root.pitch))) : -1;
+    // The same gap as a slide index.
+    property <int> drop-slide: root.drop-gap < 0 ? -1 : root.drop-gap < root.visible-slides.length ? root.visible-slides[root.drop-gap] : root.titles.length;
+    property <int> drop-target: root.drop-slide > root.drag-from ? root.drop-slide - 1 : root.drop-slide;
 
     property <length> resolved-width: LoomPanelLayout.left-width > 0px ? LoomPanelLayout.left-width : 220px;
     width: max(root.resolved-width, 4 * Theme.tokens.metrics.control-height * max(1.0, Theme.text-scale) + 3 * Theme.tokens.space.xs + 2 * Theme.tokens.space.sm);
@@ -271,17 +279,22 @@ export component PresentSlideStrip inherits FocusScope {
     accessible-description: root.announcement;
     accessible-live-region: AccessibleLiveness.polite;
 
-    changed first-row => { root.window-changed(root.first-row, root.row-count); }
-    changed row-count => { root.window-changed(root.first-row, root.row-count); }
+    // The window in slide indices, from the first to the last visible row.
+    property <int> first-slide: root.first-row < root.visible-slides.length ? root.visible-slides[root.first-row] : 0;
+    property <int> slide-span: root.row-count > 0 && root.first-row + root.row-count <= root.visible-slides.length
+        ? root.visible-slides[root.first-row + root.row-count - 1] - root.first-slide + 1 : root.row-count;
+    changed first-slide => { root.window-changed(root.first-slide, root.slide-span); }
+    changed slide-span => { root.window-changed(root.first-slide, root.slide-span); }
     changed active-index => { root.reveal(root.active-index); }
-    init => { root.window-changed(root.first-row, root.row-count); }
+    init => { root.window-changed(root.first-slide, root.slide-span); }
 
     /// Scroll the strip so slide `i` is fully visible.
     function reveal(i: int) {
-        if (i * root.pitch < -strip-flick.viewport-y) {
-            strip-flick.viewport-y = -(i * root.pitch);
-        } else if ((i + 1) * root.pitch > -strip-flick.viewport-y + strip-flick.height) {
-            strip-flick.viewport-y = strip-flick.height - (i + 1) * root.pitch;
+        let row = i < root.slide-rows.length ? root.slide-rows[i] : i;
+        if (row * root.pitch < -strip-flick.viewport-y) {
+            strip-flick.viewport-y = -(row * root.pitch);
+        } else if ((row + 1) * root.pitch > -strip-flick.viewport-y + strip-flick.height) {
+            strip-flick.viewport-y = strip-flick.height - (row + 1) * root.pitch;
         }
     }
 
@@ -346,19 +359,19 @@ export component PresentSlideStrip inherits FocusScope {
             vertical-stretch: 1;
             interactive: false;
             viewport-width: self.width;
-            viewport-height: root.titles.length * root.pitch;
+            viewport-height: root.visible-slides.length * root.pitch;
 
             // A fixed pool of rows, shown or hidden as the window moves. A row count
             // that followed `row-count` made Slint rebuild every row (and drop
             // keyboard focus from the focused thumbnail) on each refresh.
             for k in 32 : PresentSlideThumbnail {
-                property <int> slide: root.first-row + k;
-                property <bool> is-collapsed-child: self.slide < root.thumbs.length && root.thumbs[self.slide].hidden-by-parent;
-                visible: k < root.row-count && self.slide < root.titles.length && !self.is-collapsed-child;
+                property <int> line: root.first-row + k;
+                property <int> slide: self.line < root.visible-slides.length ? root.visible-slides[self.line] : root.titles.length;
+                visible: k < root.row-count && self.line < root.visible-slides.length;
                 x: 0px;
-                y: self.slide * root.pitch;
+                y: self.line * root.pitch;
                 width: strip-flick.width;
-                row-height: self.is-collapsed-child ? 0px : root.row-height;
+                row-height: root.row-height;
                 index: self.slide;
                 count: root.titles.length;
                 title: root.titles[self.slide];
@@ -410,7 +423,7 @@ export component PresentSlideStrip inherits FocusScope {
                 pointer-event(event) => {
                     if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
                         let row = floor(self.mouse-y / root.pitch);
-                        root.drag-from = row < root.titles.length ? row : -1;
+                        root.drag-from = row >= 0 && row < root.visible-slides.length ? root.visible-slides[row] : -1;
                         root.dragging = false;
                         root.press-y = self.mouse-y;
                         root.pointer-y = self.mouse-y + strip-flick.viewport-y;

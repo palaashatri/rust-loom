@@ -120,6 +120,11 @@ pub(crate) fn thumbnail_image(bg: &DynamicBackground) -> Image {
     })
 }
 
+/// One frame at an exact size, for movie export.
+pub(crate) fn still(bg: &DynamicBackground, width: u32, height: u32) -> Image {
+    render_image_into(bg, 0.0, width, height, &mut Vec::new())
+}
+
 /// Returns whether the ~33 ms live animation timer is currently active.
 #[cfg(test)]
 pub(crate) fn is_timer_running() -> bool {

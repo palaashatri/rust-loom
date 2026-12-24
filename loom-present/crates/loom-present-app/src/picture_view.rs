@@ -141,6 +141,70 @@ pub(crate) fn images_for(document: &PresentationDocument, slide: Option<&Slide>)
     })
 }
 
+fn element_meta(e: &SlideElement) -> crate::ElementVisualMeta {
+    let eff = e.effects.as_ref();
+    let spec = crate::shape_paths::render_spec(e);
+    let stroke_width = eff.map_or(0.0, |x| x.stroke_width);
+    let stroke_hex = eff
+        .and_then(|x| x.stroke_color.as_deref())
+        .unwrap_or("#1d1d1f");
+    let grad = eff.and_then(|x| x.gradient.as_ref());
+    let grad_start = grad
+        .and_then(|g| g.stops.first())
+        .map(|s| crate::object_parts::color(&s.color))
+        .unwrap_or_else(|| crate::object_parts::color("#3b82f6"));
+    let grad_end = grad
+        .and_then(|g| g.stops.last())
+        .map(|s| crate::object_parts::color(&s.color))
+        .unwrap_or_else(|| crate::object_parts::color("#1d4ed8"));
+    let custom_fill = (!e.style.no_fill)
+        .then(|| e.style.fill.as_deref().filter(|s| !s.is_empty()))
+        .flatten();
+    crate::ElementVisualMeta {
+        opacity: eff.map_or(1.0, |x| x.opacity),
+        corner_radius: eff.map_or(0.0, |x| x.corner_radius),
+        has_shadow: eff.is_some_and(|x| x.shadow.is_some()),
+        shadow_dx: eff
+            .and_then(|x| x.shadow.as_ref())
+            .map_or(0.0, |s| s.offset_x),
+        shadow_dy: eff
+            .and_then(|x| x.shadow.as_ref())
+            .map_or(0.0, |s| s.offset_y),
+        locked: e.locked,
+        flip_h: e.flip_h,
+        flip_v: e.flip_v,
+        stroke_width,
+        stroke_color: crate::object_parts::color(stroke_hex),
+        has_stroke: stroke_width > 0.0,
+        stroke_dash: eff.map_or(0, |x| match x.stroke_dash {
+            loom_present_core::StrokeDash::Solid => 0,
+            loom_present_core::StrokeDash::Dashed => 1,
+            loom_present_core::StrokeDash::Dotted => 2,
+        }),
+        has_gradient: grad.is_some(),
+        grad_start,
+        grad_end,
+        grad_angle: grad.map_or(180.0, |g| g.angle_deg),
+        has_custom_fill: custom_fill.is_some(),
+        no_fill: e.style.no_fill,
+        fill_color: custom_fill
+            .map(crate::object_parts::color)
+            .unwrap_or_else(|| slint::Color::from_argb_encoded(0)),
+        aabb_x: spec.aabb_x,
+        aabb_y: spec.aabb_y,
+        aabb_w: spec.aabb_w,
+        aabb_h: spec.aabb_h,
+        fill_commands: spec.fill_commands.into(),
+        stroke_commands: spec.stroke_commands.into(),
+        selection_commands: spec.selection_commands.into(),
+        uses_path: spec.uses_path,
+        anim_opacity: 1.0,
+        anim_dx: 0.0,
+        anim_dy: 0.0,
+        vanchor: crate::object_parts::vanchor_index(e.style.vertical_anchor),
+    }
+}
+
 fn fingerprint(document: &PresentationDocument, slide: &Slide, slide_idx: usize) -> String {
     let mut hasher = DefaultHasher::new();
     slide.bg_color.hash(&mut hasher);
@@ -160,6 +224,7 @@ fn fingerprint(document: &PresentationDocument, slide: &Slide, slide_idx: usize)
         element.content.hash(&mut hasher);
         element.flip_h.hash(&mut hasher);
         element.flip_v.hash(&mut hasher);
+        element.locked.hash(&mut hasher);
         if let Some(ref eff) = element.effects {
             format!("{eff:?}").hash(&mut hasher);
         }
@@ -238,6 +303,9 @@ pub(crate) fn rows_for_index(
                 .map(|e| ModelRc::new(VecModel::from(crate::object_parts::parts_for(e))))
                 .collect::<Vec<_>>(),
         )),
+        meta: ModelRc::new(VecModel::from(
+            elements.iter().map(element_meta).collect::<Vec<_>>(),
+        )),
         has_bg_color: slide.is_some(),
         bg_color: slide
             .map(|s| {
@@ -262,6 +330,24 @@ pub(crate) fn rows_for_index(
         hidden_by_parent: resolved_idx.is_some_and(|idx| {
             loom_present_core::slide_order::is_slide_collapsed_child(&document.slides, idx)
         }),
+    }
+}
+
+/// Which slides have a row in the strip, and each slide's row.
+fn sync_strip_rows(app: &PresentApp, document: &PresentationDocument) {
+    let (mut slides, mut rows) = (Vec::new(), Vec::new());
+    for index in 0..document.slides.len() {
+        if !loom_present_core::slide_order::is_slide_collapsed_child(&document.slides, index) {
+            slides.push(index as i32);
+        }
+        rows.push((slides.len().max(1) - 1) as i32);
+    }
+    let changed = |model: ModelRc<i32>, new: &[i32]| !model.iter().eq(new.iter().copied());
+    if changed(app.get_strip_slides(), &slides) {
+        app.set_strip_slides(ModelRc::new(VecModel::from(slides)));
+    }
+    if changed(app.get_strip_rows(), &rows) {
+        app.set_strip_rows(ModelRc::new(VecModel::from(rows)));
     }
 }
 
@@ -352,69 +438,7 @@ pub(crate) fn sync(app: &PresentApp, document: &PresentationDocument) {
                 .map(|slide| slide.elements.as_slice())
                 .unwrap_or(&[])
                 .iter()
-                .map(|e| {
-                    let eff = e.effects.as_ref();
-                    let spec = crate::shape_paths::render_spec(e);
-                    let stroke_width = eff.map_or(0.0, |x| x.stroke_width);
-                    let stroke_hex = eff
-                        .and_then(|x| x.stroke_color.as_deref())
-                        .unwrap_or("#1d1d1f");
-                    let grad = eff.and_then(|x| x.gradient.as_ref());
-                    let grad_start = grad
-                        .and_then(|g| g.stops.first())
-                        .map(|s| crate::object_parts::color(&s.color))
-                        .unwrap_or_else(|| crate::object_parts::color("#3b82f6"));
-                    let grad_end = grad
-                        .and_then(|g| g.stops.last())
-                        .map(|s| crate::object_parts::color(&s.color))
-                        .unwrap_or_else(|| crate::object_parts::color("#1d4ed8"));
-                    let custom_fill = (!e.style.no_fill)
-                        .then(|| e.style.fill.as_deref().filter(|s| !s.is_empty()))
-                        .flatten();
-                    crate::ElementVisualMeta {
-                        opacity: eff.map_or(1.0, |x| x.opacity),
-                        corner_radius: eff.map_or(0.0, |x| x.corner_radius),
-                        has_shadow: eff.is_some_and(|x| x.shadow.is_some()),
-                        shadow_dx: eff
-                            .and_then(|x| x.shadow.as_ref())
-                            .map_or(0.0, |s| s.offset_x),
-                        shadow_dy: eff
-                            .and_then(|x| x.shadow.as_ref())
-                            .map_or(0.0, |s| s.offset_y),
-                        locked: e.locked,
-                        flip_h: e.flip_h,
-                        flip_v: e.flip_v,
-                        stroke_width,
-                        stroke_color: crate::object_parts::color(stroke_hex),
-                        has_stroke: stroke_width > 0.0,
-                        stroke_dash: eff.map_or(0, |x| match x.stroke_dash {
-                            loom_present_core::StrokeDash::Solid => 0,
-                            loom_present_core::StrokeDash::Dashed => 1,
-                            loom_present_core::StrokeDash::Dotted => 2,
-                        }),
-                        has_gradient: grad.is_some(),
-                        grad_start,
-                        grad_end,
-                        grad_angle: grad.map_or(180.0, |g| g.angle_deg),
-                        has_custom_fill: custom_fill.is_some(),
-                        no_fill: e.style.no_fill,
-                        fill_color: custom_fill
-                            .map(crate::object_parts::color)
-                            .unwrap_or_else(|| slint::Color::from_argb_encoded(0)),
-                        aabb_x: spec.aabb_x,
-                        aabb_y: spec.aabb_y,
-                        aabb_w: spec.aabb_w,
-                        aabb_h: spec.aabb_h,
-                        fill_commands: spec.fill_commands.into(),
-                        stroke_commands: spec.stroke_commands.into(),
-                        selection_commands: spec.selection_commands.into(),
-                        uses_path: spec.uses_path,
-                        anim_opacity: 1.0,
-                        anim_dx: 0.0,
-                        anim_dy: 0.0,
-                        vanchor: crate::object_parts::vanchor_index(e.style.vertical_anchor),
-                    }
-                })
+                .map(element_meta)
                 .collect::<Vec<_>>(),
         )));
     }
@@ -434,6 +458,7 @@ pub(crate) fn sync_thumbnails(app: &PresentApp, document: &PresentationDocument)
     let count = usize::try_from(app.get_strip_count()).unwrap_or(0);
     let window =
         first.min(document.slides.len())..first.saturating_add(count).min(document.slides.len());
+    sync_strip_rows(app, document);
     let current = app.get_slide_thumbs();
     let model = current.as_any().downcast_ref::<VecModel<ThumbRows>>();
     match model {

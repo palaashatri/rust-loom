@@ -172,7 +172,7 @@ pub fn import_pptx(pptx_bytes: &[u8]) -> Result<PresentationDocument, String> {
         slide.elements.extend(charts);
 
         // Extract pictures (<p:pic>)
-        let pictures = parse_slide_pictures(&slide_xml, &rids, &archive, &mut doc.assets);
+        let pictures = parse_slide_pictures(&slide_xml, &rids, &archive, &mut doc);
         slide.elements.extend(pictures);
 
         doc.slides.push(slide);
@@ -220,20 +220,15 @@ pub fn inspect_pptx_unsupported(pptx_bytes: &[u8]) -> Result<Vec<String>, String
             && !chart_embeddings.contains(*path)
     });
 
+    if crate::pptx_media::has_unimported_media(&archive) {
+        warnings.push("Some embedded audio or video clips cannot be imported.".to_string());
+    }
+
     for path in archive.paths() {
         if (path.starts_with("ppt/diagrams/") || path.contains("diagram"))
             && !warnings.iter().any(|w: &String| w.contains("SmartArt"))
         {
             warnings.push("SmartArt diagrams are not supported and will be omitted.".to_string());
-        }
-        if path.starts_with("ppt/media/") {
-            let ext = path.rsplit('.').next().unwrap_or("").to_lowercase();
-            if ["mp4", "mov", "avi", "wmv", "mp3", "wav", "m4a", "wma"].contains(&ext.as_str())
-                && !warnings.iter().any(|w: &String| w.contains("media"))
-            {
-                warnings
-                    .push("Embedded audio and video media clips are not supported.".to_string());
-            }
         }
         if has_ole_object
             && !warnings.iter().any(|w: &String| w.contains("OLE"))
@@ -975,7 +970,7 @@ fn parse_slide_pictures(
     slide_xml: &str,
     rids: &BTreeMap<String, String>,
     archive: &PackageArchive,
-    assets: &mut BTreeMap<String, ImageAsset>,
+    doc: &mut PresentationDocument,
 ) -> Vec<SlideElement> {
     let mut elements = Vec::new();
     let mut pic_cursor = 0usize;
@@ -992,7 +987,9 @@ fn parse_slide_pictures(
         let (x, y, width, height, rotation_deg) = parse_xfrm(pic_xml);
 
         // Find r:embed="rId..."
-        let Some(rid) = extract_attr(pic_xml, "r:embed") else {
+        // From the blip on: a clip's `p14:media` also has an `r:embed`.
+        let blip = &pic_xml[pic_xml.find("<a:blip").unwrap_or(0)..];
+        let Some(rid) = extract_attr(blip, "r:embed") else {
             continue;
         };
         let Some(target_path) = rids.get(&rid) else {
@@ -1011,7 +1008,15 @@ fn parse_slide_pictures(
 
         if let Ok(asset) = ImageAsset::from_bytes(&name, img_bytes.to_vec()) {
             let asset_id = asset.id.clone();
-            assets.insert(asset_id.clone(), asset);
+            doc.assets.insert(asset_id.clone(), asset);
+            let effects = crate::pptx_media::clip_in(pic_xml, rids, archive).map(|clip| {
+                let effects = crate::ElementEffects {
+                    media: Some(clip.id.clone()),
+                    ..Default::default()
+                };
+                doc.media.insert(clip.id.clone(), clip);
+                effects
+            });
 
             let id =
                 extract_attr(pic_xml, "name").unwrap_or_else(|| format!("picture-{pic_counter}"));
@@ -1030,7 +1035,7 @@ fn parse_slide_pictures(
 
                 style: Default::default(),
                 runs: Vec::new(),
-                effects: None,
+                effects,
                 group_id: None,
                 locked: false,
                 flip_h: false,

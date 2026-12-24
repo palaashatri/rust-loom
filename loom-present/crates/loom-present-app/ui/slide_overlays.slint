@@ -100,7 +100,7 @@ export component SlideElementPath inherits Rectangle {
         viewbox-width: max(1.0, root.meta.aabb-w);
         viewbox-height: max(1.0, root.meta.aabb-h);
         commands: root.meta.fill-commands;
-        fill: root.meta.has-gradient ? @linear-gradient(180deg, root.meta.grad-start 0%, root.meta.grad-end 100%)
+        fill: root.meta.has-gradient ? @linear-gradient(root.meta.grad-angle * 1deg, root.meta.grad-start 0%, root.meta.grad-end 100%)
             : root.meta.has-custom-fill ? root.meta.fill-color
             : (root.element-type == 3 ? DocumentInk.shape-fill
             : root.element-type == 4 ? DocumentInk.circle-fill
