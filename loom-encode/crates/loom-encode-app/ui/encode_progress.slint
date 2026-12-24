@@ -55,7 +55,7 @@ export component EncodeProgress inherits Rectangle {
                 Text {
                     text: root.selected-output;
                     font-size: Theme.tokens.typography.caption;
-                    color: Theme.palette().ink-disabled;
+                    color: Theme.palette().ink-secondary;
                     overflow: elide;
                 }
             }
@@ -103,7 +103,7 @@ export component EncodeProgress inherits Rectangle {
                 text: "Configure the selected job in the inspector, then press Start Queue to encode.";
                 horizontal-alignment: center;
                 wrap: word-wrap;
-                color: Theme.palette().ink-disabled;
+                color: Theme.palette().ink-secondary;
                 font-size: Theme.tokens.typography.caption;
             }
         }

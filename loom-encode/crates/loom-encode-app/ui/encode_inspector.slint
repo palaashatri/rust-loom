@@ -48,24 +48,11 @@ export component EncodeInspector inherits InspectorSurface {
     VerticalLayout {
         spacing: Theme.tokens.space.md;
         padding: 0px;
-        // Seven inspector contexts do not fit in the 300px content column as
-        // one horizontal strip. Keep every context visible and keyboard/
-        // accessibility reachable instead of letting the last tabs paint
-        // outside the inspector bounds. Rows are balanced by label width so
-        // the longest tabs (Subtitles, Metadata, Destination) never share a
-        // row at the inspector's minimum width.
-        VerticalLayout {
-            spacing: Theme.tokens.space.xs;
-            SegmentedControl {
-                items: ["Source", "Video", "Audio", "Subtitles"];
-                current: root.inspector-tab < 4 ? root.inspector-tab : -1;
-                selected(i) => { root.inspector-tab = i; }
-            }
-            SegmentedControl {
-                items: ["Metadata", "Destination", "Activity"];
-                current: root.inspector-tab >= 4 ? root.inspector-tab - 4 : -1;
-                selected(i) => { root.inspector-tab = i + 4; }
-            }
+        // Four tabs, so the strip never wraps at the minimum inspector width.
+        SegmentedControl {
+            label: "Inspector section";
+            items: ["Source", "Video", "Tracks", "Output"];
+            current <=> root.inspector-tab;
         }
         Rectangle { height: 1px; background: Theme.palette().border; }
         VerticalLayout {
@@ -75,12 +62,14 @@ export component EncodeInspector inherits InspectorSurface {
 
             if root.inspector-tab == 0 : VerticalLayout {
                 spacing: Theme.tokens.space.sm;
+                alignment: start;
                 Text {
                     text: "SOURCE & DESTINATION";
                     font-size: Theme.tokens.typography.caption;
                     font-weight: 700;
                     color: Theme.palette().ink-secondary;
                 }
+                Text { text: "Input path"; font-size: Theme.tokens.typography.caption; color: Theme.palette().ink-secondary; }
                 Field {
                     label: "Input path";
                     placeholder: "Choose a source file…";
@@ -180,6 +169,7 @@ export component EncodeInspector inherits InspectorSurface {
 
             if root.inspector-tab == 1 : VerticalLayout {
                 spacing: Theme.tokens.space.sm;
+                alignment: start;
                 Text {
                     text: "VIDEO";
                     font-size: Theme.tokens.typography.caption;
@@ -211,6 +201,7 @@ export component EncodeInspector inherits InspectorSurface {
 
             if root.inspector-tab == 2 : VerticalLayout {
                 spacing: Theme.tokens.space.sm;
+                alignment: start;
                 Text { text: "AUDIO"; font-size: Theme.tokens.typography.caption; font-weight: 700; color: Theme.palette().ink-secondary; }
                 Text { text: root.selected-audio; wrap: word-wrap; font-size: Theme.tokens.typography.body; color: Theme.palette().ink; }
                 SegmentedControl {
@@ -222,11 +213,6 @@ export component EncodeInspector inherits InspectorSurface {
                         root.audio-codec-changed(index == 1 ? "opus" : index == 2 ? "mp3" : index == 3 ? "flac" : "aac");
                     }
                 }
-                Text { text: "Codec changes are persisted with this job and applied to the next encode."; wrap: word-wrap; font-size: Theme.tokens.typography.caption; color: Theme.palette().ink-secondary; }
-            }
-
-            if root.inspector-tab == 3 : VerticalLayout {
-                spacing: Theme.tokens.space.sm;
                 Text { text: "SUBTITLES"; font-size: Theme.tokens.typography.caption; font-weight: 700; color: Theme.palette().ink-secondary; }
                 Text { text: root.selected-subtitles; wrap: word-wrap; font-size: Theme.tokens.typography.body; color: Theme.palette().ink; }
                 SegmentedControl {
@@ -244,24 +230,11 @@ export component EncodeInspector inherits InspectorSurface {
                     enabled: !root.running;
                     clicked => { root.choose-subtitles(); }
                 }
-                Text { text: "Burn-in and conversion are only applied when the selected mode has a source subtitle path."; wrap: word-wrap; font-size: Theme.tokens.typography.caption; color: Theme.palette().ink-secondary; }
             }
 
-            if root.inspector-tab == 4 : VerticalLayout {
+            if root.inspector-tab == 3 : VerticalLayout {
                 spacing: Theme.tokens.space.sm;
-                Text { text: "METADATA"; font-size: Theme.tokens.typography.caption; font-weight: 700; color: Theme.palette().ink-secondary; }
-                Text { text: root.selected-metadata; wrap: word-wrap; font-size: Theme.tokens.typography.body; color: Theme.palette().ink; }
-                Toggle {
-                    label: "Copy source metadata";
-                    checked <=> root.metadata-copy;
-                    enabled: !root.running;
-                    toggled(value) => { root.metadata-copy-changed(value); }
-                }
-                Text { text: "Metadata is copied by the active encode plan when supported by the container."; wrap: word-wrap; font-size: Theme.tokens.typography.caption; color: Theme.palette().ink-secondary; }
-            }
-
-            if root.inspector-tab == 5 : VerticalLayout {
-                spacing: Theme.tokens.space.sm;
+                alignment: start;
                 Text { text: "DESTINATION"; font-size: Theme.tokens.typography.caption; font-weight: 700; color: Theme.palette().ink-secondary; }
                 Text { text: root.selected-destination; wrap: word-wrap; font-size: Theme.tokens.typography.body; color: Theme.palette().ink; }
                 SegmentedControl {
@@ -272,10 +245,14 @@ export component EncodeInspector inherits InspectorSurface {
                     selected(index) => { root.collision-policy-changed(index); }
                 }
                 Text { text: "Output commits atomically; failed or cancelled encodes preserve an existing destination."; wrap: word-wrap; font-size: Theme.tokens.typography.caption; color: Theme.palette().ink-secondary; }
-            }
-
-            if root.inspector-tab == 6 : VerticalLayout {
-                spacing: Theme.tokens.space.sm;
+                Text { text: "METADATA"; font-size: Theme.tokens.typography.caption; font-weight: 700; color: Theme.palette().ink-secondary; }
+                Text { text: root.selected-metadata; wrap: word-wrap; font-size: Theme.tokens.typography.body; color: Theme.palette().ink; }
+                Toggle {
+                    label: "Copy source metadata";
+                    checked <=> root.metadata-copy;
+                    enabled: !root.running;
+                    toggled(value) => { root.metadata-copy-changed(value); }
+                }
                 Text {
                     text: "QUEUE ACTIVITY";
                     font-size: Theme.tokens.typography.caption;
@@ -300,12 +277,6 @@ export component EncodeInspector inherits InspectorSurface {
                     horizontal-stretch: 1;
                     enabled: !root.running && root.can-retry;
                     clicked => { root.retry-job(); }
-                }
-                Text {
-                    text: "Progress is parsed from FFmpeg's local -progress stream. Cancellation terminates the active process cooperatively.";
-                    wrap: word-wrap;
-                    font-size: Theme.tokens.typography.caption;
-                    color: Theme.palette().ink-secondary;
                 }
             }
             Rectangle { vertical-stretch: 1; background: transparent; }
