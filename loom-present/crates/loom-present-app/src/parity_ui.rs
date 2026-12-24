@@ -1069,7 +1069,7 @@ fn wire_keynote_parity_callbacks(app: &PresentApp, state: &Rc<GuiState>) {
         let state = Rc::clone(state);
         ink.on_add_media_clip(move |kind| {
             if let Some(app) = app_ref.upgrade() {
-                crate::slide_media::command(&app, &state, &kind);
+                crate::slide_media::media_action(&app, &state, &kind);
             }
         });
     }

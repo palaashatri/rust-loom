@@ -5,13 +5,15 @@
 //! child process (`--export-movie`): the headless renderer is a Slint platform
 //! of its own, and the editor stays responsive. FFmpeg does the encoding.
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, ChildStderr, Command, Stdio};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use image::RgbaImage;
 use loom_desktop::{FileFilter, SaveFileRequest};
-use loom_media_runtime::{CompiledRender, GpuBackend};
-use loom_present_core::{PresentationSession, TransitionKind};
+use loom_media_runtime::{command, CompiledRender, GpuBackend};
+use loom_present_core::{PresentationDocument, PresentationSession, TransitionKind};
 use loom_test_support::capture::{set_platform, snapshot_component};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
@@ -25,6 +27,8 @@ const HOLD_SECS: f64 = 3.0;
 const CLICK_SECS: f64 = 1.0;
 /// The show's own transition length (28 ticks of 16 ms).
 const TRANSITION_FRAMES: u32 = 14;
+/// Longest click stage rendered.
+const MAX_STAGE_MS: u32 = 10 * 60 * 1000;
 
 /// `LOOM_FFMPEG` when set, else `ffmpeg` from PATH.
 pub(crate) fn ffmpeg_path() -> PathBuf {
@@ -51,7 +55,87 @@ impl TempDir {
 
 impl Drop for TempDir {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        // A just-killed process can hold a file open for a moment.
+        for _ in 0..20 {
+            match std::fs::remove_dir_all(&self.0) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                _ => break,
+            }
+        }
+    }
+}
+
+/// The export in progress and the folder with its copy of the deck.
+static EXPORT: Mutex<Option<(Child, TempDir)>> = Mutex::new(None);
+
+fn running() -> MutexGuard<'static, Option<(Child, TempDir)>> {
+    EXPORT.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Starts the export process with `dir` as its temporary folder, so everything
+/// it writes goes away with `dir`. Returns its error stream.
+fn track(mut child: Command, dir: TempDir) -> Result<ChildStderr, String> {
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut child, 0);
+    let mut child = child
+        .env("TMP", &dir.0)
+        .env("TEMP", &dir.0)
+        .env("TMPDIR", &dir.0)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let stderr = child.stderr.take().ok_or("no error stream")?;
+    *running() = Some((child, dir));
+    Ok(stderr)
+}
+
+/// Quitting mid-export: ends the export and its FFmpeg, and removes its files.
+pub(crate) fn cancel() {
+    let Some((mut child, dir)) = running().take() else {
+        return;
+    };
+    let id = child.id().to_string();
+    let tree = if cfg!(windows) {
+        command("taskkill").args(["/T", "/F", "/PID", &id]).output()
+    } else {
+        command("kill")
+            .args(["-KILL", "--", &format!("-{id}")])
+            .output()
+    };
+    if let Err(error) = tree {
+        eprintln!("Present could not stop the export's processes: {error}");
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    drop(dir);
+}
+
+/// What a movie or GIF leaves out of this deck, for the status line.
+fn movie_omissions(document: &PresentationDocument, gif: bool) -> &'static str {
+    let clips = document
+        .slides
+        .iter()
+        .flat_map(|s| &s.elements)
+        .any(|e| document.media_for(e).is_some());
+    let sound = document.soundtrack.is_some() || !document.narrations.is_empty();
+    match (gif, clips, sound) {
+        (false, true, _) => "; slide clips are still pictures, without their sound or video",
+        (true, true, _) => "; a GIF has no sound, and slide clips are still pictures",
+        (true, false, true) => "; a GIF has no sound, so narration and soundtrack are left out",
+        _ => "",
+    }
+}
+
+/// What a PowerPoint export leaves out of this deck, for the status line.
+pub(crate) fn pptx_omissions(document: &PresentationDocument) -> &'static str {
+    if document.soundtrack.is_some() || !document.narrations.is_empty() {
+        "; narration and soundtrack are not exported to PowerPoint"
+    } else {
+        ""
     }
 }
 
@@ -197,9 +281,11 @@ fn record(session: &PresentationSession, reel: &mut Reel) -> Result<Recorded, St
             if number > 0 {
                 reel.push(stage.render(index, &offsets(number, 0))?, CLICK_SECS)?;
             }
-            let steps = (length * FPS).div_ceil(1000);
+            // Bounded and in u64: a chain of builds from a file can be huge.
+            let length = u64::from(length.min(MAX_STAGE_MS));
+            let steps = (length * u64::from(FPS)).div_ceil(1000);
             for step in 1..=steps {
-                let ms = (step * 1000).div_ceil(FPS).min(length);
+                let ms = (step * 1000).div_ceil(u64::from(FPS)).min(length) as u32;
                 reel.push(stage.render(index, &offsets(number, ms))?, tick)?;
             }
         }
@@ -285,7 +371,7 @@ pub(crate) fn export(
     output: &Path,
     ffmpeg: &Path,
 ) -> Result<(), String> {
-    Command::new(ffmpeg)
+    command(ffmpeg)
         .arg("-version")
         .stdin(Stdio::null())
         .output()
@@ -368,6 +454,9 @@ fn request(state: &GuiState, gif: bool) -> Result<SaveFileRequest, String> {
 
 /// File menu: ask where, then export in a child process.
 pub(crate) fn run_dialog(app: &PresentApp, state: &GuiState, gif: bool) {
+    if running().is_some() {
+        return set_status(app, "An export is already running");
+    }
     let chosen = request(state, gif)
         .and_then(|request| state.dialogs.save_file(&request).map_err(|e| e.to_string()));
     let output = match chosen {
@@ -385,32 +474,41 @@ pub(crate) fn run_dialog(app: &PresentApp, state: &GuiState, gif: bool) {
         Ok(deck) => deck,
         Err(error) => return set_failure_status(app, format!("Export failed: {error}")),
     };
-    set_status(app, "Exporting movie in the background...");
+    let omitted = movie_omissions(&state.session.borrow().document, gif);
+    let started = std::env::current_exe()
+        .map_err(|e| e.to_string())
+        .and_then(|exe| {
+            let mut child = command(exe);
+            child
+                .arg("--export-movie")
+                .arg(&output)
+                .arg("--open")
+                .arg(deck.0.join("export.loomdeck"));
+            track(child, deck)
+        });
+    let mut errors = match started {
+        Ok(errors) => errors,
+        Err(error) => return set_failure_status(app, format!("Export failed: {error}")),
+    };
+    set_status(app, format!("Exporting movie in the background{omitted}"));
     let weak = app.as_weak();
     std::thread::spawn(move || {
-        let result = std::env::current_exe()
-            .and_then(|exe| {
-                Command::new(exe)
-                    .arg("--export-movie")
-                    .arg(&output)
-                    .arg("--open")
-                    .arg(deck.0.join("export.loomdeck"))
-                    .stdin(Stdio::null())
-                    .output()
-            })
-            .map_err(|e| e.to_string())
-            .and_then(|run| {
-                if run.status.success() {
-                    Ok(())
-                } else {
-                    Err(String::from_utf8_lossy(&run.stderr).trim().to_string())
-                }
-            });
+        let mut message = String::new();
+        let _ = errors.read_to_string(&mut message);
+        // Taken by `cancel` when the app is quitting.
+        let Some((mut child, deck)) = running().take() else {
+            return;
+        };
+        let result = match child.wait() {
+            Ok(status) if status.success() => Ok(()),
+            Ok(_) => Err(message.trim().to_string()),
+            Err(error) => Err(error.to_string()),
+        };
         drop(deck);
         let _ = weak.upgrade_in_event_loop(move |app| match result {
             Ok(()) => set_status(
                 &app,
-                format!("Exported {}", crate::display_file_name(&output)),
+                format!("Exported {}{omitted}", crate::display_file_name(&output)),
             ),
             Err(error) => set_failure_status(&app, format!("Export failed: {error}")),
         });
@@ -422,6 +520,41 @@ mod tests {
     use super::*;
     use loom_present_core::animations::add_animation;
     use loom_present_core::{AnimationEffect, AnimationPhase, BuildTrigger};
+
+    #[test]
+    fn quitting_mid_export_kills_the_process_tree_and_removes_its_copy() {
+        // A shell with a grandchild that holds the error stream open.
+        let child = if cfg!(windows) {
+            let mut c = command("cmd");
+            c.args(["/C", "ping -n 30 127.0.0.1 >NUL"]);
+            c
+        } else {
+            let mut c = command("sh");
+            c.args(["-c", "sleep 30; true"]);
+            c
+        };
+        let dir = TempDir::new("cancel-test").unwrap();
+        let path = dir.0.clone();
+        let mut errors = track(child, dir).unwrap();
+        let started = std::time::Instant::now();
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        cancel();
+        errors.read_to_string(&mut String::new()).unwrap();
+        assert!(started.elapsed().as_secs() < 20);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn exports_say_what_they_leave_out() {
+        let mut session = PresentationSession::new(PresentationDocument::new("d", "D"));
+        assert_eq!(pptx_omissions(&session.document), "");
+        assert_eq!(movie_omissions(&session.document, false), "");
+        let tune = loom_present_core::MediaAsset::from_bytes("t.mp3", vec![1]).unwrap();
+        session.set_soundtrack(Some(tune));
+        assert!(pptx_omissions(&session.document).contains("soundtrack"));
+        assert!(movie_omissions(&session.document, true).contains("GIF"));
+        assert_eq!(movie_omissions(&session.document, false), "");
+    }
 
     #[test]
     fn a_build_and_a_dissolve_are_in_the_movie_and_it_encodes() {

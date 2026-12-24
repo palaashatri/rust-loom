@@ -167,7 +167,9 @@ fn compute_element_offsets(
                 let adj = elapsed_ms.saturating_sub(start_ms);
                 animation_progress(entry, adj) as f32
             };
-            after_offset += entry.delay_ms + entry.duration_ms;
+            after_offset = after_offset
+                .saturating_add(entry.delay_ms)
+                .saturating_add(entry.duration_ms);
 
             if let Some(el_idx) = slide.elements.iter().position(|e| e.id == entry.element_id) {
                 match entry.effect {
@@ -241,8 +243,9 @@ pub(crate) fn stage_lengths_ms(slide: &Slide) -> Vec<u32> {
             } else {
                 0
             };
-            *length = (*length).max(start + entry.delay_ms + entry.duration_ms);
-            *offset += entry.delay_ms + entry.duration_ms;
+            let own = entry.delay_ms.saturating_add(entry.duration_ms);
+            *length = (*length).max(start.saturating_add(own));
+            *offset = offset.saturating_add(own);
         }
     }
     stages.into_iter().map(|(_, length)| length).collect()

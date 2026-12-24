@@ -6,11 +6,16 @@
 //! different file can be kept instead of replacing the file just opened. Drafts
 //! written before this header existed are plain deck packages and read as
 //! untitled work.
+//!
+//! Audio and video never go into the journal, which is rewritten on every edit.
+//! Each clip is stored once, by content id, in `media/` beside it. Drafts that
+//! still carry their clips inside the package open as before.
 
 use std::path::{Path, PathBuf};
 
 use loom_present_core::{
-    load_presentation_session, save_presentation_session, PresentationSession,
+    load_presentation_session_with_media, save_presentation_session,
+    save_presentation_session_without_media, PresentationSession,
 };
 
 const HEADER: &[u8] = b"loom-present draft 1\n";
@@ -24,12 +29,57 @@ pub(crate) struct Draft {
     pub(crate) package: Vec<u8>,
 }
 
+/// Where the live recovery store keeps its clips.
+fn media_directory() -> Result<PathBuf, String> {
+    loom_production::snapshot::application_state_directory("org.loom.present")
+        .map(|store| store.join("media"))
+        .map_err(|error| error.to_string())
+}
+
 /// The recovery entry for `session`, edited from `source` (`None` when untitled).
 pub(crate) fn payload(
     session: &PresentationSession,
     source: Option<&Path>,
 ) -> Result<Vec<u8>, String> {
-    Ok(wrap(source, &save_presentation_session(session)?))
+    payload_in(&media_directory()?, session, source)
+}
+
+fn payload_in(
+    media: &Path,
+    session: &PresentationSession,
+    source: Option<&Path>,
+) -> Result<Vec<u8>, String> {
+    // Clips are on disk before the entry that names them is recorded.
+    for id in session.document.used_media() {
+        let asset = session
+            .document
+            .media
+            .get(id)
+            .ok_or_else(|| format!("media '{id}' has no data and cannot be recovered"))?;
+        let path = media.join(id);
+        // The name is the content hash and the write is atomic.
+        if std::fs::metadata(&path).is_ok_and(|m| m.len() == asset.bytes.len() as u64) {
+            continue;
+        }
+        std::fs::create_dir_all(media).map_err(|e| format!("recovery media folder: {e}"))?;
+        loom_storage::atomic_write(&path, &asset.bytes)
+            .map_err(|e| format!("could not keep a media clip for recovery: {e}"))?;
+    }
+    Ok(wrap(
+        source,
+        &save_presentation_session_without_media(session)?,
+    ))
+}
+
+/// Drops the clips of `store` that `session` no longer uses, after a save.
+pub(crate) fn prune_media(store: &Path, session: &PresentationSession) {
+    let keep = session.document.used_media();
+    for entry in std::fs::read_dir(store.join("media")).into_iter().flatten() {
+        let Ok(entry) = entry else { continue };
+        if !entry.file_name().to_str().is_some_and(|n| keep.contains(n)) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// The header, the file path and the package, in that order.
@@ -74,10 +124,20 @@ pub(crate) fn split_entry(bytes: &[u8]) -> Result<Draft, String> {
     })
 }
 
-/// A recovery entry whose package also loads, with the deck it holds.
+/// A recovery entry whose package also loads, with the deck it holds. The
+/// returned package is complete, so it can be written out as a deck file.
 pub(crate) fn read(bytes: &[u8]) -> Result<(Draft, PresentationSession), String> {
-    let draft = split_entry(bytes)?;
-    let session = load_presentation_session(&draft.package)?;
+    read_in(&media_directory()?, bytes)
+}
+
+fn read_in(media: &Path, bytes: &[u8]) -> Result<(Draft, PresentationSession), String> {
+    let mut draft = split_entry(bytes)?;
+    let session = load_presentation_session_with_media(&draft.package, &|id| {
+        std::fs::read(media.join(id)).ok()
+    })?;
+    if !session.document.used_media().is_empty() {
+        draft.package = save_presentation_session(&session)?;
+    }
     Ok((draft, session))
 }
 
@@ -106,6 +166,40 @@ mod tests {
         let legacy = split_entry(&plain).expect("legacy");
         assert_eq!(legacy.source, None);
         assert_eq!(legacy.package, plain);
+    }
+
+    #[test]
+    fn clips_stay_out_of_the_journal_and_come_back_after_a_crash() {
+        use loom_production::snapshot::SnapshotRecovery;
+        let dir = crate::movie_export::TempDir::new("recovery-media").unwrap();
+        let media = dir.0.join("media");
+        let mut session = sample_session();
+        let clip = loom_present_core::MediaAsset::from_bytes("a.mp3", vec![7; 1 << 20]).unwrap();
+        session.set_soundtrack(Some(clip.clone()));
+
+        let entry = payload_in(&media, &session, None).unwrap();
+        assert!(entry.len() < 1 << 19, "{} bytes", entry.len());
+        SnapshotRecovery::open_at(&dir.0)
+            .unwrap()
+            .record("edit", entry)
+            .unwrap();
+        // No save and no shutdown: a fresh service reads what is on disk.
+        let restored = SnapshotRecovery::open_at(&dir.0)
+            .unwrap()
+            .take_restored_payload()
+            .unwrap();
+        let (draft, deck) = read_in(&media, &restored).unwrap();
+        assert_eq!(*deck.document.media[&clip.id].bytes, *clip.bytes);
+        // A kept draft written from this package opens on its own.
+        assert!(loom_present_core::load_presentation_session(&draft.package).is_ok());
+
+        // Drafts from before this change carry their clips.
+        let old = wrap(None, &save_presentation_session(&session).unwrap());
+        assert!(read_in(&dir.0.join("none"), &old).is_ok());
+
+        session.set_soundtrack(None);
+        prune_media(&dir.0, &session);
+        assert!(!media.join(&clip.id).exists());
     }
 
     #[test]
