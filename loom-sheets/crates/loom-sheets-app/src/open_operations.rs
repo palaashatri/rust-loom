@@ -713,7 +713,10 @@ pub(super) fn process_completions(
     state: &GuiState,
     menu_service: &Arc<loom_desktop::NativeMenuBar>,
 ) -> usize {
-    if state.save_operations.borrow().is_active() {
+    // A finished Open waits for Form View to close: Done then makes the form's
+    // record part of the workbook, so the Save/Discard question covers it.
+    if state.save_operations.borrow().is_active() || app.global::<crate::FormViewState>().get_open()
+    {
         return 0;
     }
     let completions = state.open_operations.borrow().drain();
