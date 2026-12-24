@@ -165,6 +165,8 @@ pub enum XlsxImportWarning {
     UnsupportedChart(XlsxChartType),
     DroppedChartPlot(XlsxChartType),
     DroppedChartSeries(XlsxChartType),
+    /// An `.xls` import reads cell values only.
+    XlsValuesOnly,
 }
 
 impl XlsxImportWarning {
@@ -201,6 +203,9 @@ impl XlsxImportWarning {
             Self::AbsoluteDrawingAnchors => "objects positioned with absolute anchors",
             Self::PivotTables => "Excel PivotTables (only their cached cell values are imported)",
             Self::Macros => "VBA macros (they are not imported or saved)",
+            Self::XlsValuesOnly => {
+                "formulas (their saved results are imported as values), formatting other than dates, column widths, merged cells, charts, images, comments, names and macros"
+            }
             Self::UnsupportedChart(chart_type) => chart_type.unsupported_label(),
             Self::DroppedChartPlot(chart_type) => chart_type.dropped_plot_label(),
             Self::DroppedChartSeries(chart_type) => chart_type.dropped_series_label(),

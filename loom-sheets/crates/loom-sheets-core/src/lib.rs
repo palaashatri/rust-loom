@@ -15,6 +15,8 @@ pub use charts::{
 };
 
 pub mod annotations;
+mod xls;
+pub use xls::import_xls_sheets;
 pub mod autofill;
 pub mod banded;
 pub mod categories;
