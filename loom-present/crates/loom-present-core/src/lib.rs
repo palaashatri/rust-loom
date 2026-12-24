@@ -1146,7 +1146,7 @@ pub fn load_presentation(bytes: &[u8]) -> Result<PresentationDocument, String> {
     let mut document: PresentationDocument =
         serde_json::from_slice(content).map_err(|e| format!("parse payload: {e}"))?;
     pictures::read_assets(&mut document, &arch)?;
-    media::read_media(&mut document, &arch)?;
+    media::read_media(&mut document, &arch, &|_| None)?;
     Ok(document)
 }
 
@@ -1842,6 +1842,18 @@ struct PersistedPresentationSession {
 
 /// Serializes the complete presentation session, including theme and transitions.
 pub fn save_presentation_session(session: &PresentationSession) -> Result<Vec<u8>, String> {
+    package_session(session, true)
+}
+
+/// The same package without clip bytes, for recovery drafts that keep each clip
+/// beside the journal. Open it with [`load_presentation_session_with_media`].
+pub fn save_presentation_session_without_media(
+    session: &PresentationSession,
+) -> Result<Vec<u8>, String> {
+    package_session(session, false)
+}
+
+fn package_session(session: &PresentationSession, with_media: bool) -> Result<Vec<u8>, String> {
     let persisted = PersistedPresentationSession {
         document: session.document.clone(),
         theme: session.theme.clone(),
@@ -1860,7 +1872,9 @@ pub fn save_presentation_session(session: &PresentationSession) -> Result<Vec<u8
         sha256: Checksum::from_bytes(zip::sha256(&json)),
     }];
     pictures::write_assets(&session.document, &mut archive, &mut entries)?;
-    media::write_media(&session.document, &mut archive, &mut entries)?;
+    if with_media {
+        media::write_media(&session.document, &mut archive, &mut entries)?;
+    }
     let manifest = Manifest {
         schema: SchemaVersion::CURRENT,
         kind: PackageKind::Present,
@@ -1877,6 +1891,14 @@ pub fn save_presentation_session(session: &PresentationSession) -> Result<Vec<u8
 
 /// Loads a complete presentation session, accepting legacy document-only decks.
 pub fn load_presentation_session(bytes: &[u8]) -> Result<PresentationSession, String> {
+    load_presentation_session_with_media(bytes, &|_| None)
+}
+
+/// Loads a session, asking `fetch` for any clip the package does not carry.
+pub fn load_presentation_session_with_media(
+    bytes: &[u8],
+    fetch: &dyn Fn(&str) -> Option<Vec<u8>>,
+) -> Result<PresentationSession, String> {
     let archive = PackageArchive::from_bytes(bytes).map_err(|error| error.to_string())?;
     let manifest_bytes = archive
         .get("manifest.json")
@@ -1896,7 +1918,7 @@ pub fn load_presentation_session(bytes: &[u8]) -> Result<PresentationSession, St
             .map_err(|error| format!("parse presentation session: {error}"))?;
         let mut document = persisted.document;
         pictures::read_assets(&mut document, &archive)?;
-        media::read_media(&mut document, &archive)?;
+        media::read_media(&mut document, &archive, fetch)?;
         let mut session = PresentationSession::new(document);
         session.theme = persisted.theme;
         session.transitions = persisted.transitions;

@@ -13,6 +13,10 @@ use std::sync::Arc;
 /// Largest accepted audio or video file.
 pub const MAX_MEDIA_BYTES: usize = 256 * 1024 * 1024;
 
+// Longest times a deck file may ask for; larger stored values are cut to these.
+const MAX_NARRATION_MS: u32 = 60 * 60 * 1000;
+const MAX_BUILD_MS: u32 = 60 * 1000;
+
 /// Accepted extensions with their media type; the type's first part is the kind.
 const TYPES: &[(&str, &str)] = &[
     ("mp3", "audio/mpeg"),
@@ -114,7 +118,7 @@ impl PresentationDocument {
     }
 
     /// Ids of every clip the deck still uses.
-    pub(crate) fn used_media(&self) -> std::collections::BTreeSet<&str> {
+    pub fn used_media(&self) -> std::collections::BTreeSet<&str> {
         self.slides
             .iter()
             .flat_map(|slide| &slide.elements)
@@ -201,10 +205,20 @@ pub(crate) fn write_media(
 }
 
 /// Reads the clips the document uses; a missing one means the deck is damaged.
+/// `fetch` supplies clips stored outside the package (recovery drafts). Every
+/// load path ends here, so file-supplied timings are bounded here too.
 pub(crate) fn read_media(
     document: &mut PresentationDocument,
     archive: &PackageArchive,
+    fetch: &dyn Fn(&str) -> Option<Vec<u8>>,
 ) -> Result<(), String> {
+    for narration in document.narrations.values_mut() {
+        narration.ms = narration.ms.min(MAX_NARRATION_MS);
+    }
+    for entry in document.slides.iter_mut().flat_map(|s| &mut s.animations) {
+        entry.duration_ms = entry.duration_ms.min(MAX_BUILD_MS);
+        entry.delay_ms = entry.delay_ms.min(MAX_BUILD_MS);
+    }
     let wanted: Vec<String> = document
         .used_media()
         .into_iter()
@@ -213,8 +227,9 @@ pub(crate) fn read_media(
     for id in wanted {
         let bytes = archive
             .get(&part(&id))
-            .ok_or_else(|| format!("media data '{id}' is missing from the deck"))?
-            .to_vec();
+            .map(<[u8]>::to_vec)
+            .or_else(|| fetch(&id))
+            .ok_or_else(|| format!("media data '{id}' is missing from the deck"))?;
         let asset = MediaAsset::from_bytes(&id, bytes)
             .map_err(|error| format!("media '{id}' is damaged: {error}"))?;
         if asset.id != id {
@@ -261,6 +276,12 @@ mod tests {
             load_presentation_session(&save_presentation_session(&session).unwrap()).unwrap();
         assert_eq!(opened.document.narrations["s1"].ms, 1500);
         assert_eq!(*opened.document.media[&voice.id].bytes, vec![6]);
+
+        // Absurd stored times are bounded on load.
+        session.record_narration("s1", voice, u32::MAX);
+        let opened =
+            load_presentation_session(&save_presentation_session(&session).unwrap()).unwrap();
+        assert_eq!(opened.document.narrations["s1"].ms, MAX_NARRATION_MS);
     }
 
     #[test]

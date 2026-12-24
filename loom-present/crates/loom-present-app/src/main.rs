@@ -954,11 +954,13 @@ fn save_current_deck(
     app.set_status_right(deck_status_text(state).into());
     app.set_deck_dirty(deck_is_dirty(state));
     recovery_deferred::invalidate();
-    match recovery_replacement::checkpoint_saved_deck(recovery_draft::wrap(
-        Some(path.as_path()),
-        &bytes,
-    )) {
-        Ok(()) => set_status(app, format!("Saved {}", display_file_name(&path))),
+    let checkpoint = recovery_draft::payload(&state.session.borrow(), Some(path.as_path()))
+        .and_then(recovery_replacement::checkpoint_saved_deck);
+    match checkpoint {
+        Ok(()) => {
+            recovery_replacement::prune_media(&state.session.borrow());
+            set_status(app, format!("Saved {}", display_file_name(&path)));
+        }
         Err(error) => {
             recovery_deferred::report_checkpoint_failure(app, error);
             set_status(app, "Deck saved; recovery checkpoint failed");
@@ -1205,8 +1207,9 @@ fn run_gui_with_dialogs(args: &Args, dialogs: Rc<dyn FileDialogService>) -> Resu
     }
     focus_editor_at_launch(&app);
     let finished = slint::run_event_loop().map_err(|error| error.to_string());
-    // Closing mid-show must not leave players running.
+    // Closing mid-show or mid-export must not leave processes running.
     slide_media::stop();
+    movie_export::cancel();
     finished
 }
 
@@ -2341,11 +2344,13 @@ fn wire_app_callbacks(app: &PresentApp, state: &Rc<GuiState>) {
                                     .values()
                                     .any(|kind| kind == &TransitionKind::Morph);
                                 let name = display_file_name(&path);
-                                let status = if morph {
-                                    format!("Exported {name}; Morph transitions exported as fades")
-                                } else {
-                                    format!("Exported {name}")
-                                };
+                                let mut status = format!("Exported {name}");
+                                if morph {
+                                    status.push_str("; Morph transitions exported as fades");
+                                }
+                                status.push_str(movie_export::pptx_omissions(
+                                    &state.session.borrow().document,
+                                ));
                                 set_status(&app, status);
                             }
                             Err(error) => {

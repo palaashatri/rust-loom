@@ -4,14 +4,14 @@
 //! `ffplay` (shipped with FFmpeg) plays the sound.
 
 use std::cell::RefCell;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 use loom_desktop::{FileFilter, OpenFileRequest};
-use loom_media_runtime::{MediaCapabilities, PreviewConfiguration, PreviewSession};
+use loom_media_runtime::{command, MediaCapabilities, PreviewConfiguration, PreviewSession};
 use loom_present_core::{ImageAsset, MediaAsset, PresentationDocument};
 use slint::{Model, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode};
 
@@ -32,9 +32,49 @@ fn ffplay_path() -> PathBuf {
 /// A running `ffplay`, stopped when dropped.
 pub(crate) struct Sound(Child);
 
+/// Runs a short FFmpeg job, killing it after `limit` so a bad file or a stuck
+/// device cannot freeze the window.
+// shortcut: still waits on the UI thread; move to a worker if large files make
+// inserting feel slow.
+fn output_within(mut command: Command, limit: Duration) -> Result<Output, String> {
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|_| "FFmpeg was not found. Install it or set LOOM_FFMPEG to its path.")?;
+    let mut pipe = child.stderr.take().ok_or("no error stream")?;
+    let reader = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = pipe.read_to_end(&mut bytes);
+        bytes
+    });
+    let status = wait_within(&mut child, limit).ok_or("FFmpeg took too long and was stopped")?;
+    Ok(Output {
+        status,
+        stdout: Vec::new(),
+        stderr: reader.join().unwrap_or_default(),
+    })
+}
+
+/// The exit status, or `None` after killing a process that outlived `limit`.
+fn wait_within(child: &mut Child, limit: Duration) -> Option<std::process::ExitStatus> {
+    let waiting = Instant::now();
+    while waiting.elapsed() < limit {
+        match child.try_wait() {
+            Ok(Some(status)) => return Some(status),
+            Ok(None) => std::thread::sleep(Duration::from_millis(10)),
+            Err(_) => break,
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    None
+}
+
 impl Sound {
-    pub(crate) fn play(file: &Path, forever: bool) -> Result<Self, String> {
-        let mut command = Command::new(ffplay_path());
+    fn play(player: &Path, file: &Path, forever: bool) -> Result<Self, String> {
+        let mut command = command(player);
         command.args(["-nodisp", "-vn", "-autoexit", "-loglevel", "quiet"]);
         if forever {
             command.args(["-loop", "0"]);
@@ -74,14 +114,13 @@ fn poster(source: &Path, video: bool) -> Result<Vec<u8>, String> {
     } else {
         "showwavespic=s=640x160:colors=#0071e3"
     };
-    let run = Command::new(ffmpeg_path())
+    let mut render = command(ffmpeg_path());
+    render
         .args(["-hide_banner", "-nostdin", "-y", "-loglevel", "error", "-i"])
         .arg(source)
         .args(["-filter_complex", filter, "-frames:v", "1"])
-        .arg(&output)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|_| "FFmpeg was not found. Install it or set LOOM_FFMPEG to its path.")?;
+        .arg(&output);
+    let run = output_within(render, Duration::from_secs(20))?;
     if !run.status.success() {
         let error = String::from_utf8_lossy(&run.stderr);
         return Err(error.lines().last().unwrap_or("FFmpeg failed").to_string());
@@ -113,7 +152,7 @@ fn load(path: &Path, video: bool) -> Result<(MediaAsset, ImageAsset), String> {
 
 /// The Media popover: `audio` and `video` put a clip on the slide,
 /// `soundtrack` and `remove-soundtrack` set the show's background audio.
-pub(crate) fn command(app: &PresentApp, state: &GuiState, kind: &str) {
+pub(crate) fn media_action(app: &PresentApp, state: &GuiState, kind: &str) {
     if kind == "remove-soundtrack" {
         state.session.borrow_mut().set_soundtrack(None);
         refresh(app, state);
@@ -167,12 +206,10 @@ pub(crate) fn command(app: &PresentApp, state: &GuiState, kind: &str) {
 /// The FFmpeg input that captures the default microphone.
 fn microphone() -> Result<Vec<String>, String> {
     let input = if cfg!(windows) {
-        let run = Command::new(ffmpeg_path())
-            .args(["-hide_banner", "-list_devices", "true", "-f", "dshow", "-i"])
-            .arg("dummy")
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|_| "FFmpeg was not found. Install it or set LOOM_FFMPEG to its path.")?;
+        let mut list = command(ffmpeg_path());
+        list.args(["-hide_banner", "-list_devices", "true", "-f", "dshow", "-i"])
+            .arg("dummy");
+        let run = output_within(list, Duration::from_secs(5))?;
         let name = dshow_microphone(&String::from_utf8_lossy(&run.stderr))
             .ok_or("no microphone was found")?;
         ["-f", "dshow", "-i", &format!("audio={name}")].map(String::from)
@@ -204,7 +241,7 @@ struct Recorder {
 
 impl Recorder {
     fn start(input: &[String], file: PathBuf, slide: String) -> Result<Self, String> {
-        let child = Command::new(ffmpeg_path())
+        let child = command(ffmpeg_path())
             .args(["-hide_banner", "-loglevel", "error", "-y"])
             .args(input)
             .args(["-c:a", "aac"])
@@ -230,12 +267,11 @@ impl Recorder {
         if let Some(mut stdin) = self.child.stdin.take() {
             let _ = stdin.write_all(b"q\n");
         }
-        let waiting = Instant::now();
-        while matches!(self.child.try_wait(), Ok(None)) {
-            if waiting.elapsed() > Duration::from_secs(5) {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(10));
+        // A take that FFmpeg did not close cleanly may be cut short; an
+        // earlier take of the slide is better than that.
+        match wait_within(&mut self.child, Duration::from_secs(5)) {
+            Some(status) if status.success() => {}
+            _ => return Err("the microphone could not be recorded".into()),
         }
         let bytes = std::fs::read(&self.file)
             .map_err(|_| "the microphone could not be recorded".to_string())?;
@@ -253,16 +289,27 @@ impl Drop for Recorder {
 
 struct Video {
     element: usize,
-    frames: Receiver<Vec<u8>>,
+    frames: Option<Receiver<Vec<u8>>>,
+    thread: Option<std::thread::JoinHandle<()>>,
     size: (u32, u32),
     taken: u64,
+}
+
+// Waits for the decoder to stop its FFmpeg, which releases the clip file.
+impl Drop for Video {
+    fn drop(&mut self) {
+        self.frames = None;
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
 }
 
 /// Decodes on its own thread, so a slow source never stalls the show. The
 /// thread ends when the receiver is dropped.
 fn decode(element: usize, source: PathBuf, size: (u32, u32)) -> Video {
     let (send, frames) = std::sync::mpsc::sync_channel(2);
-    std::thread::spawn(move || {
+    let thread = std::thread::spawn(move || {
         // Only the program is used to decode; `probe` would also need a full path.
         let capabilities = MediaCapabilities {
             ffmpeg: ffmpeg_path(),
@@ -293,7 +340,8 @@ fn decode(element: usize, source: PathBuf, size: (u32, u32)) -> Video {
     });
     Video {
         element,
-        frames,
+        frames: Some(frames),
+        thread: Some(thread),
         size,
         taken: 0,
     }
@@ -318,7 +366,11 @@ struct Show {
     microphone: Option<Vec<String>>,
     recorder: Option<Recorder>,
     takes: u32,
+    /// Takes that reached the deck.
+    saved: u32,
+    /// The first thing that went wrong, reported when the show ends.
     failure: Option<String>,
+    player: PathBuf,
 }
 
 thread_local! {
@@ -328,6 +380,8 @@ thread_local! {
     static TIMER: Timer = Timer::default();
 }
 
+/// Plays the slide on screen and, when recording, starts its take. Returns the
+/// first failure; one broken player or clip does not stop the rest.
 fn start_slide(show: &mut Show, document: &PresentationDocument) -> Result<(), String> {
     let Some(slide) = document.active_slide() else {
         return Ok(());
@@ -337,34 +391,48 @@ fn start_slide(show: &mut Show, document: &PresentationDocument) -> Result<(), S
         started: Some(Instant::now()),
         ..Default::default()
     };
+    let mut outcome = Ok(());
+    if let Some(input) = &show.microphone {
+        show.takes += 1;
+        let file = show.dir.0.join(format!("take-{}.m4a", show.takes));
+        match Recorder::start(input, file, slide.id.clone()) {
+            Ok(recorder) => show.recorder = Some(recorder),
+            Err(error) => outcome = Err(error),
+        }
+    }
     for (index, element) in slide.elements.iter().enumerate() {
         let Some(media) = document.media_for(element) else {
             continue;
         };
-        let file = file_in(&show.dir, media)?;
-        if media.is_video() {
-            let width = (element.width.clamp(64.0, 640.0) as u32) & !1;
-            let height = ((width as f32 * element.height / element.width.max(1.0)) as u32)
-                .clamp(2, 720)
-                & !1;
-            show.playing
-                .videos
-                .push(decode(index, file.clone(), (width, height)));
+        let played = file_in(&show.dir, media).and_then(|file| {
+            if media.is_video() {
+                let width = (element.width.clamp(64.0, 640.0) as u32) & !1;
+                let height = ((width as f32 * element.height / element.width.max(1.0)) as u32)
+                    .clamp(2, 720)
+                    & !1;
+                show.playing
+                    .videos
+                    .push(decode(index, file.clone(), (width, height)));
+            }
+            Sound::play(&show.player, &file, false)
+        });
+        match played {
+            Ok(sound) => show.playing.sounds.push(sound),
+            Err(error) => outcome = outcome.and(Err(error)),
         }
-        show.playing.sounds.push(Sound::play(&file, false)?);
     }
-    if let Some(input) = &show.microphone {
-        show.takes += 1;
-        let file = show.dir.0.join(format!("take-{}.m4a", show.takes));
-        show.recorder = Some(Recorder::start(input, file, slide.id.clone())?);
-    } else if let Some(narration) = document.narrations.get(&slide.id) {
+    let narration = document.narrations.get(&slide.id);
+    if let Some(narration) = narration.filter(|_| show.microphone.is_none()) {
         if let Some(media) = document.media.get(&narration.media) {
-            let file = file_in(&show.dir, media)?;
-            show.playing.sounds.push(Sound::play(&file, false)?);
             show.playing.advance_at = Some(Duration::from_millis(u64::from(narration.ms)));
+            match file_in(&show.dir, media).and_then(|file| Sound::play(&show.player, &file, false))
+            {
+                Ok(sound) => show.playing.sounds.push(sound),
+                Err(error) => outcome = outcome.and(Err(error)),
+            }
         }
     }
-    Ok(())
+    outcome
 }
 
 /// Ends the take in progress, if any, and stores it in the deck.
@@ -373,17 +441,23 @@ fn save_take(state: &GuiState) {
     let Some(recorder) = recorder else {
         return;
     };
-    match recorder.finish() {
-        Ok((slide, media, ms)) => state
-            .session
-            .borrow_mut()
-            .record_narration(&slide, media, ms),
-        Err(error) => SHOW.with(|cell| {
-            if let Some(show) = cell.borrow_mut().as_mut() {
-                show.failure = Some(error);
+    let taken = recorder.finish();
+    SHOW.with(|cell| {
+        let mut cell = cell.borrow_mut();
+        let Some(show) = cell.as_mut() else { return };
+        match taken {
+            Ok((slide, media, ms)) => {
+                state
+                    .session
+                    .borrow_mut()
+                    .record_narration(&slide, media, ms);
+                show.saved += 1;
             }
-        }),
-    }
+            Err(error) => {
+                show.failure.get_or_insert(error);
+            }
+        }
+    });
 }
 
 /// Starts the slideshow and records the voice-over and timing of each slide.
@@ -415,16 +489,19 @@ pub(crate) fn end(app: &PresentApp, state: &GuiState) {
         let mut cell = cell.borrow_mut();
         let show = cell.as_mut()?;
         show.microphone.as_ref()?;
-        Some((show.takes, show.failure.take()))
+        Some((show.saved, show.failure.take()))
     });
     stop();
-    match recorded {
-        Some((_, Some(error))) => set_failure_status(app, format!("Narration: {error}")),
-        Some(_) => {
-            refresh(app, state);
-            set_status(app, "Recorded the slideshow narration");
-        }
-        None => {}
+    let Some((saved, failure)) = recorded else {
+        return;
+    };
+    if saved > 0 {
+        refresh(app, state);
+    }
+    match failure {
+        Some(error) => set_failure_status(app, format!("Narration: {error}")),
+        None if saved == 0 => set_status(app, "No narration was recorded"),
+        None => set_status(app, "Recorded the slideshow narration"),
     }
 }
 
@@ -454,6 +531,7 @@ fn tick(app: &PresentApp, state: &GuiState) {
         let current = document.active_slide().map_or("", |s| s.id.as_str());
         if show.playing.slide != current {
             if let Err(error) = start_slide(show, document) {
+                show.failure.get_or_insert_with(|| error.clone());
                 return Some(error);
             }
         }
@@ -468,7 +546,8 @@ fn tick(app: &PresentApp, state: &GuiState) {
         for video in &mut show.playing.videos {
             let mut latest = None;
             while video.taken < due {
-                match video.frames.try_recv() {
+                let Some(frames) = &video.frames else { break };
+                match frames.try_recv() {
                     Ok(frame) => {
                         latest = Some(frame);
                         video.taken += 1;
@@ -520,24 +599,34 @@ pub(crate) fn start(app: &PresentApp, state: &std::rc::Rc<GuiState>) {
     {
         return;
     }
-    let started = TempDir::new("show").and_then(|dir| {
-        let soundtrack = soundtrack
-            .map(|media| Sound::play(&file_in(&dir, media)?, true))
-            .transpose()?;
-        Ok(Show {
+    let dir = match TempDir::new("show") {
+        Ok(dir) => dir,
+        Err(error) => return set_failure_status(app, error),
+    };
+    let player = ffplay_path();
+    let mut failure = None;
+    let soundtrack = soundtrack.and_then(|media| {
+        file_in(&dir, media)
+            .and_then(|file| Sound::play(&player, &file, true))
+            .map_err(|error| failure = Some(error))
+            .ok()
+    });
+    if let Some(error) = &failure {
+        set_failure_status(app, error.clone());
+    }
+    SHOW.with(|cell| {
+        *cell.borrow_mut() = Some(Show {
             dir,
             playing: Playing::default(),
             soundtrack,
             microphone,
             recorder: None,
             takes: 0,
-            failure: None,
+            saved: 0,
+            failure,
+            player,
         })
     });
-    match started {
-        Ok(show) => SHOW.with(|cell| *cell.borrow_mut() = Some(show)),
-        Err(error) => return set_failure_status(app, error),
-    }
     let weak = slint::ComponentHandle::as_weak(app);
     let state = state.clone();
     TIMER.with(|timer| {
@@ -602,6 +691,8 @@ mod tests {
         let video = decode(0, file, (32, 24));
         let frame = video
             .frames
+            .as_ref()
+            .unwrap()
             .recv_timeout(Duration::from_secs(20))
             .expect("a decoded frame");
         assert_eq!(frame.len(), 32 * 24 * 4);
@@ -628,5 +719,69 @@ mod tests {
         assert_eq!(slide, "s1");
         assert!((700..5000).contains(&ms), "{ms}");
         assert!(!media.is_video() && media.bytes.len() > 100);
+
+        // FFmpeg fails here and leaves the old file: it must not become a take.
+        let stale = dir.0.join("stale.m4a");
+        std::fs::write(&stale, b"half a take").unwrap();
+        let input = ["-i", "does-not-exist.wav"].map(String::from);
+        assert!(Recorder::start(&input, stale, "s1".into())
+            .unwrap()
+            .finish()
+            .is_err());
+    }
+
+    #[test]
+    fn a_missing_player_is_reported_and_the_take_keeps_recording() {
+        if Command::new(ffmpeg_path())
+            .arg("-version")
+            .output()
+            .is_err()
+        {
+            eprintln!("skipping: FFmpeg is not installed");
+            return;
+        }
+        let mut session =
+            loom_present_core::PresentationSession::new(PresentationDocument::new("d", "D"));
+        let mut png = Vec::new();
+        image::RgbaImage::new(2, 2)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let clip = MediaAsset::from_bytes("a.mp3", vec![1, 2, 3]).unwrap();
+        let poster = ImageAsset::from_bytes("a.png", png).unwrap();
+        session.insert_media(clip, poster).unwrap();
+        let mut show = Show {
+            dir: TempDir::new("player-test").unwrap(),
+            playing: Playing::default(),
+            soundtrack: None,
+            microphone: Some(
+                ["-re", "-f", "lavfi", "-i", "sine"]
+                    .map(String::from)
+                    .to_vec(),
+            ),
+            recorder: None,
+            takes: 0,
+            saved: 0,
+            failure: None,
+            player: PathBuf::from("no-such-ffplay"),
+        };
+        let error = start_slide(&mut show, &session.document).unwrap_err();
+        assert!(error.contains("ffplay"), "{error}");
+        assert!(show.recorder.is_some());
+    }
+
+    #[test]
+    fn a_stuck_job_is_stopped() {
+        let job = if cfg!(windows) {
+            let mut c = command("ping");
+            c.args(["-n", "30", "127.0.0.1"]);
+            c
+        } else {
+            let mut c = command("sleep");
+            c.arg("30");
+            c
+        };
+        let started = Instant::now();
+        assert!(output_within(job, Duration::from_millis(200)).is_err());
+        assert!(started.elapsed() < Duration::from_secs(10));
     }
 }

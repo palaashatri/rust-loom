@@ -102,11 +102,25 @@ pub struct MediaCapabilities {
     pub encoders: BTreeSet<String>,
 }
 
+/// A process that never opens a console window when a GUI program starts it
+/// (Windows). Every FFmpeg-family launch goes through here.
+pub fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    #[allow(unused_mut)]
+    let mut command = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+}
+
 impl MediaCapabilities {
     /// Probe one FFmpeg executable without a command shell.
     pub fn probe(ffmpeg: impl AsRef<Path>) -> Result<Self, MediaRuntimeError> {
         let ffmpeg = canonical_executable(ffmpeg.as_ref())?;
-        let version_output = Command::new(&ffmpeg)
+        let version_output = command(&ffmpeg)
             .arg("-version")
             .stdin(Stdio::null())
             .output()?;
@@ -181,7 +195,7 @@ fn command_names(
     arguments: &[&str],
     table: bool,
 ) -> Result<BTreeSet<String>, MediaRuntimeError> {
-    let output = Command::new(program)
+    let output = command(program)
         .args(arguments)
         .stdin(Stdio::null())
         .output()?;
@@ -882,7 +896,7 @@ impl CompiledRender {
             insertion..insertion,
             ["-progress".into(), "pipe:2".into(), "-nostats".into()],
         );
-        let mut child = Command::new(&self.program)
+        let mut child = command(&self.program)
             .args(&arguments)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -1507,7 +1521,7 @@ fn spawn_video_decoder(
         "rgba".into(),
         "pipe:1".into(),
     ]);
-    let mut child = Command::new(ffmpeg)
+    let mut child = command(ffmpeg)
         .args(&arguments)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -1544,7 +1558,7 @@ fn spawn_audio_decoder(
         "pcm_f32le".into(),
         "pipe:1".into(),
     ]);
-    let mut child = Command::new(ffmpeg)
+    let mut child = command(ffmpeg)
         .args(&arguments)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
