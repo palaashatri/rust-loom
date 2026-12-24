@@ -961,8 +961,8 @@ impl WriterDocument {
                 );
                 let width = object_size.map_or_else(
                     || {
-                        line.shaped_line.as_ref().map_or_else(
-                            || {
+                        line.shaped_line.as_ref().map_or(
+                            {
                                 if geometry.gaps.is_empty() {
                                     line.bounds.width * zoom
                                 } else {

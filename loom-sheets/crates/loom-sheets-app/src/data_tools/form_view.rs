@@ -41,14 +41,15 @@ fn record_fields(sheet: &Sheet, record: u32) -> Vec<(String, String)> {
         .collect()
 }
 
-/// The cells of `record` whose draft differs from what the sheet holds.
-fn changed_cells(sheet: &Sheet, record: u32, drafts: &[String]) -> Vec<(CellRef, String)> {
+/// The cells of `record` whose typed draft differs from what the sheet holds.
+fn changed_cells(sheet: &Sheet, record: u32, drafts: &[Option<String>]) -> Vec<(CellRef, String)> {
     let Some((header, columns, _)) = table(sheet) else {
         return Vec::new();
     };
     columns
         .zip(drafts)
         .filter_map(|(col, draft)| {
+            let draft = draft.as_ref()?;
             let cell = CellRef {
                 row: header + 1 + record,
                 col,
@@ -65,6 +66,7 @@ fn show_record(app: &SheetsApp, state: &GuiState, record: u32) {
         .into_iter()
         .map(|(label, value)| FormField {
             label: label.into(),
+            shown: value.clone().into(),
             value: value.into(),
         })
         .collect();
@@ -82,10 +84,12 @@ fn save(app: &SheetsApp, state: &Rc<GuiState>, menu_service: &Arc<NativeMenuBar>
         return false;
     }
     let form = app.global::<FormViewState>();
-    let drafts: Vec<String> = form
+    // An untouched field keeps the cell as it is now: a Save made while the
+    // form is open may have changed it.
+    let drafts: Vec<Option<String>> = form
         .get_fields()
         .iter()
-        .map(|field| field.value.to_string())
+        .map(|field| (field.value != field.shown).then(|| field.value.to_string()))
         .collect();
     let changes = changed_cells(&state.current.borrow(), form.get_record() as u32, &drafts);
     let values = evaluate_current(state);
@@ -173,12 +177,14 @@ mod tests {
             record_fields(&sheet, 0),
             [("Name".into(), "Ann".into()), ("C".into(), "41".into())]
         );
-        let drafts = ["Ann".to_string(), "42".to_string()];
+        let drafts = [Some("Ann".to_string()), Some("42".to_string())];
         assert_eq!(
             changed_cells(&sheet, 0, &drafts),
             [(CellRef { row: 2, col: 2 }, "42".to_string())]
         );
         // A blank new record writes nothing.
-        assert!(changed_cells(&sheet, 1, &[String::new(), String::new()]).is_empty());
+        assert!(changed_cells(&sheet, 1, &[Some(String::new()), None]).is_empty());
+        // An untouched field never overwrites the cell.
+        assert!(changed_cells(&sheet, 0, &[None, None]).is_empty());
     }
 }
