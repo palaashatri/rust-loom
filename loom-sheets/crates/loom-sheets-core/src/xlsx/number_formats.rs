@@ -115,12 +115,14 @@ fn pattern(code: &str) -> Pattern {
                 });
             }
             '\\' => {
+                // An escaped character is literal text, like a quoted one.
                 position += 1;
-                if let Some(escaped) = characters
-                    .get(position)
-                    .filter(|c| is_currency_symbol(&c.to_string()))
-                {
-                    body.push(*escaped);
+                if let Some(escaped) = characters.get(position) {
+                    body.push(if is_currency_symbol(&escaped.to_string()) {
+                        *escaped
+                    } else {
+                        '_'
+                    });
                 }
             }
             '_' | '*' => position += 1,
@@ -251,6 +253,8 @@ mod tests {
             ("€0.00\" net\"", NumberFormat::CurrencyEuro),
             ("£#,##0\" pts\"", NumberFormat::CurrencyPound),
             ("€#,##0.00 \"x\"", NumberFormat::CurrencyEuro),
+            ("€0.00\\!", NumberFormat::CurrencyEuro),
+            ("£#,##0\\k", NumberFormat::CurrencyPound),
         ] {
             let (read, _, lossy) = parsed(code);
             assert_eq!((read, lossy), (format, true), "{code}");
