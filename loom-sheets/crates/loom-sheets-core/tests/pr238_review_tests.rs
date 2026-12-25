@@ -83,7 +83,10 @@ fn a_taken_branch_that_loops_is_still_circular() {
 fn indirect_through_a_nested_let_sees_the_outer_binding() {
     use loom_sheets_core::workbook::evaluate_workbook;
     let mut main = Sheet::new("Main");
-    main.set_str("A1", "=LET(target,\"D!B1\",INDIRECT(LET(alias,target,alias)))");
+    main.set_str(
+        "A1",
+        "=LET(target,\"D!B1\",INDIRECT(LET(alias,target,alias)))",
+    );
     main.set_str("A2", "=LET(t,\"A3\",LET(t,\"A4\",INDIRECT(LET(x,t,x))))");
     main.set_str("A3", "3");
     main.set_str("A4", "4");
@@ -93,4 +96,26 @@ fn indirect_through_a_nested_let_sees_the_outer_binding() {
     assert_eq!(results[0].get(&at("A1")), Some(&Value::Number(7.0)));
     // The inner LET shadows the outer name, so the target is A4.
     assert_eq!(results[0].get(&at("A2")), Some(&Value::Number(4.0)));
+}
+
+#[test]
+fn let_array_copies_of_long_text_are_budgeted_by_bytes() {
+    // Each level doubles the text the previous array carries. Cells alone
+    // stay far under the operation budget, so the bytes must be charged.
+    let mut sheet = Sheet::new("Main");
+    sheet.set_str(
+        "A1",
+        "=ROWS(LET(t,REPT(\"x\",32767),a,{t,t},b,{a,a},c,{b,b},d,{c,c},e,{d,d},\
+         f,{e,e},g,{f,f},h,{g,g},i,{h,h},j,{i,i},k,{j,j},k))",
+    );
+    assert_eq!(get(&sheet, "A1"), Some(Value::Error(CalcError::Value)));
+}
+
+#[test]
+fn let_keeps_small_array_bindings_working() {
+    let mut sheet = Sheet::new("Main");
+    sheet.set_str("A1", "=SUM(LET(t,2,a,{t,t},b,{a,a},b))");
+    sheet.set_str("A2", "=LEN(LET(t,REPT(\"x\",100),a,{t,t},INDEX(a,1,2)))");
+    assert_eq!(get(&sheet, "A1"), Some(Value::Number(8.0)));
+    assert_eq!(get(&sheet, "A2"), Some(Value::Number(100.0)));
 }
