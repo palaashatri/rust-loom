@@ -27,10 +27,10 @@ fn responsive_policy_transition_probes_are_exact() {
     let app = PhotoApp::new().expect("create PhotoApp");
     let expected = [
         (1179, true, true, false, true),
-        (1180, false, false, true, false),
-        (1279, false, false, true, false),
-        (1280, false, false, true, false),
-        (1319, false, false, true, false),
+        (1180, false, true, true, false),
+        (1279, false, true, true, false),
+        (1280, false, true, true, false),
+        (1319, false, true, true, false),
         (1320, false, false, true, false),
     ];
     for (width, icon_only, overflow, labeled, inspector_action_labeled) in expected {

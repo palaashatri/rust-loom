@@ -520,8 +520,9 @@ fn responsive_toolbar_state(app: &PhotoApp, width: u32) -> ResponsiveToolbarStat
     let width = width as f32;
     ResponsiveToolbarState {
         icon_only: width < policy.get_priority_1_icon_only_below(),
-        // Five-command toolbars: labels and primary actions fit until icons take over.
-        overflow: width < policy.get_priority_1_icon_only_below(),
+        // Priority-2 commands move to More Actions below the contract breakpoint,
+        // the same threshold that keeps the overflow menu open (app.slint).
+        overflow: width < policy.get_priority_2_overflow_below(),
         labeled: width >= policy.get_priority_1_icon_only_below(),
         inspector_action_labeled: width < policy.get_priority_1_icon_only_below(),
     }
