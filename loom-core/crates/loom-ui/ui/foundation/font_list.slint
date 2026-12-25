@@ -279,12 +279,11 @@ export component LoomFontList inherits Rectangle {
                             if (root.lines.length == 0) {
                                 root.highlighted-index = -1;
                                 root.highlighted-line = -1;
-                            } else if (root.lines[0].heading) {
-                                root.highlighted-index = root.lines.length > 1 ? root.lines[1].index : -1;
-                                root.highlighted-line = root.lines.length > 1 ? 1 : -1;
                             } else {
-                                root.highlighted-index = root.lines[0].index;
-                                root.highlighted-line = 0;
+                                // The first selectable line: line 0, or the nearest one after leading headings.
+                                let first: int = root.lines[0].heading ? root.lines[0].next-line : 0;
+                                root.highlighted-index = first >= 0 ? root.lines[first].index : -1;
+                                root.highlighted-line = first;
                             }
                         } else {
                             root.highlighted-index = root.fonts.length > 0 ? 0 : -1;

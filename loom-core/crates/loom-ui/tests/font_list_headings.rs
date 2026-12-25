@@ -187,3 +187,53 @@ fn opening_highlights_first_font_below_more_than_three_leading_headings() {
         "line past all five headings"
     );
 }
+
+#[test]
+fn type_ahead_and_search_edits_highlight_the_first_selectable_line_below_leading_headings() {
+    let window = rich_picker(vec![
+        heading("A"),
+        heading("B"),
+        heading("C"),
+        font(0, "Inter"),
+        font(1, "Georgia"),
+    ]);
+    window.set_type_ahead_enabled(true);
+
+    // Type-ahead on the closed field opens the list on the first font.
+    open_by_click(&window);
+    press(&window, Key::Escape);
+    assert!(!window.get_open());
+    press_text(&window, "g");
+    assert!(window.get_open(), "type-ahead opens the closed picker");
+    assert_eq!(
+        window.get_highlighted_index(),
+        0,
+        "first font after the headings"
+    );
+    assert_eq!(
+        window.get_highlighted_line(),
+        3,
+        "line past three leading headings"
+    );
+
+    // Editing the search text resets the highlight to the same line.
+    window.set_highlighted_index(1);
+    window.set_highlighted_line(4);
+    press_text(&window, "e");
+    assert_eq!(
+        window.get_highlighted_index(),
+        0,
+        "search edit resets to first font"
+    );
+    assert_eq!(window.get_highlighted_line(), 3);
+}
+
+fn press_text(window: &FontPickerProbeWindow, text: &str) {
+    let text = SharedString::from(text);
+    window
+        .window()
+        .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    window
+        .window()
+        .dispatch_event(WindowEvent::KeyReleased { text });
+}
