@@ -6,9 +6,12 @@
 use std::collections::BTreeSet;
 use std::io::Cursor;
 
-use calamine::{Data, ExcelDateTime, Reader, Xls, XlsError, XlsOptions};
+use calamine::{CellErrorType, Data, ExcelDateTime, Reader, Xls, XlsError, XlsOptions};
 
-use crate::{Cell, CellRef, CellStyle, NumberFormat, Sheet, Value, XlsxImport, XlsxImportWarning};
+use crate::{
+    Cell, CellRef, CellStyle, CalcError, Expr, NumberFormat, Sheet, Value, XlsxImport,
+    XlsxImportWarning,
+};
 
 /// Most cells, empty positions included, that an `.xls` import may allocate
 /// across the value and formula ranges of every sheet. Calamine builds dense
@@ -38,8 +41,8 @@ pub(crate) fn import_xls_sheets_within(
         }
     })?;
     let mut sheets = Vec::new();
-    // Every formula cell with the result Excel saved for it.
-    let mut formulas: Vec<(usize, CellRef, Cell)> = Vec::new();
+    // Every formula cell with the result Excel saved for it, as Excel stored it.
+    let mut formulas: Vec<(usize, CellRef, Option<Data>)> = Vec::new();
     for name in book.sheet_names() {
         let values = book
             .worksheet_range(&name)
@@ -71,8 +74,7 @@ pub(crate) fn import_xls_sheets_within(
                 continue;
             }
             let cell = cell_at(origin, row, col)?;
-            // A formula whose saved result is empty text has no value cell.
-            let saved = sheet.cells.get(&cell).cloned().unwrap_or(Cell::literal(""));
+            let saved = values.get_value((cell.row, cell.col)).cloned();
             formulas.push((sheets.len(), cell, saved));
             sheet.cells.insert(cell, Cell::new(format!("={text}")));
         }
@@ -87,10 +89,12 @@ pub(crate) fn import_xls_sheets_within(
         formulas.retain(|(index, cell, saved)| {
             let formula = sheets[*index].cells.get(cell).map(|c| c.raw.clone());
             let result = results[*index].get(cell);
-            let kept = matches_saved(result, saved)
+            let kept = matches_saved(result, saved.as_ref())
                 || formula.is_some_and(|raw| recalculates(&raw, result));
             if !kept {
-                sheets[*index].cells.insert(*cell, saved.clone());
+                sheets[*index]
+                    .cells
+                    .insert(*cell, saved_cell(saved.as_ref()));
                 warnings.insert(XlsxImportWarning::XlsFormulasAsValues);
             }
             kept
@@ -106,29 +110,79 @@ pub(crate) fn import_xls_sheets_within(
 }
 
 /// A working formula whose result is expected to move since it was saved.
+/// Only calls in the parsed formula count, so quoted text never does.
 fn recalculates(formula: &str, result: Option<&Value>) -> bool {
-    let upper = formula.to_ascii_uppercase();
-    ["NOW(", "TODAY(", "RAND(", "RANDBETWEEN("]
-        .iter()
-        .any(|name| upper.contains(name))
-        && !matches!(result, None | Some(Value::Error(_)))
+    let volatile = crate::formula::parse_formula(formula.trim_start_matches('='))
+        .is_ok_and(|parsed| calls_volatile(&parsed.root));
+    volatile && !matches!(result, None | Some(Value::Error(_)))
 }
 
-fn matches_saved(result: Option<&Value>, saved: &Cell) -> bool {
-    match result {
-        None | Some(Value::Empty) => saved.text && saved.raw.is_empty(),
-        Some(Value::Number(n)) => {
-            !saved.text
-                && saved
-                    .raw
-                    .parse::<f64>()
-                    .is_ok_and(|was| (n - was).abs() <= was.abs().max(1.0) * 1e-9)
+fn calls_volatile(expr: &Expr) -> bool {
+    match expr {
+        Expr::Func { name, args } => {
+            ["NOW", "TODAY", "RAND", "RANDBETWEEN"]
+                .iter()
+                .any(|volatile| name.eq_ignore_ascii_case(volatile))
+                || args.iter().any(calls_volatile)
         }
-        Some(Value::Text(text)) => saved.text && *text == saved.raw,
-        Some(Value::Bool(flag)) => saved.raw == if *flag { "TRUE" } else { "FALSE" },
-        Some(Value::Error(error)) => saved.text && saved.raw == format!("#{}", error.code()),
-        Some(_) => false,
+        Expr::Unary(inner) => calls_volatile(inner),
+        Expr::Binary { lhs, rhs, .. } => calls_volatile(lhs) || calls_volatile(rhs),
+        Expr::ArrayConst { rows } => rows.iter().flatten().any(calls_volatile),
+        _ => false,
     }
+}
+
+/// Whether the value Loom computes is the value Excel saved: the same type
+/// and the same text. A saved text `TRUE` or `#N/A` is never a Boolean or an
+/// error, and an unsaved cell counts as saved empty text.
+fn matches_saved(result: Option<&Value>, saved: Option<&Data>) -> bool {
+    let saved = saved.unwrap_or(&Data::Empty);
+    match (result, saved) {
+        (None | Some(Value::Empty), Data::Empty) => true,
+        (None | Some(Value::Empty), Data::String(text)) => text.is_empty(),
+        (Some(Value::Number(n)), Data::Float(_) | Data::Int(_) | Data::DateTime(_)) => {
+            saved_number(saved).is_some_and(|was| (n - was).abs() <= was.abs().max(1.0) * 1e-9)
+        }
+        (Some(Value::Text(text)), Data::String(saved) | Data::DateTimeIso(saved) | Data::DurationIso(saved)) => {
+            text == saved
+        }
+        (Some(Value::Text(text)), Data::Error(error)) => {
+            error_of(error).is_none() && *text == error.to_string()
+        }
+        (Some(Value::Bool(flag)), Data::Bool(saved)) => flag == saved,
+        (Some(Value::Error(error)), Data::Error(saved)) => error_of(saved) == Some(*error),
+        _ => false,
+    }
+}
+
+fn saved_number(saved: &Data) -> Option<f64> {
+    match saved {
+        Data::Float(number) => Some(*number),
+        Data::Int(number) => Some(*number as f64),
+        Data::DateTime(date) => Some(serial_1900(date)),
+        _ => None,
+    }
+}
+
+/// The cell that restores a saved value when its formula is not kept.
+fn saved_cell(saved: Option<&Data>) -> Cell {
+    saved
+        .and_then(content_of)
+        .unwrap_or_else(|| Cell::literal(""))
+}
+
+/// The Loom error an Excel error names. Errors Loom has no value for
+/// (`#NULL!`, `#DATA!`, `#SPILL!`) return `None` and import as their text.
+fn error_of(error: &CellErrorType) -> Option<CalcError> {
+    Some(match error {
+        CellErrorType::Div0 => CalcError::DivZero,
+        CellErrorType::NA => CalcError::NA,
+        CellErrorType::Name => CalcError::Name,
+        CellErrorType::Num => CalcError::Num,
+        CellErrorType::Ref => CalcError::Ref,
+        CellErrorType::Value => CalcError::Value,
+        _ => return None,
+    })
 }
 
 fn cell_at(origin: (u32, u32), row: usize, col: usize) -> Result<CellRef, String> {
@@ -148,6 +202,8 @@ fn content_of(data: &Data) -> Option<Cell> {
         Data::Int(number) => Cell::new(number.to_string()),
         Data::Bool(flag) => Cell::new(if *flag { "TRUE" } else { "FALSE" }),
         Data::DateTime(date) => Cell::new(serial_1900(date).to_string()),
+        // A formula that yields the error literal keeps it an error value.
+        Data::Error(error) if error_of(error).is_some() => Cell::new(format!("={error}")),
         Data::Error(error) => Cell::literal(error.to_string()),
     })
 }
@@ -167,6 +223,7 @@ fn serial_1900(date: &ExcelDateTime) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{CellRef, Sheet, Value};
 
     const BASIC: &[u8] = include_bytes!("../tests/fixtures/basic.xls");
 
@@ -176,5 +233,62 @@ mod tests {
         assert!(error.contains("import limit of 1"), "{error}");
         // The same file opens once the budget covers it, so the limit is the cause.
         assert!(import_xls_sheets_within(BASIC, usize::MAX).is_ok());
+    }
+
+    #[test]
+    fn saved_errors_stay_error_values_and_saved_text_stays_text() {
+        let mut sheet = Sheet::new("S");
+        let at = |cell: &str| CellRef::parse(cell).unwrap();
+        for (cell, data) in [
+            ("A1", Data::Error(CellErrorType::Div0)),
+            ("A2", Data::String("#DIV/0!".to_string())),
+        ] {
+            sheet.cells.insert(at(cell), content_of(&data).unwrap());
+        }
+        for (cell, raw) in [
+            ("B1", "=ISERROR(A1)"),
+            ("B2", "=IFERROR(A1,\"caught\")"),
+            ("C1", "=ISTEXT(A2)"),
+            ("C2", "=ISERROR(A2)"),
+        ] {
+            sheet.set_raw(at(cell), raw);
+        }
+        let results = crate::evaluate(&sheet);
+        assert_eq!(results[&at("B1")], Value::Bool(true));
+        assert_eq!(results[&at("B2")], Value::Text("caught".to_string()));
+        assert_eq!(results[&at("C1")], Value::Bool(true));
+        assert_eq!(results[&at("C2")], Value::Bool(false));
+    }
+
+    #[test]
+    fn saved_value_must_match_in_type_as_well_as_text() {
+        let text_true = Some(Data::String("TRUE".to_string()));
+        let text_error = Some(Data::String("#N/A".to_string()));
+        assert!(!matches_saved(Some(&Value::Bool(true)), text_true.as_ref()));
+        assert!(!matches_saved(
+            Some(&Value::Error(CalcError::NA)),
+            text_error.as_ref()
+        ));
+        assert!(matches_saved(
+            Some(&Value::Bool(true)),
+            Some(&Data::Bool(true))
+        ));
+        assert!(matches_saved(
+            Some(&Value::Text("#N/A".to_string())),
+            text_error.as_ref()
+        ));
+    }
+
+    #[test]
+    fn volatile_names_inside_quoted_text_do_not_keep_a_formula() {
+        let fallback = Value::Text("TODAY(".to_string());
+        // The name is quoted text in the parsed formula, so the saved result
+        // must still be checked, and a mismatch reverts the cell.
+        assert!(!recalculates(
+            "=IF(ISERROR(MyName),\"TODAY(\",MyName)",
+            Some(&fallback)
+        ));
+        assert!(recalculates("=NOW()+1", Some(&Value::Number(1.0))));
+        assert!(!recalculates("=NOW()+1", Some(&Value::Error(CalcError::Value))));
     }
 }
