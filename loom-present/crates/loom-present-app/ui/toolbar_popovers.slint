@@ -175,6 +175,9 @@ export component MediaPickerPopover inherits Rectangle {
     callback insert-picture();
     callback insert-audio();
     callback insert-video();
+    in property <bool> has-soundtrack: false;
+    callback set-soundtrack();
+    callback remove-soundtrack();
     callback close-requested();
 
     width: 240px;
@@ -194,6 +197,9 @@ export component MediaPickerPopover inherits Rectangle {
         LoomButton { label: "Choose Picture..."; icon: "image"; variant: "secondary"; clicked => { root.insert-picture(); root.close-requested(); } }
         LoomButton { label: "Insert Audio Clip"; icon: "audio"; variant: "ghost"; clicked => { root.insert-audio(); root.close-requested(); } }
         LoomButton { label: "Insert Video Clip"; icon: "video"; variant: "ghost"; clicked => { root.insert-video(); root.close-requested(); } }
+        LoomSectionHeader { title: "Slideshow Soundtrack"; }
+        LoomButton { label: "Choose Soundtrack..."; icon: "audio"; variant: "ghost"; clicked => { root.set-soundtrack(); root.close-requested(); } }
+        if root.has-soundtrack : LoomButton { label: "Remove Soundtrack"; variant: "ghost"; clicked => { root.remove-soundtrack(); root.close-requested(); } }
     }
 }
 

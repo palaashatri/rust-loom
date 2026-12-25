@@ -106,6 +106,8 @@ export component PresentApp inherits Window {
     in property <string> slide-count-text: "1 slide";
     in property <[string]> slide-titles: [];
     in property <[ThumbRows]> slide-thumbs: [];
+    in-out property <[int]> strip-slides: [];
+    in-out property <[int]> strip-rows: [];
     in-out property <int> strip-first: 0;
     in-out property <int> strip-count: 24;
     in property <int> active-slide-index: 0;
@@ -236,6 +238,7 @@ export component PresentApp inherits Window {
     callback save-changes-cancel;
     callback export-pdf;
     callback export-pptx;
+    callback export-movie(bool);
     callback undo;
     callback redo;
     callback copy;
@@ -297,6 +300,8 @@ export component PresentApp inherits Window {
     callback choose-theme-category(int);
     callback toggle-inspector;
     callback toggle-preview-mode;
+    // false records a narrated slideshow, true removes the recording.
+    callback record-narration(bool);
     callback open-presenter;
     /// Alt+letter or F10 opens the in-window menu.
     function open-menu-for-key(event: KeyEvent) -> bool {
@@ -479,6 +484,8 @@ export component PresentApp inherits Window {
                     aspect-ratio-wide: root.aspect-ratio-wide;
                     titles: root.slide-titles;
                     thumbs: root.slide-thumbs;
+                    visible-slides: root.strip-slides;
+                    slide-rows: root.strip-rows;
                     active-index: root.active-slide-index;
                     can-move-up: root.can-move-slide-up;
                     can-move-down: root.can-move-slide-down;
@@ -556,6 +563,8 @@ export component PresentApp inherits Window {
                     aspect-ratio-wide: root.aspect-ratio-wide;
                     titles: root.slide-titles;
                     thumbs: root.slide-thumbs;
+                    visible-slides: root.strip-slides;
+                    slide-rows: root.strip-rows;
                     active-index: root.active-slide-index;
                     can-move-up: root.can-move-slide-up;
                     can-move-down: root.can-move-slide-down;
@@ -720,3 +729,4 @@ export component PresentApp inherits Window {
         resize(direction) => { root.window-resize(direction); }
     }
 }
+export { ExportStage } from "export_stage.slint";

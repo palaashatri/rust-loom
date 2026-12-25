@@ -272,6 +272,9 @@ export component PresentOverlays inherits Rectangle {
             insert-picture => { root.add-picture(); }
             insert-audio => { ElementInk.add-media-clip("audio"); }
             insert-video => { ElementInk.add-media-clip("video"); }
+            has-soundtrack: ElementInk.has-soundtrack;
+            set-soundtrack => { ElementInk.add-media-clip("soundtrack"); }
+            remove-soundtrack => { ElementInk.add-media-clip("remove-soundtrack"); }
             close-requested => { root.toolbar-popover-kind = 0; root.focus-editor(); }
         }
         if root.toolbar-popover-kind == 4 : CommentPopover {

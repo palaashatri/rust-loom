@@ -167,7 +167,9 @@ fn compute_element_offsets(
                 let adj = elapsed_ms.saturating_sub(start_ms);
                 animation_progress(entry, adj) as f32
             };
-            after_offset += entry.delay_ms + entry.duration_ms;
+            after_offset = after_offset
+                .saturating_add(entry.delay_ms)
+                .saturating_add(entry.duration_ms);
 
             if let Some(el_idx) = slide.elements.iter().position(|e| e.id == entry.element_id) {
                 match entry.effect {
@@ -213,6 +215,51 @@ fn compute_element_offsets(
         }
     }
     out
+}
+
+/// The slide's builds in order, grouped into the click stages the show plays.
+fn playback_at(slide: &Slide, stage: usize, started: Instant) -> BuildPlayback {
+    let mut entries = slide.animations.clone();
+    loom_present_core::animations::sort_animation_builds(&mut entries);
+    BuildPlayback {
+        active: true,
+        slide_id: slide.id.clone(),
+        click_stage: stage,
+        stage_started: Some(started),
+        entries,
+    }
+}
+
+/// How long each click stage of the slide's builds takes; empty without builds.
+pub(crate) fn stage_lengths_ms(slide: &Slide) -> Vec<u32> {
+    let mut stages: Vec<(u32, u32)> = Vec::new(); // (after-previous offset, length)
+    for entry in &playback_at(slide, 0, Instant::now()).entries {
+        if stages.is_empty() || entry.trigger == BuildTrigger::OnClick {
+            stages.push((0, 0));
+        }
+        if let Some((offset, length)) = stages.last_mut() {
+            let start = if entry.trigger == BuildTrigger::AfterPrevious {
+                *offset
+            } else {
+                0
+            };
+            let own = entry.delay_ms.saturating_add(entry.duration_ms);
+            *length = (*length).max(start.saturating_add(own));
+            *offset = offset.saturating_add(own);
+        }
+    }
+    stages.into_iter().map(|(_, length)| length).collect()
+}
+
+/// `(opacity, dx, dy)` of each element `ms` into click stage `stage`.
+pub(crate) fn offsets_at(slide: &Slide, stage: usize, ms: u32) -> Vec<(f32, f32, f32)> {
+    let started = Instant::now();
+    let playback = playback_at(slide, stage, started);
+    compute_element_offsets(
+        slide,
+        &playback,
+        started + Duration::from_millis(u64::from(ms)),
+    )
 }
 
 fn apply_playback_frame(app: &PresentApp, state: &Rc<GuiState>) {

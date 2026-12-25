@@ -719,7 +719,7 @@ fn initial_directory(path: Option<&Path>) -> Option<PathBuf> {
 
 fn open_request(state: &GuiState) -> OpenFileRequest {
     let mut filters = vec![state.deck_filter.clone()];
-    if let Ok(filter) = FileFilter::new("PowerPoint presentation", ["pptx"]) {
+    if let Ok(filter) = FileFilter::new("PowerPoint presentation", ["pptx", "pptm"]) {
         filters.push(filter);
     }
     OpenFileRequest {
@@ -954,11 +954,13 @@ fn save_current_deck(
     app.set_status_right(deck_status_text(state).into());
     app.set_deck_dirty(deck_is_dirty(state));
     recovery_deferred::invalidate();
-    match recovery_replacement::checkpoint_saved_deck(recovery_draft::wrap(
-        Some(path.as_path()),
-        &bytes,
-    )) {
-        Ok(()) => set_status(app, format!("Saved {}", display_file_name(&path))),
+    let checkpoint = recovery_draft::payload(&state.session.borrow(), Some(path.as_path()))
+        .and_then(recovery_replacement::checkpoint_saved_deck);
+    match checkpoint {
+        Ok(()) => {
+            recovery_replacement::prune_media(&state.session.borrow());
+            set_status(app, format!("Saved {}", display_file_name(&path)));
+        }
         Err(error) => {
             recovery_deferred::report_checkpoint_failure(app, error);
             set_status(app, "Deck saved; recovery checkpoint failed");
@@ -998,6 +1000,9 @@ fn main() -> Result<(), String> {
     if args.show_version {
         println!("{}", cli::version_text());
         return Ok(());
+    }
+    if let Some(output) = &args.export_movie {
+        return movie_export::run_cli(args.open.as_deref(), output);
     }
     if let Some(output) = &args.screenshot {
         return render_headless(&args, output);
@@ -1201,7 +1206,11 @@ fn run_gui_with_dialogs(args: &Args, dialogs: Rc<dyn FileDialogService>) -> Resu
         .ok();
     }
     focus_editor_at_launch(&app);
-    slint::run_event_loop().map_err(|error| error.to_string())
+    let finished = slint::run_event_loop().map_err(|error| error.to_string());
+    // Closing mid-show or mid-export must not leave processes running.
+    slide_media::stop();
+    movie_export::cancel();
+    finished
 }
 
 pub(crate) enum OpenPathOutcome {
@@ -2234,10 +2243,25 @@ fn wire_app_callbacks(app: &PresentApp, state: &Rc<GuiState>) {
                 app.set_is_preview_mode(next);
                 if next {
                     animation_playback::start_slide_builds(&app, &state, true);
+                    slide_media::start(&app, &state);
                 } else {
+                    slide_media::end(&app, &state);
                     animation_playback::stop_builds(&app, &state);
                     morph_playback::cancel_and_restore(&app, &state);
                     presenter::close();
+                }
+            }
+        });
+    }
+    {
+        let state = state.clone();
+        let app_ref = app.as_weak();
+        app.on_record_narration(move |clear| {
+            if let Some(app) = app_ref.upgrade() {
+                if clear {
+                    slide_media::clear_narration(&app, &state);
+                } else {
+                    slide_media::record_show(&app);
                 }
             }
         });
@@ -2320,11 +2344,13 @@ fn wire_app_callbacks(app: &PresentApp, state: &Rc<GuiState>) {
                                     .values()
                                     .any(|kind| kind == &TransitionKind::Morph);
                                 let name = display_file_name(&path);
-                                let status = if morph {
-                                    format!("Exported {name}; Morph transitions exported as fades")
-                                } else {
-                                    format!("Exported {name}")
-                                };
+                                let mut status = format!("Exported {name}");
+                                if morph {
+                                    status.push_str("; Morph transitions exported as fades");
+                                }
+                                status.push_str(movie_export::pptx_omissions(
+                                    &state.session.borrow().document,
+                                ));
                                 set_status(&app, status);
                             }
                             Err(error) => {
@@ -2369,6 +2395,15 @@ fn wire_app_callbacks(app: &PresentApp, state: &Rc<GuiState>) {
         });
     }
 
+    {
+        let state = state.clone();
+        let app_ref = app.as_weak();
+        app.on_export_movie(move |gif| {
+            if let Some(app) = app_ref.upgrade() {
+                movie_export::run_dialog(&app, &state, gif);
+            }
+        });
+    }
     {
         let state = state.clone();
         let app_ref = app.as_weak();
@@ -2444,8 +2479,10 @@ mod font_picker;
 mod journey;
 mod modal_wiring;
 mod morph_playback;
+mod movie_export;
 mod print_preview;
 mod shape_paths;
+mod slide_media;
 mod start_hub;
 mod welcome_guide;
 #[cfg(target_os = "windows")]

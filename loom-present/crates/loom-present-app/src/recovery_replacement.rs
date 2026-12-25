@@ -36,6 +36,15 @@ pub(crate) fn checkpoint_saved_deck(payload: Vec<u8>) -> Result<(), String> {
     crate::checkpoint_snapshot_recovery(payload)
 }
 
+/// After a save the journal holds only the saved deck; drop clips it left behind.
+pub(crate) fn prune_media(session: &loom_present_core::PresentationSession) {
+    crate::PRESENT_RECOVERY.with(|slot| {
+        if let Some(recovery) = slot.borrow().as_ref() {
+            crate::recovery_draft::prune_media(recovery.directory(), session);
+        }
+    });
+}
+
 /// Reconnect the recovery slot, preferring the exact directory whose reopen
 /// previously failed. This runs on the UI thread along with other store writes.
 pub(crate) fn reconnect_recovery_service() -> Result<(), String> {
@@ -68,6 +77,9 @@ pub(crate) fn reset_recovery_store() -> Result<(), String> {
     let directory = recovery.directory().to_path_buf();
 
     let clear_result = clear_recovery_service(recovery);
+    if clear_result.is_ok() {
+        let _ = std::fs::remove_dir_all(directory.join("media"));
+    }
     let reopen_result = open_recovery_service(&directory);
 
     match (clear_result, reopen_result) {

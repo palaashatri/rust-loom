@@ -294,6 +294,10 @@ fn format_section(section: &str, n: f64, negative: bool) -> Result<String, CalcE
 pub(crate) fn round_decimals(value: f64, decimals: usize) -> f64 {
     let scale = 10f64.powi(decimals as i32);
     let scaled = value * scale;
+    if !scaled.is_finite() {
+        // Too large or too precise to scale: there is nothing to round away.
+        return value;
+    }
     let cleaned: f64 = format!("{scaled:.14e}").parse().unwrap_or(scaled);
     cleaned.round() / scale
 }

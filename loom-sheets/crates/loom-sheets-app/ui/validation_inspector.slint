@@ -8,7 +8,7 @@ export component DataValidationSection inherits VerticalLayout {
 
     HorizontalLayout {
         spacing: Theme.tokens.space.xs;
-        SheetHeading { title: "DATA VALIDATION"; horizontal-stretch: 1; }
+        SheetHeading { title: "Data Validation"; horizontal-stretch: 1; }
         LoomButton {
             label: DataToolsState.val-expanded ? "Hide" : "Configure";
             clicked => { DataToolsState.val-expanded = !DataToolsState.val-expanded; }

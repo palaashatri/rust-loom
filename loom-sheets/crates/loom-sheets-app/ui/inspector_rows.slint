@@ -27,8 +27,8 @@ export component SheetHeading inherits Rectangle {
     height: max(24px, Theme.tokens.metrics.panel-header-height - 4px);
 
     LoomSectionHeader {
-        x: Theme.rtl ? Theme.tokens.space.xl : -Theme.tokens.space.xl;
-        width: Theme.rtl ? parent.width : parent.width + Theme.tokens.space.xl;
+        inset: false;
+        width: parent.width;
         height: parent.height;
         title: root.title;
     }
@@ -159,10 +159,9 @@ export component SheetNumericRow inherits Rectangle {
     }
 }
 
-/// The two step buttons, in reading order: decrease then increase (or the
-/// other way round with `plus-first`); the order mirrors in right-to-left.
+/// The two step buttons, in reading order: decrease then increase; the order
+/// mirrors in right-to-left.
 component SheetStepButtons inherits HorizontalLayout {
-    in property <bool> plus-first: false;
     in property <string> decrease-label: "";
     in property <string> decrease-tip: "";
     in property <string> increase-label: "";
@@ -173,7 +172,7 @@ component SheetStepButtons inherits HorizontalLayout {
     spacing: Theme.tokens.space.xs;
     for slot in 2 : LoomIconButton {
         property <int> pos: Theme.rtl ? 1 - slot : slot;
-        property <bool> plus: (self.pos == 0) == root.plus-first;
+        property <bool> plus: self.pos == 1;
         icon: self.plus ? "plus" : "minus";
         label: self.plus ? root.increase-label : root.decrease-label;
         tooltip: self.plus ? root.increase-tip : root.decrease-tip;
@@ -187,7 +186,6 @@ export component SheetStepperRow inherits Rectangle {
     in property <string> label: "";
     in property <string> field-label: "";
     in property <string> value: "";
-    in property <bool> plus-first: false;
     in property <string> decrease-label: "";
     in property <string> decrease-tip: "";
     in property <string> increase-label: "";
@@ -227,7 +225,6 @@ export component SheetStepperRow inherits Rectangle {
             col: root.stacked || Theme.rtl ? 0 : 1;
             spacing: Theme.tokens.space.xs;
             if Theme.rtl : SheetStepButtons {
-                plus-first: root.plus-first;
                 decrease-label: root.decrease-label; decrease-tip: root.decrease-tip;
                 increase-label: root.increase-label; increase-tip: root.increase-tip;
                 decrease => { root.decrease(); }
@@ -246,7 +243,6 @@ export component SheetStepperRow inherits Rectangle {
             }
             if !root.editable : SheetValueBox { field-label: root.field-label; value: root.value; }
             if !Theme.rtl : SheetStepButtons {
-                plus-first: root.plus-first;
                 decrease-label: root.decrease-label; decrease-tip: root.decrease-tip;
                 increase-label: root.increase-label; increase-tip: root.increase-tip;
                 decrease => { root.decrease(); }
@@ -301,6 +297,10 @@ export component SheetTextColorRow inherits VerticalLayout {
     spacing: Theme.tokens.space.xs;
     alignment: start;
 
+    HorizontalLayout {
+    spacing: Theme.tokens.space.sm;
+    cross-axis-alignment: center;
+    if !Theme.rtl : SheetRowLabel { text: "Text color"; accessible-label: "Text color"; }
     well := LoomColorWell {
         label: "Text Color";
         accessible-name: "Text Color";
@@ -317,6 +317,8 @@ export component SheetTextColorRow inherits VerticalLayout {
                 CellInk.palette-open = true;
             }
         }
+    }
+    if Theme.rtl : SheetRowLabel { text: "Text color"; accessible-label: "Text color"; }
     }
 
     if CellInk.palette-open : LoomColorPalette {

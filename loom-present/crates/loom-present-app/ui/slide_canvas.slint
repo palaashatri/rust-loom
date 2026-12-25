@@ -44,6 +44,7 @@ export component PresentSlideCanvas inherits Rectangle {
     in property <[int]> element-types: [];
     in property <[image]> element-images: [];
     in property <[[ObjectPart]]> element-parts: ObjectParts.main;
+    in property <[ElementVisualMeta]> element-meta: ObjectParts.element-meta;
     in property <[bool]> element-selected: [];
     in property <int> selection-count: 0;
     in property <bool> editing-enabled: true;
@@ -200,8 +201,8 @@ export component PresentSlideCanvas inherits Rectangle {
             }
 
             for element_x[idx] in root.element-xs : Rectangle {
-                property <bool> has-meta: !root.miniature && ObjectParts.element-meta.length > idx;
-                property <bool> uses-path: self.has-meta && ObjectParts.element-meta[idx].uses-path;
+                property <bool> has-meta: root.element-meta.length > idx;
+                property <bool> uses-path: self.has-meta && root.element-meta[idx].uses-path;
                 width: 100%;
                 height: 100%;
                 background: transparent;
@@ -210,40 +211,43 @@ export component PresentSlideCanvas inherits Rectangle {
                     editing-enabled: root.editing-enabled;
                     element-type: root.element-types[idx];
                     selected: root.element-selected.length > idx && root.element-selected[idx];
-                    meta: ObjectParts.element-meta[idx];
+                    meta: root.element-meta[idx];
                     slide-width: slide.width;
                     slide-height: slide.height;
                 }
                 Rectangle {
-                property <bool> has-meta: !root.miniature && ObjectParts.element-meta.length > idx;
-                property <bool> uses-path: self.has-meta && ObjectParts.element-meta[idx].uses-path;
-                property <float> anim-dx: self.has-meta ? ObjectParts.element-meta[idx].anim-dx : 0.0;
-                property <float> anim-dy: self.has-meta ? ObjectParts.element-meta[idx].anim-dy : 0.0;
-                property <float> anim-op: self.has-meta ? ObjectParts.element-meta[idx].anim-opacity : 1.0;
-                property <length> render-x: clamp((element_x + self.anim-dx) * parent.width / 1000.0, 0px, max(0px, parent.width - 2px));
-                property <length> render-y: clamp((root.element-ys[idx] + self.anim-dy) * parent.height / 562.5, 0px, max(0px, parent.height - 2px));
+                property <bool> has-meta: root.element-meta.length > idx;
+                property <bool> uses-path: self.has-meta && root.element-meta[idx].uses-path;
+                property <float> anim-dx: self.has-meta ? root.element-meta[idx].anim-dx : 0.0;
+                property <float> anim-dy: self.has-meta ? root.element-meta[idx].anim-dy : 0.0;
+                property <float> anim-op: self.has-meta ? root.element-meta[idx].anim-opacity : 1.0;
+                // A path is not clamped to the slide, so its label must not be either.
+                property <length> raw-x: (element_x + self.anim-dx) * parent.width / 1000.0;
+                property <length> raw-y: (root.element-ys[idx] + self.anim-dy) * parent.height / 562.5;
+                property <length> render-x: self.uses-path ? self.raw-x : clamp(self.raw-x, 0px, max(0px, parent.width - 2px));
+                property <length> render-y: self.uses-path ? self.raw-y : clamp(self.raw-y, 0px, max(0px, parent.height - 2px));
                 property <length> render-width: max(1px, min(root.element-widths[idx] * parent.width / 1000.0, max(1px, parent.width - self.render-x - 2px)));
                 property <length> render-height: max(1px, min(root.element-heights[idx] * parent.height / 562.5, max(1px, parent.height - self.render-y - 2px)));
                 x: self.render-x;
                 y: self.render-y;
                 width: self.render-width;
                 height: self.render-height;
-                opacity: (self.has-meta ? ObjectParts.element-meta[idx].opacity : 1.0) * self.anim-op;
-                drop-shadow-blur: !self.uses-path && self.has-meta && ObjectParts.element-meta[idx].has-shadow ? 8 * parent.height / 562.5 : 0px;
-                drop-shadow-offset-x: self.has-meta && ObjectParts.element-meta[idx].has-shadow ? ObjectParts.element-meta[idx].shadow-dx * parent.height / 562.5 : 0px;
-                drop-shadow-offset-y: self.has-meta && ObjectParts.element-meta[idx].has-shadow ? ObjectParts.element-meta[idx].shadow-dy * parent.height / 562.5 : 0px;
+                opacity: (self.has-meta ? root.element-meta[idx].opacity : 1.0) * self.anim-op;
+                drop-shadow-blur: !self.uses-path && self.has-meta && root.element-meta[idx].has-shadow ? 8 * parent.height / 562.5 : 0px;
+                drop-shadow-offset-x: self.has-meta && root.element-meta[idx].has-shadow ? root.element-meta[idx].shadow-dx * parent.height / 562.5 : 0px;
+                drop-shadow-offset-y: self.has-meta && root.element-meta[idx].has-shadow ? root.element-meta[idx].shadow-dy * parent.height / 562.5 : 0px;
                 drop-shadow-color: Theme.palette().shadow;
                 border-radius: root.element-types[idx] == 4 ? self.width / 2
-                    : (self.has-meta && ObjectParts.element-meta[idx].corner-radius > 0 ? ObjectParts.element-meta[idx].corner-radius * parent.height / 562.5 : Theme.tokens.metrics.radius-small);
+                    : (self.has-meta && root.element-meta[idx].corner-radius > 0 ? root.element-meta[idx].corner-radius * parent.height / 562.5 : Theme.tokens.metrics.radius-small);
                 border-width: self.uses-path ? 0px
                     : (root.editing-enabled && (element-focus.has-focus || (root.element-selected.length > idx && root.element-selected[idx]))) ? 2px
-                    : (self.has-meta && ObjectParts.element-meta[idx].has-stroke) ? max(1px, ObjectParts.element-meta[idx].stroke-width * parent.height / 562.5) : 0px;
+                    : (self.has-meta && root.element-meta[idx].has-stroke) ? max(1px, root.element-meta[idx].stroke-width * parent.height / 562.5) : 0px;
                 border-color: (root.editing-enabled && (element-focus.has-focus || (root.element-selected.length > idx && root.element-selected[idx])))
                     ? (element-focus.has-focus ? Theme.palette().focus : Theme.palette().accent)
-                    : (self.has-meta && ObjectParts.element-meta[idx].has-stroke ? ObjectParts.element-meta[idx].stroke-color : transparent);
-                background: (self.uses-path || (self.has-meta && ObjectParts.element-meta[idx].no-fill && !ObjectParts.element-meta[idx].has-gradient)) ? transparent
-                    : (self.has-meta && ObjectParts.element-meta[idx].has-gradient) ? @linear-gradient(180deg, ObjectParts.element-meta[idx].grad-start 0%, ObjectParts.element-meta[idx].grad-end 100%)
-                    : (self.has-meta && ObjectParts.element-meta[idx].has-custom-fill) ? ObjectParts.element-meta[idx].fill-color
+                    : (self.has-meta && root.element-meta[idx].has-stroke ? root.element-meta[idx].stroke-color : transparent);
+                background: (self.uses-path || (self.has-meta && root.element-meta[idx].no-fill && !root.element-meta[idx].has-gradient)) ? transparent
+                    : (self.has-meta && root.element-meta[idx].has-gradient) ? @linear-gradient(root.element-meta[idx].grad-angle * 1deg, root.element-meta[idx].grad-start 0%, root.element-meta[idx].grad-end 100%)
+                    : (self.has-meta && root.element-meta[idx].has-custom-fill) ? root.element-meta[idx].fill-color
                     : root.element-types[idx] == 3 ? DocumentInk.shape-fill
                     : root.element-types[idx] == 4 ? DocumentInk.circle-fill
                     : root.element-types[idx] == 5 ? DocumentInk.stat-fill
@@ -311,7 +315,7 @@ export component PresentSlideCanvas inherits Rectangle {
                     height: max(1px, parent.height - Theme.tokens.space.sm * 2 * slide.text-scale);
                     text: root.element-placeholders[idx];
                     is-title: root.element-types[idx] == 0;
-                    vanchor: ObjectParts.element-meta.length > idx ? ObjectParts.element-meta[idx].vanchor : 1;
+                    vanchor: root.element-meta.length > idx ? root.element-meta[idx].vanchor : 1;
                     scale: slide.text-scale;
                 }
 
@@ -325,14 +329,15 @@ export component PresentSlideCanvas inherits Rectangle {
                     slide-height: slide.height;
                     text-scale: slide.text-scale;
                     hide-bg: parent.uses-path;
-                    flip-h: ObjectParts.element-meta.length > idx ? ObjectParts.element-meta[idx].flip-h : false;
-                    flip-v: ObjectParts.element-meta.length > idx ? ObjectParts.element-meta[idx].flip-v : false;
-                    has-gradient: ObjectParts.element-meta.length > idx ? ObjectParts.element-meta[idx].has-gradient : false;
-                    grad-start: ObjectParts.element-meta.length > idx ? ObjectParts.element-meta[idx].grad-start : transparent;
-                    grad-end: ObjectParts.element-meta.length > idx ? ObjectParts.element-meta[idx].grad-end : transparent;
-                    has-stroke: ObjectParts.element-meta.length > idx ? ObjectParts.element-meta[idx].has-stroke : false;
-                    stroke-color: ObjectParts.element-meta.length > idx ? ObjectParts.element-meta[idx].stroke-color : transparent;
-                    stroke-width: ObjectParts.element-meta.length > idx ? max(1px, ObjectParts.element-meta[idx].stroke-width * slide.height / 562.5) : 0px;
+                    flip-h: root.element-meta.length > idx ? root.element-meta[idx].flip-h : false;
+                    flip-v: root.element-meta.length > idx ? root.element-meta[idx].flip-v : false;
+                    has-gradient: root.element-meta.length > idx ? root.element-meta[idx].has-gradient : false;
+                    grad-start: root.element-meta.length > idx ? root.element-meta[idx].grad-start : transparent;
+                    grad-end: root.element-meta.length > idx ? root.element-meta[idx].grad-end : transparent;
+                    grad-angle: root.element-meta.length > idx ? root.element-meta[idx].grad-angle : 180.0;
+                    has-stroke: root.element-meta.length > idx ? root.element-meta[idx].has-stroke : false;
+                    stroke-color: root.element-meta.length > idx ? root.element-meta[idx].stroke-color : transparent;
+                    stroke-width: root.element-meta.length > idx ? max(1px, root.element-meta[idx].stroke-width * slide.height / 562.5) : 0px;
                 }
 
                 // The cell the keyboard is in, outlined on a selected table.
@@ -456,7 +461,7 @@ export component PresentSlideCanvas inherits Rectangle {
                     }
                 }
 
-                if root.editing-enabled && root.element-selected.length > idx && root.element-selected[idx] && ObjectParts.element-meta.length > idx && ObjectParts.element-meta[idx].locked : SlideLockedBadge {
+                if root.editing-enabled && root.element-selected.length > idx && root.element-selected[idx] && root.element-meta.length > idx && root.element-meta[idx].locked : SlideLockedBadge {
                     x: max(2px, parent.width - 54px);
                     y: 4px;
                 }
@@ -480,9 +485,9 @@ export component PresentSlideCanvas inherits Rectangle {
                 element-widths: root.element-widths;
                 element-heights: root.element-heights;
                 element-rotations: root.element-rotations;
-                anim-dx: ObjectParts.element-meta.length > root.active-element-index ? ObjectParts.element-meta[root.active-element-index].anim-dx : 0.0;
-                anim-dy: ObjectParts.element-meta.length > root.active-element-index ? ObjectParts.element-meta[root.active-element-index].anim-dy : 0.0;
-                is-rounded: root.element-types[root.active-element-index] == 4 || (ObjectParts.element-meta.length > root.active-element-index && ObjectParts.element-meta[root.active-element-index].corner-radius > 8.0);
+                anim-dx: root.element-meta.length > root.active-element-index ? root.element-meta[root.active-element-index].anim-dx : 0.0;
+                anim-dy: root.element-meta.length > root.active-element-index ? root.element-meta[root.active-element-index].anim-dy : 0.0;
+                is-rounded: root.element-types[root.active-element-index] == 4 || (root.element-meta.length > root.active-element-index && root.element-meta[root.active-element-index].corner-radius > 8.0);
                 slide-width: slide.width;
                 slide-height: slide.height;
                 focus-slide => { slide-focus.focus(); }
