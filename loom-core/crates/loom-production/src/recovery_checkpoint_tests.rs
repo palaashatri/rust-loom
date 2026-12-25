@@ -206,7 +206,6 @@ fn covered_checkpoint_preserves_a_newer_record_appended_by_another_handle() {
     );
     let after_sequence_two = fs::read(&journal_path).expect("read sequence two bytes");
     let sequence_two_bytes = after_sequence_two
-        .as_slice()
         .strip_prefix(before_sequence_two.as_slice())
         .expect("second append preserves the first journal line")
         .to_vec();
