@@ -162,7 +162,11 @@ fn is_eloop(errno: i32) -> bool {
     }
 }
 
-fn create_recovery_backup(file: &mut File, parent: &Path) -> Result<PathBuf> {
+/// Copy the destination into a new 0600 recovery file. Returns its path (used
+/// only for cleanup and error messages) and the handle this function created
+/// and wrote, rewound to the start. Restores use that handle rather than the
+/// path, because the path can be swapped once the copy is written.
+fn create_recovery_backup(file: &mut File, parent: &Path) -> Result<(PathBuf, File)> {
     let count = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     let pid = std::process::id();
     let now = SystemTime::now()
@@ -170,25 +174,30 @@ fn create_recovery_backup(file: &mut File, parent: &Path) -> Result<PathBuf> {
         .unwrap_or_default()
         .as_nanos();
     let backup_path = parent.join(format!(".loom-backup-{pid}-{count}-{now}"));
-    let outcome = (|| -> Result<()> {
+    let outcome = (|| -> Result<File> {
         file.seek(SeekFrom::Start(0))?;
         let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
+        options.read(true).write(true).create_new(true);
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
         let mut backup = options.open(&backup_path)?;
         io::copy(file, &mut backup)?;
         backup.flush()?;
         backup.sync_all()?;
-        Ok(())
+        backup.seek(SeekFrom::Start(0))?;
+        Ok(backup)
     })();
-    if let Err(error) = outcome {
-        let _ = fs::remove_file(&backup_path);
-        return Err(error);
+    match outcome {
+        Ok(backup) => {
+            #[cfg(unix)]
+            sync_parent_dir(parent);
+            Ok((backup_path, backup))
+        }
+        Err(error) => {
+            let _ = fs::remove_file(&backup_path);
+            Err(error)
+        }
     }
-    #[cfg(unix)]
-    sync_parent_dir(parent);
-    Ok(backup_path)
 }
 
 #[cfg(unix)]
@@ -201,11 +210,11 @@ fn sync_parent_dir(parent: &Path) {
     let _ = File::open(sync_dir).and_then(|d| d.sync_all());
 }
 
-fn restore_from_backup(file: &mut File, backup_path: &Path, mode: Option<u32>) -> Result<()> {
+fn restore_from_backup(file: &mut File, backup: &mut File, mode: Option<u32>) -> Result<()> {
     file.set_len(0)?;
     file.seek(SeekFrom::Start(0))?;
-    let mut backup = File::open(backup_path)?;
-    io::copy(&mut backup, file)?;
+    backup.seek(SeekFrom::Start(0))?;
+    io::copy(backup, file)?;
     file.flush()?;
     if let Some(mode) = mode {
         apply_mode(file, mode)?;
@@ -238,11 +247,12 @@ where
     F: FnOnce(&mut File, &[u8]) -> Result<()>,
 {
     let mut file = open_pinned_destination(path, existing)?;
-    let backup_path = create_recovery_backup(&mut file, parent)?;
+    let (backup_path, mut backup) = create_recovery_backup(&mut file, parent)?;
 
     if let Err(error) = check_fail_point(FailPoint::DuringWrite)
         .and_then(|()| check_fail_point(FailPoint::BeforeRename))
     {
+        drop(backup);
         let _ = fs::remove_file(&backup_path);
         return Err(error);
     }
@@ -260,16 +270,19 @@ where
     })();
 
     if let Err(write_err) = write_outcome {
-        if let Err(restore_err) = restore_from_backup(&mut file, &backup_path, existing.mode) {
+        if let Err(restore_err) = restore_from_backup(&mut file, &mut backup, existing.mode) {
             return Err(StorageError::Io(format!(
                 "in-place write failed ({write_err}); restore failed ({restore_err}); recovery copy retained at '{}'",
                 backup_path.display()
             )));
         }
+        // Close the handle before deleting: Windows cannot remove an open file.
+        drop(backup);
         let _ = fs::remove_file(&backup_path);
         return Err(write_err);
     }
 
+    drop(backup);
     let _ = fs::remove_file(&backup_path);
     #[cfg(unix)]
     sync_parent_dir(parent);
@@ -343,6 +356,38 @@ mod tests {
         let err = write_in_place(&a, &dir, b"overwrite", &existing).unwrap_err();
         assert!(matches!(err, StorageError::UnsafePath(_)), "{err}");
         assert_eq!(read_file(&target).unwrap(), b"keep-secret");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn restore_uses_the_verified_backup_handle_not_the_backup_path() {
+        let dir = temp_dir("restore-handle");
+        let target = dir.join("doc.txt");
+        fs::write(&target, b"original-bytes").unwrap();
+        let existing = existing_destination(&target, &target).unwrap().unwrap();
+
+        let result =
+            write_in_place_with_writer(&target, &dir, b"new-bytes", &existing, |_file, _bytes| {
+                // After the recovery copy is verified, swap the file at its
+                // path for attacker content. A restore that reopens the path
+                // would copy the attacker bytes back into the destination.
+                let backup = fs::read_dir(&dir)
+                    .unwrap()
+                    .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+                    .find(|path| {
+                        path.file_name()
+                            .is_some_and(|name| name.to_string_lossy().starts_with(".loom-backup-"))
+                    })
+                    .expect("recovery copy exists before the writer runs");
+                let evil = dir.join("evil-staging");
+                fs::write(&evil, b"ATTACKER-BYTES").unwrap();
+                fs::rename(&evil, &backup).unwrap();
+                Err(StorageError::Io("injected write failure".to_string()))
+            });
+
+        assert!(result.is_err());
+        assert_eq!(read_file(&target).unwrap(), b"original-bytes");
         let _ = fs::remove_dir_all(&dir);
     }
 }

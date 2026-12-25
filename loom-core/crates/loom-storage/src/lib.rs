@@ -207,26 +207,28 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {
     let tmp_name = format!(".loom-tmp-{pid}-{count}-{now}");
     let tmp_path = parent.join(tmp_name);
     let existing_mode = existing.as_ref().and_then(|dest| dest.mode);
+    // The mode the finished file must have: a replaced file keeps its mode,
+    // a new file gets the ordinary create default. Applied only after the
+    // payload is written, so the stage is 0600 while content is in it.
+    #[cfg(unix)]
+    let final_mode = Some(match existing_mode {
+        Some(mode) => mode,
+        None => default_create_mode(parent)?,
+    });
+    #[cfg(not(unix))]
+    let final_mode = existing_mode;
 
     // Write and sync the temporary file first. On any failure (including a
     // full volume mid-write) remove the temporary sibling so no orphan is
     // left behind; the destination has not been touched yet.
     let write_outcome = (|| -> Result<()> {
-        // `create_new` refuses a pre-planted symlink at the staging name, and
-        // 0600 keeps a private file private until the final mode is applied.
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        if existing_mode.is_some() {
-            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        }
-        let mut file = options.open(&tmp_path)?;
+        let mut file = create_staging_file(&tmp_path)?;
         check_fail_point(FailPoint::DuringWrite)?;
         file.write_all(data)?;
         file.flush()?;
-        // Carry the replaced file's mode onto the stage after writing (so a
-        // write cannot clear setuid bits) and before sync/rename.
-        if let Some(mode) = existing_mode {
+        // Carry the final mode onto the stage after writing (so a write
+        // cannot clear setuid bits) and before sync/rename.
+        if let Some(mode) = final_mode {
             apply_mode(&file, mode)?;
         }
         check_fail_point(FailPoint::BeforeSync)?;
@@ -411,6 +413,35 @@ fn dest_mode(meta: &fs::Metadata) -> Option<u32> {
 #[cfg(not(unix))]
 fn dest_mode(_meta: &fs::Metadata) -> Option<u32> {
     None
+}
+
+/// Create a staging file exclusively. `create_new` refuses a pre-planted
+/// symlink or file at the name; on Unix the file is 0600 from creation so
+/// its content is never readable under a wider mode.
+fn create_staging_file(path: &Path) -> std::io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path)
+}
+
+/// The mode an ordinary create yields in `dir` (`0666 & !umask`). Learned by
+/// creating and removing a probe file, so the process-wide umask is never read
+/// or changed.
+#[cfg(unix)]
+fn default_create_mode(dir: &Path) -> Result<u32> {
+    use std::os::unix::fs::PermissionsExt;
+    let count = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let probe = dir.join(format!(".loom-mode-probe-{}-{count}", std::process::id()));
+    let file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe)?;
+    let mode = file.metadata()?.permissions().mode() & 0o7777;
+    drop(file);
+    let _ = fs::remove_file(&probe);
+    Ok(mode)
 }
 
 /// Copy preserved mode bits onto the staged file (Unix only; on Windows the
@@ -1521,5 +1552,37 @@ mod tests {
         assert!(!is_safe_storage_path(Path::new("../secret.x")));
         assert!(is_absolute_path(Path::new("/etc/passwd")));
         assert!(!is_absolute_path(Path::new("relative")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn staging_file_is_private_from_creation() {
+        use std::os::unix::fs::MetadataExt;
+        let dir = temp_dir("staging-private");
+        let staged = dir.join(".loom-tmp-private");
+        // The staging file receives the payload, so it must be 0600 from the
+        // moment it is created, not only after a replaced file's mode is copied.
+        drop(create_staging_file(&staged).unwrap());
+        assert_eq!(fs::metadata(&staged).unwrap().mode() & 0o7777, 0o600);
+        // A pre-planted symlink at the staging name must not be followed.
+        let victim = dir.join("victim");
+        fs::write(&victim, b"keep").unwrap();
+        let planted = dir.join(".loom-tmp-planted");
+        std::os::unix::fs::symlink(&victim, &planted).unwrap();
+        assert!(create_staging_file(&planted).is_err());
+        assert_eq!(fs::read(&victim).unwrap(), b"keep");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn new_target_keeps_the_umask_default_mode() {
+        use std::os::unix::fs::MetadataExt;
+        let dir = temp_dir("new-umask");
+        let expected = default_create_mode(&dir).unwrap();
+        let target = dir.join("new.loomdoc");
+        atomic_write(&target, b"payload").unwrap();
+        assert_eq!(fs::metadata(&target).unwrap().mode() & 0o7777, expected);
+        let _ = fs::remove_dir_all(&dir);
     }
 }
