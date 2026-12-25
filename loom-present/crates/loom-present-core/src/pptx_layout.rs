@@ -558,8 +558,11 @@ fn parse_placeholder_alignments(part_xml: &str) -> BTreeMap<PlaceholderKey, Text
     let part_xml = normalize_pptx_prefixes(part_xml);
     // A master also sets title and body alignment for all its placeholders.
     let style_algn = |style: &str| {
-        let start = part_xml.find(&format!("<p:{style}>"))?;
-        let block = &part_xml[start..];
+        let open = format!("<p:{style}>");
+        let start = part_xml.find(&open)? + open.len();
+        let body = &part_xml[start..];
+        // Only this style's own block: a later style's level must not leak in.
+        let block = &body[..body.find(&format!("</p:{style}>"))?];
         let level = &block[block.find("<a:lvl1pPr")?..];
         first_algn(&level[..level.find('>')?])
     };
@@ -815,5 +818,21 @@ mod normalize_tests {
         let amps_semi = format!("{amps};");
         assert_eq!(xml_unescape(&amps_semi), amps_semi);
         assert_eq!(xml_unescape("&bad&amp;"), "&bad&");
+    }
+
+    #[test]
+    fn a_style_block_takes_no_alignment_from_the_block_after_it() {
+        let master =
+            "<p:sldMaster xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\" \
+            xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><p:cSld><p:spTree>\
+            <p:sp><p:nvSpPr><p:nvPr><p:ph type=\"title\"/></p:nvPr></p:nvSpPr>\
+            <p:txBody><a:p><a:r><a:t>Title</a:t></a:r></a:p></p:txBody></p:sp>\
+            </p:spTree></p:cSld><p:txStyles><p:titleStyle><a:lvl2pPr/></p:titleStyle>\
+            <p:bodyStyle><a:lvl1pPr algn=\"r\"/></p:bodyStyle></p:txStyles></p:sldMaster>";
+        let alignments = parse_placeholder_alignments(master);
+        assert_eq!(
+            inherited_alignment(&alignments, &("title".to_string(), 0)),
+            None
+        );
     }
 }
