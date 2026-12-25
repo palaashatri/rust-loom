@@ -493,15 +493,37 @@ impl LayerTimeRemapSettings {
         if !source_secs.is_finite() || !(0.0..=source_duration_secs).contains(&source_secs) {
             return None;
         }
+        // The pre-roll (`local + offset < 0`) clamps to source zero, so
+        // only sample times at or after `lower` reach non-zero source.
+        let lower = if source_secs > 0.0 {
+            (-self.offset_secs).max(0.0)
+        } else {
+            0.0
+        };
+        if source_secs == 0.0 && self.offset_secs <= 0.0 {
+            // The clamped pre-roll starts at local zero and holds source zero.
+            return Some(0.0);
+        }
         let at = |scaled: f32| scaled / self.speed - self.offset_secs;
         let period = source_duration_secs / self.speed;
+        // Smallest candidate in `class` that is at or after `lower`.
+        let first_from_lower = |class: f32, cycle: f32| lower + (class - lower).rem_euclid(cycle);
         let time = match self.mode {
-            crate::TimeRemapMode::Hold => at(source_secs),
-            crate::TimeRemapMode::Loop => at(source_secs).rem_euclid(period),
+            crate::TimeRemapMode::Hold => {
+                // Upper plateau: held from local zero once already past the end.
+                if source_secs >= source_duration_secs {
+                    at(source_secs).max(0.0)
+                } else {
+                    at(source_secs)
+                }
+            }
+            // The sampler wraps to `[0, duration)`, so the exact end is never sampled.
+            crate::TimeRemapMode::Loop if source_secs >= source_duration_secs => return None,
+            crate::TimeRemapMode::Loop => first_from_lower(at(source_secs), period),
             crate::TimeRemapMode::PingPong => {
                 let bounce = 2.0 * period;
-                let out = at(source_secs).rem_euclid(bounce);
-                let back = at(2.0 * source_duration_secs - source_secs).rem_euclid(bounce);
+                let out = first_from_lower(at(source_secs), bounce);
+                let back = first_from_lower(at(2.0 * source_duration_secs - source_secs), bounce);
                 out.min(back)
             }
         };
@@ -1420,5 +1442,78 @@ mod tests {
             loaded_legacy.frame_at(0.25).layers,
             two_layer_document().frame_at(0.25).layers
         );
+    }
+
+    #[test]
+    fn time_remap_local_time_is_first_forward_sample() {
+        // Brute force: the inverse must return the first grid time whose
+        // forward sample equals the source time. Speeds, offsets and sources
+        // are multiples of 0.25 so every answer lies on the 1/64 grid.
+        let duration = 4.0_f32;
+        let step = 1.0_f32 / 64.0;
+        let modes = [
+            crate::TimeRemapMode::Hold,
+            crate::TimeRemapMode::Loop,
+            crate::TimeRemapMode::PingPong,
+        ];
+        for mode in modes {
+            for speed in [0.5_f32, 1.0, 2.0, 4.0] {
+                for offset in [-2.0_f32, -0.5, 0.0, 0.5, 2.0, 5.0] {
+                    let settings = LayerTimeRemapSettings {
+                        enabled: true,
+                        speed,
+                        offset_secs: offset,
+                        mode,
+                    };
+                    for source in [0.0_f32, 0.5, 1.0, 2.0, 2.5, 3.0, 3.5, 4.0] {
+                        let brute =
+                            (0..=(24 * 64))
+                                .map(|index| index as f32 * step)
+                                .find(|&time| {
+                                    (settings.source_time(time, duration) - source).abs() < 1e-4
+                                });
+                        let inverse = settings.local_time(source, duration);
+                        match (brute, inverse) {
+                            (Some(first), Some(found)) => assert!(
+                                (first - found).abs() < 1e-4,
+                                "{mode:?} speed {speed} offset {offset} source {source}: \
+                                 inverse {found} but first sample {first}"
+                            ),
+                            (None, None) => {}
+                            (first, found) => panic!(
+                                "{mode:?} speed {speed} offset {offset} source {source}: \
+                                 inverse {found:?} but first sample {first:?}"
+                            ),
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn time_remap_inverse_matches_documented_endpoints() {
+        let settings = |speed, offset_secs, mode| LayerTimeRemapSettings {
+            enabled: true,
+            speed,
+            offset_secs,
+            mode,
+        };
+        // Loop never samples its exact endpoint, so that key gets no marker
+        // and the zero key keeps its own distinct marker.
+        let loop_plain = settings(1.0, 0.0, crate::TimeRemapMode::Loop);
+        assert_eq!(loop_plain.local_time(4.0, 4.0), None);
+        assert_eq!(loop_plain.local_time(0.0, 4.0), Some(0.0));
+        // Hold plateaus are sampled from local zero onward.
+        let hold_late = settings(1.0, 5.0, crate::TimeRemapMode::Hold);
+        assert_eq!(hold_late.local_time(4.0, 4.0), Some(0.0));
+        let hold_early = settings(1.0, -2.0, crate::TimeRemapMode::Hold);
+        assert_eq!(hold_early.local_time(0.0, 4.0), Some(0.0));
+        // Pre-roll must not supply a local time that samples a different source.
+        for mode in [crate::TimeRemapMode::Loop, crate::TimeRemapMode::PingPong] {
+            let pre_roll = settings(4.0, -2.0, mode);
+            assert_eq!(pre_roll.local_time(2.0, 4.0), Some(2.5));
+            assert_eq!(pre_roll.source_time(2.5, 4.0), 2.0);
+        }
     }
 }
