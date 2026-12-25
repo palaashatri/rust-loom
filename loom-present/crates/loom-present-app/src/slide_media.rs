@@ -16,7 +16,7 @@ use loom_present_core::{ImageAsset, MediaAsset, PresentationDocument};
 use slint::{Model, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode};
 
 use crate::deck_generation;
-use crate::movie_export::{ffmpeg_path, TempDir};
+use crate::movie_export::{ffmpeg_path, TempDir, PROTOCOL_WHITELIST};
 use crate::{refresh, set_failure_status, set_status, GuiState, PresentApp};
 
 const FPS: u32 = 25;
@@ -81,6 +81,7 @@ impl Sound {
             command.args(["-loop", "0"]);
         }
         command
+            .args(["-protocol_whitelist", PROTOCOL_WHITELIST])
             .arg(file)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -117,7 +118,8 @@ fn poster(source: &Path, video: bool) -> Result<Vec<u8>, String> {
     };
     let mut render = command(ffmpeg_path());
     render
-        .args(["-hide_banner", "-nostdin", "-y", "-loglevel", "error", "-i"])
+        .args(["-hide_banner", "-nostdin", "-y", "-loglevel", "error"])
+        .args(["-protocol_whitelist", PROTOCOL_WHITELIST, "-i"])
         .arg(source)
         .args(["-filter_complex", filter, "-frames:v", "1"])
         .arg(&output);

@@ -32,6 +32,10 @@ const MAX_STAGE_MS: u32 = 10 * 60 * 1000;
 /// How often an animated background is sampled while a slide holds still.
 const BACKGROUND_SAMPLE_SECS: f64 = 0.1;
 
+/// The only protocols FFmpeg and ffplay may open for staged media. This narrows
+/// what a decoder can be pointed at; it does not sandbox the decoder itself.
+pub(crate) const PROTOCOL_WHITELIST: &str = "file,pipe";
+
 /// `LOOM_FFMPEG` when set, else `ffmpeg` from PATH.
 pub(crate) fn ffmpeg_path() -> PathBuf {
     std::env::var_os("LOOM_FFMPEG")
@@ -374,9 +378,19 @@ struct Audio {
 
 fn encode_args(list: &Path, audio: &Audio, seconds: f64, output: &Path) -> Vec<String> {
     let gif = output.extension().is_some_and(|e| e == "gif");
-    let mut args: Vec<String> = ["-hide_banner", "-nostdin", "-y", "-f", "concat", "-i"]
-        .map(String::from)
-        .to_vec();
+    // Staged clips and frames are files; the concat list may not name anything else.
+    let mut args: Vec<String> = [
+        "-hide_banner",
+        "-nostdin",
+        "-y",
+        "-protocol_whitelist",
+        PROTOCOL_WHITELIST,
+        "-f",
+        "concat",
+        "-i",
+    ]
+    .map(String::from)
+    .to_vec();
     args.push(list.to_string_lossy().into_owned());
     let mut filters = Vec::new();
     let mut mix = String::new();
@@ -582,6 +596,23 @@ mod tests {
     use super::*;
     use loom_present_core::animations::add_animation;
     use loom_present_core::{AnimationEffect, AnimationPhase, BuildTrigger};
+
+    #[test]
+    fn the_encoder_may_open_only_files_before_it_reads_the_list() {
+        let args = encode_args(
+            Path::new("list.txt"),
+            &Audio::default(),
+            1.0,
+            Path::new("out.mp4"),
+        );
+        let whitelist = args
+            .iter()
+            .position(|a| a == "-protocol_whitelist")
+            .unwrap();
+        assert_eq!(args[whitelist + 1], PROTOCOL_WHITELIST);
+        let concat = args.iter().position(|a| a == "concat").unwrap();
+        assert!(whitelist < concat);
+    }
 
     #[cfg(unix)]
     #[test]
