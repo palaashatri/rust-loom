@@ -138,6 +138,7 @@ fn fill_sheet(
     let mut spilled = std::collections::HashSet::new();
     // Claims past the budget are not materialised, but their children are
     // still suppressed by range membership.
+    const MAX_UNBUDGETED_CLAIMS: usize = 64;
     let mut unbudgeted: Vec<(CellRef, CellRef)> = Vec::new();
     for cell in &parsed.cells {
         let Some(formula) = cell
@@ -161,7 +162,11 @@ fn fill_sheet(
                 * u64::from(b.col.saturating_sub(a.col) + 1);
             if area + claimed > crate::eval_context::MAX_DENSE_RANGE_CELLS as u64 {
                 warnings.insert(XlsxImportWarning::ArrayFormulas);
-                unbudgeted.push((a, b));
+                // Bounded, so a crafted file cannot make the membership
+                // check below grow with its number of claims.
+                if unbudgeted.len() < MAX_UNBUDGETED_CLAIMS {
+                    unbudgeted.push((a, b));
+                }
                 continue;
             }
             // Charged per claim: overlapping claims cost the same work.
