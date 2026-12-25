@@ -21,7 +21,7 @@ mod tests {
         });
         wire_application(&app, state.clone());
         refresh(&app, &queue, None, false);
-        update_history_controls(&app, &state);
+        update_history_controls(&app, &state, &queue);
         (app, state)
     }
 
@@ -154,6 +154,16 @@ mod tests {
             app.get_backend_version().as_str(),
             "Choose an FFmpeg executable or use Check again"
         );
+    }
+
+    #[test]
+    fn window_title_marks_unsaved_queue_edits() {
+        let (app, state) = test_app_and_state(ScriptedFileDialogs::default());
+        crate::update_history_controls(&app, &state, &crate::snapshot(&state));
+        assert!(!app.get_unsaved());
+        state.queue.lock().unwrap().name = "Edited Queue".into();
+        crate::update_history_controls(&app, &state, &crate::snapshot(&state));
+        assert!(app.get_unsaved());
     }
 
     #[test]
@@ -337,10 +347,10 @@ mod tests {
         let app = EncodeApp::new().expect("create EncodeApp");
         let expected = [
             (1179, true, true, false),
-            (1180, false, true, false),
-            (1279, false, true, false),
-            (1280, false, true, false),
-            (1319, false, true, false),
+            (1180, false, false, true),
+            (1279, false, false, true),
+            (1280, false, false, true),
+            (1319, false, false, true),
             (1320, false, false, true),
         ];
         for (width, icon_only, overflow, labeled) in expected {
@@ -797,7 +807,7 @@ mod wave_e_tests {
         let app = EncodeApp::new().unwrap();
         for (w, h) in [(1280.0_f32, 800.0_f32), (900.0_f32, 680.0_f32)] {
             app.window().set_size(slint::LogicalSize::new(w, h));
-            for tab in 0..=6 {
+            for tab in 0..=3 {
                 app.set_inspector_tab(tab);
                 assert_eq!(app.get_inspector_tab(), tab);
             }

@@ -172,10 +172,11 @@ fn create_recovery_backup(file: &mut File, parent: &Path) -> Result<PathBuf> {
     let backup_path = parent.join(format!(".loom-backup-{pid}-{count}-{now}"));
     let outcome = (|| -> Result<()> {
         file.seek(SeekFrom::Start(0))?;
-        let mut backup = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&backup_path)?;
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut backup = options.open(&backup_path)?;
         io::copy(file, &mut backup)?;
         backup.flush()?;
         backup.sync_all()?;
@@ -278,7 +279,9 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{atomic_write, existing_destination, read_file, set_fail_point};
+    #[cfg(unix)]
+    use crate::atomic_write;
+    use crate::{existing_destination, read_file, set_fail_point};
 
     fn temp_dir(tag: &str) -> PathBuf {
         let dir =

@@ -521,7 +521,7 @@ export component SegmentedControl inherits Rectangle {
             border-width: idx == root.current ? 1px : 0px;
             border-color: idx == root.current ? Theme.palette().border-strong : transparent;
             segment-label := Text {
-                text: item; font-size: 11px; font-weight: idx == root.current ? 600 : 500;
+                text: item; font-size: Theme.tokens.typography.caption; font-weight: idx == root.current ? 600 : 500;
                 color: idx == root.current ? Theme.palette().ink : Theme.palette().ink-secondary;
                 horizontal-alignment: center; vertical-alignment: center;
             }

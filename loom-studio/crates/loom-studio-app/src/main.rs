@@ -4,10 +4,10 @@
     windows_subsystem = "windows"
 )]
 
-mod window_chrome;
 mod assets;
 mod audio_io;
 mod menus;
+mod window_chrome;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
@@ -118,8 +118,9 @@ fn responsive_toolbar_state(app: &StudioApp, width: u32) -> ResponsiveToolbarSta
     let width = width as f32;
     ResponsiveToolbarState {
         icon_only: width < policy.get_priority_1_icon_only_below(),
-        overflow: width < policy.get_priority_2_overflow_below(),
-        labeled: width >= policy.get_priority_2_overflow_below(),
+        // Five-command toolbars: labels and primary actions fit until icons take over.
+        overflow: width < policy.get_priority_1_icon_only_below(),
+        labeled: width >= policy.get_priority_1_icon_only_below(),
     }
 }
 
@@ -488,7 +489,10 @@ fn export_audio_request(save_path: Option<&Path>) -> SaveFileRequest {
 fn refresh(app: &StudioApp, state: &GuiState) {
     let session = state.session.borrow();
     let project = &session.project;
-    app.set_song_title(project.name.as_str().into());
+    // Project only: every asset change also edits it, and comparing PCM here is too slow.
+    let unsaved = *project != *state.saved_project.borrow();
+    let marker = if unsaved { "\u{2022} " } else { "" };
+    app.set_song_title(format!("{marker}{}", project.name).into());
     app.set_bpm_val(project.bpm);
     let (mode, mode_index) = match project.mode {
         WorkspaceMode::Quick => ("Quick", 0),

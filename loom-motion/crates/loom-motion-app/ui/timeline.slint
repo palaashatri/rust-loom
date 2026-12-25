@@ -6,7 +6,6 @@ export component MotionTimeline inherits Rectangle {
     in property <[string]> layer-labels: [];
     in property <int> active-layer-index: 0;
     in property <length> layer-column-width: 246px;
-    in property <string> timecode-display: "00:00:00:00";
 
     in property <float> duration-secs: 10.0;
     in property <float> current-time-secs: 0.0;
@@ -23,7 +22,8 @@ export component MotionTimeline inherits Rectangle {
     callback select-keyframe(float, string);
     callback edit-keyframe-time(string, float);
 
-    height: 220px;
+    // Ends where the tracks end, so no dead band; more tracks scroll.
+    height: min(220px, 64px + max(1, root.layer-labels.length) * 44px);
     background: Theme.palette().panel;
     border-width: 1px;
     border-color: Theme.palette().border;
@@ -72,13 +72,6 @@ export component MotionTimeline inherits Rectangle {
                     vertical-alignment: center;
                 }
                 Rectangle { horizontal-stretch: 1; background: transparent; }
-                Text {
-                    text: root.timecode-display;
-                    font-size: Theme.tokens.typography.caption;
-                    font-weight: 600;
-                    color: Theme.palette().accent;
-                    vertical-alignment: center;
-                }
             }
         }
 
@@ -98,7 +91,7 @@ export component MotionTimeline inherits Rectangle {
                         text: "TRACKS";
                         font-size: Theme.tokens.typography.micro;
                         font-weight: 700;
-                        color: Theme.palette().ink-disabled;
+                        color: Theme.palette().ink-secondary;
                         vertical-alignment: center;
                     }
                 }
@@ -115,7 +108,7 @@ export component MotionTimeline inherits Rectangle {
                             width: parent.width - 8px;
                             text: Math.round(i / 5.0 * root.duration-secs * 10) / 10 + "s";
                             font-size: Theme.tokens.typography.micro;
-                            color: Theme.palette().ink-disabled;
+                            color: Theme.palette().ink-secondary;
                             horizontal-alignment: i == 5 ? right : start;
                             vertical-alignment: center;
                         }
@@ -151,111 +144,115 @@ export component MotionTimeline inherits Rectangle {
             background: Theme.palette().canvas-alt;
             clip: true;
 
-            VerticalLayout {
-                spacing: Theme.tokens.space.xs;
-                padding-top: Theme.tokens.space.sm;
-                padding-bottom: Theme.tokens.space.sm;
+            Flickable {
+                viewport-width: self.width;
+                viewport-height: max(self.height, 12px + root.layer-labels.length * 44px);
+                VerticalLayout {
+                    spacing: Theme.tokens.space.xs;
+                    padding-top: Theme.tokens.space.sm;
+                    padding-bottom: Theme.tokens.space.sm;
 
-                for label[idx] in root.layer-labels : Rectangle {
-                    height: 40px;
-                    background: idx == root.active-layer-index ? Theme.palette().selection-soft : transparent;
+                    for label[idx] in root.layer-labels : Rectangle {
+                        height: 40px;
+                        background: idx == root.active-layer-index ? Theme.palette().selection-soft : transparent;
 
-                    HorizontalLayout {
-                        spacing: 0px;
+                        HorizontalLayout {
+                            spacing: 0px;
 
-                        // Layer Header
-                        Rectangle {
-                            width: root.layer-column-width;
-                            background: idx == root.active-layer-index ? Theme.palette().surface-raised : Theme.palette().panel;
-                            border-width: 1px;
-                            border-color: Theme.palette().border;
-
-                            TouchArea {
-                                clicked => { root.select-layer(idx); }
-                            }
-
-                            HorizontalLayout {
-                                spacing: Theme.tokens.space.md;
-                                padding-left: Theme.tokens.space.md;
-                                padding-right: Theme.tokens.space.md;
-                                Icon {
-                                    icon: "layers";
-                                    size: 14px;
-                                    tint: idx == root.active-layer-index ? Theme.palette().accent : Theme.palette().ink-secondary;
-                                }
-                                Text {
-                                    text: label;
-                                    font-size: Theme.tokens.typography.caption;
-                                    font-weight: idx == root.active-layer-index ? 650 : 400;
-                                    color: Theme.palette().ink;
-                                    vertical-alignment: center;
-                                    overflow: elide;
-                                }
-                            }
-                        }
-
-                        // Layer Timeline Lane
-                        lane := Rectangle {
-                            horizontal-stretch: 1;
-                            background: Theme.palette().canvas-alt;
-
-                            // Clip Bar
+                            // Layer Header
                             Rectangle {
-                                property <float> layer-start: root.layer-start-secs.length > idx ? root.layer-start-secs[idx] : 0.0;
-                                property <float> layer-duration: root.layer-duration-secs.length > idx ? root.layer-duration-secs[idx] : root.duration-secs;
-                                property <float> timeline-duration: Math.max(0.001, root.duration-secs);
-
-                                x: clamp(self.layer-start / self.timeline-duration * parent.width, 0px, max(0px, parent.width - 1px));
-                                y: 6px;
-                                width: max(1px, min(self.layer-duration / self.timeline-duration * parent.width, max(1px, parent.width - self.x)));
-                                height: parent.height - 12px;
-                                border-radius: Theme.tokens.metrics.radius-medium;
-                                background: idx == root.active-layer-index ? Theme.palette().selection-soft : Theme.palette().surface-raised;
+                                width: root.layer-column-width;
+                                background: idx == root.active-layer-index ? Theme.palette().surface-raised : Theme.palette().panel;
                                 border-width: 1px;
-                                border-color: idx == root.active-layer-index ? Theme.palette().accent : Theme.palette().border;
+                                border-color: Theme.palette().border;
 
-                                Text {
-                                    x: 22px;
-                                    width: parent.width - 30px;
-                                    text: label;
-                                    font-size: Theme.tokens.typography.micro;
-                                    color: Theme.palette().ink;
-                                    vertical-alignment: center;
-                                    overflow: elide;
+                                TouchArea {
+                                    clicked => { root.select-layer(idx); }
                                 }
-                                Rectangle {
-                                    x: 9px;
-                                    y: parent.height / 2 - 4px;
-                                    width: 8px;
-                                    height: 8px;
-                                    border-radius: 2px;
-                                    background: idx == root.active-layer-index ? Theme.palette().accent : Theme.palette().border-strong;
+
+                                HorizontalLayout {
+                                    spacing: Theme.tokens.space.md;
+                                    padding-left: Theme.tokens.space.md;
+                                    padding-right: Theme.tokens.space.md;
+                                    Icon {
+                                        icon: "layers";
+                                        size: 14px;
+                                        tint: idx == root.active-layer-index ? Theme.palette().accent : Theme.palette().ink-secondary;
+                                    }
+                                    Text {
+                                        text: label;
+                                        font-size: Theme.tokens.typography.caption;
+                                        font-weight: idx == root.active-layer-index ? 650 : 400;
+                                        color: Theme.palette().ink;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
                                 }
                             }
 
-                            // Active Layer Keyframes
-                            if idx == root.active-layer-index : Rectangle {
-                                width: parent.width;
-                                height: parent.height;
+                            // Layer Timeline Lane
+                            lane := Rectangle {
+                                horizontal-stretch: 1;
+                                background: Theme.palette().canvas-alt;
 
-                                for kf[idx] in root.active-layer-keyframes : Rectangle {
-                                    property <string> keyframe-property: root.active-keyframe-properties.length > idx ? root.active-keyframe-properties[idx] : "";
-                                    x: clamp((kf / Math.max(0.001, root.duration-secs)) * parent.width - 5px, 0px, max(0px, parent.width - 10px));
-                                    y: parent.height / 2 - 5px;
-                                    width: 10px;
-                                    height: 10px;
-                                    border-radius: 5px;
-                                    background: root.selected-keyframe-property == self.keyframe-property && Math.abs(root.selected-keyframe-time - kf) < 0.0001
-                                        ? Theme.palette().paper
-                                        : Theme.palette().accent;
-                                    border-width: 1.5px;
-                                    border-color: Theme.palette().accent;
+                                // Clip Bar
+                                Rectangle {
+                                    property <float> layer-start: root.layer-start-secs.length > idx ? root.layer-start-secs[idx] : 0.0;
+                                    property <float> layer-duration: root.layer-duration-secs.length > idx ? root.layer-duration-secs[idx] : root.duration-secs;
+                                    property <float> timeline-duration: Math.max(0.001, root.duration-secs);
 
-                                    TouchArea {
-                                        mouse-cursor: MouseCursor.grab;
-                                        clicked => {
-                                            timeline-focus.focus();
-                                            root.select-keyframe(kf, parent.keyframe-property);
+                                    x: clamp(self.layer-start / self.timeline-duration * parent.width, 0px, max(0px, parent.width - 1px));
+                                    y: 6px;
+                                    width: max(1px, min(self.layer-duration / self.timeline-duration * parent.width, max(1px, parent.width - self.x)));
+                                    height: parent.height - 12px;
+                                    border-radius: Theme.tokens.metrics.radius-medium;
+                                    background: idx == root.active-layer-index ? Theme.palette().selection-soft : Theme.palette().surface-raised;
+                                    border-width: 1px;
+                                    border-color: idx == root.active-layer-index ? Theme.palette().accent : Theme.palette().border;
+
+                                    Text {
+                                        x: 22px;
+                                        width: parent.width - 30px;
+                                        text: label;
+                                        font-size: Theme.tokens.typography.micro;
+                                        color: Theme.palette().ink;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+                                    Rectangle {
+                                        x: 9px;
+                                        y: parent.height / 2 - 4px;
+                                        width: 8px;
+                                        height: 8px;
+                                        border-radius: 2px;
+                                        background: idx == root.active-layer-index ? Theme.palette().accent : Theme.palette().border-strong;
+                                    }
+                                }
+
+                                // Active Layer Keyframes
+                                if idx == root.active-layer-index : Rectangle {
+                                    width: parent.width;
+                                    height: parent.height;
+
+                                    for kf[idx] in root.active-layer-keyframes : Rectangle {
+                                        property <string> keyframe-property: root.active-keyframe-properties.length > idx ? root.active-keyframe-properties[idx] : "";
+                                        x: clamp((kf / Math.max(0.001, root.duration-secs)) * parent.width - 5px, 0px, max(0px, parent.width - 10px));
+                                        y: parent.height / 2 - 5px;
+                                        width: 10px;
+                                        height: 10px;
+                                        border-radius: 5px;
+                                        background: root.selected-keyframe-property == self.keyframe-property && Math.abs(root.selected-keyframe-time - kf) < 0.0001
+                                            ? Theme.palette().paper
+                                            : Theme.palette().accent;
+                                        border-width: 1.5px;
+                                        border-color: Theme.palette().accent;
+
+                                        TouchArea {
+                                            mouse-cursor: MouseCursor.grab;
+                                            clicked => {
+                                                timeline-focus.focus();
+                                                root.select-keyframe(kf, parent.keyframe-property);
+                                            }
                                         }
                                     }
                                 }

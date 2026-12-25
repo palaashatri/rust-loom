@@ -210,13 +210,14 @@ pub(crate) fn decode_plane(
     }
 }
 
-/// Decodes `channels` sequential planes (merged image data) from
-/// `data`, the bytes after the 2-byte compression field.
+/// Decodes the first `keep` of `channels` sequential planes (merged image
+/// data) from `data`, the bytes after the 2-byte compression field.
 pub(crate) fn decode_planes(
     data: &[u8],
     compression: u16,
     spec: &PlaneSpec,
     channels: usize,
+    keep: usize,
     ctx: &str,
 ) -> Result<Vec<Vec<u8>>, String> {
     let pixels = spec.pixels()?;
@@ -231,9 +232,9 @@ pub(crate) fn decode_planes(
             if data.len() < need {
                 return Err("truncated PSD merged image data".into());
             }
-            let mut planes = Vec::with_capacity(channels);
+            let mut planes = Vec::with_capacity(keep);
             let mut rest = &data[..need];
-            for _ in 0..channels {
+            for _ in 0..keep {
                 let (chunk, tail) = rest.split_at(plane_bytes);
                 let mut plane = vec![0u8; pixels];
                 store_samples(&mut plane, chunk, spec.bytes_per_sample);
@@ -249,8 +250,8 @@ pub(crate) fn decode_planes(
                 .ok_or("merged size overflow")?;
             let counts = read_counts(data, total_rows, spec.rle_count_bytes, ctx)?;
             let mut src = &data[total_rows * spec.rle_count_bytes..];
-            let mut planes = Vec::with_capacity(channels);
-            for counts_chunk in counts.chunks(spec.height) {
+            let mut planes = Vec::with_capacity(keep);
+            for counts_chunk in counts.chunks(spec.height).take(keep) {
                 let (plane, consumed) = decode_rle_plane(counts_chunk, src, spec, ctx, false)?;
                 src = &src[consumed..];
                 planes.push(plane);
@@ -259,6 +260,38 @@ pub(crate) fn decode_planes(
         }
         other => Err(unsupported_compression(other, ctx)),
     }
+}
+
+pub(crate) fn check_pixel_count(w: i64, h: i64, ctx: &str) -> Result<usize, String> {
+    if w < 0 || h < 0 {
+        return Err(format!("PSD {ctx} has a negative size ({w}x{h})"));
+    }
+    let pixels = (w as usize)
+        .checked_mul(h as usize)
+        .ok_or_else(|| format!("PSD {ctx} size overflow"))?;
+    if pixels > MAX_REFERENCE_PIXELS {
+        return Err(format!(
+            "PSD {ctx} has {pixels} pixels; limit is {MAX_REFERENCE_PIXELS}"
+        ));
+    }
+    Ok(pixels)
+}
+
+/// Most bytes one PSD may expand to, checked separately for the decoded
+/// layers and for the imported canvas. The per-plane limit alone lets a tiny
+/// file ask for hundreds of gigabytes; 2 GiB admits 22 layers at 24 MP.
+pub(crate) const MAX_PSD_BYTES: u64 = 2 << 30;
+
+/// Adds to a running byte total and rejects a document over the limit.
+pub(crate) fn charge(total: &mut u64, bytes: u64) -> Result<(), String> {
+    *total = total.saturating_add(bytes);
+    if *total > MAX_PSD_BYTES {
+        return Err(format!(
+            "PSD layers need more than {} MiB of memory",
+            MAX_PSD_BYTES >> 20
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

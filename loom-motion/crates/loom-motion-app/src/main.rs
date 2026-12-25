@@ -23,7 +23,6 @@ use slint::{ComponentHandle, Image, Model, ModelRc, PhysicalSize, SharedString, 
 
 slint::include_modules!();
 
-mod window_chrome;
 mod audio_keyframes;
 mod journey;
 mod menus;
@@ -31,6 +30,7 @@ mod palette;
 mod procedural_controls;
 mod sequence_export;
 mod video_export;
+mod window_chrome;
 use journey::run_journey;
 use palette::{master_palette, PaletteAction};
 
@@ -520,7 +520,7 @@ fn apply_motion_at(
     app.set_composition_width(projection.width as f32);
     app.set_composition_height(projection.height as f32);
     app.set_timecode_text(SharedString::from(format!(
-        "00:00:00:00 ({} fps • {:.0}s)",
+        "{} fps • {:.0}s",
         fps, duration
     )));
     app.set_timecode_display(format_timecode(frame, fps as f64).into());
@@ -627,8 +627,9 @@ fn responsive_toolbar_state(app: &MotionApp, width: u32) -> ResponsiveToolbarSta
     let width = width as f32;
     ResponsiveToolbarState {
         icon_only: width < policy.get_priority_1_icon_only_below(),
-        overflow: width < policy.get_priority_2_overflow_below(),
-        labeled: width >= policy.get_priority_2_overflow_below(),
+        // Five-command toolbars: labels and primary actions fit until icons take over.
+        overflow: width < policy.get_priority_1_icon_only_below(),
+        labeled: width >= policy.get_priority_1_icon_only_below(),
         inspector_action_labeled: width < policy.get_priority_1_icon_only_below(),
     }
 }
@@ -869,7 +870,27 @@ fn report_recovery(app: &MotionApp, state: &GuiState, success: impl Into<String>
     }
 }
 
+/// "name - Loom Motion", with a leading dot while there are unsaved edits.
+fn sync_title(app: &MotionApp, state: &GuiState) {
+    let name = state.save_path.borrow().as_deref().map_or_else(
+        || "Untitled".to_string(),
+        |path| {
+            path.file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into()
+        },
+    );
+    let unsaved = if *state.current.borrow() != *state.saved.borrow() {
+        "\u{2022} "
+    } else {
+        ""
+    };
+    app.set_window_title(format!("{unsaved}{name} - Loom Motion").into());
+}
+
 fn refresh_motion(app: &MotionApp, state: &GuiState) {
+    sync_title(app, state);
     let doc = state.current.borrow();
     let clock = state.clock.borrow();
     let time_secs = clock.frame_to_seconds(clock.current_frame) as f32;
@@ -1011,6 +1032,7 @@ fn save_current_motion(
         return Ok(false);
     };
 
+    sync_title(app, state);
     set_status(app, format!("Saved {}", path.display()));
     Ok(true)
 }

@@ -1,3 +1,4 @@
+import { LoomButton } from "foundation.slint";
 // Video-specific workspace surfaces. The shared shell, controls, and theme
 // remain owned by loom-ui; these components keep Video's timeline state and
 // command callbacks local to the application.
@@ -6,7 +7,7 @@ import {
     Field, CanvasBackdrop, TransportButton
 } from "../../../../loom-core/crates/loom-ui/ui/components.slint";
 import {
-    ToolbarButton, IconOnlyToolbarItem, IconOverLabelToolbarItem, Overflow
+    IconOnlyToolbarItem, IconOverLabelToolbarItem, Overflow
 } from "../../../../loom-core/crates/loom-ui/ui/toolkit.slint";
 import {
     DirectionalLayout, ToolbarGroup, ToolbarSpacer,
@@ -59,6 +60,10 @@ export component VideoToolbarBody inherits DirectionalLayout {
                 root.select-nle-tool("Blade");
             }
         }
+    }
+
+    // Snap is an on/off toggle, separated from the exclusive tool pair.
+    if root.labeled : ToolbarGroup { labeled-slot: true; leading-separation: true;
         IconOverLabelToolbarItem {
             icon: "link";
             label: "Snap";
@@ -89,6 +94,10 @@ export component VideoToolbarBody inherits DirectionalLayout {
                 root.select-nle-tool("Blade");
             }
         }
+    }
+
+    // Snap is an on/off toggle, separated from the exclusive tool pair.
+    if !root.labeled : ToolbarGroup { labeled-slot: false; leading-separation: true;
         IconOnlyToolbarItem {
             icon: "link";
             label: "Snap";
@@ -171,13 +180,22 @@ export component VideoMediaBin inherits SidebarSurface {
             placeholder: "Choose a media file…";
             value <=> root.import-path;
         }
-        ToolbarButton {
+        LoomButton {
             icon: "import";
-            text: "Import Local Media";
+            label: "Import Local Media";
             enabled: root.backend-available;
             clicked => { root.import-media(root.import-path); }
         }
         Rectangle { height: 1px; background: Theme.palette().border; }
+        if root.media-bin-items.length == 0 : Text {
+            text: "No media imported yet. Choose a media file above, then import it.";
+            font-size: Theme.tokens.typography.caption;
+            color: Theme.palette().ink-secondary;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+            accessible-role: AccessibleRole.text;
+            accessible-label: self.text;
+        }
         for item[index] in root.media-bin-items : WorkspaceRow {
             label: item;
             height: 58px;
@@ -204,23 +222,24 @@ export component VideoMediaBin inherits SidebarSurface {
                     Text {
                         text: "Local media";
                         font-size: Theme.tokens.typography.caption;
-                        color: Theme.palette().ink-disabled;
+                        color: Theme.palette().ink-secondary;
                     }
                 }
             }
         }
         Rectangle { vertical-stretch: 1; background: transparent; }
-        Rectangle {
-            min-height: 70px;
+        if root.backend-available : Rectangle {
+            // The wrapped version string sets the height; it is never squeezed.
+            min-height: info.preferred-height;
             border-radius: Theme.tokens.metrics.radius-medium;
             background: Theme.palette().surface-sunken;
             border-width: 1px;
             border-color: Theme.palette().border;
-            VerticalLayout {
+            info := VerticalLayout {
                 padding: Theme.tokens.space.md;
                 spacing: Theme.tokens.space.sm;
                 Text {
-                    text: root.backend-available ? "FFmpeg / FFprobe" : "Install FFmpeg tools";
+                    text: "FFmpeg / FFprobe";
                     font-size: Theme.tokens.typography.body;
                     font-weight: 650;
                     color: Theme.palette().ink;
@@ -349,17 +368,9 @@ export component VideoTransport inherits Rectangle {
             vertical-alignment: center;
         }
         if !root.compact-layout : Text {
-            text: "Drag ruler to scrub";
-            width: 132px;
-            color: Theme.palette().ink-secondary;
-            font-size: Theme.tokens.typography.caption;
-            vertical-alignment: center;
-            overflow: elide;
-        }
-        if !root.compact-layout : Text {
             text: root.playback-clock-source + " · " + root.audio-output-status;
-            width: 190px;
-            color: Theme.palette().ink-disabled;
+            max-width: 190px;
+            color: Theme.palette().ink-secondary;
             font-size: Theme.tokens.typography.micro;
             vertical-alignment: center;
             overflow: elide;
@@ -452,7 +463,7 @@ export component VideoInspector inherits InspectorSurface {
             Text {
                 text: root.clip-cache-status.length > root.active-clip-index ? root.clip-cache-status[root.active-clip-index] : "";
                 font-size: Theme.tokens.typography.micro;
-                color: Theme.palette().ink-disabled;
+                color: Theme.palette().ink-secondary;
                 wrap: word-wrap;
             }
         }
@@ -464,27 +475,27 @@ export component VideoInspector inherits InspectorSurface {
                 font-weight: 700;
                 color: Theme.palette().ink-secondary;
             }
-            ToolbarButton {
+            LoomButton {
                 icon: "scissors";
-                text: "Split at Playhead";
+                label: "Split at Playhead";
                 enabled: root.clip-labels.length > 0;
                 clicked => { root.split-clip(); }
             }
-            ToolbarButton {
+            LoomButton {
                 icon: "chevron-right";
-                text: "Trim In +0.25s";
+                label: "Trim In +0.25s";
                 enabled: root.clip-labels.length > 0;
                 clicked => { root.trim-selected(0.25, 0); }
             }
-            ToolbarButton {
+            LoomButton {
                 icon: "chevron-left";
-                text: "Trim Out -0.25s";
+                label: "Trim Out -0.25s";
                 enabled: root.clip-labels.length > 0;
                 clicked => { root.trim-selected(0, -0.25); }
             }
-            ToolbarButton {
+            LoomButton {
                 icon: "trash";
-                text: "Remove Clip (Ripple)";
+                label: "Remove Clip (Ripple)";
                 enabled: root.clip-labels.length > 0;
                 clicked => { root.remove-clip(); }
             }
@@ -507,9 +518,9 @@ export component VideoInspector inherits InspectorSurface {
                 enabled: root.backend-available && root.clip-labels.length > 0 && !root.exporting;
                 clicked => { root.export-timeline(root.export-path); }
             }
-            ToolbarButton {
+            LoomButton {
                 icon: "stop";
-                text: "Cancel Export";
+                label: "Cancel Export";
                 enabled: root.exporting;
                 clicked => { root.cancel-export(); }
             }

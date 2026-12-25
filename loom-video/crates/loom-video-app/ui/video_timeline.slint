@@ -15,6 +15,16 @@ import {
 import { Icon } from "../../../../loom-core/crates/loom-ui/ui/icons.slint";
 import { Theme } from "../../../../loom-core/crates/loom-ui/ui/theme.slint";
 
+/// Outline that makes a track on/off control read as a button when off.
+component TrackToggle inherits Rectangle {
+    horizontal-stretch: 0;
+    height: Theme.scaled-control-height;
+    border-width: 1px;
+    border-color: Theme.palette().border-strong;
+    border-radius: Theme.tokens.metrics.radius-medium;
+    HorizontalLayout { alignment: center; cross-axis-alignment: center; @children }
+}
+
 /// Timeline ruler, track controls, clips, and playhead. Clip coordinates remain
 /// relative to the content lane; only the panel shell is sized by the parent.
 export component VideoTimeline inherits Rectangle {
@@ -50,7 +60,9 @@ export component VideoTimeline inherits Rectangle {
     callback timeline-wheel-zoom(length);
     callback timeline-zoom-changed(float, float);
 
-    height: 230px;
+    // Header, ruler and one row per track, so no blank band trails the lanes.
+    // shortcut: tracks past the sixth are clipped; add vertical scroll when projects need more.
+    height: 64px + 64px * min(6, max(2, root.track-labels.length));
     background: Theme.palette().surface-sunken;
     clip: true;
 
@@ -149,6 +161,7 @@ export component VideoTimeline inherits Rectangle {
                 alignment: center;
                 Text {
                     text: "TIMELINE";
+                    vertical-alignment: center;
                     color: Theme.palette().ink-secondary;
                     font-size: Theme.tokens.typography.micro;
                     font-weight: 700;
@@ -176,6 +189,7 @@ export component VideoTimeline inherits Rectangle {
                 // its −/+ buttons; this one only scrolls.
                 Text {
                     text: "Scroll";
+                    vertical-alignment: center;
                     color: Theme.palette().ink-secondary;
                     font-size: Theme.tokens.typography.micro;
                     font-weight: 700;
@@ -206,7 +220,7 @@ export component VideoTimeline inherits Rectangle {
                         width: parent.width - 18px;
                         font-size: Theme.tokens.typography.micro;
                         font-weight: 700;
-                        color: Theme.palette().ink-disabled;
+                        color: Theme.palette().ink-secondary;
                         vertical-alignment: center;
                     }
                 }
@@ -225,7 +239,7 @@ export component VideoTimeline inherits Rectangle {
                         y: 2px;
                         width: 40px;
                         text: Math.round(self.tick-value * 10) / 10 + "s";
-                        color: Theme.palette().ink-disabled;
+                        color: Theme.palette().ink-secondary;
                         font-size: Theme.tokens.typography.micro;
                         horizontal-alignment: left;
                     }
@@ -285,33 +299,38 @@ export component VideoTimeline inherits Rectangle {
                         padding-left: Theme.tokens.space.md;
                         padding-right: Theme.tokens.space.md;
                         spacing: Theme.tokens.space.sm;
-                        IconOnlyToolbarItem {
-                            icon: "volume";
-                            label: "Mute track";
-                            checked: root.track-mutes[index];
-                            clicked => { root.toggle-track-mute(index); }
+                        cross-axis-alignment: center;
+                        TrackToggle {
+                            IconOnlyToolbarItem {
+                                icon: "volume";
+                                label: "Mute track";
+                                checked: root.track-mutes[index];
+                                clicked => { root.toggle-track-mute(index); }
+                            }
                         }
-                        ToolbarButton {
-                            text: "S";
-                            label: "Solo track";
-                            checked: root.track-solos[index];
-                            clicked => { root.toggle-track-solo(index); }
+                        TrackToggle {
+                            ToolbarButton {
+                                text: "S";
+                                label: "Solo track";
+                                checked: root.track-solos[index];
+                                clicked => { root.toggle-track-solo(index); }
+                            }
                         }
-                        Icon { icon: "film"; size: 14px; tint: Theme.palette().ink-secondary; }
                         Text {
                             text: track;
                             color: Theme.palette().ink;
-                            font-size: 11px;
+                            font-size: Theme.tokens.typography.caption;
                             font-weight: index == root.active-track-index ? 650 : 500;
                             overflow: elide;
                             vertical-alignment: center;
+                            horizontal-stretch: 1;
                         }
                     }
                     TouchArea { clicked => { timeline-focus.focus(); root.select-track(index); } }
                 }
                 timeline-lane := Rectangle {
                     horizontal-stretch: 1;
-                    background: Theme.palette().media-stage;
+                    background: Theme.palette().canvas-alt;
                     // Wheel handling for the empty lane; clips on top handle
                     // their own scroll events the same way.
                     TouchArea {
@@ -366,8 +385,9 @@ export component VideoTimeline inherits Rectangle {
                         }
                         VerticalLayout {
                             padding: Theme.tokens.space.sm;
+                            padding-left: Theme.tokens.space.md;
                             spacing: Theme.tokens.space.xs;
-                            Text { text: clip; color: clip-card.caption-ink; font-size: 11px; font-weight: 650; overflow: elide; }
+                            Text { text: clip; color: clip-card.caption-ink; font-size: Theme.tokens.typography.caption; font-weight: 650; overflow: elide; }
                             HorizontalLayout {
                                 spacing: Theme.tokens.space.sm;
                                 Icon { icon: "waveform"; size: 16px; tint: clip-card.caption-ink; }

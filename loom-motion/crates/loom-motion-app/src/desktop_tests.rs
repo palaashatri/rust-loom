@@ -39,10 +39,10 @@ fn responsive_policy_transition_probes_are_exact() {
     let app = MotionApp::new().expect("create MotionApp");
     let expected = [
         (1179, true, true, false, true),
-        (1180, false, true, false, false),
-        (1279, false, true, false, false),
-        (1280, false, true, false, false),
-        (1319, false, true, false, false),
+        (1180, false, false, true, false),
+        (1279, false, false, true, false),
+        (1280, false, false, true, false),
+        (1319, false, false, true, false),
         (1320, false, false, true, false),
     ];
     for (width, icon_only, overflow, labeled, inspector_action_labeled) in expected {
@@ -736,4 +736,37 @@ mod wave_e_tests {
         assert!(app.get_about_open());
         assert!(!app.get_about_version().is_empty());
     }
+}
+
+#[test]
+fn window_title_names_the_file_and_marks_unsaved_edits() {
+    set_platform();
+    let app = MotionApp::new().expect("create MotionApp");
+    let dialogs = Rc::new(ScriptedFileDialogs::new(
+        std::iter::empty::<Option<PathBuf>>(),
+        std::iter::empty::<Option<PathBuf>>(),
+    ));
+    let state = test_state_with_dialogs(dialogs, Some(PathBuf::from("intro.loommotion")));
+    sync_title(&app, &state);
+    assert_eq!(app.get_window_title(), "intro - Loom Motion");
+    state
+        .current
+        .borrow_mut()
+        .add_layer(MotionLayer::new("new", "New", "VectorShape"));
+    sync_title(&app, &state);
+    assert_eq!(app.get_window_title(), "\u{2022} intro - Loom Motion");
+}
+
+#[test]
+fn zoom_resizes_the_stage_frame() {
+    set_platform();
+    let app = MotionApp::new().expect("create MotionApp");
+    apply_motion(&app, &empty_motion()).expect("apply composition");
+    let render = |zoom: f32| {
+        app.set_zoom_value(zoom);
+        let image = snapshot_component(&app, 1280.0, 800.0, 1.0).expect("snapshot");
+        image.into_raw()
+    };
+    let fit = render(100.0);
+    assert_ne!(fit, render(50.0), "zoom must change what the stage draws");
 }
