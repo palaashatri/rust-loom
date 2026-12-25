@@ -3,8 +3,9 @@
 //!
 //! Each tab keeps its own history, so an undo cannot restore a whole workbook
 //! without discarding edits made on other tabs. A deletion therefore moves
-//! only the cells it changed elsewhere, and only while the tabs it touched
-//! are still in the state the deletion left them in.
+//! only the cells it changed elsewhere, and only while the other tabs hold no
+//! applied edit made since it. Moving a deletion also drops the other tabs'
+//! redo entries, which were recorded against the coordinates it just changed.
 
 use crate::{DeletionEdit, GuiState};
 
@@ -26,22 +27,21 @@ impl Step {
 
 /// Why `edit` cannot be undone or redone now, when it cannot.
 ///
-/// A deletion moves only when every tab other than the active one has no
-/// history of its own, and each cell the deletion rewrote still holds what the
-/// step expects. Any later edit elsewhere must be undone or redone first,
-/// because it may depend on the position of the deleted line.
+/// A deletion moves only when no other tab has an applied edit made since it,
+/// and each cell the deletion rewrote still holds what the step expects. An
+/// edit that was undone on another tab does not count: it no longer applies.
 pub(crate) fn conflict(state: &GuiState, edit: &DeletionEdit, step: Step) -> Option<String> {
     let verb = step.verb();
     let active = *state.active_sheet_index.borrow();
     let sheets = state.sheets.borrow();
     let histories = state.sheet_histories.borrow();
-    for (index, (undo, redo)) in histories.iter().enumerate() {
-        if index != active && (!undo.is_empty() || !redo.is_empty()) {
+    for (index, (undo, _)) in histories.iter().enumerate() {
+        if index != active && !undo.is_empty() {
             let name = sheets
                 .get(index)
                 .map_or("another tab", |sheet| sheet.name.as_str());
             return Some(format!(
-                "Cannot {verb} this deletion: \"{name}\" changed after it. Undo or redo those changes first."
+                "Cannot {verb} this deletion: \"{name}\" changed after it. Undo those changes first."
             ));
         }
     }
@@ -72,27 +72,37 @@ pub(crate) fn conflict(state: &GuiState, edit: &DeletionEdit, step: Step) -> Opt
     None
 }
 
-/// Write the other tabs' cells to the state `step` moves to. Call only after
-/// [`conflict`] has returned `None` for the same edit.
+/// Write the other tabs' cells to the state `step` moves to, then drop those
+/// tabs' redo entries, which were recorded against the other coordinates. Call
+/// only after [`conflict`] has returned `None` for the same edit.
 pub(crate) fn apply_others(state: &GuiState, edit: &DeletionEdit, step: Step) {
-    let mut sheets = state.sheets.borrow_mut();
-    for other in &edit.others {
-        let Some(sheet) = sheets.get_mut(other.index) else {
-            continue;
-        };
-        for (at, before, after) in &other.cells {
-            let target = match step {
-                Step::Undo => before,
-                Step::Redo => after,
+    let active = *state.active_sheet_index.borrow();
+    {
+        let mut sheets = state.sheets.borrow_mut();
+        for other in &edit.others {
+            let Some(sheet) = sheets.get_mut(other.index) else {
+                continue;
             };
-            match target {
-                Some(cell) => {
-                    sheet.cells.insert(*at, cell.clone());
-                }
-                None => {
-                    sheet.cells.remove(at);
+            for (at, before, after) in &other.cells {
+                let target = match step {
+                    Step::Undo => before,
+                    Step::Redo => after,
+                };
+                match target {
+                    Some(cell) => {
+                        sheet.cells.insert(*at, cell.clone());
+                    }
+                    None => {
+                        sheet.cells.remove(at);
+                    }
                 }
             }
+        }
+    }
+    let mut histories = state.sheet_histories.borrow_mut();
+    for (index, slot) in histories.iter_mut().enumerate() {
+        if index != active {
+            *slot = (Vec::new(), Vec::new());
         }
     }
 }

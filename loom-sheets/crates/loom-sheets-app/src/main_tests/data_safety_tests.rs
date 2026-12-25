@@ -384,3 +384,38 @@ fn a_deletion_too_large_for_the_history_budget_is_refused_before_it_changes_anyt
     );
     assert_eq!(state.sheets.borrow().len(), before_sheets.len());
 }
+
+#[test]
+fn an_edit_on_another_tab_that_was_itself_undone_does_not_block_the_deletion() {
+    set_platform();
+    let app = SheetsApp::new().expect("create SheetsApp");
+    let state = cross_sheet_state();
+    state.current.borrow_mut().set_str("A2", "7");
+    state.sheets.borrow_mut()[1].set_str("A3", "=Data!A2");
+    let menu_service = std::sync::Arc::new(NativeMenuBar::new());
+    register_sheet_actions(&app, &state, &menu_service);
+    register_history_actions(&app, &state, &menu_service);
+    register_cell_edit_action(&app, &state, &menu_service);
+    apply_sheet(&app, &state);
+    app.set_selected_cell("A1".into());
+    app.invoke_delete_row();
+
+    app.invoke_select_sheet(1);
+    app.set_selected_cell("B1".into());
+    app.invoke_commit_selected_cell("99".into());
+    app.invoke_undo();
+    app.invoke_select_sheet(0);
+    assert_eq!(state.sheets.borrow()[1].raw(at("B1")), None);
+
+    app.invoke_undo();
+    assert_eq!(
+        state.current.borrow().raw(at("A1")),
+        Some("10"),
+        "the deletion is undone once no later edit is applied"
+    );
+    assert_eq!(state.sheets.borrow()[1].raw(at("A3")), Some("=Data!A2"));
+
+    app.invoke_redo();
+    assert_eq!(state.current.borrow().raw(at("A1")), Some("7"));
+    assert_eq!(state.sheets.borrow()[1].raw(at("A3")), Some("=Data!A1"));
+}
