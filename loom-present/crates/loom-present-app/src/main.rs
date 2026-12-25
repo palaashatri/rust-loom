@@ -1075,10 +1075,11 @@ fn run_gui_with_dialogs(args: &Args, dialogs: Rc<dyn FileDialogService>) -> Resu
     let kept = match (pending_import.is_none(), startup.kept.take()) {
         (true, Some(kept)) => {
             let directory = startup_recovery::kept_drafts_directory()?;
-            let path = startup_recovery::write_kept_draft(
+            let mut preserved = None;
+            let path = startup_recovery::ensure_kept_draft_is_preserved(
                 &directory,
                 &kept,
-                startup_recovery::unix_seconds(),
+                &mut preserved,
             )?;
             recovery_replacement::reset_recovery_store()?;
             Some((kept.name, path))

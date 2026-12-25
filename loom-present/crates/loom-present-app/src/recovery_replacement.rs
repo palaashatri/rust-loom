@@ -66,6 +66,14 @@ pub(crate) fn reconnect_recovery_service() -> Result<(), String> {
         .ok_or_else(|| "recovery service could not be opened".to_string())
 }
 
+/// The clip folder of the live recovery store, opening the store if needed.
+pub(crate) fn store_media_directory() -> Result<PathBuf, String> {
+    reconnect_recovery_service()?;
+    crate::PRESENT_RECOVERY
+        .with(|slot| slot.borrow().as_ref().map(|r| r.directory().join("media")))
+        .ok_or_else(|| "recovery service could not be opened".to_string())
+}
+
 /// Empties the recovery store and opens it again, so this session records from an
 /// empty store. The caller has written anything it must keep first.
 pub(crate) fn reset_recovery_store() -> Result<(), String> {
