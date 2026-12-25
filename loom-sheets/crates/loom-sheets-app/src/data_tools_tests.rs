@@ -381,6 +381,37 @@ fn form_view_refuses_a_record_that_breaks_its_own_list_rule() {
 }
 
 #[test]
+fn form_view_drafts_are_committed_before_a_workbook_save() {
+    let (app, state, menu) = test_app_and_state();
+    let a2 = CellRef::parse("A2").expect("a1");
+    dispatch_command(&app, "data.form_view");
+    app.global::<crate::FormViewState>()
+        .invoke_edit(0, "Gamma".into());
+    crate::data_tools::form_view::commit_before_save(&app, &state, &menu)
+        .expect("a valid draft commits");
+    assert_eq!(state.current.borrow().raw(a2), Some("Gamma"));
+    assert_eq!(state.undo_stack.borrow().len(), 1);
+    // Without an open form there is nothing to commit.
+    assert!(crate::data_tools::form_view::commit_before_save(&app, &state, &menu).is_ok());
+}
+
+#[test]
+fn form_view_draft_that_breaks_a_list_rule_stays_unsaved_and_is_reported() {
+    let (app, state, menu) = test_app_and_state();
+    listed_a2(&state);
+    let a2 = CellRef::parse("A2").expect("a1");
+    dispatch_command(&app, "data.form_view");
+    let form = app.global::<crate::FormViewState>();
+    form.invoke_edit(0, "Zeta".into());
+    let error = crate::data_tools::form_view::commit_before_save(&app, &state, &menu)
+        .expect_err("a draft outside the list must not be saved");
+    assert!(error.contains("remains unsaved"), "{error}");
+    assert!(form.get_open());
+    assert_eq!(form.get_fields().row_data(0).unwrap().value, "Zeta");
+    assert_eq!(state.current.borrow().raw(a2), Some("Alpha"));
+}
+
+#[test]
 fn form_view_accepts_a_list_read_from_another_sheet() {
     let (app, state, _menu) = test_app_and_state();
     listed_a2(&state);

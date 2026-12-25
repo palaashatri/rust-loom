@@ -146,6 +146,25 @@ fn broken_after(state: &GuiState, record: u32, changes: &[(CellRef, String)]) ->
     })
 }
 
+/// Commits the shown drafts ahead of a workbook Save. A draft that cannot be
+/// committed stays in the form and is reported as unsaved, so the caller can
+/// refuse the Save rather than write a file that silently lacks the record.
+pub(crate) fn commit_before_save(
+    app: &SheetsApp,
+    state: &Rc<GuiState>,
+    menu_service: &Arc<NativeMenuBar>,
+) -> Result<(), String> {
+    if !app.global::<FormViewState>().get_open() || save(app, state, menu_service) {
+        return Ok(());
+    }
+    let reason = app.global::<FormViewState>().get_message();
+    Err(if reason.is_empty() {
+        "Form View record has changes that could not be committed and remain unsaved".into()
+    } else {
+        format!("Form View record remains unsaved: {reason}")
+    })
+}
+
 pub(super) fn wire(app: &SheetsApp, state: &Rc<GuiState>, menu_service: &Arc<NativeMenuBar>) {
     let form = app.global::<FormViewState>();
     let (weak, shared) = (app.as_weak(), Rc::clone(state));
