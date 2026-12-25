@@ -15,6 +15,7 @@ use loom_media_runtime::{command, MediaCapabilities, PreviewConfiguration, Previ
 use loom_present_core::{ImageAsset, MediaAsset, PresentationDocument};
 use slint::{Model, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode};
 
+use crate::deck_generation;
 use crate::movie_export::{ffmpeg_path, TempDir};
 use crate::{refresh, set_failure_status, set_status, GuiState, PresentApp};
 
@@ -199,6 +200,7 @@ fn add_in_background(
         return set_status(app, "Still reading the previous file");
     }
     let target = on_screen(&state.session.borrow().document);
+    let generation = deck_generation::current();
     let (send, loaded) = std::sync::mpsc::channel();
     let mut worker = Some(std::thread::spawn(move || {
         let _ = send.send(load(&path, video));
@@ -219,7 +221,7 @@ fn add_in_background(
                 let _ = worker.join();
             }
             if let Some(app) = weak.upgrade() {
-                add_loaded(&app, &state, &target, soundtrack, result);
+                add_loaded(&app, &state, (generation, &target), soundtrack, result);
             }
         });
     });
@@ -234,16 +236,22 @@ fn on_screen(document: &PresentationDocument) -> (String, String) {
 fn add_loaded(
     app: &PresentApp,
     state: &GuiState,
-    target: &(String, String),
+    (generation, target): (u64, &(String, String)),
     soundtrack: bool,
     loaded: Result<(MediaAsset, ImageAsset), String>,
 ) {
     let inserted = loaded.and_then(|(media, image)| {
         let name = media.name.clone();
         let mut session = state.session.borrow_mut();
-        let (deck, slide) = on_screen(&session.document);
-        if deck != target.0 || (!soundtrack && slide != target.1) {
-            return Err(format!("the slide changed while '{name}' was being read"));
+        if let Some(error) = deck_generation::insertion_target_error(
+            generation,
+            deck_generation::current(),
+            target,
+            &session.document,
+            soundtrack,
+            &name,
+        ) {
+            return Err(error);
         }
         if soundtrack {
             session.set_soundtrack(Some(media));
@@ -296,6 +304,8 @@ struct Recorder {
     file: PathBuf,
     slide: String,
     started: Instant,
+    /// The deck generation when the take began; a take never joins another deck.
+    generation: u64,
 }
 
 impl Recorder {
@@ -315,6 +325,7 @@ impl Recorder {
             file,
             slide,
             started: Instant::now(),
+            generation: deck_generation::current(),
         })
     }
 
@@ -350,16 +361,29 @@ struct Video {
     element: usize,
     frames: Option<Receiver<Vec<u8>>>,
     thread: Option<std::thread::JoinHandle<()>>,
+    /// Disconnects when the decoder thread ends, whatever ended it.
+    finished: Receiver<()>,
     size: (u32, u32),
     taken: u64,
 }
 
-// Waits for the decoder to stop its FFmpeg, which releases the clip file.
+/// How long a stopped show waits for a decoder before leaving it to finish.
+const DECODER_STOP_LIMIT: Duration = Duration::from_millis(500);
+
+// Stops the decoder, which releases the clip file. A decoder blocked on a pipe
+// read cannot be interrupted from here, so past the limit its thread is left to
+// end on its own rather than holding up the window.
 impl Drop for Video {
     fn drop(&mut self) {
         self.frames = None;
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
+        let Some(thread) = self.thread.take() else {
+            return;
+        };
+        match self.finished.recv_timeout(DECODER_STOP_LIMIT) {
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            _ => {
+                let _ = thread.join();
+            }
         }
     }
 }
@@ -368,7 +392,9 @@ impl Drop for Video {
 /// thread ends when the receiver is dropped.
 fn decode(element: usize, source: PathBuf, size: (u32, u32)) -> Video {
     let (send, frames) = std::sync::mpsc::sync_channel(2);
+    let (finished_send, finished) = std::sync::mpsc::channel::<()>();
     let thread = std::thread::spawn(move || {
+        let _finished = finished_send;
         // Only the program is used to decode; `probe` would also need a full path.
         let capabilities = MediaCapabilities {
             ffmpeg: ffmpeg_path(),
@@ -401,6 +427,7 @@ fn decode(element: usize, source: PathBuf, size: (u32, u32)) -> Video {
         element,
         frames: Some(frames),
         thread: Some(thread),
+        finished,
         size,
         taken: 0,
     }
@@ -501,6 +528,18 @@ fn save_take(state: &GuiState) {
     let Some(recorder) = recorder else {
         return;
     };
+    if !deck_generation::is_current(recorder.generation) {
+        // Dropping the recorder stops FFmpeg; the take belongs to a deck that is gone.
+        drop(recorder);
+        SHOW.with(|cell| {
+            if let Some(show) = cell.borrow_mut().as_mut() {
+                show.failure.get_or_insert_with(|| {
+                    "a recording was for a deck that was replaced, so it was not kept".into()
+                });
+            }
+        });
+        return;
+    }
     let taken = recorder.finish();
     SHOW.with(|cell| {
         let mut cell = cell.borrow_mut();
@@ -518,6 +557,23 @@ fn save_take(state: &GuiState) {
             }
         }
     });
+}
+
+/// Stores a take still in progress, so the edit check and any replacement see it.
+pub(crate) fn finish_take(app: &PresentApp, state: &GuiState) {
+    let saved = |cell: &RefCell<Option<Show>>| cell.borrow().as_ref().map_or(0, |show| show.saved);
+    let before = SHOW.with(saved);
+    save_take(state);
+    if SHOW.with(saved) != before {
+        refresh(app, state);
+    }
+}
+
+/// Stops a take in progress without keeping it. Used before the deck it was
+/// recorded for is replaced.
+pub(crate) fn cancel_take() {
+    let recorder = SHOW.with(|cell| cell.borrow_mut().as_mut()?.recorder.take());
+    drop(recorder);
 }
 
 /// Starts the slideshow and records the voice-over and timing of each slide.
@@ -723,6 +779,37 @@ pub(crate) fn stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stalled_decoder_does_not_hold_up_the_window_when_the_show_ends() {
+        // Stands in for a decoder blocked on a pipe read that never returns.
+        let (release, blocked) = std::sync::mpsc::channel::<()>();
+        let (finished_send, finished) = std::sync::mpsc::channel::<()>();
+        let thread = std::thread::spawn(move || {
+            let _finished = finished_send;
+            let _ = blocked.recv();
+        });
+        let video = Video {
+            element: 0,
+            frames: None,
+            thread: Some(thread),
+            finished,
+            size: (2, 2),
+            taken: 0,
+        };
+        let (done_send, done) = std::sync::mpsc::channel::<()>();
+        std::thread::spawn(move || {
+            drop(video);
+            let _ = done_send.send(());
+        });
+        let returned = done.recv_timeout(Duration::from_secs(5)).is_ok();
+        // Let the stalled stand-in end so the test leaves no thread behind.
+        let _ = release.send(());
+        assert!(
+            returned,
+            "dropping a show must not wait on a decoder that has stalled"
+        );
+    }
 
     #[test]
     fn a_picked_video_gets_a_poster_and_decodes_frames() {

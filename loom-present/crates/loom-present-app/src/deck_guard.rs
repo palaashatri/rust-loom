@@ -6,7 +6,7 @@ use std::rc::Rc;
 use loom_present_core::{ElementType, PresentationDocument};
 use slint::ComponentHandle;
 
-use crate::{file_title, set_status, GuiState, PendingReplacement, PresentApp};
+use crate::{file_title, set_status, slide_media, GuiState, PendingReplacement, PresentApp};
 
 /// Connects the window's key hook. A typed letter that reaches the window, while
 /// one text object is selected, moves keyboard focus to that object and says how
@@ -90,6 +90,9 @@ pub(crate) fn request_deck_replacement(
     state: &GuiState,
     operation: PendingReplacement,
 ) -> bool {
+    // A take still recording belongs to the deck on screen: store it first so
+    // the dirty check and Save see it.
+    slide_media::finish_take(app, state);
     if app.get_pptx_import_warning_open() {
         return operation != PendingReplacement::CloseWindow;
     }
