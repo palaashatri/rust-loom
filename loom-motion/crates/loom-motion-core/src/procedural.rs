@@ -477,6 +477,37 @@ impl Default for LayerTimeRemapSettings {
 }
 
 impl LayerTimeRemapSettings {
+    /// The first composition-local time that samples `source_secs`, the
+    /// inverse of [`Self::source_time`]; `None` when it is never sampled.
+    pub fn local_time(&self, source_secs: f32, source_duration_secs: f32) -> Option<f32> {
+        // The same settings `source_time` ignores are the identity here too.
+        if !self.enabled
+            || !source_duration_secs.is_finite()
+            || source_duration_secs <= 0.0
+            || !self.speed.is_finite()
+            || self.speed <= 0.0
+            || !self.offset_secs.is_finite()
+        {
+            return Some(source_secs);
+        }
+        if !source_secs.is_finite() || !(0.0..=source_duration_secs).contains(&source_secs) {
+            return None;
+        }
+        let at = |scaled: f32| scaled / self.speed - self.offset_secs;
+        let period = source_duration_secs / self.speed;
+        let time = match self.mode {
+            crate::TimeRemapMode::Hold => at(source_secs),
+            crate::TimeRemapMode::Loop => at(source_secs).rem_euclid(period),
+            crate::TimeRemapMode::PingPong => {
+                let bounce = 2.0 * period;
+                let out = at(source_secs).rem_euclid(bounce);
+                let back = at(2.0 * source_duration_secs - source_secs).rem_euclid(bounce);
+                out.min(back)
+            }
+        };
+        (time >= 0.0).then_some(time)
+    }
+
     /// Source-local time for composition-local time
     /// `comp_local_secs` within a source of `source_duration_secs`.
     /// Disabled settings and unusable speed/offset/duration values

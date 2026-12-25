@@ -392,10 +392,14 @@ fn selected_layer_keyframe_markers(doc: &CompositionDocument) -> Vec<(f32, Strin
         ("opacity", &layer.opacity_keys),
     ] {
         for key in keys {
-            let time = start + key.time_secs;
+            let Some(local) = layer.time_remap.local_time(key.time_secs, layer_duration) else {
+                continue;
+            };
+            let time = start + local;
             if key.time_secs.is_finite()
                 && key.time_secs >= 0.0
                 && key.time_secs <= layer_duration
+                && local <= layer_duration
                 && time.is_finite()
                 && time >= 0.0
                 && time <= duration
@@ -470,7 +474,26 @@ fn move_keyframe_at_time(
     if from_local < 0.0 || from_local > layer.duration {
         return false;
     }
-    layer.move_keyframe(property, from_local, target_local)
+    // Markers sit where a key is sampled, so map both ends back to key time.
+    let duration = layer.duration;
+    let keys = match property {
+        "x" => &layer.position_x_keys,
+        "y" => &layer.position_y_keys,
+        "scale" => &layer.scale_keys,
+        "rotation" => &layer.rotation_keys,
+        "opacity" => &layer.opacity_keys,
+        _ => return false,
+    };
+    let Some(from_key) = keys.iter().map(|key| key.time_secs).find(|&time| {
+        layer
+            .time_remap
+            .local_time(time, duration)
+            .is_some_and(|local| (layer.start_time + local - from_absolute).abs() <= f32::EPSILON)
+    }) else {
+        return false;
+    };
+    let to_key = layer.time_remap.source_time(target_local, duration);
+    layer.move_keyframe(property, from_key, to_key)
 }
 
 fn layer_timing(doc: &CompositionDocument) -> (Vec<f32>, Vec<f32>) {

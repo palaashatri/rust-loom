@@ -788,3 +788,24 @@ fn transform_edit_under_time_remap_writes_the_key_that_is_sampled() {
 
     assert_eq!(document.frame(24).layers[0].x, 700.0);
 }
+
+#[test]
+fn remapped_keyframe_markers_show_and_move_where_the_key_is_sampled() {
+    let mut document = empty_motion();
+    document.duration_secs = 6.0;
+    let mut layer = MotionLayer::new("layer", "Layer", "VectorShape");
+    layer.start_time = 1.0;
+    layer.duration = 4.0;
+    layer.time_remap.enabled = true;
+    layer.time_remap.speed = 2.0;
+    layer.add_keyframe("x", 2.0, 10.0);
+    document.add_layer(layer);
+
+    // Source second 2 plays one second into a layer running at double speed.
+    assert_eq!(selected_layer_keyframes(&document), vec![2.0]);
+
+    assert!(move_keyframe_at_time(&mut document, "x", 2.0, 2.5));
+    let layer = &document.layers[document.active_layer_index];
+    assert_eq!(layer.position_x_keys[0].time_secs, 3.0);
+    assert_eq!(selected_layer_keyframes(&document), vec![2.5]);
+}
