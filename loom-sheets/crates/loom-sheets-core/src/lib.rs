@@ -394,6 +394,8 @@ pub enum CalcError {
     Spill,
     /// Parse error.
     Parse,
+    /// Empty range intersection, as saved by Excel.
+    Null,
     /// Invalid numeric argument.
     Num,
     /// An array calculation produced an empty array.
@@ -412,6 +414,7 @@ impl CalcError {
             Self::Circular => "REF!",
             Self::Spill => "SPILL!",
             Self::Parse => "PARSE!",
+            Self::Null => "NULL!",
             Self::Num => "NUM!",
             Self::Calc => "CALC!",
         }
@@ -441,6 +444,7 @@ impl CachedFormulaValue {
                 "#NAME?" => Value::Error(CalcError::Name),
                 "#REF!" => Value::Error(CalcError::Ref),
                 "#NUM!" => Value::Error(CalcError::Num),
+                "#NULL!" => Value::Error(CalcError::Null),
                 "#SPILL!" => Value::Error(CalcError::Spill),
                 "#CALC!" => Value::Error(CalcError::Calc),
                 _ => Value::Text(code.clone()),

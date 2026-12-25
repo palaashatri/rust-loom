@@ -171,8 +171,8 @@ fn saved_cell(saved: Option<&Data>) -> Cell {
         .unwrap_or_else(|| Cell::literal(""))
 }
 
-/// The Loom error an Excel error names. Errors Loom has no value for
-/// (`#NULL!`, `#DATA!`, `#SPILL!`) return `None` and import as their text.
+/// The Loom error an Excel error names. `#GETTING_DATA` is a pending state, not
+/// a result, so it returns `None` and imports as its text.
 fn error_of(error: &CellErrorType) -> Option<CalcError> {
     Some(match error {
         CellErrorType::Div0 => CalcError::DivZero,
@@ -181,6 +181,8 @@ fn error_of(error: &CellErrorType) -> Option<CalcError> {
         CellErrorType::Num => CalcError::Num,
         CellErrorType::Ref => CalcError::Ref,
         CellErrorType::Value => CalcError::Value,
+        CellErrorType::Null => CalcError::Null,
+        CellErrorType::Spill => CalcError::Spill,
         _ => return None,
     })
 }
@@ -258,6 +260,24 @@ mod tests {
         assert_eq!(results[&at("B2")], Value::Text("caught".to_string()));
         assert_eq!(results[&at("C1")], Value::Bool(true));
         assert_eq!(results[&at("C2")], Value::Bool(false));
+    }
+
+    #[test]
+    fn saved_null_and_spill_errors_stay_error_values() {
+        let mut sheet = Sheet::new("S");
+        let at = |cell: &str| CellRef::parse(cell).unwrap();
+        for (cell, kind, expected) in [
+            ("A1", CellErrorType::Null, CalcError::Null),
+            ("A2", CellErrorType::Spill, CalcError::Spill),
+        ] {
+            let content = content_of(&Data::Error(kind.clone())).unwrap();
+            sheet.cells.insert(at(cell), content);
+            assert_eq!(crate::evaluate(&sheet)[&at(cell)], Value::Error(expected));
+            assert!(matches_saved(
+                Some(&Value::Error(expected)),
+                Some(&Data::Error(kind))
+            ));
+        }
     }
 
     #[test]

@@ -71,6 +71,8 @@ fn error_literal(text: &str) -> Option<CalcError> {
         "#NAME?" => CalcError::Name,
         "#REF!" => CalcError::Ref,
         "#NUM!" => CalcError::Num,
+        "#NULL!" => CalcError::Null,
+        "#SPILL!" => CalcError::Spill,
         _ => return None,
     })
 }
