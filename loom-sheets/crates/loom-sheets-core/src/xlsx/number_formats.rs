@@ -166,11 +166,35 @@ fn fractional_digits(body: &str) -> Option<u8> {
     Some(count.min(usize::from(u8::MAX)) as u8)
 }
 
+/// The exact prefix codes Loom writes for its euro and pound formats:
+/// `[$€-407]#,##0` followed by `.` and zeros for each decimal place.
+fn loom_currency_prefix(code: &str) -> Option<(NumberFormat, u8)> {
+    let (format, rest) = if let Some(rest) = code.strip_prefix("[$€-407]") {
+        (NumberFormat::CurrencyEuro, rest)
+    } else {
+        (NumberFormat::CurrencyPound, code.strip_prefix("[$£-809]")?)
+    };
+    let zeros = rest.strip_prefix("#,##0")?;
+    let decimals = if zeros.is_empty() {
+        0
+    } else {
+        let fraction = zeros.strip_prefix('.')?;
+        if fraction.is_empty() || !fraction.bytes().all(|b| b == b'0') {
+            return None;
+        }
+        fraction.len()
+    };
+    u8::try_from(decimals).ok().map(|d| (format, d))
+}
+
 /// Read one Excel format code.
 pub(super) fn parse_number_format(code: Option<&str>) -> ParsedNumberFormat {
     let Some(code) = code else {
         return ParsedNumberFormat::exact(NumberFormat::General, None);
     };
+    if let Some((format, decimals)) = loom_currency_prefix(code) {
+        return ParsedNumberFormat::exact(format, Some(decimals));
+    }
     let pattern = pattern(code);
     let body = pattern.body.as_str();
     if body == "@" {
@@ -292,5 +316,30 @@ mod tests {
         );
         assert_eq!(builtin_format_code(14), Some("m/d/yy"));
         assert_eq!(builtin_format_code(164), None);
+    }
+
+    #[test]
+    fn loom_written_euro_and_pound_codes_import_exactly() {
+        // #199: the prefix codes Loom exports must come back as the same format.
+        use crate::style::CellStyle;
+        for (format, code_prefix) in [
+            (NumberFormat::CurrencyEuro, "[$€-407]"),
+            (NumberFormat::CurrencyPound, "[$£-809]"),
+        ] {
+            for decimals in [0u8, 1, 2, 3] {
+                let style = CellStyle {
+                    number_format: format,
+                    decimal_places: Some(decimals),
+                    ..CellStyle::default()
+                };
+                let code = crate::xlsx::styles::number_format_code(&style);
+                assert!(code.starts_with(code_prefix), "{code:?}");
+                assert_eq!(
+                    parsed(&code),
+                    (format, Some(decimals), false),
+                    "{code:?} must round-trip exactly"
+                );
+            }
+        }
     }
 }
