@@ -59,8 +59,9 @@ export component LoomButton inherits Rectangle {
             + root.h-pad * 2);
     preferred-width: root.min-width;
     border-radius: Theme.tokens.metrics.radius-medium;
-    border-width: root.ghost ? 0px : 1px;
-    border-color: root.is-danger ? (touch.has-hover || touch.pressed ? Theme.palette().danger : Theme.palette().danger.with-alpha(0.45))
+    // The focus ring is the control's own border, as in the other foundation controls.
+    border-width: focus.has-focus ? Theme.tokens.metrics.focus-ring : root.ghost ? 0px : 1px;
+    border-color: focus.has-focus ? Theme.palette().focus : root.is-danger ? (touch.has-hover || touch.pressed ? Theme.palette().danger : Theme.palette().danger.with-alpha(0.45))
         : root.is-warning ? (touch.has-hover || touch.pressed ? Theme.palette().warning : Theme.palette().warning.with-alpha(0.45))
         : root.is-success ? (touch.has-hover || touch.pressed ? Theme.palette().success : Theme.palette().success.with-alpha(0.45))
         : root.is-info ? (touch.has-hover || touch.pressed ? Theme.palette().info : Theme.palette().info.with-alpha(0.45))
@@ -121,18 +122,6 @@ export component LoomButton inherits Rectangle {
             icon: "chevron-down";
             tint: root.foreground;
         }
-    }
-
-    // An outer ring remains distinguishable from the primary button's fill.
-    if focus.has-focus : Rectangle {
-        x: -3px;
-        y: -3px;
-        width: root.width + 6px;
-        height: root.height + 6px;
-        border-radius: root.border-radius + 3px;
-        border-width: Theme.tokens.metrics.focus-ring;
-        border-color: Theme.palette().focus;
-        background: transparent;
     }
 
     focus := FocusScope {
