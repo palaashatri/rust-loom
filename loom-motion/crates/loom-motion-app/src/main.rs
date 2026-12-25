@@ -546,6 +546,7 @@ fn apply_motion_at(
         .map(|layer| layer.name.as_str())
         .unwrap_or("No layer selected");
     app.set_active_layer_index(doc.active_layer_index as i32);
+    app.set_active_layer_context(active_layer_context(doc).into());
     if let Some(layer) = projection.layers.get(doc.active_layer_index) {
         app.set_pos_x(layer.x);
         app.set_pos_y(layer.y);
@@ -627,8 +628,8 @@ fn responsive_toolbar_state(app: &MotionApp, width: u32) -> ResponsiveToolbarSta
     let width = width as f32;
     ResponsiveToolbarState {
         icon_only: width < policy.get_priority_1_icon_only_below(),
-        // Five-command toolbars: labels and primary actions fit until icons take over.
-        overflow: width < policy.get_priority_1_icon_only_below(),
+        // Low-priority commands move to overflow on the separate priority-2 contract value.
+        overflow: width < policy.get_priority_2_overflow_below(),
         labeled: width >= policy.get_priority_1_icon_only_below(),
         inspector_action_labeled: width < policy.get_priority_1_icon_only_below(),
     }
@@ -925,6 +926,23 @@ fn refresh_motion(app: &MotionApp, state: &GuiState) {
 
 fn set_status(app: &MotionApp, value: impl Into<SharedString>) {
     app.set_status_left(value.into());
+}
+
+/// Puts the shared keyframe time back to the authoritative value after a
+/// rejected edit. The inspector and timeline write their draft into that
+/// two-way property before the document is checked.
+fn restore_rejected_keyframe_time(app: &MotionApp, selected: &SelectedKeyframe, error: &str) {
+    app.set_selected_keyframe_time(selected.time_secs);
+    set_status(app, error);
+}
+
+/// Identifies the active layer for inspector drafts. Same-named layers differ
+/// by index and document id, so a draft never follows a different layer.
+fn active_layer_context(doc: &CompositionDocument) -> String {
+    doc.layers
+        .get(doc.active_layer_index)
+        .map(|layer| format!("{}:{}", doc.active_layer_index, layer.id))
+        .unwrap_or_default()
 }
 
 fn initial_directory(path: Option<&Path>) -> Option<PathBuf> {
@@ -1307,7 +1325,7 @@ fn main() -> Result<(), String> {
                         refresh_motion(&app, &state);
                         report_recovery(&app, &state, format!("Moved keyframe to {target:.3}s"));
                     }
-                    Err(error) => set_status(&app, error),
+                    Err(error) => restore_rejected_keyframe_time(&app, &selected, &error),
                 }
             }
         });

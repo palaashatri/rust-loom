@@ -125,10 +125,10 @@ export component MotionStage inherits Rectangle {
 
                 transform-focus := FocusScope {
                     key-pressed(event) => {
-                        if (event.text == Key.LeftArrow) { root.pos-x = max(0.0, root.pos-x - 1.0); root.transform-changed("pos-x", root.pos-x); return accept; }
-                        if (event.text == Key.RightArrow) { root.pos-x = min(stage.document-width, root.pos-x + 1.0); root.transform-changed("pos-x", root.pos-x); return accept; }
-                        if (event.text == Key.UpArrow) { root.pos-y = max(0.0, root.pos-y - 1.0); root.transform-changed("pos-y", root.pos-y); return accept; }
-                        if (event.text == Key.DownArrow) { root.pos-y = min(stage.document-height, root.pos-y + 1.0); root.transform-changed("pos-y", root.pos-y); return accept; }
+                        if (event.text == Key.LeftArrow) { root.pos-x = max(-stage.document-width, root.pos-x - 1.0); root.transform-changed("pos-x", root.pos-x); return accept; }
+                        if (event.text == Key.RightArrow) { root.pos-x = min(2.0 * stage.document-width, root.pos-x + 1.0); root.transform-changed("pos-x", root.pos-x); return accept; }
+                        if (event.text == Key.UpArrow) { root.pos-y = max(-stage.document-height, root.pos-y - 1.0); root.transform-changed("pos-y", root.pos-y); return accept; }
+                        if (event.text == Key.DownArrow) { root.pos-y = min(2.0 * stage.document-height, root.pos-y + 1.0); root.transform-changed("pos-y", root.pos-y); return accept; }
                         return reject;
                     }
                 }
@@ -150,8 +150,8 @@ export component MotionStage inherits Rectangle {
                     }
                     moved => {
                         if (self.pressed) {
-                            root.pos-x = clamp(self.start-pos-x + (self.mouse-x - self.pressed-x) / stage.width * stage.document-width, 0.0, stage.document-width);
-                            root.pos-y = clamp(self.start-pos-y + (self.mouse-y - self.pressed-y) / stage.height * stage.document-height, 0.0, stage.document-height);
+                            root.pos-x = clamp(self.start-pos-x + (self.mouse-x - self.pressed-x) / stage.width * stage.document-width, -stage.document-width, 2.0 * stage.document-width);
+                            root.pos-y = clamp(self.start-pos-y + (self.mouse-y - self.pressed-y) / stage.height * stage.document-height, -stage.document-height, 2.0 * stage.document-height);
                             root.transform-changed("pos-x", root.pos-x);
                             root.transform-changed("pos-y", root.pos-y);
                         }
@@ -160,8 +160,8 @@ export component MotionStage inherits Rectangle {
             }
 
             // Crosshair Guidelines on Drag
-            if drag.pressed : Rectangle { x: stage.x + selected-object.x + selected-object.width / 2; width: 1px; height: parent.height; background: Theme.palette().focus; }
-            if drag.pressed : Rectangle { y: stage.y + selected-object.y + selected-object.height / 2; width: parent.width; height: 1px; background: Theme.palette().focus; }
+            if drag.pressed : Rectangle { x: selected-object.x + selected-object.width / 2; width: 1px; height: parent.height; background: Theme.palette().focus; }
+            if drag.pressed : Rectangle { y: selected-object.y + selected-object.height / 2; width: parent.width; height: 1px; background: Theme.palette().focus; }
 
             // Drag indicator pill
             if drag.pressed : Rectangle {

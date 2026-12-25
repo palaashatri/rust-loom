@@ -61,8 +61,12 @@ export component MotionSliderRow inherits VerticalLayout {
             value <=> root.typed-draft;
             accepted(t) => {
                 if (t.is-float()) {
-                    root.value = clamp(t.to-float(), root.minimum, root.maximum);
-                    root.changed(root.value);
+                    // Text equal to the rounded display is not an edit; committing it
+                    // would replace the full-precision host value with the rounded one.
+                    if (t != root.shown()) {
+                        root.value = clamp(t.to-float(), root.minimum, root.maximum);
+                        root.changed(root.value);
+                    }
                     root.typed-invalid = false;
                 } else {
                     root.typed-invalid = true;
