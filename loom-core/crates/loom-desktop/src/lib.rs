@@ -51,7 +51,46 @@ pub fn open_url(url: &'static str) -> std::io::Result<()> {
     let mut command = std::process::Command::new("open");
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     let mut command = std::process::Command::new("xdg-open");
-    command.arg(url).spawn().map(drop)
+    spawn_reaped(command.arg(url)).map(drop)
+}
+
+/// Starts `command` and returns its process id. A detached worker waits for
+/// the child, so the caller never blocks on it and no zombie remains.
+fn spawn_reaped(command: &mut std::process::Command) -> std::io::Result<u32> {
+    let mut child = command.spawn()?;
+    let pid = child.id();
+    std::thread::Builder::new()
+        .name("loom-reap-child".into())
+        .spawn(move || {
+            let _ = child.wait();
+        })?;
+    Ok(pid)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod spawn_reaped_tests {
+    use super::spawn_reaped;
+    use std::process::Command;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn launched_child_is_reaped_without_blocking_the_caller() {
+        let started = Instant::now();
+        let mut command = Command::new("sh");
+        command.args(["-c", "exit 0"]);
+        let pid = spawn_reaped(&mut command).expect("spawn");
+        assert!(started.elapsed() < Duration::from_secs(2));
+        // An unreaped child stays visible as a zombie in /proc.
+        let proc_entry = format!("/proc/{pid}");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while std::path::Path::new(&proc_entry).exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            !std::path::Path::new(&proc_entry).exists(),
+            "child {pid} was not reaped"
+        );
+    }
 }
 
 /// A display name and extension list presented by a native file dialog.

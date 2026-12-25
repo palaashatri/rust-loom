@@ -59,7 +59,8 @@ pub fn decrypt(bytes: &[u8], password: &str) -> Result<Vec<u8>, ProtectError> {
     let plain = std::panic::catch_unwind(|| office_crypto::decrypt_from_bytes(owned, password))
         .map_err(|_| ProtectError::Unsupported)?
         .map_err(|_| ProtectError::Unsupported)?;
-    if plain.starts_with(b"PK\x03\x04") {
+    // An empty archive holds only the end-of-central-directory record.
+    if plain.starts_with(b"PK\x03\x04") || plain.starts_with(b"PK\x05\x06") {
         Ok(plain)
     } else {
         Err(ProtectError::WrongPassword)
@@ -101,6 +102,17 @@ mod tests {
         assert!(decrypt(&sealed[..sealed.len() / 2], "pässword").is_err());
         assert!(decrypt(b"not a container", "x").is_err());
         assert!(encrypt(&package, "").is_err());
+    }
+
+    #[test]
+    fn empty_archive_round_trips_with_the_right_password() {
+        let package = crate::PackageArchive::new().to_bytes().expect("zip");
+        let sealed = encrypt(&package, "pässword").expect("encrypt");
+        assert_eq!(decrypt(&sealed, "pässword").expect("decrypt"), package);
+        assert_eq!(
+            decrypt(&sealed, "password"),
+            Err(ProtectError::WrongPassword)
+        );
     }
 
     /// Without the entry cap this aborts the test process with a stack

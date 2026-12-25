@@ -598,9 +598,12 @@ for source in sorted(ROOT.glob("loom-*/crates/loom-*/ui/**/*.slint")):
     art = any(word in source.name for word in ART)
     if art or source.parts[-1] == "start_hub.slint" and "loom-writer" in source.as_posix():
         continue
-    for number, line in enumerate(source.read_text(encoding="utf-8").splitlines(), 1):
-        if re.search(r"font-size:\s*[0-9.]+(px|pt)\s*;", line):
-            errors.append(f"{source.relative_to(ROOT)}:{number}: literal font size, use a type token")
+    # Comments and strings are masked first; masking keeps newlines, so the
+    # line number reported for a declaration split across lines is exact.
+    code = slint_code_without_comments_or_strings(source.read_text(encoding="utf-8"))
+    for match in re.finditer(r"font-size\s*:\s*[0-9.]+\s*(px|pt)\s*;", code):
+        number = code.count("\n", 0, match.start()) + 1
+        errors.append(f"{source.relative_to(ROOT)}:{number}: literal font size, use a type token")
 
 if errors:
     print("Loom UI foundation audit: FAIL", file=sys.stderr)

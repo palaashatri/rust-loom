@@ -626,5 +626,26 @@ class UiFoundationPaletteAuditTests(unittest.TestCase):
         self.assertIn("must define exactly one object Rectangle repeater", result.stderr)
 
 
+    def test_literal_font_size_scan_sees_split_declarations_and_ignores_comments(self):
+        baseline = self.run_audit()
+        self.assertEqual(baseline.returncode, 0, baseline.stderr)
+
+        probe = self.root / "loom-sheets/crates/loom-sheets-app/ui/objects.slint"
+        original = probe.read_text(encoding="utf-8")
+
+        probe.write_text(original + "\n// font-size: 13px;\n", encoding="utf-8")
+        result = self.run_audit()
+        self.assertEqual(result.returncode, 0, "a commented font size must not fail the audit")
+
+        probe.write_text(original + '\nexport global Probe { out property <string> sample: "font-size: 13px;"; }\n', encoding="utf-8")
+        result = self.run_audit()
+        self.assertEqual(result.returncode, 0, "a quoted font size must not fail the audit")
+
+        probe.write_text(original + "\nexport global Probe2 { out property <length> size: 1px; font-size :\n    13px; }\n", encoding="utf-8")
+        result = self.run_audit()
+        self.assertNotEqual(result.returncode, 0, "a split font-size declaration must fail the audit")
+        self.assertIn("literal font size", result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

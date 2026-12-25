@@ -467,6 +467,52 @@ pub fn read_file(path: &Path) -> Result<Vec<u8>> {
     Ok(buf)
 }
 
+/// Append torn-tail bytes to the `.rejected` sibling of `journal`.
+///
+/// The sibling must be a regular file: a symlink is refused rather than
+/// followed, and the identity of the opened handle is checked against the
+/// path. On Unix, the file is kept owner-only (`0600`), including an existing
+/// file, so recovery payloads are not readable by other local users.
+fn write_rejected_sidecar(journal: &Path, rejected: &[u8]) -> Result<()> {
+    let mut name = journal.as_os_str().to_owned();
+    name.push(".rejected");
+    let sidecar = PathBuf::from(name);
+    if let Ok(meta) = fs::symlink_metadata(&sidecar) {
+        if !meta.is_file() {
+            return Err(StorageError::UnsafePath(format!(
+                "rejected journal sidecar '{}' is not a regular file",
+                sidecar.display()
+            )));
+        }
+    }
+    let mut options = OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&sidecar)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let linked = fs::symlink_metadata(&sidecar)?;
+        let opened = file.metadata()?;
+        if !opened.is_file() || linked.dev() != opened.dev() || linked.ino() != opened.ino() {
+            return Err(StorageError::UnsafePath(format!(
+                "rejected journal sidecar '{}' changed while it was opened",
+                sidecar.display()
+            )));
+        }
+        if opened.permissions().mode() & 0o777 != 0o600 {
+            file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        }
+    }
+    file.write_all(rejected)?;
+    file.sync_all()?;
+    Ok(())
+}
+
 /// A single recovery journal entry with sequence and checksum.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JournalEntry {
@@ -495,23 +541,29 @@ impl RecoveryJournal {
     /// Interior corruption causes an explicit `StorageError::Corruption`.
     pub fn open(path: &Path) -> Result<Self> {
         let mut entries = Vec::new();
+        let mut append_blocked = None;
         if path.exists() {
             let data = read_file(path)?;
             let parse_result = parse_journal_with_healing(&data, &mut entries)?;
             if parse_result.repaired_bytes < data.len() {
                 // A checksum cannot tell a torn append from later damage, so
-                // the rejected bytes are kept beside the journal first.
-                let mut rejected = path.as_os_str().to_owned();
-                rejected.push(".rejected");
-                let mut keep = fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(rejected)?;
-                keep.write_all(&data[parse_result.repaired_bytes..])?;
-                keep.sync_all()?;
-                // Self-heal: rewrite the verified prefix without the torn tail
-                let verified_data = &data[..parse_result.repaired_bytes];
-                atomic_write(path, verified_data)?;
+                // the rejected bytes are kept beside the journal first. If they
+                // cannot be kept, the journal is left as it is: the verified
+                // entries stay readable, but appends are refused so that no new
+                // record is written after an unrecovered tail.
+                let rejected = &data[parse_result.repaired_bytes..];
+                match write_rejected_sidecar(path, rejected) {
+                    Ok(()) => {
+                        // Self-heal: rewrite the verified prefix without the torn tail
+                        let verified_data = &data[..parse_result.repaired_bytes];
+                        atomic_write(path, verified_data)?;
+                    }
+                    Err(error) => {
+                        append_blocked = Some(format!(
+                            "rejected journal bytes could not be preserved: {error}"
+                        ));
+                    }
+                }
             }
         }
         let next_seq = match entries.last() {
@@ -524,7 +576,7 @@ impl RecoveryJournal {
             path: path.to_path_buf(),
             entries,
             next_seq,
-            append_blocked: None,
+            append_blocked,
         })
     }
 
@@ -532,7 +584,7 @@ impl RecoveryJournal {
     pub fn append(&mut self, op: impl Into<String>, payload: Vec<u8>) -> Result<JournalEntry> {
         if let Some(reason) = &self.append_blocked {
             return Err(StorageError::Corruption(format!(
-                "journal append is blocked after rollback failed ({reason}); reopen before retrying"
+                "journal append is blocked ({reason}); reopen before retrying"
             )));
         }
         let next_seq = self.next_seq.checked_add(1).ok_or_else(|| {
@@ -1485,6 +1537,87 @@ mod tests {
         assert_eq!(j2.entries()[2].seq, 3);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    fn rejected_sidecar_path(journal: &Path) -> PathBuf {
+        let mut name = journal.as_os_str().to_owned();
+        name.push(".rejected");
+        PathBuf::from(name)
+    }
+
+    #[cfg(unix)]
+    fn append_raw(path: &Path, bytes: &[u8]) {
+        let mut file = OpenOptions::new().append(true).open(path).unwrap();
+        file.write_all(bytes).unwrap();
+    }
+
+    /// A truncated record header followed by `tag`, numbered as the next record.
+    #[cfg(unix)]
+    fn torn_tail(seq: u8, tag: &[u8]) -> Vec<u8> {
+        let mut bytes = b"LOOM".to_vec();
+        bytes.push(seq);
+        bytes.extend_from_slice(&[0; 7]);
+        bytes.extend_from_slice(tag);
+        bytes
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn journal_rejected_sidecar_is_private_and_keeps_earlier_bytes() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp_dir("rejected-private");
+        let p = dir.join("recovery.journal");
+        {
+            let mut j = RecoveryJournal::open(&p).unwrap();
+            j.append("op.1", vec![10]).unwrap();
+        }
+        // An earlier sidecar with a permissive mode must be tightened, and its
+        // earlier bytes must survive the next repair.
+        let sidecar = rejected_sidecar_path(&p);
+        fs::write(&sidecar, b"EARLIER").unwrap();
+        fs::set_permissions(&sidecar, fs::Permissions::from_mode(0o644)).unwrap();
+
+        append_raw(&p, &torn_tail(2, b"first"));
+        assert_eq!(RecoveryJournal::open(&p).unwrap().len(), 1);
+        assert_eq!(
+            fs::metadata(&sidecar).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+
+        append_raw(&p, &torn_tail(2, b"second"));
+        assert_eq!(RecoveryJournal::open(&p).unwrap().len(), 1);
+        let kept = fs::read(&sidecar).unwrap();
+        assert!(kept.starts_with(b"EARLIER"), "earlier bytes were lost");
+        assert!(kept.ends_with(b"second"), "later tail was not appended");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn journal_rejected_sidecar_symlink_is_not_followed_and_entries_stay_readable() {
+        let dir = temp_dir("rejected-symlink");
+        let p = dir.join("recovery.journal");
+        {
+            let mut j = RecoveryJournal::open(&p).unwrap();
+            j.append("op.1", vec![10]).unwrap();
+            j.append("op.2", vec![20]).unwrap();
+        }
+        let victim = dir.join("victim.txt");
+        fs::write(&victim, b"KEEP").unwrap();
+        std::os::unix::fs::symlink(&victim, rejected_sidecar_path(&p)).unwrap();
+        append_raw(&p, &torn_tail(3, b"partial"));
+        let journal_before = fs::read(&p).unwrap();
+
+        // The verified prefix stays readable; the journal is not rewritten
+        // because its rejected bytes cannot be preserved.
+        let mut j = RecoveryJournal::open(&p).unwrap();
+        assert_eq!(j.len(), 2);
+        assert_eq!(fs::read(&victim).unwrap(), b"KEEP", "symlink was followed");
+        assert_eq!(fs::read(&p).unwrap(), journal_before);
+        // Appending after an unrecovered tail would corrupt the journal, so it is refused.
+        assert!(j.append("op.3", vec![30]).is_err());
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
