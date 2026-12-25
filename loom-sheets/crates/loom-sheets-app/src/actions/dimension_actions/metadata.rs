@@ -1,7 +1,7 @@
 //! Moves a sheet's range-anchored metadata when a row or column is deleted.
 
 use loom_sheets_core::annotations::SheetAnnotations;
-use loom_sheets_core::{CellRange, CellRef, Sheet, SheetChart, SheetTable};
+use loom_sheets_core::{CellRange, CellRef, Sheet, SheetChart, SheetTable, ValidationCriteria};
 
 use super::{shift_index_on_delete, shift_range_on_col_delete, shift_range_on_row_delete};
 
@@ -79,6 +79,11 @@ pub(super) fn carry(old: &Sheet, new: &mut Sheet, deleted: Deleted) {
         .filter_map(|item| {
             let mut next = item.clone();
             next.range = deleted.range(item.range)?;
+            // A list read from cells moves with them; with no cells left
+            // there is no list to check against.
+            if let ValidationCriteria::RangeList(source) = &mut next.rule.criteria {
+                *source = deleted.range(*source)?;
+            }
             Some(next)
         })
         .collect();

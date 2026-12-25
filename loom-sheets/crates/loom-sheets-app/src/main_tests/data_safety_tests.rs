@@ -193,3 +193,31 @@ fn a_recent_workbook_chosen_with_unsaved_changes_is_the_one_opened() {
     );
     let _ = std::fs::remove_file(path);
 }
+
+#[test]
+fn deleting_a_line_moves_a_validation_list_source_with_its_target() {
+    use loom_sheets_core::{DataValidationRule, ValidationCriteria};
+    let source = |sheet: &Sheet| match sheet.validations[..] {
+        [ref only] => match only.rule.criteria {
+            ValidationCriteria::RangeList(range) => Some((only.range, range)),
+            _ => None,
+        },
+        _ => None,
+    };
+    let mut sheet = Sheet::new("Data");
+    sheet.set_str("G10", "keeps the sheet larger than the deleted lines");
+    sheet.set_validation(
+        span("C6", "C7"),
+        DataValidationRule::new(ValidationCriteria::RangeList(span("E4", "E5")), "pick"),
+    );
+
+    let after = delete_row(&sheet, 0).expect("delete row 1");
+    assert_eq!(source(&after), Some((span("C5", "C6"), span("E3", "E4"))));
+    let after = delete_col(&sheet, 0).expect("delete column A");
+    assert_eq!(source(&after), Some((span("B6", "B7"), span("D4", "D5"))));
+    let after = delete_col(&sheet, 4).expect("delete the source column");
+    assert!(
+        after.validations.is_empty(),
+        "a list with no source left is dropped"
+    );
+}

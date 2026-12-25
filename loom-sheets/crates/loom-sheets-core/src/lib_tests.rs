@@ -1672,3 +1672,15 @@ fn merging_over_literal_text_keeps_it_literal() {
     assert_eq!(anchor.raw, "=1+1");
     assert!(anchor.text, "literal text must not become a formula");
 }
+
+#[test]
+fn replacing_text_with_itself_keeps_the_cell_as_it_was() {
+    let at = CellRef::parse("A1").unwrap();
+    let mut sheet = Sheet::new("Data");
+    sheet.set_raw(at, "7");
+    let mut cached = sheet.cells.get(&at).unwrap().clone();
+    cached.cached_value = Some(CachedFormulaValue::NumberBits(7.0_f64.to_bits()));
+    sheet.cells.insert(at, cached.clone());
+    assert_eq!(sheet.replaced_cell(at, "7"), cached);
+    assert!(sheet.replaced_cell(at, "8").cached_value.is_none());
+}
