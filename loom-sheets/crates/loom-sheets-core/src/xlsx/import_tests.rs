@@ -399,3 +399,43 @@ fn a_vba_project_is_reported_by_its_workbook_relationship() {
     let import = import_xlsx_sheets(&bytes).expect("workbook with macros imports");
     assert!(has(&import, XlsxImportWarning::Macros));
 }
+
+#[test]
+fn spill_children_stay_suppressed_after_the_cumulative_budget_is_spent() {
+    // Each spill claim fits the evaluator's dense limit on its own, but the
+    // two together exceed it. The second claim is not materialised, yet its
+    // stored child values must still not be imported as literals.
+    use loom_package::zip::PackageArchive;
+
+    let mut first = Sheet::new("First");
+    first.set_str("A1", "1");
+    let bytes = super::export_xlsx_sheets(&[first]).unwrap();
+    let mut archive = PackageArchive::from_bytes(&bytes).expect("zip");
+    let sheet_path = "xl/worksheets/sheet1.xml";
+    assert!(archive.get(sheet_path).is_some(), "sheet part");
+    let sheet_xml =
+        "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">\
+        <sheetData>\
+        <row r=\"1\"><c r=\"A1\"><f t=\"array\" ref=\"A1:Z8000\">SEQUENCE(8000,26)</f><v>1</v></c>\
+        <c r=\"AB1\"><f t=\"array\" ref=\"AB1:BZ8000\">SEQUENCE(8000,26)</f><v>1</v></c></row>\
+        <row r=\"2\"><c r=\"A2\"><v>7</v></c><c r=\"AB2\"><v>5</v></c></row>\
+        </sheetData></worksheet>";
+    archive
+        .replace(sheet_path, sheet_xml.as_bytes().to_vec())
+        .expect("sheet replace");
+    let bytes = archive.to_bytes().expect("zip out");
+
+    let import = import_xlsx_sheets(&bytes).expect("workbook imports");
+    let sheet = &import.sheets[0];
+    assert_eq!(
+        raw(sheet, "A2"),
+        None,
+        "the first claim's child is suppressed"
+    );
+    assert_eq!(
+        raw(sheet, "AB2"),
+        None,
+        "the over-budget claim's child is suppressed too"
+    );
+    assert!(has(&import, XlsxImportWarning::ArrayFormulas));
+}
