@@ -41,16 +41,37 @@ pub(crate) fn ffmpeg_path() -> PathBuf {
 pub(crate) struct TempDir(pub(crate) PathBuf);
 
 impl TempDir {
+    /// A new folder in the system temporary root. Only the owner can enter it:
+    /// it holds the deck copy and every frame, and the root itself is shared.
     pub(crate) fn new(tag: &str) -> Result<Self, String> {
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
         let path =
             std::env::temp_dir().join(format!("loom-present-{tag}-{}-{stamp}", std::process::id()));
-        // `create_dir`, never reuse: stale frames must not be encoded.
-        std::fs::create_dir(&path).map_err(|e| format!("temporary folder: {e}"))?;
+        // `create`, never reuse: stale frames must not be encoded.
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder
+            .create(&path)
+            .map_err(|e| format!("temporary folder: {e}"))?;
         Ok(Self(path))
     }
+}
+
+/// Writes `bytes` to a new file that only the owner can read, for a copy of the
+/// deck that exists only while an export runs.
+pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options
+        .open(path)
+        .map_err(|e| format!("temporary file: {e}"))?;
+    file.write_all(bytes).map_err(|e| e.to_string())
 }
 
 impl Drop for TempDir {
@@ -467,7 +488,7 @@ pub(crate) fn run_dialog(app: &PresentApp, state: &GuiState, gif: bool) {
     let deck =
         loom_present_core::save_presentation_session(&state.session.borrow()).and_then(|bytes| {
             let dir = TempDir::new("deck")?;
-            std::fs::write(dir.0.join("export.loomdeck"), bytes).map_err(|e| e.to_string())?;
+            write_private(&dir.0.join("export.loomdeck"), &bytes)?;
             Ok(dir)
         });
     let deck = match deck {
@@ -520,6 +541,26 @@ mod tests {
     use super::*;
     use loom_present_core::animations::add_animation;
     use loom_present_core::{AnimationEffect, AnimationPhase, BuildTrigger};
+
+    #[cfg(unix)]
+    #[test]
+    fn an_export_copy_is_private_to_its_owner() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TempDir::new("private-test").unwrap();
+        let mode = std::fs::metadata(&dir.0).unwrap().permissions().mode() & 0o777;
+        assert_eq!(
+            mode, 0o700,
+            "the export folder must not be readable by others"
+        );
+        let file = dir.0.join("export.loomdeck");
+        write_private(&file, b"deck").unwrap();
+        let mode = std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        assert!(
+            write_private(&file, b"again").is_err(),
+            "an existing copy is never reused"
+        );
+    }
 
     #[test]
     fn quitting_mid_export_kills_the_process_tree_and_removes_its_copy() {
