@@ -371,3 +371,31 @@ fn prefixed_namespace_package_imports_by_local_name() {
     assert_eq!(raw(sheet, "B1"), Some("42"));
     assert_eq!(raw(sheet, "C1"), Some("=1+2"));
 }
+
+#[test]
+fn a_vba_project_is_reported_by_its_workbook_relationship() {
+    // The project part may carry any name: the workbook's vbaProject
+    // relationship is what marks the macros, not the file name.
+    use loom_package::zip::PackageArchive;
+
+    let mut first = Sheet::new("First");
+    first.set_str("A1", "1");
+    let bytes = super::export_xlsx_sheets(&[first]).unwrap();
+    let mut archive = PackageArchive::from_bytes(&bytes).expect("zip");
+    let rels_path = "xl/_rels/workbook.xml.rels";
+    let rels = String::from_utf8(archive.get(rels_path).expect("rels").to_vec()).unwrap();
+    let rels = rels.replace(
+        "</Relationships>",
+        "<Relationship Id=\"rIdVba\" Type=\"http://schemas.microsoft.com/office/2006/relationships/vbaProject\" Target=\"macros/code.bin\"/></Relationships>",
+    );
+    archive
+        .replace(rels_path, rels.into_bytes())
+        .expect("rels replace");
+    archive
+        .add("xl/macros/code.bin", b"not a real project".to_vec())
+        .expect("project adds");
+    let bytes = archive.to_bytes().expect("zip out");
+
+    let import = import_xlsx_sheets(&bytes).expect("workbook with macros imports");
+    assert!(has(&import, XlsxImportWarning::Macros));
+}
