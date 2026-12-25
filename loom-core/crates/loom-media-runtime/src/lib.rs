@@ -876,6 +876,10 @@ pub struct CompiledRender {
     pub cpu_stages: Vec<String>,
 }
 
+/// Most FFmpeg diagnostic lines kept for a failed render, and their length.
+const DIAGNOSTIC_LINES: usize = 12;
+const DIAGNOSTIC_CHARS: usize = 300;
+
 impl CompiledRender {
     /// Execute the render, reporting progress from FFmpeg's machine-readable
     /// `-progress pipe:2` stream.
@@ -907,19 +911,34 @@ impl CompiledRender {
             .take()
             .ok_or_else(|| MediaRuntimeError::Process("progress stream unavailable".into()))?;
         let mut fields = BTreeMap::new();
+        // The last few lines that are not progress fields: FFmpeg's own errors.
+        let mut diagnostics: VecDeque<String> = VecDeque::new();
         for line in BufReader::new(stderr).lines() {
             let line = line?;
-            if let Some((key, value)) = line.split_once('=') {
-                fields.insert(key.to_string(), value.to_string());
-                if key == "progress" {
-                    progress(RenderProgress::from_fields(&fields));
-                    fields.clear();
+            match line.split_once('=') {
+                Some((key, value)) if !key.contains(char::is_whitespace) && !key.contains('[') => {
+                    fields.insert(key.to_string(), value.to_string());
+                    if key == "progress" {
+                        progress(RenderProgress::from_fields(&fields));
+                        fields.clear();
+                    }
+                }
+                _ => {
+                    if diagnostics.len() == DIAGNOSTIC_LINES {
+                        diagnostics.pop_front();
+                    }
+                    diagnostics.push_back(line.chars().take(DIAGNOSTIC_CHARS).collect());
                 }
             }
         }
         let status = child.wait()?;
         if !status.success() {
-            return Err(MediaRuntimeError::Process(status.to_string()));
+            let detail = diagnostics.into_iter().collect::<Vec<_>>().join("; ");
+            return Err(MediaRuntimeError::Process(if detail.is_empty() {
+                status.to_string()
+            } else {
+                format!("{status}: {detail}")
+            }));
         }
         let metadata = fs::metadata(&self.output)
             .map_err(|_| MediaRuntimeError::MissingOutput(self.output.clone()))?;
