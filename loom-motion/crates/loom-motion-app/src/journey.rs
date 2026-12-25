@@ -86,8 +86,11 @@ pub(super) fn run_journey(args: &Args, out_dir: &str) -> Result<(), String> {
         .into_iter()
         .find(|(_, property)| property == "x")
         .ok_or("journey fixture has no x keyframe")?;
+    let source_secs = source_key_at_marker(&state.current.borrow(), "x", selected.0)
+        .ok_or("journey fixture x keyframe has no stored key")?;
     *state.selected_keyframe.borrow_mut() = Some(SelectedKeyframe {
         property: selected.1,
+        source_secs,
         time_secs: selected.0,
     });
     state.clock.borrow_mut().seek_seconds(selected.0 as f64);
@@ -106,8 +109,11 @@ pub(super) fn run_journey(args: &Args, out_dir: &str) -> Result<(), String> {
     if !move_keyframe_at_time(&mut state.current.borrow_mut(), "x", selected.0, moved_time) {
         return Err("journey keyframe timing edit was rejected".into());
     }
+    let moved_source = source_key_at_marker(&state.current.borrow(), "x", moved_time)
+        .ok_or("journey moved keyframe has no marker")?;
     *state.selected_keyframe.borrow_mut() = Some(SelectedKeyframe {
         property: "x".into(),
+        source_secs: moved_source,
         time_secs: moved_time,
     });
     state.clock.borrow_mut().seek_seconds(moved_time as f64);
@@ -238,6 +244,7 @@ pub(super) fn run_journey(args: &Args, out_dir: &str) -> Result<(), String> {
     }
     *state.selected_keyframe.borrow_mut() = Some(SelectedKeyframe {
         property: "x".into(),
+        source_secs: moved_source,
         time_secs: moved_time,
     });
     state.record_recovery()?;
