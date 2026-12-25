@@ -69,6 +69,10 @@ struct PersistedStyle {
     strikethrough: bool,
     #[serde(default)]
     format: Option<String>,
+    /// The symbol of a `"currency"` style that is not the dollar sign. Readers
+    /// that predate it ignore the key and show the dollar sign.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    currency_symbol: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     decimals: Option<u8>,
     #[serde(default, skip_serializing_if = "is_false")]
@@ -314,6 +318,8 @@ fn number_format_as_str(format: NumberFormat) -> &'static str {
     match format {
         NumberFormat::General => "general",
         NumberFormat::Currency => "currency",
+        NumberFormat::CurrencyEuro => "currency-eur",
+        NumberFormat::CurrencyPound => "currency-gbp",
         NumberFormat::Percentage => "percentage",
         NumberFormat::Number => "number",
         NumberFormat::Scientific => "scientific",
@@ -356,7 +362,8 @@ impl From<&Sheet> for PersistedSheet {
                     italic: style.italic,
                     underline: style.underline,
                     strikethrough: style.strikethrough,
-                    format: Some(number_format_as_str(style.number_format).to_string()),
+                    format: Some(persisted_format(style.number_format).0.to_string()),
+                    currency_symbol: persisted_format(style.number_format).1,
                     decimals: style.decimal_places,
                     border: style.borders.all(),
                     borders: (style.borders.any() && !style.borders.all()).then_some(
@@ -581,10 +588,34 @@ fn parse_alignment(raw: &str) -> Result<CellAlignment, String> {
     }
 }
 
+/// The format name and currency symbol written for a style. Euro and pound
+/// are written as the `"currency"` name with their symbol, the one form
+/// every earlier reader accepts, so a save never fails on an older build.
+fn persisted_format(format: NumberFormat) -> (&'static str, Option<String>) {
+    match format {
+        NumberFormat::CurrencyEuro | NumberFormat::CurrencyPound => {
+            ("currency", Some(format.currency_symbol().to_string()))
+        }
+        other => (number_format_as_str(other), None),
+    }
+}
+
+/// Read a style's format; `"currency"` takes euro or pound from its symbol.
+/// The earlier names `currency-eur` and `currency-gbp` still read.
+fn parse_stored_format(raw: Option<&str>, symbol: Option<&str>) -> Result<NumberFormat, String> {
+    match (raw, symbol) {
+        (Some("currency"), Some("€")) => Ok(NumberFormat::CurrencyEuro),
+        (Some("currency"), Some("£")) => Ok(NumberFormat::CurrencyPound),
+        _ => parse_number_format(raw),
+    }
+}
+
 fn parse_number_format(raw: Option<&str>) -> Result<NumberFormat, String> {
     match raw.unwrap_or("general") {
         "general" => Ok(NumberFormat::General),
         "currency" => Ok(NumberFormat::Currency),
+        "currency-eur" => Ok(NumberFormat::CurrencyEuro),
+        "currency-gbp" => Ok(NumberFormat::CurrencyPound),
         "percentage" => Ok(NumberFormat::Percentage),
         "number" => Ok(NumberFormat::Number),
         "scientific" => Ok(NumberFormat::Scientific),
@@ -702,7 +733,10 @@ fn decode_sheet(raw: PersistedSheet) -> Result<Sheet, String> {
             italic: style.italic,
             underline: style.underline,
             strikethrough: style.strikethrough,
-            number_format: parse_number_format(style.format.as_deref())?,
+            number_format: parse_stored_format(
+                style.format.as_deref(),
+                style.currency_symbol.as_deref(),
+            )?,
             decimal_places: style.decimals,
             borders,
             fill: parse_fill(style.fill.as_deref())?,
@@ -1311,6 +1345,59 @@ mod tests {
         assert_eq!(
             workbook.sheets[0].raw(CellRef::parse("A5").unwrap()),
             Some("before\"}after")
+        );
+    }
+
+    #[test]
+    fn euro_and_pound_styles_use_a_format_name_older_readers_accept() {
+        // Older readers know only the "currency" format name and ignore extra
+        // keys, so a euro or pound style is written as "currency" plus its
+        // symbol and still opens there, showing the dollar sign.
+        let mut sheet = Sheet::new("S");
+        let a1 = CellRef::parse("A1").unwrap();
+        let b1 = CellRef::parse("B1").unwrap();
+        for (cell, format) in [
+            (a1, NumberFormat::CurrencyEuro),
+            (b1, NumberFormat::CurrencyPound),
+        ] {
+            sheet.set_cell_style(
+                cell,
+                CellStyle {
+                    number_format: format,
+                    ..Default::default()
+                },
+            );
+        }
+        let json = sheet_to_json(&sheet);
+        assert!(!json.contains("currency-eur") && !json.contains("currency-gbp"));
+        assert_eq!(json.matches("\"format\":\"currency\"").count(), 2);
+        let back = sheet_from_json(&json).unwrap();
+        assert_eq!(
+            back.cell_style(a1).number_format,
+            NumberFormat::CurrencyEuro
+        );
+        assert_eq!(
+            back.cell_style(b1).number_format,
+            NumberFormat::CurrencyPound
+        );
+        // Files written by the earlier format name still open.
+        let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        for style in value["styles"].as_array_mut().unwrap() {
+            let legacy = match style["currency_symbol"].as_str() {
+                Some("€") => "currency-eur",
+                _ => "currency-gbp",
+            };
+            style.as_object_mut().unwrap().remove("currency_symbol");
+            style["format"] = legacy.into();
+        }
+        let back = sheet_from_json(&value.to_string()).unwrap();
+        assert_eq!(
+            back.cell_style(a1).number_format,
+            NumberFormat::CurrencyEuro
+        );
+        assert_eq!(
+            back.cell_style(b1).number_format,
+            NumberFormat::CurrencyPound
         );
     }
 

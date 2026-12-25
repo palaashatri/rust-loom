@@ -9,5 +9,8 @@ description = "Shared office object models: tables, charts, images, shapes and s
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Header and decode checks for untrusted rasters (see `raster_guard`). Codec
+# features here are the two every office app that embeds pictures decodes.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 
 [dev-dependencies]

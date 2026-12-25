@@ -12,8 +12,10 @@ pub(crate) fn commit_formula_edit(
     selected: CellRef,
     draft: &str,
 ) -> bool {
-    // Typed percentages/currency/dates/times keep the format the user typed
-    // (only onto a General cell, never overwriting an explicit format).
+    // Typed percentages/currency/dates/times keep the format the user typed,
+    // but only onto a General cell. Currency symbols follow one rule: the
+    // first typed format sticks. A later symbol on a cell that already has
+    // a format (typed earlier or set in the menu) does not change it.
     let parsed = loom_sheets_core::input_parse::parse_user_input(draft);
     let desired_style = parsed.number_format.and_then(|format| {
         let current = sheet.cell_style(selected);

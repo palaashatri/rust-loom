@@ -737,6 +737,7 @@ pub(crate) enum SheetTransaction {
         before: Box<WorkbookUndoState>,
         after: Box<WorkbookUndoState>,
     },
+    Deletion(Box<deletion_history::DeletionEdit>),
 }
 
 /// Full tab-strip state captured for workbook-level undo/redo.
@@ -784,6 +785,7 @@ impl SheetTransaction {
                 *sheet = (**after).clone();
             }
             SheetTransaction::Rows(order) => order.apply(sheet),
+            SheetTransaction::Deletion(edit) => edit.apply(sheet),
             // Workbook transactions span the whole tab strip and are applied
             // only via `restore_workbook_state` at the undo/redo sites below.
             SheetTransaction::Workbook { .. } => {}
@@ -812,6 +814,7 @@ impl SheetTransaction {
                 *sheet = (**before).clone();
             }
             SheetTransaction::Rows(order) => order.revert(sheet),
+            SheetTransaction::Deletion(edit) => edit.revert(sheet),
             // See `apply`: workbook transactions restore via `restore_workbook_state`.
             SheetTransaction::Workbook { .. } => {}
         }
@@ -848,6 +851,8 @@ pub(crate) const MAX_HISTORY_BYTES: usize = 256 * 1024 * 1024;
 
 mod history_accounting;
 pub(crate) use history_accounting::history_bytes;
+mod deletion_history;
+use deletion_history::Step;
 
 /// Push a transaction, evicting the oldest entry past the bound.
 pub(crate) fn push_history(stack: &mut Vec<SheetTransaction>, tx: SheetTransaction) {
@@ -1744,6 +1749,9 @@ pub(crate) fn register_history_actions(
                     return;
                 }
                 object_actions::cancel_active_gesture(&app, &state);
+                if !deletion_history::try_move(&app, &state, Step::Undo) {
+                    return;
+                }
                 let popped = state.undo_stack.borrow_mut().pop();
                 if let Some(edit) = popped {
                     let had_chart = state.current.borrow().chart.is_some();
@@ -1781,6 +1789,9 @@ pub(crate) fn register_history_actions(
                     return;
                 }
                 object_actions::cancel_active_gesture(&app, &state);
+                if !deletion_history::try_move(&app, &state, Step::Redo) {
+                    return;
+                }
                 let popped = state.redo_stack.borrow_mut().pop();
                 if let Some(edit) = popped {
                     let had_chart = state.current.borrow().chart.is_some();
@@ -1865,8 +1876,11 @@ fn run_gui_with_dialogs(args: &Args, dialogs: Rc<dyn FileDialogService>) -> Resu
         .map_err(|error| error.to_string())?;
     let csv_filter =
         FileFilter::new("Comma-separated values", ["csv"]).map_err(|error| error.to_string())?;
-    let import_filter = FileFilter::new("CSV, TSV or macro workbook", ["csv", "tsv", "xlsm"])
-        .map_err(|error| error.to_string())?;
+    let import_filter = FileFilter::new(
+        "CSV, TSV, macro or Excel 97 workbook",
+        ["csv", "tsv", "xlsm", "xls"],
+    )
+    .map_err(|error| error.to_string())?;
     let xlsx_filter =
         FileFilter::new("Excel Spreadsheet", ["xlsx"]).map_err(|error| error.to_string())?;
     let state = Rc::new(GuiState::new(
