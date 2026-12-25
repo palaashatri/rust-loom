@@ -8,6 +8,34 @@ use super::*;
 pub(super) const MAX_TABLE_COLUMNS: usize = 1024;
 pub(super) const MAX_TABLE_CELLS: usize = 1_000_000;
 
+/// End (exclusive) of the element `name` opening at `start`, counting nested
+/// elements of the same name: a table inside a cell has its own rows and cells.
+fn matching_close(xml: &str, start: usize, name: &str) -> Option<usize> {
+    let close = format!("</{name}>");
+    let mut depth = 0usize;
+    let mut cursor = start;
+    loop {
+        let open_at = find_tag_start(&xml[cursor..], name).map(|at| cursor + at);
+        let close_at = xml[cursor..].find(&close).map(|at| cursor + at)?;
+        match open_at {
+            Some(open) if open < close_at => {
+                let end = open + xml[open..].find('>')?;
+                if !xml[open..=end].ends_with("/>") {
+                    depth += 1;
+                }
+                cursor = end + 1;
+            }
+            _ => {
+                depth = depth.checked_sub(1)?;
+                cursor = close_at + close.len();
+                if depth == 0 {
+                    return Some(cursor);
+                }
+            }
+        }
+    }
+}
+
 type ParsedTable = (
     RichBlock,
     usize,
@@ -22,12 +50,10 @@ pub(super) fn parse_table(
     id: u64,
     root_tag: &str,
 ) -> Result<Option<ParsedTable>, String> {
-    let close_tag = "</w:tbl>";
-    let Some(end_rel) = xml[start..].find(close_tag) else {
+    let Some(next_cursor) = matching_close(xml, start, "w:tbl") else {
         return Ok(None);
     };
-    let tbl_xml = &xml[start..start + end_rel + close_tag.len()];
-    let next_cursor = start + end_rel + close_tag.len();
+    let tbl_xml = &xml[start..next_cursor];
     let mut rows: Vec<Vec<Vec<TextRun>>> = Vec::new();
     let mut row_references: Vec<Vec<Vec<LocalFootnoteReference>>> = Vec::new();
     let mut row_revisions: Vec<Vec<Vec<RevisionRecord>>> = Vec::new();
@@ -46,12 +72,11 @@ pub(super) fn parse_table(
 
     while let Some(tr_rel) = find_tag_start(&tbl_xml[tr_cursor..], "w:tr") {
         let tr_start = tr_cursor + tr_rel;
-        let tr_close_rel = match tbl_xml[tr_start..].find("</w:tr>") {
-            Some(end) => end,
-            None => break,
+        let Some(tr_end) = matching_close(tbl_xml, tr_start, "w:tr") else {
+            break;
         };
-        let tr_xml = &tbl_xml[tr_start..tr_start + tr_close_rel + "</w:tr>".len()];
-        tr_cursor = tr_start + tr_close_rel + "</w:tr>".len();
+        let tr_xml = &tbl_xml[tr_start..tr_end];
+        tr_cursor = tr_end;
 
         if live_row_has_tbl_header(tr_xml) {
             header_row = true;
@@ -65,12 +90,11 @@ pub(super) fn parse_table(
         let mut tc_cursor = 0usize;
         while let Some(tc_rel) = find_tag_start(&tr_xml[tc_cursor..], "w:tc") {
             let tc_start = tc_cursor + tc_rel;
-            let tc_close_rel = match tr_xml[tc_start..].find("</w:tc>") {
-                Some(end) => end,
-                None => break,
+            let Some(tc_end) = matching_close(tr_xml, tc_start, "w:tc") else {
+                break;
             };
-            let tc_xml = &tr_xml[tc_start..tc_start + tc_close_rel + "</w:tc>".len()];
-            tc_cursor = tc_start + tc_close_rel + "</w:tc>".len();
+            let tc_xml = &tr_xml[tc_start..tc_end];
+            tc_cursor = tc_end;
 
             let mut cell_runs = Vec::new();
             let mut cell_references = Vec::new();
@@ -564,22 +588,6 @@ pub(super) fn normalize_paragraph_mark_revisions(
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::parse_table;
-
-    #[test]
-    fn paragraph_format_revisions_in_table_cells_fail_closed() {
-        let xml = r#"<w:tbl><w:tr><w:tc><w:p><w:pPr><w:jc w:val="right"/><w:pPrChange w:id="1" w:author="Reviewer"><w:pPr><w:jc w:val="center"/></w:pPr></w:pPrChange></w:pPr><w:r><w:t>cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#;
-        let root_tag = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#;
-        let error = match parse_table(xml, 0, 1, root_tag) {
-            Err(error) => error,
-            Ok(_) => panic!("table-cell paragraph-format revisions must fail closed"),
-        };
-        assert!(error.contains("paragraph-format revisions in table cells are not supported"));
-    }
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum VMerge {
     None,
@@ -716,4 +724,20 @@ fn live_row_has_tbl_header(tr_xml: &str) -> bool {
         }
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_table;
+
+    #[test]
+    fn paragraph_format_revisions_in_table_cells_fail_closed() {
+        let xml = r#"<w:tbl><w:tr><w:tc><w:p><w:pPr><w:jc w:val="right"/><w:pPrChange w:id="1" w:author="Reviewer"><w:pPr><w:jc w:val="center"/></w:pPr></w:pPrChange></w:pPr><w:r><w:t>cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#;
+        let root_tag = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#;
+        let error = match parse_table(xml, 0, 1, root_tag) {
+            Err(error) => error,
+            Ok(_) => panic!("table-cell paragraph-format revisions must fail closed"),
+        };
+        assert!(error.contains("paragraph-format revisions in table cells are not supported"));
+    }
 }

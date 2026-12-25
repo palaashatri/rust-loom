@@ -17,7 +17,7 @@ export {
     WriterFootnoteState,WriterFootnoteLine,WriterFootnoteReference,WriterReviewState,
     FindBar,FindRect,WriterTemplateCatalog,WriterTableCellRect,WriterPageImage,PageImages,
     PictureAlt,WriterPageGeometry,WelcomeGuideState,StartHubState,StartHubRecentItem,
-    PrintPreviewState,PrintPreviewTextLine,PrintPreviewBoxRect,WordCountState,
+    PrintPreviewState,PrintPreviewTextLine,PrintPreviewBoxRect,WordCountState,PasswordState,
     WriterRulerState,WriterTabStop,PageThumbnailsState,WriterPageThumbnail,WriterThumbnailBlock,
 } from "writer_overlays.slint";
 
@@ -189,6 +189,8 @@ export component WriterApp inherits Window {
     callback export-pdf;
     callback export-docx;
     callback export-markdown;
+    callback export-epub;
+    callback mail-merge;
     callback undo;
     callback redo;
     callback copy;

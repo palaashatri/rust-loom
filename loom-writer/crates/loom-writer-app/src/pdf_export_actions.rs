@@ -87,11 +87,11 @@ fn view_from_selection(selection: i32) -> Option<PdfRevisionView> {
 }
 
 fn pdf_export_status(path: &Path, document: &WriterDocument, view: PdfRevisionView) -> String {
-    format!(
+    crate::protection::unprotected(format!(
         "{} ({} view)",
         super::pdf_export_message(path, document),
         view.name()
-    )
+    ))
 }
 
 #[cfg(test)]
