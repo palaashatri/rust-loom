@@ -153,6 +153,12 @@ pub fn evaluate_workbook(sheets: &[Sheet]) -> Vec<HashMap<CellRef, Value>> {
         // earlier reads, so evaluation runs in phases until no formula read a
         // changed cell (cap = formula count + 2; leftovers become #REF!).
         let mut reads: HashMap<Node, HashMap<Node, Value>> = HashMap::new();
+        // Formulas whose foreign OFFSET target is only known at runtime.
+        let dynamic_offsets: HashSet<Node> = parsed
+            .iter()
+            .filter(|(_, formula)| foreign_offset::is_used(&formula.root))
+            .map(|(node, _)| *node)
+            .collect();
         let mut placed: HashSet<Node> = HashSet::new();
         let mut claims: HashMap<Node, Node> = HashMap::new();
         let mut pending: Vec<Node> = parsed.keys().cloned().collect();
@@ -183,10 +189,12 @@ pub fn evaluate_workbook(sheets: &[Sheet]) -> Vec<HashMap<CellRef, Value>> {
             let mut evaluated: HashSet<Node> = HashSet::new();
             let mut visiting: HashSet<Node> = HashSet::new();
             let mut stack: Vec<Frame> = pending.iter().rev().cloned().map(Frame::Expand).collect();
+            let graph = cycle_graph(&deps, &reads, &dynamic_offsets);
             // Every formula of a cycle is circular, IFERROR inside it included.
-            for node in cycle_members(&deps) {
+            for node in cycle_members(&graph) {
                 if rerun.contains(&node) {
                     results[node.0].insert(node.1, Value::Error(CalcError::Circular));
+                    reads.remove(&node);
                     evaluated.insert(node);
                 }
             }
@@ -201,11 +209,12 @@ pub fn evaluate_workbook(sheets: &[Sheet]) -> Vec<HashMap<CellRef, Value>> {
                             // to a dependency cycle. Its dependents will propagate
                             // the same error through normal evaluation.
                             results[node.0].insert(node.1, Value::Error(CalcError::Circular));
+                            reads.remove(&node);
                             evaluated.insert(node);
                             continue;
                         }
                         stack.push(Frame::Eval(node));
-                        if let Some(depset) = deps.get(&node) {
+                        if let Some(depset) = graph.get(&node) {
                             let mut ordered: Vec<Node> = depset.iter().cloned().collect();
                             ordered.sort();
                             for dep in ordered.iter().rev() {
@@ -336,6 +345,30 @@ pub fn evaluate_workbook(sheets: &[Sheet]) -> Vec<HashMap<CellRef, Value>> {
     }
 
     results
+}
+
+/// Dependency edges for cycle detection. Static edges cannot name the target
+/// of a foreign `OFFSET` whose arguments are computed, so for those formulas
+/// the cells their last evaluation read join the graph; a loop through the
+/// runtime target is then found like any other cycle.
+fn cycle_graph<'a>(
+    deps: &'a HashMap<Node, HashSet<Node>>,
+    reads: &HashMap<Node, HashMap<Node, Value>>,
+    dynamic_offsets: &HashSet<Node>,
+) -> std::borrow::Cow<'a, HashMap<Node, HashSet<Node>>> {
+    if dynamic_offsets.is_empty() {
+        return std::borrow::Cow::Borrowed(deps);
+    }
+    let mut graph = deps.clone();
+    for node in dynamic_offsets {
+        if let Some(seen) = reads.get(node) {
+            graph
+                .entry(*node)
+                .or_default()
+                .extend(seen.keys().copied());
+        }
+    }
+    std::borrow::Cow::Owned(graph)
 }
 
 /// Memoized formula cells inside one rectangle: a column of `COUNTIF`s
@@ -1193,6 +1226,27 @@ mod tests {
         let at = |cell| results[0][&CellRef::parse(cell).unwrap()].clone();
         assert_eq!(at("A1"), Value::Number(20.0));
         assert_eq!(at("A2"), Value::Number(23.0));
+    }
+
+    #[test]
+    fn computed_offset_target_joins_cycle_detection() {
+        // The computed base argument `1+0` names Data!A2 only at runtime, so
+        // the static dependency edges miss the loop Main!A1 -> Data!A2 ->
+        // Main!A1. Both formulas must still report a circular reference.
+        let mut main = Sheet::new("Main");
+        let mut data = Sheet::new("Data");
+        main.set_raw(CellRef::parse("A1").unwrap(), "=OFFSET(Data!A1,1+0,0)");
+        data.set_raw(CellRef::parse("A1").unwrap(), "0");
+        data.set_raw(CellRef::parse("A2").unwrap(), "=Main!A1");
+        let results = evaluate_workbook(&[main, data]);
+        assert_eq!(
+            results[0][&CellRef::parse("A1").unwrap()],
+            Value::Error(CalcError::Circular)
+        );
+        assert_eq!(
+            results[1][&CellRef::parse("A2").unwrap()],
+            Value::Error(CalcError::Circular)
+        );
     }
 
     #[test]
