@@ -6,13 +6,37 @@
 use std::collections::BTreeSet;
 use std::io::Cursor;
 
-use calamine::{Data, ExcelDateTime, Reader, Xls};
+use calamine::{Data, ExcelDateTime, Reader, Xls, XlsError, XlsOptions};
 
 use crate::{Cell, CellRef, CellStyle, NumberFormat, Sheet, Value, XlsxImport, XlsxImportWarning};
 
+/// Most cells, empty positions included, that an `.xls` import may allocate
+/// across the value and formula ranges of every sheet. Calamine builds dense
+/// worksheet ranges and clones them, so a sparse sheet that reaches far down or
+/// across costs its whole extent; this matches the XLSX dense-grid budget.
+pub(crate) const XLS_MAX_CELLS: usize = 10_000_000;
+
 /// Read every worksheet of an `.xls` file.
 pub fn import_xls_sheets(bytes: &[u8]) -> Result<XlsxImport, String> {
-    let mut book: Xls<_> = Xls::new(Cursor::new(bytes)).map_err(|e| format!("xls: {e}"))?;
+    import_xls_sheets_within(bytes, XLS_MAX_CELLS)
+}
+
+/// [`import_xls_sheets`] with an explicit cell budget. The budget is checked
+/// while the workbook opens, before any worksheet range is built.
+pub(crate) fn import_xls_sheets_within(
+    bytes: &[u8],
+    max_cells: usize,
+) -> Result<XlsxImport, String> {
+    let mut options = XlsOptions::default();
+    options.max_cells = max_cells;
+    let mut book: Xls<_> = Xls::new_with_options(Cursor::new(bytes), options).map_err(|e| {
+        match e {
+            XlsError::CellLimitExceeded { requested, max } => format!(
+                "xls: the workbook needs {requested} cells, over the import limit of {max}"
+            ),
+            other => format!("xls: {other}"),
+        }
+    })?;
     let mut sheets = Vec::new();
     // Every formula cell with the result Excel saved for it.
     let mut formulas: Vec<(usize, CellRef, Cell)> = Vec::new();
@@ -138,4 +162,19 @@ fn serial_1900(date: &ExcelDateTime) -> f64 {
             since_1900 - serial > 1_000.0
         });
     serial + if is_1904 { 1_462.0 } else { 0.0 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BASIC: &[u8] = include_bytes!("../tests/fixtures/basic.xls");
+
+    #[test]
+    fn cell_budget_is_checked_before_the_workbook_opens() {
+        let error = import_xls_sheets_within(BASIC, 1).expect_err("over budget");
+        assert!(error.contains("import limit of 1"), "{error}");
+        // The same file opens once the budget covers it, so the limit is the cause.
+        assert!(import_xls_sheets_within(BASIC, usize::MAX).is_ok());
+    }
 }
