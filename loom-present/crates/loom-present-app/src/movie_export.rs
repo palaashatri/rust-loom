@@ -321,7 +321,7 @@ fn record(session: &PresentationSession, reel: &mut Reel) -> Result<Recorded, St
         // A narrated slide keeps the length it had while recording: a build that
         // would run past it is cut short and the final state holds instead.
         let budget = narration.map(|n| f64::from(n.ms) / 1000.0);
-        let fits = |reel: &Reel, secs: f64| budget.is_none_or(|b| phase(reel) + secs <= b);
+        let fits = |reel: &Reel, secs: f64| budget.map_or(true, |b| phase(reel) + secs <= b);
         reel.push(first, tick)?;
         for (number, &length) in stages.iter().enumerate() {
             if number > 0 {

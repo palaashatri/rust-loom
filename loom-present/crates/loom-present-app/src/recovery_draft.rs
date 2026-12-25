@@ -131,7 +131,9 @@ pub(crate) fn prune_media(store: &Path, session: &PresentationSession) {
     }
 }
 
-/// The header, the file path and the package, in that order.
+/// The header, the file path and the package, in that order: the draft 1 form,
+/// which carries no clips. Tests build older entries with it.
+#[cfg(test)]
 pub(crate) fn wrap(source: Option<&Path>, package: &[u8]) -> Vec<u8> {
     wrap_under(HEADER, source, package)
 }
