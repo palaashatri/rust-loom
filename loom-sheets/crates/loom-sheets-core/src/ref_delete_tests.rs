@@ -58,3 +58,58 @@ fn text_functions_and_names_are_left_alone() {
         assert_eq!(row3(formula), formula);
     }
 }
+
+#[test]
+fn a_function_name_followed_by_space_before_its_parenthesis_is_not_a_reference() {
+    assert_eq!(row3("=LOG10 (100)"), "=LOG10 (100)");
+    assert_eq!(row3("=LOG10 (A5)"), "=LOG10 (A4)");
+    assert_eq!(row3("=LOG10 (A3)"), "=LOG10 (#REF!)");
+}
+
+#[test]
+fn whitespace_around_the_range_colon_is_part_of_the_range() {
+    assert_eq!(row3("=SUM(A3 : A5)"), "=SUM(A3:A4)");
+    assert_eq!(row3("=SUM(A1 :A5)"), "=SUM(A1:A4)");
+    assert_eq!(row3("=SUM(A1: A2)"), "=SUM(A1: A2)");
+    assert_eq!(row3("=SUM(A1: A5)"), "=SUM(A1:A4)");
+}
+
+#[test]
+fn an_emitted_error_is_a_complete_token_so_division_still_applies() {
+    assert_eq!(row3("=IFERROR(A3/2,0)"), "=IFERROR(#REF!/2,0)");
+    assert_eq!(
+        row3("=SUM(A3:A3)/2"),
+        "=SUM(#REF!)/2",
+        "the error is followed by a separate division"
+    );
+}
+
+#[test]
+fn a_qualifier_keeps_its_sheet_across_whitespace_after_the_bang() {
+    assert_eq!(row3("=Other! A1"), "=Other! A1");
+    assert_eq!(row3("=Other! A5"), "=Other! A5");
+    assert_eq!(row3("=Data! A5"), "=Data! A4");
+    assert_eq!(row3("=Data !A5"), "=Data !A4");
+    assert_eq!(row3("='Other Data' !A5"), "='Other Data' !A5");
+}
+
+#[test]
+fn sheet_identity_matches_the_evaluator_for_quoted_names() {
+    // A tab literally named 'Data' (apostrophes included) is distinct from
+    // the tab named Data, exactly as the evaluator keeps them.
+    let from_report = |f: &str| delete_in_formula(f, DeletedLine::Row(2), "Report", "'Data'");
+    assert_eq!(from_report("=Data!A5"), "=Data!A5");
+    assert_eq!(from_report("='Data'!A5"), "='Data'!A5");
+    assert_eq!(from_report("='''Data'''!A5"), "='''Data'''!A4");
+    let on_plain = |f: &str| delete_in_formula(f, DeletedLine::Row(2), "Report", "Data");
+    assert_eq!(on_plain("='''Data'''!A5"), "='''Data'''!A5");
+    assert_eq!(on_plain("=Data!A5"), "=Data!A4");
+}
+
+#[test]
+fn names_outside_the_sheet_column_range_are_not_references() {
+    assert_eq!(row3("=SUM(ZZZ5)"), "=SUM(ZZZ5)");
+    assert_eq!(row3("=YTD2024+A5"), "=YTD2024+A4");
+    assert_eq!(row3("=XFD5"), "=XFD4");
+    assert_eq!(row3("=XFE5"), "=XFE5");
+}

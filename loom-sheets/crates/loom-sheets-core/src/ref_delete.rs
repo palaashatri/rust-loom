@@ -1,12 +1,28 @@
 //! Rewrites formula references when a row or column is deleted.
 
-use crate::refs::normalize_sheet_name;
+use crate::{MAX_COLUMNS, MAX_ROWS};
 
 /// The zero-based row or column being removed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeletedLine {
     Row(u32),
     Col(u32),
+}
+
+/// Whether a sheet qualifier names the sheet called `edited`.
+///
+/// This is the evaluator's rule: a qualifier is unquoted (`''` is an escaped
+/// apostrophe), then compared case-insensitively with the tab name. A tab
+/// literally named `'Data'` is therefore not the tab named `Data`.
+fn qualifier_names(qualifier: &str, edited: &str) -> bool {
+    let name = match qualifier
+        .strip_prefix('\'')
+        .and_then(|tail| tail.strip_suffix('\''))
+    {
+        Some(inner) => inner.replace("''", "'"),
+        None => qualifier.to_string(),
+    };
+    name.to_lowercase() == edited.to_lowercase()
 }
 
 /// `formula`, found on sheet `host`, after `line` is deleted from sheet `edited`.
@@ -19,33 +35,34 @@ pub fn delete_in_formula(formula: &str, line: DeletedLine, host: &str, edited: &
         return formula.to_string();
     }
     let bytes = formula.as_bytes();
-    let edited = normalize_sheet_name(edited);
-    let host_is_edited = normalize_sheet_name(host) == edited;
+    let host_is_edited = host.to_lowercase() == edited.to_lowercase();
     let mut out = String::with_capacity(formula.len());
     let (mut copied, mut i) = (0, 0);
-    // Where the current `Sheet!` qualifier starts, and whether it names `edited`.
+    // Where the pending `Sheet!` qualifier starts, and whether it names `edited`.
     let mut qualifier: Option<(usize, bool)> = None;
     while i < bytes.len() {
         match bytes[i] {
             b'"' => i = skip_quoted(bytes, i, b'"'),
             b'\'' => {
                 let end = skip_quoted(bytes, i, b'\'');
-                if bytes.get(end) == Some(&b'!') {
-                    qualifier = Some((i, normalize_sheet_name(&formula[i..end]) == edited));
-                    i = end + 1;
+                let bang = skip_spaces(bytes, end);
+                if bytes.get(bang) == Some(&b'!') {
+                    qualifier = Some((i, qualifier_names(&formula[i..end], edited)));
+                    i = bang + 1;
                 } else {
                     i = end;
                 }
             }
             byte if is_word(byte) => {
                 let end = word_end(bytes, i);
-                match bytes.get(end) {
+                let after = skip_spaces(bytes, end);
+                match bytes.get(after) {
                     Some(b'!') => {
-                        qualifier = Some((i, normalize_sheet_name(&formula[i..end]) == edited));
-                        i = end + 1;
+                        qualifier = Some((i, qualifier_names(&formula[i..end], edited)));
+                        i = after + 1;
                         continue;
                     }
-                    // A function name such as `LOG10(`.
+                    // A function name such as `LOG10(` or `LOG10 (`.
                     Some(b'(') => {
                         i = end;
                         qualifier = None;
@@ -55,9 +72,11 @@ pub fn delete_in_formula(formula: &str, line: DeletedLine, host: &str, edited: &
                 }
                 let (from, targets_edited) = qualifier.take().unwrap_or((i, host_is_edited));
                 let first = Reference::parse(&formula[i..end]);
-                let second = (bytes.get(end) == Some(&b':')).then(|| {
-                    let last = word_end(bytes, end + 1);
-                    (Reference::parse(&formula[end + 1..last]), last)
+                let colon = skip_spaces(bytes, end);
+                let second = (bytes.get(colon) == Some(&b':')).then(|| {
+                    let start = skip_spaces(bytes, colon + 1);
+                    let last = word_end(bytes, start);
+                    (Reference::parse(&formula[start..last]), last)
                 });
                 let (replacement, next) = match (first, second) {
                     (Some(a), Some((Some(b), last))) if a.shape() == b.shape() => {
@@ -83,6 +102,8 @@ pub fn delete_in_formula(formula: &str, line: DeletedLine, host: &str, edited: &
                 }
                 i = next;
             }
+            // Spaces keep a pending qualifier: the parser accepts `Sheet! A1`.
+            b' ' | b'\t' | b'\n' | b'\r' => i += 1,
             _ => {
                 qualifier = None;
                 i += 1;
@@ -91,6 +112,14 @@ pub fn delete_in_formula(formula: &str, line: DeletedLine, host: &str, edited: &
     }
     out.push_str(&formula[copied..]);
     out
+}
+
+/// The index of the first byte past any spaces the parser skips.
+fn skip_spaces(bytes: &[u8], mut i: usize) -> usize {
+    while i < bytes.len() && matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r') {
+        i += 1;
+    }
+    i
 }
 
 fn is_word(byte: u8) -> bool {
@@ -148,17 +177,25 @@ impl Reference {
         if letters.len() > 3 || !digits.bytes().all(|b| b.is_ascii_digit()) {
             return None;
         }
-        let col = (!letters.is_empty()).then(|| {
-            let index = letters.bytes().fold(0, |index, b| {
+        // The same bounds `CellRef::parse` applies: a name such as `YTD2024`
+        // is not a cell, however its letters and digits read.
+        let col = if letters.is_empty() {
+            None
+        } else {
+            let ordinal = letters.bytes().fold(0, |index, b| {
                 index * 26 + u32::from(b.to_ascii_uppercase() - b'A' + 1)
             });
-            (index - 1, col_abs)
-        });
+            (ordinal <= MAX_COLUMNS).then_some((ordinal - 1, col_abs))
+        };
         let row = match digits.parse::<u32>() {
-            Ok(number) => Some((number.checked_sub(1)?, row_abs)),
+            Ok(number) if number <= MAX_ROWS => Some((number.checked_sub(1)?, row_abs)),
+            Ok(_) => return None,
             Err(_) if digits.is_empty() => None,
             Err(_) => return None,
         };
+        if !letters.is_empty() && col.is_none() {
+            return None;
+        }
         (col.is_some() || row.is_some()).then_some(Self { col, row })
     }
 
