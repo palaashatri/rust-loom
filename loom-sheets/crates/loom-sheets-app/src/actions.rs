@@ -16,7 +16,7 @@ use slint::{ComponentHandle, Model, SharedString, VecModel};
 pub(crate) use crate::chart_actions::sync_chart_to_app;
 
 use crate::analysis::{
-    label_value_columns, plan_chart_in_range, plan_pivot_sheet, unique_sheet_name,
+    label_value_columns, plan_chart_in_range, plan_pivot_sheet, unique_sheet_name, with_new_source,
 };
 use crate::formatting::{
     cycle_selection_fill, set_selection_decimal_places, set_selection_fill,
@@ -558,11 +558,11 @@ pub(crate) fn register_sheet_actions(
                     range.end.row,
                 );
                 match planned {
-                    Ok(mut chart) => {
-                        if let Some(existing) = existing {
-                            chart.kind = existing.kind;
-                            chart.title = existing.title;
-                        }
+                    Ok(planned) => {
+                        let chart = match existing {
+                            Some(existing) => with_new_source(existing, planned),
+                            None => planned,
+                        };
                         let before = state.current.borrow().clone();
                         let mut after = before.clone();
                         after.chart = Some(chart.clone());

@@ -1653,6 +1653,14 @@ impl Sheet {
             rows = rows.max(object.anchor.row.saturating_add(1));
             cols = cols.max(object.anchor.col.saturating_add(1));
         }
+        for range in &self.merged_ranges {
+            rows = rows.max(range.start.row.max(range.end.row).saturating_add(1));
+            cols = cols.max(range.start.col.max(range.end.col).saturating_add(1));
+        }
+        for table in &self.tables {
+            rows = rows.max(table.start_row.saturating_add(table.rows));
+            cols = cols.max(table.start_col.saturating_add(table.cols));
+        }
         SheetDimensions::new(rows, cols)
     }
 

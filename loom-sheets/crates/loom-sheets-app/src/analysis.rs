@@ -272,6 +272,25 @@ pub(crate) fn plan_chart_in_range(
     })
 }
 
+/// `existing` pointed at the source `planned` describes. The user's settings
+/// stay; a custom series name goes only when its column does.
+pub(crate) fn with_new_source(existing: SheetChart, planned: SheetChart) -> SheetChart {
+    let series_name = if existing.val_col == planned.val_col {
+        existing.series_name.clone()
+    } else {
+        String::new()
+    };
+    SheetChart {
+        cat_col: planned.cat_col,
+        val_col: planned.val_col,
+        extra_val_cols: planned.extra_val_cols,
+        start_row: planned.start_row,
+        end_row: planned.end_row,
+        series_name,
+        ..existing
+    }
+}
+
 /// Collect live (category, value, display) triples for a chart plan.
 pub(crate) fn chart_points(sheet: &Sheet, chart: &SheetChart) -> Vec<(String, f64, String)> {
     let vals = evaluate(sheet);
