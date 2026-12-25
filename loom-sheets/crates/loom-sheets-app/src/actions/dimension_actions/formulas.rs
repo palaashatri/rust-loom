@@ -2,11 +2,14 @@
 use loom_sheets_core::ref_delete::{delete_in_formula, DeletedLine};
 use loom_sheets_core::Sheet;
 
-use crate::{commit_transaction, commit_workbook_transaction, GuiState, SheetTransaction};
+use crate::{
+    fits_history_budget, push_history, sync_current_to_tabs, CellChange, DeletionEdit, GuiState,
+    OtherTabEdit, SheetTransaction, MAX_HISTORY_BYTES,
+};
 
 /// Rewrite every formula on `sheet` for a line deleted from sheet `edited`.
-/// Returns whether any changed.
-pub(super) fn rewrite(sheet: &mut Sheet, line: DeletedLine, edited: &str) -> bool {
+/// Returns the cells that changed, with their content before and after.
+pub(super) fn rewrite(sheet: &mut Sheet, line: DeletedLine, edited: &str) -> Vec<CellChange> {
     let host = sheet.name.clone();
     let changes: Vec<_> = sheet
         .cells
@@ -22,38 +25,69 @@ pub(super) fn rewrite(sheet: &mut Sheet, line: DeletedLine, edited: &str) -> boo
             })
         })
         .collect();
-    let changed = !changes.is_empty();
-    for (at, cell) in changes {
-        sheet.cells.insert(at, cell);
-    }
-    changed
+    changes
+        .into_iter()
+        .map(|(at, next)| {
+            let before = sheet.cells.get(&at).cloned();
+            sheet.cells.insert(at, next.clone());
+            (at, before, Some(next))
+        })
+        .collect()
 }
 
-/// Record a deletion as one undo step, together with the formulas on other
-/// sheets that referred to the sheet it happened on.
-pub(super) fn commit(gui: &GuiState, before: Sheet, after: Sheet, line: DeletedLine) {
-    crate::sync_current_to_tabs(gui);
-    let mut sheets = gui.sheets.borrow().clone();
+/// Record a deletion as one undo step.
+///
+/// Formulas on the other tabs that named the edited tab are rewritten too,
+/// and their changed cells travel with the step. Every other tab's history is
+/// dropped, because its entries may hold formulas in the old coordinates. The
+/// deletion is refused, changing nothing, when the step would not fit the
+/// history budget: it could not be undone once committed.
+pub(super) fn commit(
+    gui: &GuiState,
+    before: Sheet,
+    after: Sheet,
+    line: DeletedLine,
+) -> Result<(), String> {
+    sync_current_to_tabs(gui);
     let active = *gui.active_sheet_index.borrow();
-    let mut others_changed = false;
+    let mut sheets = gui.sheets.borrow().clone();
+    let mut others = Vec::new();
     for (index, sheet) in sheets.iter_mut().enumerate() {
-        if index != active {
-            others_changed |= rewrite(sheet, line, &before.name);
+        if index == active {
+            continue;
+        }
+        let cells = rewrite(sheet, line, &before.name);
+        if !cells.is_empty() {
+            others.push(OtherTabEdit {
+                index,
+                name: sheet.name.clone(),
+                cells,
+            });
         }
     }
-    if others_changed {
-        sheets[active] = after;
-        commit_workbook_transaction(gui, sheets, active, None);
-        gui.mark_content_dirty();
-    } else {
-        commit_transaction(
-            &mut gui.current.borrow_mut(),
-            &mut gui.undo_stack.borrow_mut(),
-            &mut gui.redo_stack.borrow_mut(),
-            SheetTransaction::Snapshot {
-                before: Box::new(before),
-                after: Box::new(after),
-            },
+    let tx = SheetTransaction::Deletion(Box::new(DeletionEdit {
+        before: Box::new(before),
+        after: Box::new(after.clone()),
+        others,
+    }));
+    if !fits_history_budget(&tx, MAX_HISTORY_BYTES) {
+        return Err(
+            "This deletion is too large to keep an undo entry, so nothing was deleted.".into(),
         );
     }
+    sheets[active] = after.clone();
+    *gui.sheets.borrow_mut() = sheets;
+    *gui.current.borrow_mut() = after;
+    {
+        let mut histories = gui.sheet_histories.borrow_mut();
+        for (index, slot) in histories.iter_mut().enumerate() {
+            if index != active {
+                *slot = (Vec::new(), Vec::new());
+            }
+        }
+    }
+    push_history(&mut gui.undo_stack.borrow_mut(), tx);
+    gui.redo_stack.borrow_mut().clear();
+    gui.mark_content_dirty();
+    Ok(())
 }

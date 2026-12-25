@@ -1020,7 +1020,12 @@ pub(crate) fn register_sheet_actions(
                 if let Some(cell) = CellRef::parse(cell_str.as_str()) {
                     let before = state.current.borrow().clone();
                     if let Some(new_sheet) = delete_row(&before, cell.row) {
-                        commit_row_deletion(&state, before, new_sheet, cell.row);
+                        if let Err(message) =
+                            commit_row_deletion(&state, before, new_sheet, cell.row)
+                        {
+                            app.set_status_left(message.into());
+                            return;
+                        }
                         let dims = state.current.borrow().dimensions();
                         let target_row = cell.row.min(dims.rows.saturating_sub(1));
                         select_cell(&app, &state, target_row as i32, cell.col as i32);
@@ -1052,7 +1057,12 @@ pub(crate) fn register_sheet_actions(
                     let before = state.current.borrow().clone();
                     if let Some(new_sheet) = delete_col(&before, cell.col) {
                         let col_letter = cell.to_a1().trim_end_matches('1').to_string();
-                        commit_column_deletion(&state, before, new_sheet, cell.col);
+                        if let Err(message) =
+                            commit_column_deletion(&state, before, new_sheet, cell.col)
+                        {
+                            app.set_status_left(message.into());
+                            return;
+                        }
                         let dims = state.current.borrow().dimensions();
                         let target_col = cell.col.min(dims.cols.saturating_sub(1));
                         select_cell(&app, &state, cell.row as i32, target_col as i32);

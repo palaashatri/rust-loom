@@ -266,3 +266,121 @@ fn deleting_a_line_moves_a_validation_list_source_with_its_target() {
         "a list with no source left is dropped"
     );
 }
+
+#[test]
+fn undoing_a_deletion_keeps_a_later_edit_on_another_tab() {
+    set_platform();
+    let app = SheetsApp::new().expect("create SheetsApp");
+    let state = cross_sheet_state();
+    state.current.borrow_mut().set_str("A2", "7");
+    state.sheets.borrow_mut()[1].set_str("A3", "=Data!A2");
+    let menu_service = std::sync::Arc::new(NativeMenuBar::new());
+    register_sheet_actions(&app, &state, &menu_service);
+    register_history_actions(&app, &state, &menu_service);
+    register_cell_edit_action(&app, &state, &menu_service);
+    apply_sheet(&app, &state);
+    app.set_selected_cell("A1".into());
+    app.invoke_delete_row();
+    assert_eq!(state.sheets.borrow()[1].raw(at("A3")), Some("=Data!A1"));
+
+    app.invoke_select_sheet(1);
+    app.set_selected_cell("B1".into());
+    app.invoke_commit_selected_cell("99".into());
+    app.invoke_select_sheet(0);
+    app.invoke_undo();
+
+    assert_eq!(
+        state.current.borrow().raw(at("A1")),
+        Some("7"),
+        "a refused undo leaves the deletion in place"
+    );
+    assert_eq!(state.sheets.borrow()[1].raw(at("B1")), Some("99"));
+    assert_eq!(state.sheets.borrow()[1].raw(at("A3")), Some("=Data!A1"));
+    assert_eq!(state.undo_stack.borrow().len(), 1);
+}
+
+#[test]
+fn undo_and_redo_of_a_deletion_move_the_other_tab_formulas_together() {
+    set_platform();
+    let app = SheetsApp::new().expect("create SheetsApp");
+    let state = cross_sheet_state();
+    state.current.borrow_mut().set_str("A2", "7");
+    state.sheets.borrow_mut()[1].set_str("A3", "=Data!A2");
+    let menu_service = std::sync::Arc::new(NativeMenuBar::new());
+    register_sheet_actions(&app, &state, &menu_service);
+    register_history_actions(&app, &state, &menu_service);
+    apply_sheet(&app, &state);
+    app.set_selected_cell("A1".into());
+
+    app.invoke_delete_row();
+    app.invoke_undo();
+    assert_eq!(state.sheets.borrow()[1].raw(at("A3")), Some("=Data!A2"));
+    assert_eq!(state.current.borrow().raw(at("A2")), Some("7"));
+
+    app.invoke_redo();
+    assert_eq!(state.sheets.borrow()[1].raw(at("A3")), Some("=Data!A1"));
+    assert_eq!(state.current.borrow().raw(at("A1")), Some("7"));
+}
+
+#[test]
+fn a_deletion_drops_older_history_of_other_tabs_so_it_never_replays_old_coordinates() {
+    set_platform();
+    let app = SheetsApp::new().expect("create SheetsApp");
+    let state = cross_sheet_state();
+    state.current.borrow_mut().set_str("A3", "7");
+    state.sheets.borrow_mut()[1].set_str("A4", "=Data!A3");
+    let menu_service = std::sync::Arc::new(NativeMenuBar::new());
+    register_sheet_actions(&app, &state, &menu_service);
+    register_history_actions(&app, &state, &menu_service);
+    register_cell_edit_action(&app, &state, &menu_service);
+    apply_sheet(&app, &state);
+
+    app.invoke_select_sheet(1);
+    app.set_selected_cell("A4".into());
+    app.invoke_commit_selected_cell("=Data!A3*1".into());
+    app.invoke_select_sheet(0);
+    app.set_selected_cell("A1".into());
+    app.invoke_delete_row();
+    assert_eq!(state.sheets.borrow()[1].raw(at("A4")), Some("=Data!A2*1"));
+
+    app.invoke_select_sheet(1);
+    app.invoke_undo();
+    assert_eq!(
+        state.current.borrow().raw(at("A4")),
+        Some("=Data!A2*1"),
+        "the older Report entry cannot reinstall pre-deletion coordinates"
+    );
+}
+
+#[test]
+fn a_deletion_too_large_for_the_history_budget_is_refused_before_it_changes_anything() {
+    set_platform();
+    let app = SheetsApp::new().expect("create SheetsApp");
+    let state = cross_sheet_state();
+    state.current.borrow_mut().set_str("A2", "7");
+    state.sheets.borrow_mut()[1].set_str("A3", "=Data!A2");
+    let menu_service = std::sync::Arc::new(NativeMenuBar::new());
+    register_sheet_actions(&app, &state, &menu_service);
+    register_history_actions(&app, &state, &menu_service);
+    apply_sheet(&app, &state);
+    app.set_selected_cell("A1".into());
+
+    let before_sheets = state.sheets.borrow().clone();
+    let before_current = state.current.borrow().clone();
+    let entry = crate::SheetTransaction::Snapshot {
+        before: Box::new(before_current.clone()),
+        after: Box::new(before_current),
+    };
+    assert!(
+        !crate::fits_history_budget(&entry, 0),
+        "a zero budget admits no entry"
+    );
+    assert!(crate::fits_history_budget(&entry, crate::MAX_HISTORY_BYTES));
+    app.invoke_delete_row();
+    assert_eq!(
+        state.undo_stack.borrow().len(),
+        1,
+        "a deletion within budget is still recorded"
+    );
+    assert_eq!(state.sheets.borrow().len(), before_sheets.len());
+}

@@ -726,14 +726,26 @@ pub(crate) fn delete_col(sheet: &Sheet, target_col: u32) -> Option<Sheet> {
     Some(new_sheet)
 }
 
-/// Commit a row deletion made by [`delete_row`].
-pub(crate) fn commit_row_deletion(state: &GuiState, before: Sheet, after: Sheet, row: u32) {
+/// Commit a row deletion made by [`delete_row`]. Refused, with nothing changed,
+/// when the deletion cannot be kept in undo history.
+pub(crate) fn commit_row_deletion(
+    state: &GuiState,
+    before: Sheet,
+    after: Sheet,
+    row: u32,
+) -> Result<(), String> {
     let line = loom_sheets_core::ref_delete::DeletedLine::Row(row);
-    formulas::commit(state, before, after, line);
+    formulas::commit(state, before, after, line)
 }
 
-/// Commit a column deletion made by [`delete_col`].
-pub(crate) fn commit_column_deletion(state: &GuiState, before: Sheet, after: Sheet, col: u32) {
+/// Commit a column deletion made by [`delete_col`]. Refused, with nothing
+/// changed, when the deletion cannot be kept in undo history.
+pub(crate) fn commit_column_deletion(
+    state: &GuiState,
+    before: Sheet,
+    after: Sheet,
+    col: u32,
+) -> Result<(), String> {
     let line = loom_sheets_core::ref_delete::DeletedLine::Col(col);
-    formulas::commit(state, before, after, line);
+    formulas::commit(state, before, after, line)
 }

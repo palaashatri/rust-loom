@@ -737,6 +737,34 @@ pub(crate) enum SheetTransaction {
         before: Box<WorkbookUndoState>,
         after: Box<WorkbookUndoState>,
     },
+    /// A row or column deletion on the active tab. Formulas on other tabs that
+    /// named that tab were rewritten too, so undo and redo carry their cells.
+    Deletion(Box<DeletionEdit>),
+}
+
+/// One cell's content before and after an operation, `None` when empty.
+pub(crate) type CellChange = (
+    loom_sheets_core::CellRef,
+    Option<loom_sheets_core::Cell>,
+    Option<loom_sheets_core::Cell>,
+);
+
+/// The state a row or column deletion changed on tabs other than its own.
+#[derive(Debug, Clone)]
+pub(crate) struct DeletionEdit {
+    /// The edited tab before and after the deletion.
+    pub(crate) before: Box<loom_sheets_core::Sheet>,
+    pub(crate) after: Box<loom_sheets_core::Sheet>,
+    /// Other tabs whose formulas the deletion rewrote, in tab order.
+    pub(crate) others: Vec<OtherTabEdit>,
+}
+
+/// The cells one other tab lost or gained through a deletion's rewrites.
+#[derive(Debug, Clone)]
+pub(crate) struct OtherTabEdit {
+    pub(crate) index: usize,
+    pub(crate) name: String,
+    pub(crate) cells: Vec<CellChange>,
 }
 
 /// Full tab-strip state captured for workbook-level undo/redo.
@@ -784,6 +812,7 @@ impl SheetTransaction {
                 *sheet = (**after).clone();
             }
             SheetTransaction::Rows(order) => order.apply(sheet),
+            SheetTransaction::Deletion(edit) => *sheet = (*edit.after).clone(),
             // Workbook transactions span the whole tab strip and are applied
             // only via `restore_workbook_state` at the undo/redo sites below.
             SheetTransaction::Workbook { .. } => {}
@@ -812,6 +841,7 @@ impl SheetTransaction {
                 *sheet = (**before).clone();
             }
             SheetTransaction::Rows(order) => order.revert(sheet),
+            SheetTransaction::Deletion(edit) => *sheet = (*edit.before).clone(),
             // See `apply`: workbook transactions restore via `restore_workbook_state`.
             SheetTransaction::Workbook { .. } => {}
         }
@@ -846,8 +876,15 @@ pub(crate) const MAX_HISTORY_ENTRIES: usize = 200;
 /// million-cell sheet fits and stays undoable.
 pub(crate) const MAX_HISTORY_BYTES: usize = 256 * 1024 * 1024;
 
+/// Whether one transaction, kept alone, fits within `budget`. A transaction
+/// that does not fit would be evicted at once, so its operation must not run.
+pub(crate) fn fits_history_budget(tx: &SheetTransaction, budget: usize) -> bool {
+    history_bytes(std::slice::from_ref(tx)) <= budget
+}
+
 mod history_accounting;
 pub(crate) use history_accounting::history_bytes;
+mod deletion_history;
 
 /// Push a transaction, evicting the oldest entry past the bound.
 pub(crate) fn push_history(stack: &mut Vec<SheetTransaction>, tx: SheetTransaction) {
@@ -1744,6 +1781,16 @@ pub(crate) fn register_history_actions(
                     return;
                 }
                 object_actions::cancel_active_gesture(&app, &state);
+                let blocked = match state.undo_stack.borrow().last() {
+                    Some(SheetTransaction::Deletion(edit)) => {
+                        deletion_history::conflict(&state, edit, deletion_history::Step::Undo)
+                    }
+                    _ => None,
+                };
+                if let Some(message) = blocked {
+                    app.set_status_left(message.into());
+                    return;
+                }
                 let popped = state.undo_stack.borrow_mut().pop();
                 if let Some(edit) = popped {
                     let had_chart = state.current.borrow().chart.is_some();
@@ -1753,6 +1800,13 @@ pub(crate) fn register_history_actions(
                         {
                             let mut sheet = state.current.borrow_mut();
                             edit.revert(&mut sheet);
+                        }
+                        if let SheetTransaction::Deletion(deletion) = &edit {
+                            deletion_history::apply_others(
+                                &state,
+                                deletion,
+                                deletion_history::Step::Undo,
+                            );
                         }
                         apply_sheet(&app, &state);
                     }
@@ -1781,6 +1835,16 @@ pub(crate) fn register_history_actions(
                     return;
                 }
                 object_actions::cancel_active_gesture(&app, &state);
+                let blocked = match state.redo_stack.borrow().last() {
+                    Some(SheetTransaction::Deletion(edit)) => {
+                        deletion_history::conflict(&state, edit, deletion_history::Step::Redo)
+                    }
+                    _ => None,
+                };
+                if let Some(message) = blocked {
+                    app.set_status_left(message.into());
+                    return;
+                }
                 let popped = state.redo_stack.borrow_mut().pop();
                 if let Some(edit) = popped {
                     let had_chart = state.current.borrow().chart.is_some();
@@ -1790,6 +1854,13 @@ pub(crate) fn register_history_actions(
                         {
                             let mut sheet = state.current.borrow_mut();
                             edit.apply(&mut sheet);
+                        }
+                        if let SheetTransaction::Deletion(deletion) = &edit {
+                            deletion_history::apply_others(
+                                &state,
+                                deletion,
+                                deletion_history::Step::Redo,
+                            );
                         }
                         apply_sheet(&app, &state);
                     }
