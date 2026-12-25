@@ -25,7 +25,7 @@ export component EncodeQueue inherits SidebarSurface {
     VerticalLayout {
         spacing: Theme.tokens.space.sm;
         padding: Theme.tokens.space.sm;
-        for label[index] in root.job-labels : HorizontalLayout {
+        for label[index] in root.job-labels : VerticalLayout {
             spacing: Theme.tokens.space.xs;
             EncodeJobCard {
                 horizontal-stretch: 1;
@@ -39,26 +39,25 @@ export component EncodeQueue inherits SidebarSurface {
                 selected: index == root.active-job-index;
                 clicked => { root.select-job(index); }
             }
-            VerticalLayout {
+            // Reorder actions sit directly under the card they move.
+            if index == root.active-job-index && root.job-labels.length > 1 : HorizontalLayout {
                 spacing: Theme.tokens.space.xs;
-                // Keep the icon buttons wide enough for their focus ring and
-                // accessible hit target; 28px clipped the chevrons at the
-                // reference queue width.
-                min-width: 48px;
-                preferred-width: 48px;
-                max-width: 56px;
                 ToolbarIconButton {
                     icon: "chevron-up";
                     label: "Move job up";
+                    min-width: 48px;
+                    preferred-width: 48px;
                     horizontal-stretch: 1;
-                    enabled: !root.compact-layout && !root.job-running[index] && index > 0;
+                    enabled: !root.job-running[index] && index > 0;
                     clicked => { root.move-job(index, index - 1); }
                 }
                 ToolbarIconButton {
                     icon: "chevron-down";
                     label: "Move job down";
+                    min-width: 48px;
+                    preferred-width: 48px;
                     horizontal-stretch: 1;
-                    enabled: !root.compact-layout && !root.job-running[index] && index + 1 < root.job-labels.length;
+                    enabled: !root.job-running[index] && index + 1 < root.job-labels.length;
                     clicked => { root.move-job(index, index + 1); }
                 }
             }

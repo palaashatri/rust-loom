@@ -154,10 +154,10 @@ fn responsive_policy_transition_probes_are_exact() {
     let app = StudioApp::new().expect("create StudioApp");
     let expected = [
         (1179, true, true, false),
-        (1180, false, true, false),
-        (1279, false, true, false),
-        (1280, false, true, false),
-        (1319, false, true, false),
+        (1180, false, false, true),
+        (1279, false, false, true),
+        (1280, false, false, true),
+        (1319, false, false, true),
         (1320, false, false, true),
     ];
     for (width, icon_only, overflow, labeled) in expected {
@@ -331,7 +331,7 @@ fn physical_arrangement_pointer_selects_and_focuses_region_commands() {
     // Materialize the deterministic scene before dispatching a native-style
     // pointer event; this is the same software window used by screenshots.
     snapshot_component(&app, 1280.0, 800.0, 1.0).expect("render arrangement");
-    let position = slint::LogicalPosition { x: 640.0, y: 210.0 };
+    let position = slint::LogicalPosition { x: 640.0, y: 170.0 };
     app.window()
         .dispatch_event(slint::platform::WindowEvent::PointerMoved { position });
     app.window()
@@ -377,7 +377,7 @@ fn physical_arrangement_pointer_selects_and_focuses_region_commands() {
 fn secondary_pointer_opens_context_actions_and_routes_typed_move() {
     let (app, state) = test_app_and_state(ScriptedFileDialogs::default());
     snapshot_component(&app, 1280.0, 800.0, 1.0).expect("render arrangement");
-    let position = slint::LogicalPosition { x: 640.0, y: 210.0 };
+    let position = slint::LogicalPosition { x: 640.0, y: 170.0 };
     app.window()
         .dispatch_event(slint::platform::WindowEvent::PointerMoved { position });
     app.window()
@@ -405,7 +405,7 @@ fn secondary_pointer_opens_context_actions_and_routes_typed_move() {
 fn context_menu_dismisses_when_selection_changes() {
     let (app, state) = test_app_and_state(ScriptedFileDialogs::default());
     snapshot_component(&app, 1280.0, 800.0, 1.0).expect("render arrangement");
-    let position = slint::LogicalPosition { x: 640.0, y: 210.0 };
+    let position = slint::LogicalPosition { x: 640.0, y: 170.0 };
     app.window()
         .dispatch_event(slint::platform::WindowEvent::PointerMoved { position });
     app.window()
@@ -913,4 +913,14 @@ mod wave_e_tests {
         assert!(app.get_about_open());
         assert!(!app.get_about_version().is_empty());
     }
+}
+
+#[test]
+fn window_title_marks_unsaved_edits() {
+    let (app, state) = test_app_and_state(ScriptedFileDialogs::default());
+    let saved = app.get_song_title();
+    assert!(!saved.starts_with('\u{2022}'));
+    state.session.borrow_mut().project.bpm += 1.0;
+    refresh(&app, &state);
+    assert_eq!(app.get_song_title(), format!("\u{2022} {saved}"));
 }

@@ -394,7 +394,7 @@ mod tests {
                 "-framerate",
                 "24",
                 "-i",
-                "/tmp/loom motion frames with spaces/frame_%04d.png",
+                &frames_dir.join("frame_%04d.png").to_string_lossy(),
                 "-c:v",
                 "libx264",
                 "-pix_fmt",

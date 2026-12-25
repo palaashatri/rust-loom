@@ -76,14 +76,16 @@ export component LoomOverflowButton inherits LoomIconButton {
 export component LoomSectionHeader inherits Rectangle {
     in property <string> title: "Section";
     in property <string> detail: "";
+    // Turn off inside content that is already padded, so the title is not indented twice.
+    in property <bool> inset: true;
     min-height: Theme.tokens.metrics.panel-header-height;
     max-height: Theme.tokens.metrics.panel-header-height;
     background: transparent;
 
     HorizontalLayout {
         spacing: Theme.tokens.space.md;
-        padding-left: Theme.rtl ? Theme.tokens.space.lg : Theme.tokens.space.xl;
-        padding-right: Theme.rtl ? Theme.tokens.space.xl : Theme.tokens.space.lg;
+        padding-left: !root.inset ? 0px : Theme.rtl ? Theme.tokens.space.lg : Theme.tokens.space.xl;
+        padding-right: !root.inset ? 0px : Theme.rtl ? Theme.tokens.space.xl : Theme.tokens.space.lg;
         cross-axis-alignment: center;
         // Right-to-left puts the detail at the left end and the title at the right.
         if Theme.rtl && root.detail != "" : Text {

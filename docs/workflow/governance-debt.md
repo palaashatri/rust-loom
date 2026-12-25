@@ -73,7 +73,7 @@ A dedicated Sheets CI job is defined in `.github/workflows/ci.yml` for formattin
 
 ### GOV-07 — Retire macOS x86-64 and pin the build toolchain
 
-**GOV · OPEN (macOS x86-64 retired 2026-12-22; toolchain pin and edition 2024 remain).** macOS 27 dropped Intel Macs, and GitHub retires `macos-15-intel`, its last Intel runner, in fall 2027. The owner removed macOS x86-64 from CI and release builds on 2026-12-22. Loom also has no `rust-toolchain.toml`, is on edition 2021, and declares Slint `1.7` in `loom-present-app` beside `1.17.1` everywhere else.
+**GOV · OPEN (macOS x86-64 retired 2026-12-22; toolchain pin and edition 2024 remain).** macOS 27 dropped Intel Macs, and GitHub retires `macos-15-intel`, its last Intel runner, in fall 2027. The owner removed macOS x86-64 from CI and release builds on 2026-12-22. Loom also has no `rust-toolchain.toml` and is on edition 2021.
 
 **Scope:** `.github/workflows/{ci,cross-platform,release}.yml`, workspace manifests, an optional `rust-toolchain.toml`, and engineering §1 and platform-policy §18.
 
@@ -91,7 +91,7 @@ A dedicated Sheets CI job is defined in `.github/workflows/ci.yml` for formattin
 
 1. Generate an SPDX or CycloneDX SBOM per artifact, and add a dependency advisory and license audit to CI.
 2. Sign the Windows and macOS artifacts (notarizing the macOS ones) and the Linux packages, keeping the credentials in CI secrets.
-3. Record the support period here. Vulnerability reports use GitHub private vulnerability reporting, which is enabled. Define how an actively exploited vulnerability is reported within 24 hours.
+3. Record the support period here. [SECURITY.md](../../.github/SECURITY.md) now documents the private reporting route and the 24-hour target (#181). Vulnerability reports use GitHub private vulnerability reporting, which is enabled. Define how an actively exploited vulnerability is reported within 24 hours.
 
 **Status 2026-11-07:** the six-target release workflow ran to `success` on GitHub run `41185632779`, on commit `1b883d4b`, and `release.yml` is unchanged to the PR #21 head. The artifacts were built with `--allow-unsigned`. Signing, SBOM, dependency audit and the support statement are still open.
 
