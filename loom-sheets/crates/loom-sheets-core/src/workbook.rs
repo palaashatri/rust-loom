@@ -883,43 +883,51 @@ fn foreign_range_occupied(
 /// `OFFSET` over another sheet becomes the range it names, so the foreign
 /// overlay reads the right cells. Offsets that are not literals stay `#REF!`.
 fn fold_foreign_offsets(root: &Expr) -> Expr {
-    substitute_foreign(root, &|expr| {
-        let Expr::Func { name, args } = expr else {
-            return None;
+    // A top-level area is the formula's result, so it must stay an array that
+    // spills. The overlay sits at the top of the address space, where a local
+    // OFFSET would fail its bounds check; TAKE of the whole area keeps the shape.
+    if let Some(area @ Expr::SheetRange { .. }) = fold_foreign_offset(root) {
+        let Expr::SheetRange { start, end, .. } = &area else {
+            unreachable!("matched above");
         };
-        let (sheet, base) = match (name.as_str(), args.first()?) {
-            ("OFFSET", Expr::SheetCell { sheet, cell }) => (sheet, Expr::Cell(*cell)),
-            ("OFFSET", Expr::SheetRange { sheet, start, end }) => (
-                sheet,
-                Expr::Range {
-                    start: *start,
-                    end: *end,
-                },
-            ),
-            _ => return None,
-        };
-        let mut local = args.clone();
-        local[0] = base;
-        let (start, end) = crate::eval::static_offset_range(&local)?;
-        let sheet = sheet.clone();
-        if start == end {
-            return Some(Expr::SheetCell { sheet, cell: start });
-        }
-        // The area is the foreign node the overlay reads. TAKE of the whole
-        // area keeps the result an array that spills, as a local OFFSET does;
-        // an OFFSET over the overlay would fail its bounds check, because the
-        // overlay sits at the top of the address space.
-        let area = Expr::SheetRange { sheet, start, end };
         let rows = start.row.max(end.row) - start.row.min(end.row) + 1;
         let cols = start.col.max(end.col) - start.col.min(end.col) + 1;
-        Some(Expr::Func {
+        return Expr::Func {
             name: "TAKE".to_string(),
             args: vec![
-                area,
+                area.clone(),
                 Expr::Number(f64::from(rows)),
                 Expr::Number(f64::from(cols)),
             ],
-        })
+        };
+    }
+    substitute_foreign(root, &fold_foreign_offset)
+}
+
+/// The foreign cell or range an `OFFSET` with literal arguments names.
+fn fold_foreign_offset(expr: &Expr) -> Option<Expr> {
+    let Expr::Func { name, args } = expr else {
+        return None;
+    };
+    let (sheet, base) = match (name.as_str(), args.first()?) {
+        ("OFFSET", Expr::SheetCell { sheet, cell }) => (sheet, Expr::Cell(*cell)),
+        ("OFFSET", Expr::SheetRange { sheet, start, end }) => (
+            sheet,
+            Expr::Range {
+                start: *start,
+                end: *end,
+            },
+        ),
+        _ => return None,
+    };
+    let mut local = args.clone();
+    local[0] = base;
+    let (start, end) = crate::eval::static_offset_range(&local)?;
+    let sheet = sheet.clone();
+    Some(if start == end {
+        Expr::SheetCell { sheet, cell: start }
+    } else {
+        Expr::SheetRange { sheet, start, end }
     })
 }
 
