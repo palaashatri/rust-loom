@@ -24,6 +24,21 @@ pub fn merge_records(doc: &WriterDocument, csv: &str) -> Result<Vec<WriterDocume
         ));
     }
     let header = rows.remove(0);
+    if let Some(name) = first_duplicate(&header) {
+        return Err(format!("the data file names the column {name} twice"));
+    }
+    if let Some((index, row)) = rows
+        .iter()
+        .enumerate()
+        .find(|(_, row)| row.len() != header.len())
+    {
+        return Err(format!(
+            "record {} has {} fields but the header has {}",
+            index + 1,
+            row.len(),
+            header.len()
+        ));
+    }
     let used: Vec<String> = doc
         .blocks
         .iter()
@@ -45,23 +60,51 @@ pub fn merge_records(doc: &WriterDocument, csv: &str) -> Result<Vec<WriterDocume
         case_sensitive: true,
         whole_word: false,
     };
+    // Each column gets a marker built from a private-use character that occurs
+    // nowhere in the template or the data, so no value can contain a marker and
+    // be replaced again, and template text can never match one.
+    let marker_char = unused_private_use_char(doc, &rows);
+    let markers: Vec<String> = (0..header.len())
+        .map(|column| format!("{marker_char}{column}{marker_char}"))
+        .collect();
     Ok(rows
         .iter()
         .map(|row| {
             let mut merged = doc.clone();
-            // Through private-use markers, so a value that itself looks like a
-            // placeholder is not merged a second time.
             for &column in &columns {
                 let field = format!("{{{{{}}}}}", header[column]);
-                merged.replace_all_with(&field, &format!("\u{e000}{column}\u{e001}"), options);
+                merged.replace_all_with(&field, &markers[column], options);
             }
             for &column in &columns {
-                let value = row.get(column).map_or("", String::as_str);
-                merged.replace_all_with(&format!("\u{e000}{column}\u{e001}"), value, options);
+                merged.replace_all_with(&markers[column], &row[column], options);
             }
             merged
         })
         .collect())
+}
+
+/// The first duplicated name in a CSV header, if any.
+fn first_duplicate(header: &[String]) -> Option<&str> {
+    header
+        .iter()
+        .enumerate()
+        .find(|(index, name)| header[..*index].contains(name))
+        .map(|(_, name)| name.as_str())
+}
+
+/// A private-use character that appears in neither the template text nor any
+/// record value. The private-use area holds 6400 code points, and the data is
+/// finite, so one is always free.
+fn unused_private_use_char(doc: &WriterDocument, rows: &[Vec<String>]) -> char {
+    let used = |character: char| {
+        doc.blocks
+            .iter()
+            .any(|block| block.text.as_str().contains(character))
+            || rows.iter().flatten().any(|value| value.contains(character))
+    };
+    ('\u{e000}'..='\u{f8ff}')
+        .find(|&character| !used(character))
+        .unwrap_or('\u{e000}')
 }
 
 /// RFC 4180 rows: quoted fields may hold commas, quotes and line breaks.
@@ -137,5 +180,45 @@ mod tests {
         for refused in ["unrelated\n1\n", "name\nAnn\n", "name,city\n\"Ann,x\n"] {
             assert!(merge_records(&doc, refused).is_err(), "{refused:?}");
         }
+    }
+
+    #[test]
+    fn duplicate_header_names_are_refused() {
+        let mut doc = WriterDocument::new("letter", "Letter");
+        doc.blocks = vec![RichBlock::new(1, "paragraph", "Hi {{name}}")];
+        let error = merge_records(&doc, "name,name\nAnn,Bo\n").expect_err("duplicate header");
+        assert!(error.contains("name"), "{error}");
+        assert!(error.contains("twice"), "{error}");
+    }
+
+    #[test]
+    fn records_must_match_the_header_field_count() {
+        let mut doc = WriterDocument::new("letter", "Letter");
+        doc.blocks = vec![RichBlock::new(1, "paragraph", "Hi {{name}} of {{city}}")];
+        for refused in ["name,city\nAnn,Rome,extra\n", "name,city\nAnn\n"] {
+            let error = merge_records(&doc, refused).expect_err(refused);
+            assert!(error.contains("record 1"), "{error}");
+        }
+        // An explicitly empty trailing field is a field.
+        let merged = merge_records(&doc, "name,city\nAnn,\n").expect("empty field");
+        assert_eq!(merged[0].blocks[0].text.as_str(), "Hi Ann of ");
+    }
+
+    #[test]
+    fn values_cannot_collide_with_replacement_markers() {
+        let mut doc = WriterDocument::new("letter", "Letter");
+        doc.blocks = vec![RichBlock::new(1, "paragraph", "{{name}}, {{city}}")];
+        // The old marker text for column 1, as a value of column 0.
+        let csv = "name,city\n\u{e000}1\u{e001},Rome\n";
+        let merged = merge_records(&doc, csv).expect("merge");
+        assert_eq!(merged[0].blocks[0].text.as_str(), "\u{e000}1\u{e001}, Rome");
+    }
+
+    #[test]
+    fn template_text_that_looks_like_markers_is_preserved() {
+        let mut doc = WriterDocument::new("letter", "Letter");
+        doc.blocks = vec![RichBlock::new(1, "paragraph", "\u{e000}0\u{e001} {{name}}")];
+        let merged = merge_records(&doc, "name\nAnn\n").expect("merge");
+        assert_eq!(merged[0].blocks[0].text.as_str(), "\u{e000}0\u{e001} Ann");
     }
 }
