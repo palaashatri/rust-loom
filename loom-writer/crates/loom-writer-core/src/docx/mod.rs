@@ -190,6 +190,8 @@ mod hostile_import_tests;
 #[cfg(test)]
 mod import_shape_tests;
 #[cfg(test)]
+mod import_warning_tests;
+#[cfg(test)]
 mod inline_styles_tests;
 #[cfg(test)]
 mod list_marker_tests;

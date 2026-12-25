@@ -479,9 +479,10 @@ fn rewrite_tag(
     let mut seen_source_names: Vec<&str> = Vec::new();
     let mut seen_output_xmlns: Vec<String> = Vec::new();
 
-    // Only the element that declares the default namespace needs the canonical
-    // declaration added; its descendants inherit it.
-    if !qname.contains(':') && own.iter().any(|b| b.source_prefix.is_empty()) {
+    // The element that introduces a default namespace needs the canonical
+    // declaration added, prefixed or not: its descendants inherit it, and they are
+    // renamed to the canonical prefix.
+    if own.iter().any(|b| b.source_prefix.is_empty()) {
         if let Some(binding) = lookup_binding(frames, &own, "") {
             if let Some(canonical) = canonical_prefix(&binding.uri) {
                 let declaration = format!("xmlns:{canonical}");
@@ -585,6 +586,18 @@ mod tests {
             out,
             "normalization is idempotent"
         );
+    }
+
+    #[test]
+    fn a_prefixed_element_that_introduces_a_default_namespace_declares_the_canonical_prefix() {
+        let xml = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:drawing xmlns="http://schemas.openxmlformats.org/drawingml/2006/main"><graphic/></w:drawing></w:document>"#;
+        let out = normalize_xml_prefixes(xml).unwrap();
+        assert!(out.contains("<a:graphic"), "{out}");
+        assert!(
+            out.contains("xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\""),
+            "{out}"
+        );
+        roxmltree::Document::parse(&out).expect("every prefix is declared in scope");
     }
 
     #[test]

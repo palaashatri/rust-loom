@@ -8,7 +8,7 @@ use roxmltree::{Document, Node};
 use super::xml::{W14_NS, W15_NS, W_NS};
 use crate::{CommentThread, RichBlock};
 
-const COMMENTS_REL: &str =
+pub(super) const COMMENTS_REL: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments";
 const COMMENTS_EXTENDED_REL: &str =
     "http://schemas.microsoft.com/office/2011/relationships/commentsExtended";
@@ -254,7 +254,7 @@ pub(super) fn import_document(
         .collect()
 }
 
-fn related_part_text(
+pub(super) fn related_part_text(
     archive: &PackageArchive,
     relationship_type: &str,
     conventional_path: &str,
