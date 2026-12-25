@@ -49,9 +49,22 @@ fn few_entries(bytes: &[u8]) -> bool {
         .is_ok_and(|file| file.walk().nth(MAX_ENTRIES).is_none())
 }
 
+/// A real agile `EncryptionInfo` stream is a few kilobytes. `office-crypto` checks
+/// the attributes of every element it reads, and that check is quadratic in an
+/// element's attribute count, so a large stream could stall the password prompt.
+const MAX_ENCRYPTION_INFO_BYTES: u64 = 64 * 1024;
+
+/// Whether the `EncryptionInfo` stream is small enough to hand to the parser.
+fn small_encryption_info(bytes: &[u8]) -> bool {
+    cfb::CompoundFile::open(Cursor::new(bytes)).is_ok_and(|file| {
+        file.entry("/EncryptionInfo")
+            .is_ok_and(|entry| entry.len() <= MAX_ENCRYPTION_INFO_BYTES)
+    })
+}
+
 /// The ZIP package inside an encrypted container.
 pub fn decrypt(bytes: &[u8], password: &str) -> Result<Vec<u8>, ProtectError> {
-    if !few_entries(bytes) {
+    if !few_entries(bytes) || !small_encryption_info(bytes) {
         return Err(ProtectError::Unsupported);
     }
     let owned = bytes.to_vec();
@@ -116,5 +129,21 @@ mod tests {
         let bytes = file.into_inner().into_inner();
         assert!(is_encrypted(&bytes));
         assert_eq!(decrypt(&bytes, "x"), Err(ProtectError::Unsupported));
+    }
+
+    /// A huge `EncryptionInfo` stream is refused before the parser sees it.
+    #[test]
+    fn refuses_an_oversized_encryption_info_stream() {
+        use std::io::Write;
+        let mut file = cfb::CompoundFile::create(Cursor::new(Vec::new())).expect("create");
+        let mut stream = file.create_stream("/EncryptionInfo").expect("stream");
+        let oversized = vec![b' '; (MAX_ENCRYPTION_INFO_BYTES as usize) + 1];
+        stream.write_all(&oversized).expect("write");
+        drop(stream);
+        file.flush().expect("flush");
+        let bytes = file.into_inner().into_inner();
+        assert!(is_encrypted(&bytes));
+        assert_eq!(decrypt(&bytes, "x"), Err(ProtectError::Unsupported));
+        assert!(!small_encryption_info(&bytes));
     }
 }
