@@ -18,7 +18,6 @@ fn main() {
         "foundation/numeric_field_probe.slint",
         "foundation/local_menu_probe.slint",
         "foundation/font_picker_probe.slint",
-        "foundation/button_focus_probe.slint",
         "foundation/welcome_guide_probe.slint",
         "foundation/start_hub_probe.slint",
         "foundation/caret_probe.slint",
