@@ -29,6 +29,8 @@ const CLICK_SECS: f64 = 1.0;
 const TRANSITION_FRAMES: u32 = 14;
 /// Longest click stage rendered.
 const MAX_STAGE_MS: u32 = 10 * 60 * 1000;
+/// How often an animated background is sampled while a slide holds still.
+const BACKGROUND_SAMPLE_SECS: f64 = 0.1;
 
 /// `LOOM_FFMPEG` when set, else `ffmpeg` from PATH.
 pub(crate) fn ffmpeg_path() -> PathBuf {
@@ -228,7 +230,14 @@ struct Stage<'a> {
 }
 
 impl Stage<'_> {
-    fn render(&self, index: usize, offsets: &[(f32, f32, f32)]) -> Result<RgbaImage, String> {
+    /// The slide at its offsets. `phase` is the animated background's time on the
+    /// slide; a static background ignores it.
+    fn render(
+        &self,
+        index: usize,
+        offsets: &[(f32, f32, f32)],
+        phase: f64,
+    ) -> Result<RgbaImage, String> {
         let document = &self.session.document;
         let slide = &document.slides[index];
         let mut rows = crate::picture_view::rows_for_index(document, Some(slide), Some(index));
@@ -247,8 +256,13 @@ impl Stage<'_> {
         ));
         if let Some(background) = &slide.dynamic_bg {
             // A still of the animated background, at the movie's resolution.
+            let phase = if background.animate {
+                phase as f32
+            } else {
+                0.0
+            };
             rows.dynamic_bg_image =
-                crate::dynamic_bg_view::still(background, self.size.0, self.size.1);
+                crate::dynamic_bg_view::still(background, self.size.0, self.size.1, phase);
         }
         self.window.set_rows(rows);
         self.window.set_slide_number(index as i32 + 1);
@@ -282,7 +296,7 @@ fn record(session: &PresentationSession, reel: &mut Reel) -> Result<Recorded, St
         }
         let stages = crate::animation_playback::stage_lengths_ms(slide);
         let offsets = |s, ms| crate::animation_playback::offsets_at(slide, s, ms);
-        let first = stage.render(index, &offsets(0, 0))?;
+        let first = stage.render(index, &offsets(0, 0), 0.0)?;
         let transition = session.transition_for(&slide.id);
         if transition != TransitionKind::None {
             if let Some(previous) = reel.last.clone() {
@@ -297,26 +311,53 @@ fn record(session: &PresentationSession, reel: &mut Reel) -> Result<Recorded, St
         if let Some(narration) = narration {
             voices.push((shown_at, narration.media.clone()));
         }
+        let animated = slide.dynamic_bg.as_ref().is_some_and(|bg| bg.animate);
+        // The background's time on this slide, as the preview counts it.
+        let phase = |reel: &Reel| reel.seconds() - shown_at;
+        // A narrated slide keeps the length it had while recording: a build that
+        // would run past it is cut short and the final state holds instead.
+        let budget = narration.map(|n| f64::from(n.ms) / 1000.0);
+        let fits = |reel: &Reel, secs: f64| budget.is_none_or(|b| phase(reel) + secs <= b);
         reel.push(first, tick)?;
         for (number, &length) in stages.iter().enumerate() {
             if number > 0 {
-                reel.push(stage.render(index, &offsets(number, 0))?, CLICK_SECS)?;
+                if !fits(reel, CLICK_SECS) {
+                    break;
+                }
+                reel.push(
+                    stage.render(index, &offsets(number, 0), phase(reel))?,
+                    CLICK_SECS,
+                )?;
             }
             // Bounded and in u64: a chain of builds from a file can be huge.
             let length = u64::from(length.min(MAX_STAGE_MS));
             let steps = (length * u64::from(FPS)).div_ceil(1000);
             for step in 1..=steps {
+                if !fits(reel, tick) {
+                    break;
+                }
                 let ms = (step * 1000).div_ceil(u64::from(FPS)).min(length) as u32;
-                reel.push(stage.render(index, &offsets(number, ms))?, tick)?;
+                reel.push(
+                    stage.render(index, &offsets(number, ms), phase(reel))?,
+                    tick,
+                )?;
             }
         }
         let end = stages.len().saturating_sub(1);
         let last_ms = stages.last().copied().unwrap_or(0);
         // A narrated slide stays as long as it did while recording.
-        let hold = narration.map_or(HOLD_SECS, |n| {
-            (f64::from(n.ms) / 1000.0 - (reel.seconds() - shown_at)).max(tick)
-        });
-        reel.push(stage.render(index, &offsets(end, last_ms))?, hold)?;
+        let hold = budget.map_or(HOLD_SECS, |b| (b - phase(reel)).max(tick));
+        let final_state = offsets(end, last_ms);
+        if animated {
+            // An animated background moves through the hold, so sample it across it.
+            let samples = (hold / BACKGROUND_SAMPLE_SECS).ceil().max(1.0) as u32;
+            for _ in 0..samples {
+                let frame = stage.render(index, &final_state, phase(reel))?;
+                reel.push(frame, hold / f64::from(samples))?;
+            }
+        } else {
+            reel.push(stage.render(index, &final_state, 0.0)?, hold)?;
+        }
     }
     if reel.frames.is_empty() {
         return Err("every slide is skipped, so there is nothing to export".into());
@@ -595,6 +636,57 @@ mod tests {
         assert!(pptx_omissions(&session.document).contains("soundtrack"));
         assert!(movie_omissions(&session.document, true).contains("GIF"));
         assert_eq!(movie_omissions(&session.document, false), "");
+    }
+
+    #[test]
+    fn a_build_longer_than_the_narration_does_not_run_past_it() {
+        let mut session = PresentationSession::new(loom_present_core::PresentationDocument::new(
+            "movie", "Movie",
+        ));
+        let element = session.document.slides[0].elements[0].id.clone();
+        add_animation(
+            &mut session.document.slides[0],
+            element,
+            AnimationEffect::FadeIn,
+            AnimationPhase::BuildIn,
+            BuildTrigger::OnClick,
+            3000,
+        );
+        let slide = session.document.slides[0].id.clone();
+        let voice =
+            loom_present_core::MediaAsset::from_bytes("voice.wav", vec![1, 2, 3, 4]).unwrap();
+        session.record_narration(&slide, voice, 1000);
+        let mut reel = Reel {
+            dir: TempDir::new("movie-budget").unwrap(),
+            frames: Vec::new(),
+            last: None,
+        };
+        record(&session, &mut reel).unwrap();
+        // The narration is one second; the build is cut at it, with one frame of slack.
+        assert!(
+            reel.seconds() <= 1.0 + 2.0 / f64::from(FPS),
+            "{}",
+            reel.seconds()
+        );
+    }
+
+    #[test]
+    fn an_animated_background_moves_through_a_hold() {
+        let mut session = PresentationSession::new(loom_present_core::PresentationDocument::new(
+            "movie", "Movie",
+        ));
+        session.document.slides[0].dynamic_bg = Some(loom_present_core::DynamicBackground::new(
+            loom_present_core::DynamicBgPreset::AuroraVeil,
+        ));
+        let mut reel = Reel {
+            dir: TempDir::new("movie-animated").unwrap(),
+            frames: Vec::new(),
+            last: None,
+        };
+        record(&session, &mut reel).unwrap();
+        // A 3 s hold sampled through, not one still for the whole hold.
+        assert!(reel.frames.len() > 10, "{} frames", reel.frames.len());
+        assert!((2.9..3.2).contains(&reel.seconds()), "{}", reel.seconds());
     }
 
     #[test]
