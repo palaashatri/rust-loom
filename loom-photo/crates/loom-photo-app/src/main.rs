@@ -590,6 +590,13 @@ struct PaletteCommand {
     label: &'static str,
     shortcut: &'static str,
 }
+/// The breakpoints divide by the text scale, so it has to be set first.
+fn configure_scaled_layout(app: &PhotoApp, text_scale: Option<f32>, size: (u32, u32)) {
+    if let Some(scale) = text_scale {
+        Theme::get(app).set_text_scale(scale.clamp(0.8, 2.0));
+    }
+    configure_responsive_layout(app, size);
+}
 fn render_headless(args: &Args, output: &str) -> Result<(), String> {
     set_platform();
     let app = PhotoApp::new().map_err(|error| error.to_string())?;
@@ -597,7 +604,7 @@ fn render_headless(args: &Args, output: &str) -> Result<(), String> {
     configure_direction(&app, args.rtl);
     macos_chrome::apply_ui_font(&app, true);
     apply_theme(&app, &args.theme);
-    configure_responsive_layout(&app, args.size);
+    configure_scaled_layout(&app, args.text_scale, args.size);
     let session = PhotoSession::new(initial_canvas(args)?.0);
     if let Some(tab) = args.tab.as_deref() {
         let idx = match tab.trim().to_ascii_lowercase().as_str() {
@@ -621,9 +628,6 @@ fn render_headless(args: &Args, output: &str) -> Result<(), String> {
     }
     if args.perf_hud {
         desktop_polish::enable_perf_hud(&app, true);
-    }
-    if let Some(scale) = args.text_scale {
-        Theme::get(&app).set_text_scale(scale.clamp(0.8, 2.0));
     }
     refresh_photo(&app, &session)?;
     if args.palette {

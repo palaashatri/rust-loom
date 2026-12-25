@@ -83,6 +83,16 @@ fn responsive_breakpoints_compare_base_width_at_enlarged_text() {
 }
 
 #[test]
+fn headless_layout_applies_text_scale_before_the_breakpoints() {
+    set_platform();
+    let app = PhotoApp::new().expect("create PhotoApp");
+    configure_scaled_layout(&app, Some(2.0), (1400, 800));
+    assert!(app.get_overflow_toolbar());
+    assert!(app.get_icon_only_toolbar());
+    Theme::get(&app).set_text_scale(1.0);
+}
+
+#[test]
 fn dialog_requests_keep_projects_imports_and_exports_separate() {
     let state = scripted_state();
     let project = open_project_request(&state);
