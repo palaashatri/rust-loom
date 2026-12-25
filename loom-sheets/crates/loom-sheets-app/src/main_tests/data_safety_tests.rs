@@ -238,3 +238,31 @@ fn deleting_a_row_updates_formulas_on_other_sheets_and_undoes_as_one_step() {
     assert_eq!(state.sheets.borrow()[1].raw(at("A3")), Some("=Data!A2"));
     assert_eq!(state.current.borrow().raw(at("A2")), Some("7"));
 }
+
+#[test]
+fn deleting_a_line_moves_a_validation_list_source_with_its_target() {
+    use loom_sheets_core::{DataValidationRule, ValidationCriteria};
+    let source = |sheet: &Sheet| match sheet.validations[..] {
+        [ref only] => match only.rule.criteria {
+            ValidationCriteria::RangeList(range) => Some((only.range, range)),
+            _ => None,
+        },
+        _ => None,
+    };
+    let mut sheet = Sheet::new("Data");
+    sheet.set_str("G10", "keeps the sheet larger than the deleted lines");
+    sheet.set_validation(
+        span("C6", "C7"),
+        DataValidationRule::new(ValidationCriteria::RangeList(span("E4", "E5")), "pick"),
+    );
+
+    let after = delete_row(&sheet, 0).expect("delete row 1");
+    assert_eq!(source(&after), Some((span("C5", "C6"), span("E3", "E4"))));
+    let after = delete_col(&sheet, 0).expect("delete column A");
+    assert_eq!(source(&after), Some((span("B6", "B7"), span("D4", "D5"))));
+    let after = delete_col(&sheet, 4).expect("delete the source column");
+    assert!(
+        after.validations.is_empty(),
+        "a list with no source left is dropped"
+    );
+}

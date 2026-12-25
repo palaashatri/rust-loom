@@ -1565,10 +1565,11 @@ impl Sheet {
     /// The cell that replacing `r`'s text with `raw` should store: literal
     /// text stays literal instead of turning into a formula.
     pub fn replaced_cell(&self, r: CellRef, raw: impl Into<String>) -> Cell {
-        if self.cells.get(&r).is_some_and(|cell| cell.text) {
-            Cell::literal(raw)
-        } else {
-            Cell::new(raw)
+        let raw = raw.into();
+        match self.cells.get(&r) {
+            Some(cell) if cell.raw == raw => cell.clone(),
+            Some(cell) if cell.text => Cell::literal(raw),
+            _ => Cell::new(raw),
         }
     }
 
