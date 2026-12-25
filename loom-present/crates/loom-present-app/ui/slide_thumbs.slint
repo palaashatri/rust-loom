@@ -281,8 +281,11 @@ export component PresentSlideStrip inherits FocusScope {
 
     // The window in slide indices, from the first to the last visible row.
     property <int> first-slide: root.first-row < root.visible-slides.length ? root.visible-slides[root.first-row] : 0;
-    property <int> slide-span: root.row-count > 0 && root.first-row + root.row-count <= root.visible-slides.length
-        ? root.visible-slides[root.first-row + root.row-count - 1] - root.first-slide + 1 : root.row-count;
+    // The last row shown, clamped to the rows that exist, so a window that runs past
+    // them spans only the rows that are there.
+    property <int> last-row: min(root.first-row + root.row-count, root.visible-slides.length) - 1;
+    property <int> slide-span: root.row-count > 0 && root.first-row >= 0 && root.last-row >= root.first-row
+        ? root.visible-slides[root.last-row] - root.first-slide + 1 : 0;
     changed first-slide => { root.window-changed(root.first-slide, root.slide-span); }
     changed slide-span => { root.window-changed(root.first-slide, root.slide-span); }
     changed active-index => { root.reveal(root.active-index); }

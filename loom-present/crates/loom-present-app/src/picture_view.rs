@@ -449,6 +449,21 @@ pub(crate) fn sync(app: &PresentApp, document: &PresentationDocument) {
     }
 }
 
+/// The slides whose thumbnails the strip needs: those it shows within the window
+/// from `first` over `count` slide indices. A collapsed group's hidden children
+/// lie inside that span but have no row, so they are left out.
+pub(crate) fn thumbnail_window(
+    first: usize,
+    count: usize,
+    len: usize,
+    shown: &[i32],
+) -> Vec<usize> {
+    let end = first.saturating_add(count).min(len);
+    (first.min(len)..end)
+        .filter(|index| shown.contains(&(*index as i32)))
+        .collect()
+}
+
 /// Thumbnails of the slides the strip is drawing (it reports them through
 /// `strip-first` and `strip-count`); every other row stays an empty
 /// placeholder until the strip scrolls to it. A thumbnail is rewritten only
@@ -456,9 +471,9 @@ pub(crate) fn sync(app: &PresentApp, document: &PresentationDocument) {
 pub(crate) fn sync_thumbnails(app: &PresentApp, document: &PresentationDocument) {
     let first = usize::try_from(app.get_strip_first()).unwrap_or(0);
     let count = usize::try_from(app.get_strip_count()).unwrap_or(0);
-    let window =
-        first.min(document.slides.len())..first.saturating_add(count).min(document.slides.len());
     sync_strip_rows(app, document);
+    let shown: Vec<i32> = app.get_strip_slides().iter().collect();
+    let window = thumbnail_window(first, count, document.slides.len(), &shown);
     let current = app.get_slide_thumbs();
     let model = current.as_any().downcast_ref::<VecModel<ThumbRows>>();
     match model {
@@ -567,5 +582,28 @@ mod parts_revision_tests {
         }
         sync(&app, &doc);
         assert_eq!(PARTS_BUILT.with(|c| c.get()), 2);
+    }
+}
+
+#[cfg(test)]
+mod thumbnail_window_tests {
+    use super::thumbnail_window;
+
+    #[test]
+    fn a_collapsed_groups_hidden_children_get_no_thumbnail() {
+        // Slides 0..6 where 1 and 2 are hidden children of collapsed slide 0.
+        let shown = [0, 3, 4, 5];
+        assert_eq!(thumbnail_window(0, 4, 6, &shown), vec![0, 3]);
+    }
+
+    #[test]
+    fn a_window_past_the_end_is_cut_to_the_deck() {
+        assert_eq!(thumbnail_window(4, 10, 6, &[4, 5]), vec![4, 5]);
+    }
+
+    #[test]
+    fn an_empty_window_has_no_thumbnails() {
+        assert!(thumbnail_window(0, 0, 6, &[0, 1, 2]).is_empty());
+        assert!(thumbnail_window(9, 3, 6, &[0, 1, 2]).is_empty());
     }
 }
