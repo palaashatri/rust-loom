@@ -1050,10 +1050,55 @@ fn legacy_single_sheet_package_loads_as_one_tab() {
     std::fs::remove_file(&path).ok();
 }
 
+/// Create a file that must not exist yet. Refusing an existing path, a
+/// symlink included, keeps a shared temporary directory from truncating a
+/// file another user placed there.
+fn write_new_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)?;
+    file.write_all(bytes)
+}
+
+/// A process-and-time unique path in the temporary directory.
+fn unique_temp_path(stem: &str, extension: &str) -> std::path::PathBuf {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos());
+    std::env::temp_dir().join(format!(
+        "loom-{stem}-{}-{nanos}.{extension}",
+        std::process::id()
+    ))
+}
+
+#[test]
+fn test_files_are_created_exclusively_never_truncated() {
+    let path = unique_temp_path("exclusive", "bin");
+    std::fs::write(&path, b"keep").expect("seed file");
+    let error = write_new_file(&path, b"replace").expect_err("existing file");
+    assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+    assert_eq!(std::fs::read(&path).expect("read back"), b"keep");
+    std::fs::remove_file(&path).ok();
+
+    #[cfg(unix)]
+    {
+        let victim = unique_temp_path("victim", "bin");
+        let link = unique_temp_path("link", "xls");
+        std::fs::write(&victim, b"keep").expect("seed victim");
+        std::os::unix::fs::symlink(&victim, &link).expect("symlink");
+        assert!(write_new_file(&link, b"replace").is_err());
+        assert_eq!(std::fs::read(&victim).expect("read victim"), b"keep");
+        std::fs::remove_file(&link).ok();
+        std::fs::remove_file(&victim).ok();
+    }
+}
+
 #[test]
 fn an_xls_file_opens_as_an_import_with_its_loss_warning() {
-    let path = std::env::temp_dir().join(format!("loom-import-{}.xls", std::process::id()));
-    std::fs::write(
+    let path = unique_temp_path("import", "xls");
+    write_new_file(
         &path,
         include_bytes!("../../../loom-sheets-core/tests/fixtures/basic.xls"),
     )
