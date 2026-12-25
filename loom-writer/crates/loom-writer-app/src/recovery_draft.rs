@@ -185,6 +185,23 @@ pub(crate) fn keep(root: &Path, payload: &[u8]) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
+/// Remove every kept entry whose draft was edited from `file`. Drafts of other
+/// files stay. Returns how many entries were removed.
+pub(crate) fn remove_kept_of(root: &Path, file: &Path) -> Result<usize, String> {
+    let mut removed = 0;
+    for entry in kept_entries(root) {
+        let Ok(Some(payload)) = read_kept(&entry) else {
+            continue;
+        };
+        let source = decode(&payload).and_then(|(source, _)| source);
+        if source.is_some_and(|source| same_file(&source, file)) {
+            remove_kept(&entry)?;
+            removed += 1;
+        }
+    }
+    Ok(removed)
+}
+
 /// Remove one kept entry: its draft is live again, or the user discarded it.
 pub(crate) fn remove_kept(entry: &Path) -> Result<(), String> {
     let store = SnapshotRecovery::open_at(entry).map_err(|error| error.to_string())?;

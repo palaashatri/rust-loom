@@ -85,3 +85,85 @@ fn exports_discards_and_recovered_drafts_respect_protection() {
     assert_eq!(protection::unprotected("Exported x".into()), "Exported x");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn retiring_drafts_removes_only_kept_copies_of_the_protected_file() {
+    let dir = std::env::temp_dir().join(format!("loom-protect-kept-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create test directory");
+    let root = dir.join("kept");
+    let protected = dir.join("secret.docx");
+    let other = dir.join("other.docx");
+    std::fs::write(&protected, b"file").expect("write protected file");
+    std::fs::write(&other, b"file").expect("write other file");
+
+    let package = b"package bytes";
+    recovery_draft::keep(&root, &recovery_draft::encode(Some(&protected), package))
+        .expect("keep the protected file's draft");
+    recovery_draft::keep(&root, &recovery_draft::encode(Some(&other), package))
+        .expect("keep the other file's draft");
+    recovery_draft::keep(&root, &recovery_draft::encode(None, package))
+        .expect("keep an untitled draft");
+
+    let removed = recovery_draft::remove_kept_of(&root, &protected).expect("retire drafts");
+    assert_eq!(removed, 1, "only the protected file's kept copy is retired");
+
+    let remaining: Vec<Option<PathBuf>> = recovery_draft::kept_entries(&root)
+        .iter()
+        .map(|entry| {
+            let payload = recovery_draft::read_kept(entry)
+                .expect("read kept draft")
+                .expect("kept payload");
+            recovery_draft::decode(&payload).expect("decode").0
+        })
+        .collect();
+    assert_eq!(remaining.len(), 2);
+    assert!(remaining.contains(&Some(other)));
+    assert!(remaining.contains(&None));
+    assert!(!remaining.contains(&Some(protected)));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn plaintext_save_never_replaces_a_file_protected_elsewhere() {
+    let dir = std::env::temp_dir().join(format!("loom-protect-dest-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("create test directory");
+    let path = dir.join("shared.docx");
+    let sealed = loom_package::protect::encrypt(b"package", "open sesame").expect("encrypt");
+    std::fs::write(&path, &sealed).expect("write protected file");
+
+    protection::forget();
+    assert!(protection::check_destination(&path).is_err());
+    assert_eq!(std::fs::read(&path).expect("read"), sealed);
+
+    protection::adopt_for_test("open sesame");
+    assert!(protection::check_destination(&path).is_ok());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn settings_command_cannot_replace_a_pending_password_prompt() {
+    let dir = std::env::temp_dir().join(format!("loom-protect-cmd-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("create test directory");
+    let path = dir.join("locked.docx");
+    let sealed = loom_package::protect::encrypt(b"package", "open sesame").expect("encrypt");
+    std::fs::write(&path, &sealed).expect("write protected file");
+    let dialogs: Rc<dyn FileDialogService> =
+        Rc::new(loom_desktop::ScriptedFileDialogs::new([], []));
+    let (app, state) = test_state(WriterDocument::new("locked", "Locked"), dialogs);
+    wire_writer_shared_callbacks(&app, &state, None);
+
+    assert!(protection::prompt_if_encrypted(&app, &path));
+    let dialog = app.global::<PasswordState>();
+    assert!(dialog.get_open() && !dialog.get_setting());
+
+    assert!(crate::command_dispatch::dispatch_command(
+        &app,
+        "file.password"
+    ));
+    assert!(
+        dialog.get_open() && !dialog.get_setting(),
+        "the open prompt stays in place"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}

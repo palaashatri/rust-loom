@@ -490,6 +490,25 @@ pub(super) fn end_replaced_session(app: &crate::WriterApp) {
     }
 }
 
+/// Retire every stored recovery copy of the open document before it is protected:
+/// the live slot, and each kept draft that was edited from `source`. Any failure
+/// is returned, so the caller can refuse the protection change. Drafts of other
+/// files are kept.
+pub(super) fn retire_document_drafts(source: Option<&Path>) -> Result<(), String> {
+    DEFERRED.with(DeferredWrite::settled);
+    if let Some(path) = source {
+        let kept_root = recovery_draft::quarantine_root()?;
+        recovery_draft::remove_kept_of(&kept_root, path)?;
+    }
+    let Some(live) = LOOM_SNAPSHOT_RECOVERY.with(|slot| slot.borrow_mut().take()) else {
+        return Ok(());
+    };
+    // Reopen the slot whether or not the clear worked, as `end_replaced_session` does.
+    let cleared = live.clear().map_err(|error| error.to_string());
+    let reopened = initialize_snapshot_recovery().map(|_| ());
+    cleared.and(reopened)
+}
+
 /// How long after an unrecorded keystroke before recovery serialization is
 /// attempted. This debounce interval is not a crash-loss bound: serialization
 /// and the recovery-store write can still be in progress after it fires.
