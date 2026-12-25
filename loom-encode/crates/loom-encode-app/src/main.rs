@@ -1355,6 +1355,18 @@ fn update_history_controls(app: &EncodeApp, state: &AppState, queue: &EncodeQueu
     app.set_unsaved(state.differs_from_saved(queue));
 }
 
+/// Projects a worker progress snapshot, including the unsaved indicator that
+/// depends on the progress-bearing queue.
+fn refresh_running_progress(
+    app: &EncodeApp,
+    state: &AppState,
+    queue: &EncodeQueue,
+    backend: Option<&EncoderBackend>,
+) {
+    refresh(app, queue, backend, true);
+    update_history_controls(app, state, queue);
+}
+
 fn checkpoint_queue(state: &AppState, before: &EncodeQueue, after: &EncodeQueue) {
     state
         .history
@@ -1379,9 +1391,10 @@ fn wire_application(app: &EncodeApp, state: Arc<AppState>) {
     {
         let state = state.clone();
         let app_ref = app.as_weak();
-        app.on_open_download_page(|| {
-            if let Err(error) = loom_desktop::open_url("https://ffmpeg.org/download.html") {
-                eprintln!("Could not open the download page: {error}");
+        let download_app = app.as_weak();
+        app.on_open_download_page(move || {
+            if let Some(app) = download_app.upgrade() {
+                media_setup::open_download_page_with(&app, loom_desktop::open_url);
             }
         });
         app.on_choose_backend(move || {
@@ -1766,12 +1779,15 @@ fn wire_application(app: &EncodeApp, state: Arc<AppState>) {
                         .lock()
                         .unwrap_or_else(|poisoned| poisoned.into_inner());
                     queue.select_job(index as usize);
+                    let snapshot = queue.clone();
+                    drop(queue);
                     refresh(
                         &app,
-                        &queue,
+                        &snapshot,
                         state.backend().as_ref(),
                         state.running.load(Ordering::Relaxed),
                     );
+                    update_history_controls(&app, &state, &snapshot);
                 }
             }
         });
@@ -2297,8 +2313,14 @@ fn wire_application(app: &EncodeApp, state: Arc<AppState>) {
                                 queue.clone()
                             };
                             let backend = progress_state.backend().clone();
+                            let event_state = progress_state.clone();
                             let _ = progress_weak.upgrade_in_event_loop(move |app| {
-                                refresh(&app, &snapshot, backend.as_ref(), true);
+                                refresh_running_progress(
+                                    &app,
+                                    &event_state,
+                                    &snapshot,
+                                    backend.as_ref(),
+                                );
                                 app.set_status_left(
                                     format!(
                                         "Encoding job {} · {:.0}%",

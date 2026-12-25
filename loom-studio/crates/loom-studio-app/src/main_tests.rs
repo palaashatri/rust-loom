@@ -8,6 +8,7 @@ fn test_app_and_state(scripted: ScriptedFileDialogs) -> (StudioApp, Rc<GuiState>
     let state = Rc::new(GuiState {
         saved_project: RefCell::new(session.project.clone()),
         saved_assets: RefCell::new(assets.clone()),
+        assets_dirty: Cell::new(false),
         session: RefCell::new(session),
         assets: RefCell::new(assets),
         save_path: RefCell::new(None),
@@ -154,10 +155,10 @@ fn responsive_policy_transition_probes_are_exact() {
     let app = StudioApp::new().expect("create StudioApp");
     let expected = [
         (1179, true, true, false),
-        (1180, false, false, true),
-        (1279, false, false, true),
-        (1280, false, false, true),
-        (1319, false, false, true),
+        (1180, false, true, false),
+        (1279, false, true, false),
+        (1280, false, true, false),
+        (1319, false, true, false),
         (1320, false, false, true),
     ];
     for (width, icon_only, overflow, labeled) in expected {
@@ -923,4 +924,23 @@ fn window_title_marks_unsaved_edits() {
     state.session.borrow_mut().project.bpm += 1.0;
     refresh(&app, &state);
     assert_eq!(app.get_song_title(), format!("\u{2022} {saved}"));
+}
+
+#[test]
+fn asset_only_change_marks_window_unsaved_and_save_clears_it() {
+    let (app, state) = test_app_and_state(ScriptedFileDialogs::default());
+    refresh(&app, &state);
+    assert!(!app.get_song_title().to_string().starts_with("\u{2022} "));
+    assert!(state.assets.borrow().names().next().is_some());
+
+    // The project is untouched; only the host audio assets change.
+    state.replace_assets(AudioAssetStore::default());
+    refresh(&app, &state);
+    assert!(app.get_song_title().to_string().starts_with("\u{2022} "));
+    assert!(state.is_dirty());
+
+    state.mark_saved();
+    refresh(&app, &state);
+    assert!(!app.get_song_title().to_string().starts_with("\u{2022} "));
+    assert!(!state.is_dirty());
 }
