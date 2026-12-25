@@ -212,9 +212,12 @@ fn glob(pattern: &[Piece], text: &[char], ignore_case: bool, prefix: bool) -> bo
 
 /// Case-insensitive whole-text wildcard match: `*`, `?`, and `~` escapes.
 pub(crate) fn wildcard_match(pattern: &str, text: &str) -> bool {
+    // Fold whole strings, not characters: `str::to_lowercase` applies the
+    // word-final sigma rule that per-character folding cannot see.
+    let pattern = pattern.to_lowercase();
+    let text: Vec<char> = text.to_lowercase().chars().collect();
     // `~` escapes only a following character; a trailing one is literal.
-    let text: Vec<char> = text.chars().collect();
-    glob(&pattern_of(pattern), &text, true, false)
+    glob(&pattern_of(&pattern), &text, false, false)
 }
 
 /// PROPER: a letter is capitalised when the previous character is not a letter.

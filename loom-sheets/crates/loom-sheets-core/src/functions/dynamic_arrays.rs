@@ -58,6 +58,9 @@ pub(crate) fn check_size(rows: usize, cols: usize) -> Result<(), CalcError> {
 
 /// Refuse a long `pad` value copied into too many cells.
 pub(crate) fn check_padding(cells: usize, pad: &Value) -> Result<(), CalcError> {
+    if cells == 0 {
+        return Ok(());
+    }
     match pad {
         Value::Text(text) if cells.saturating_mul(text.len()) > MAX_PAD_TEXT_BYTES => {
             Err(CalcError::Value)

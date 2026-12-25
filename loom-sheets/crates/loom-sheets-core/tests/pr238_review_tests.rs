@@ -1,0 +1,80 @@
+//! Regression tests for the PR #238 CodeRabbit findings on the Sheets core:
+//! spaced range operators, whole-string case folding in wildcard criteria,
+//! dynamic-array padding with no gaps, and lazy branches in dependencies.
+
+use loom_sheets_core::{evaluate, CalcError, CellRef, Sheet, Value};
+
+fn at(a1: &str) -> CellRef {
+    CellRef::parse(a1).unwrap()
+}
+
+fn get(sheet: &Sheet, a1: &str) -> Option<Value> {
+    evaluate(sheet).get(&at(a1)).cloned()
+}
+
+#[test]
+fn range_colon_accepts_spaces_around_the_operator() {
+    let mut sheet = Sheet::new("Main");
+    sheet.set_str("A2", "2");
+    sheet.set_str("A3", "3");
+    sheet.set_str("B1", "=SUM($A$2 : $A$3)");
+    // Row-only ranges live in row 1 so they do not include their own cell.
+    sheet.set_str("C1", "=SUM($2 : $3)");
+    sheet.set_str("D1", "=SUM($2:$3)");
+    assert_eq!(get(&sheet, "B1"), Some(Value::Number(5.0)));
+    assert_eq!(get(&sheet, "C1"), Some(Value::Number(5.0)));
+    assert_eq!(get(&sheet, "C1"), get(&sheet, "D1"));
+}
+
+#[test]
+fn range_colon_still_rejects_a_standalone_absolute_reference() {
+    let mut sheet = Sheet::new("Main");
+    sheet.set_str("A2", "2");
+    sheet.set_str("B1", "=1+$A$2");
+    sheet.set_str("B2", "=1+$2");
+    assert_eq!(get(&sheet, "B1"), Some(Value::Number(3.0)));
+    assert!(matches!(get(&sheet, "B2"), Some(Value::Error(_))));
+}
+
+#[test]
+fn wildcard_criteria_matches_final_sigma_against_capital_sigma() {
+    // Whole-string case folding maps a word-final capital sigma to final
+    // sigma, so a wildcard criteria with lowercase final sigma finds the
+    // capitalised text. Per-character folding would miss it.
+    let mut sheet = Sheet::new("Main");
+    sheet.set_str("A1", "ΟΔΟΣ");
+    sheet.set_str("B1", "=COUNTIF(A1:A1,\"οδος*\")");
+    assert_eq!(get(&sheet, "B1"), Some(Value::Number(1.0)));
+}
+
+#[test]
+fn wrap_with_an_array_pad_and_no_gaps_is_accepted() {
+    // Four values wrapped into two-row slices fill every cell: the pad is
+    // never copied, so an array pad must not be refused.
+    let mut sheet = Sheet::new("Main");
+    sheet.set_str("A1", "=SUM(WRAPROWS({1,2,3,4},2,{9}))");
+    sheet.set_str("A2", "=SUM(EXPAND({1,2},2,2,{9}))");
+    assert_eq!(get(&sheet, "A1"), Some(Value::Number(10.0)));
+    // The 2x2 result is {1,2;9,9}.
+    assert_eq!(get(&sheet, "A2"), Some(Value::Number(21.0)));
+}
+
+#[test]
+fn an_untaken_lazy_branch_is_not_a_circular_dependency() {
+    let mut sheet = Sheet::new("Main");
+    sheet.set_str("A1", "=IF(TRUE,1,A1)");
+    sheet.set_str("B1", "=IFERROR(2,B1)");
+    sheet.set_str("C1", "=IFS(TRUE,3,TRUE,C1)");
+    sheet.set_str("D1", "=IFNA(4,D1)");
+    assert_eq!(get(&sheet, "A1"), Some(Value::Number(1.0)));
+    assert_eq!(get(&sheet, "B1"), Some(Value::Number(2.0)));
+    assert_eq!(get(&sheet, "C1"), Some(Value::Number(3.0)));
+    assert_eq!(get(&sheet, "D1"), Some(Value::Number(4.0)));
+}
+
+#[test]
+fn a_taken_branch_that_loops_is_still_circular() {
+    let mut sheet = Sheet::new("Main");
+    sheet.set_str("A1", "=IF(TRUE,A1,1)");
+    assert_eq!(get(&sheet, "A1"), Some(Value::Error(CalcError::Circular)));
+}

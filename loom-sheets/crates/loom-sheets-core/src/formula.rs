@@ -181,7 +181,8 @@ fn lex(input: &str) -> Result<Vec<Token>, CalcError> {
                     .iter()
                     .take_while(|b| b.is_ascii_alphanumeric())
                     .count();
-                let after = bytes.get(i + 1 + run);
+                // Spaces may separate the reference from its range colon.
+                let after = bytes[i + 1 + run..].iter().find(|b| **b != b' ');
                 // `$SUM(` is a call, and a bare `$2` only pins a row range.
                 let row_only = bytes[i + 1..i + 1 + run].iter().all(u8::is_ascii_digit);
                 let in_range = after == Some(&b':') || matches!(tokens.last(), Some(Token::Colon));
