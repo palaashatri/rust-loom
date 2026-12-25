@@ -52,6 +52,37 @@ fn responsive_policy_transition_probes_are_exact() {
 }
 
 #[test]
+fn responsive_breakpoints_compare_base_width_at_enlarged_text() {
+    set_platform();
+    let app = PhotoApp::new().expect("create PhotoApp");
+    Theme::get(&app).set_text_scale(2.0);
+    // 1400 px at 2.0 text scale is 700 base px: the compact breakpoints apply.
+    assert_eq!(
+        responsive_toolbar_state(&app, 1400),
+        ResponsiveToolbarState {
+            icon_only: true,
+            overflow: true,
+            labeled: false,
+            inspector_action_labeled: true,
+        }
+    );
+    configure_responsive_width(&app, 1400);
+    assert!(app.get_icon_only_toolbar());
+    assert!(app.get_overflow_toolbar());
+    // 2640 px at 2.0 text scale is exactly the 1320 base px overflow probe.
+    assert_eq!(
+        responsive_toolbar_state(&app, 2640),
+        ResponsiveToolbarState {
+            icon_only: false,
+            overflow: false,
+            labeled: true,
+            inspector_action_labeled: false,
+        }
+    );
+    Theme::get(&app).set_text_scale(1.0);
+}
+
+#[test]
 fn dialog_requests_keep_projects_imports_and_exports_separate() {
     let state = scripted_state();
     let project = open_project_request(&state);

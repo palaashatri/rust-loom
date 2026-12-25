@@ -515,9 +515,15 @@ struct ResponsiveToolbarState {
     labeled: bool,
     inspector_action_labeled: bool,
 }
+/// The width the responsive transitions compare against: the window width
+/// divided by the text scale, floored at 1.0. This is the Rust half of
+/// `toolbar-base-width` in app.slint; both follow desktop-ui.toml [responsive].
+fn toolbar_base_width(width: u32, text_scale: f32) -> f32 {
+    width as f32 / text_scale.max(1.0)
+}
 fn responsive_toolbar_state(app: &PhotoApp, width: u32) -> ResponsiveToolbarState {
     let policy = ResponsivePolicy::get(app);
-    let width = width as f32;
+    let width = toolbar_base_width(width, Theme::get(app).get_text_scale());
     ResponsiveToolbarState {
         icon_only: width < policy.get_priority_1_icon_only_below(),
         // Priority-2 commands move to More Actions below the contract breakpoint,
