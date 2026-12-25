@@ -1020,19 +1020,20 @@ pub(crate) fn register_sheet_actions(
                 if let Some(cell) = CellRef::parse(cell_str.as_str()) {
                     let before = state.current.borrow().clone();
                     if let Some(new_sheet) = delete_row(&before, cell.row) {
-                        if let Err(message) =
-                            commit_row_deletion(&state, before, new_sheet, cell.row)
-                        {
-                            app.set_status_left(message.into());
-                            return;
-                        }
+                        let note = match commit_row_deletion(&state, before, new_sheet, cell.row) {
+                            Ok(cleared) => other_tabs_note(cleared),
+                            Err(message) => {
+                                app.set_status_left(message.into());
+                                return;
+                            }
+                        };
                         let dims = state.current.borrow().dimensions();
                         let target_row = cell.row.min(dims.rows.saturating_sub(1));
                         select_cell(&app, &state, target_row as i32, cell.col as i32);
                         apply_sheet(&app, &state);
                         sync_menu_state(&menu_service, &app, &state);
                         app.set_status_left(SharedString::from(format!(
-                            "Deleted row {}",
+                            "Deleted row {}{note}",
                             cell.row + 1
                         )));
                     } else {
@@ -1057,19 +1058,21 @@ pub(crate) fn register_sheet_actions(
                     let before = state.current.borrow().clone();
                     if let Some(new_sheet) = delete_col(&before, cell.col) {
                         let col_letter = cell.to_a1().trim_end_matches('1').to_string();
-                        if let Err(message) =
-                            commit_column_deletion(&state, before, new_sheet, cell.col)
+                        let note = match commit_column_deletion(&state, before, new_sheet, cell.col)
                         {
-                            app.set_status_left(message.into());
-                            return;
-                        }
+                            Ok(cleared) => other_tabs_note(cleared),
+                            Err(message) => {
+                                app.set_status_left(message.into());
+                                return;
+                            }
+                        };
                         let dims = state.current.borrow().dimensions();
                         let target_col = cell.col.min(dims.cols.saturating_sub(1));
                         select_cell(&app, &state, cell.row as i32, target_col as i32);
                         apply_sheet(&app, &state);
                         sync_menu_state(&menu_service, &app, &state);
                         app.set_status_left(SharedString::from(format!(
-                            "Deleted column {col_letter}"
+                            "Deleted column {col_letter}{note}"
                         )));
                     } else {
                         app.set_status_left("Cannot delete the only column in table".into());
@@ -1348,7 +1351,7 @@ pub(crate) fn select_all_range(sheet: &Sheet) -> GridSelection {
     GridSelection::new(start, end)
 }
 
-use dimension_actions::{commit_column_deletion, commit_row_deletion};
+use dimension_actions::{commit_column_deletion, commit_row_deletion, other_tabs_note};
 pub(crate) use dimension_actions::{delete_col, delete_row};
 
 /// Last row below the header that Sort may move. Formula cells keep absolute row

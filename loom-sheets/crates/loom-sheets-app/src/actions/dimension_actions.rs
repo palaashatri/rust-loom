@@ -733,7 +733,7 @@ pub(crate) fn commit_row_deletion(
     before: Sheet,
     after: Sheet,
     row: u32,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let line = loom_sheets_core::ref_delete::DeletedLine::Row(row);
     formulas::commit(state, before, after, line)
 }
@@ -745,7 +745,16 @@ pub(crate) fn commit_column_deletion(
     before: Sheet,
     after: Sheet,
     col: u32,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let line = loom_sheets_core::ref_delete::DeletedLine::Col(col);
     formulas::commit(state, before, after, line)
+}
+
+/// What the status bar adds when a deletion dropped other tabs' undo history.
+pub(crate) fn other_tabs_note(cleared: bool) -> &'static str {
+    if cleared {
+        ". Undo history on other tabs was cleared"
+    } else {
+        ""
+    }
 }

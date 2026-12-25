@@ -39,13 +39,14 @@ pub(super) fn rewrite(sheet: &mut Sheet, line: DeletedLine, edited: &str) -> Vec
 /// and their changed cells travel with the step. Every other tab's history is
 /// dropped, because its entries may hold formulas in the old coordinates. The
 /// deletion is refused, changing nothing, when the step would not fit the
-/// history budget: it could not be undone once committed.
+/// history budget: it could not be undone once committed. Returns whether
+/// another tab had history to drop, so the caller can say so.
 pub(super) fn commit(
     gui: &GuiState,
     before: Sheet,
     after: Sheet,
     line: DeletedLine,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     sync_current_to_tabs(gui);
     let active = *gui.active_sheet_index.borrow();
     let mut sheets = gui.sheets.borrow().clone();
@@ -76,10 +77,12 @@ pub(super) fn commit(
     sheets[active] = after.clone();
     *gui.sheets.borrow_mut() = sheets;
     *gui.current.borrow_mut() = after;
+    let mut cleared = false;
     {
         let mut histories = gui.sheet_histories.borrow_mut();
         for (index, slot) in histories.iter_mut().enumerate() {
             if index != active {
+                cleared |= !slot.0.is_empty() || !slot.1.is_empty();
                 *slot = (Vec::new(), Vec::new());
             }
         }
@@ -87,5 +90,5 @@ pub(super) fn commit(
     push_history(&mut gui.undo_stack.borrow_mut(), tx);
     gui.redo_stack.borrow_mut().clear();
     gui.mark_content_dirty();
-    Ok(())
+    Ok(cleared)
 }
