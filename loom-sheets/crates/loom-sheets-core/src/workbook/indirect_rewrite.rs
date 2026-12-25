@@ -593,7 +593,8 @@ fn contains_indirect(expr: &Expr) -> bool {
 }
 
 /// Whether `expr` reads any name in `bound` (LET's name/value pairs). A nested
-/// LET scopes its own names, so it is left alone.
+/// LET reads outer names in its values and calculation, except where an
+/// earlier name of that LET has rebound them.
 fn uses_binding(expr: &Expr, bound: &[Expr]) -> bool {
     match expr {
         Expr::Name(name) => bound
@@ -601,10 +602,33 @@ fn uses_binding(expr: &Expr, bound: &[Expr]) -> bool {
             .any(|pair| matches!(pair.first(), Some(Expr::Name(n)) if n == name)),
         Expr::Unary(inner) => uses_binding(inner, bound),
         Expr::Binary { lhs, rhs, .. } => uses_binding(lhs, bound) || uses_binding(rhs, bound),
-        Expr::Func { name, .. } if name == "LET" => false,
+        Expr::Func { name, args } if name == "LET" => let_reads_binding(args, bound),
         Expr::Func { args, .. } => args.iter().any(|arg| uses_binding(arg, bound)),
         _ => false,
     }
+}
+
+/// Whether a LET's `args` read a name of `bound`, honouring its own rebinding.
+fn let_reads_binding(args: &[Expr], bound: &[Expr]) -> bool {
+    let mut visible = bound.to_vec();
+    for pair in args.chunks(2) {
+        match pair {
+            [key, value] => {
+                if uses_binding(value, &visible) {
+                    return true;
+                }
+                visible = visible
+                    .chunks(2)
+                    .filter(|outer| !matches!((&outer[0], key), (Expr::Name(a), Expr::Name(b)) if a == b))
+                    .flatten()
+                    .cloned()
+                    .collect();
+            }
+            [calculation] => return uses_binding(calculation, &visible),
+            _ => {}
+        }
+    }
+    false
 }
 
 /// Branch-aware check for whether `expr` can still evaluate an unrewritten

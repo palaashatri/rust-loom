@@ -78,3 +78,19 @@ fn a_taken_branch_that_loops_is_still_circular() {
     sheet.set_str("A1", "=IF(TRUE,A1,1)");
     assert_eq!(get(&sheet, "A1"), Some(Value::Error(CalcError::Circular)));
 }
+
+#[test]
+fn indirect_through_a_nested_let_sees_the_outer_binding() {
+    use loom_sheets_core::workbook::evaluate_workbook;
+    let mut main = Sheet::new("Main");
+    main.set_str("A1", "=LET(target,\"D!B1\",INDIRECT(LET(alias,target,alias)))");
+    main.set_str("A2", "=LET(t,\"A3\",LET(t,\"A4\",INDIRECT(LET(x,t,x))))");
+    main.set_str("A3", "3");
+    main.set_str("A4", "4");
+    let mut d = Sheet::new("D");
+    d.set_str("B1", "7");
+    let results = evaluate_workbook(&[main, d]);
+    assert_eq!(results[0].get(&at("A1")), Some(&Value::Number(7.0)));
+    // The inner LET shadows the outer name, so the target is A4.
+    assert_eq!(results[0].get(&at("A2")), Some(&Value::Number(4.0)));
+}
