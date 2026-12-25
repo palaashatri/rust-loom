@@ -2557,6 +2557,8 @@ mod command_dispatch_tests;
 #[cfg(test)]
 mod deck_guard_tests;
 #[cfg(test)]
+mod deck_content_tests;
+#[cfg(test)]
 mod find_replace_tests;
 #[cfg(test)]
 mod import_warning_tests;

@@ -50,6 +50,8 @@ pub(crate) fn content_matches(left: &PresentationDocument, right: &PresentationD
         && left.author == right.author
         && left.theme == right.theme
         && left.aspect_ratio_wide == right.aspect_ratio_wide
+        && left.soundtrack == right.soundtrack
+        && left.narrations == right.narrations
         && left.slides.len() == right.slides.len()
         && left.slides.iter().zip(&right.slides).all(|(left, right)| {
             left.id == right.id
