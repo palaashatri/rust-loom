@@ -9,7 +9,7 @@ use std::io::Cursor;
 use calamine::{CellErrorType, Data, ExcelDateTime, Reader, Xls, XlsError, XlsOptions};
 
 use crate::{
-    Cell, CellRef, CellStyle, CalcError, Expr, NumberFormat, Sheet, Value, XlsxImport,
+    CalcError, Cell, CellRef, CellStyle, Expr, NumberFormat, Sheet, Value, XlsxImport,
     XlsxImportWarning,
 };
 
@@ -32,14 +32,13 @@ pub(crate) fn import_xls_sheets_within(
 ) -> Result<XlsxImport, String> {
     let mut options = XlsOptions::default();
     options.max_cells = max_cells;
-    let mut book: Xls<_> = Xls::new_with_options(Cursor::new(bytes), options).map_err(|e| {
-        match e {
-            XlsError::CellLimitExceeded { requested, max } => format!(
-                "xls: the workbook needs {requested} cells, over the import limit of {max}"
-            ),
+    let mut book: Xls<_> =
+        Xls::new_with_options(Cursor::new(bytes), options).map_err(|e| match e {
+            XlsError::CellLimitExceeded { requested, max } => {
+                format!("xls: the workbook needs {requested} cells, over the import limit of {max}")
+            }
             other => format!("xls: {other}"),
-        }
-    })?;
+        })?;
     let mut sheets = Vec::new();
     // Every formula cell with the result Excel saved for it, as Excel stored it.
     let mut formulas: Vec<(usize, CellRef, Option<Data>)> = Vec::new();
@@ -143,9 +142,10 @@ fn matches_saved(result: Option<&Value>, saved: Option<&Data>) -> bool {
         (Some(Value::Number(n)), Data::Float(_) | Data::Int(_) | Data::DateTime(_)) => {
             saved_number(saved).is_some_and(|was| (n - was).abs() <= was.abs().max(1.0) * 1e-9)
         }
-        (Some(Value::Text(text)), Data::String(saved) | Data::DateTimeIso(saved) | Data::DurationIso(saved)) => {
-            text == saved
-        }
+        (
+            Some(Value::Text(text)),
+            Data::String(saved) | Data::DateTimeIso(saved) | Data::DurationIso(saved),
+        ) => text == saved,
         (Some(Value::Text(text)), Data::Error(error)) => {
             error_of(error).is_none() && *text == error.to_string()
         }
@@ -289,6 +289,9 @@ mod tests {
             Some(&fallback)
         ));
         assert!(recalculates("=NOW()+1", Some(&Value::Number(1.0))));
-        assert!(!recalculates("=NOW()+1", Some(&Value::Error(CalcError::Value))));
+        assert!(!recalculates(
+            "=NOW()+1",
+            Some(&Value::Error(CalcError::Value))
+        ));
     }
 }

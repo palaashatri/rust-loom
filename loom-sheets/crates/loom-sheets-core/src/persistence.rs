@@ -1372,8 +1372,14 @@ mod tests {
         assert!(!json.contains("currency-eur") && !json.contains("currency-gbp"));
         assert_eq!(json.matches("\"format\":\"currency\"").count(), 2);
         let back = sheet_from_json(&json).unwrap();
-        assert_eq!(back.cell_style(a1).number_format, NumberFormat::CurrencyEuro);
-        assert_eq!(back.cell_style(b1).number_format, NumberFormat::CurrencyPound);
+        assert_eq!(
+            back.cell_style(a1).number_format,
+            NumberFormat::CurrencyEuro
+        );
+        assert_eq!(
+            back.cell_style(b1).number_format,
+            NumberFormat::CurrencyPound
+        );
         // Files written by the earlier format name still open.
         let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
         for style in value["styles"].as_array_mut().unwrap() {
@@ -1385,8 +1391,14 @@ mod tests {
             style["format"] = legacy.into();
         }
         let back = sheet_from_json(&value.to_string()).unwrap();
-        assert_eq!(back.cell_style(a1).number_format, NumberFormat::CurrencyEuro);
-        assert_eq!(back.cell_style(b1).number_format, NumberFormat::CurrencyPound);
+        assert_eq!(
+            back.cell_style(a1).number_format,
+            NumberFormat::CurrencyEuro
+        );
+        assert_eq!(
+            back.cell_style(b1).number_format,
+            NumberFormat::CurrencyPound
+        );
     }
 
     #[test]

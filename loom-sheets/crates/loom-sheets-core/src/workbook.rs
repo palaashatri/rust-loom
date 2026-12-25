@@ -362,10 +362,7 @@ fn cycle_graph<'a>(
     let mut graph = deps.clone();
     for node in dynamic_offsets {
         if let Some(seen) = reads.get(node) {
-            graph
-                .entry(*node)
-                .or_default()
-                .extend(seen.keys().copied());
+            graph.entry(*node).or_default().extend(seen.keys().copied());
         }
     }
     std::borrow::Cow::Owned(graph)

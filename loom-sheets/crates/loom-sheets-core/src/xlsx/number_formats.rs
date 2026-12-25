@@ -161,7 +161,9 @@ fn pattern(code: &str) -> Pattern {
 /// digit placeholder: the only body a currency style can show exactly.
 fn is_plain_number_pattern(body: &str) -> bool {
     body.contains(['0', '#', '?'])
-        && body.chars().all(|c| matches!(c, '0' | '#' | '?' | ',' | '.'))
+        && body
+            .chars()
+            .all(|c| matches!(c, '0' | '#' | '?' | ',' | '.'))
         && body.matches('.').count() <= 1
 }
 
