@@ -1660,3 +1660,15 @@ fn literal_text_keeps_its_type_instead_of_becoming_a_number() {
         "set_str must keep normal input semantics"
     );
 }
+
+#[test]
+fn merging_over_literal_text_keeps_it_literal() {
+    let mut sheet = Sheet::new("merge");
+    let b1 = CellRef::parse("B1").unwrap();
+    sheet.set_literal(b1, "=1+1");
+    let a1 = CellRef::parse("A1").unwrap();
+    assert!(sheet.merge_cells(CellRange::new(a1, b1)));
+    let anchor = sheet.cells.get(&a1).expect("content moved to the anchor");
+    assert_eq!(anchor.raw, "=1+1");
+    assert!(anchor.text, "literal text must not become a formula");
+}

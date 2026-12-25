@@ -827,24 +827,22 @@ impl Sheet {
         self.merged_ranges
             .retain(|existing| !existing.intersects(range));
         let anchor = range.start;
-        let mut kept_raw = self.raw(anchor).unwrap_or_default().to_string();
+        // The whole cell moves, so literal text stays literal.
+        let has_content = |cell: &Cell| !cell.raw.is_empty();
+        let mut kept = self.cells.get(&anchor).filter(|c| has_content(c)).cloned();
         let covered: Vec<CellRef> = self
             .cells
             .iter()
             .filter_map(|(&cell, _)| (cell != anchor && range.contains(cell)).then_some(cell))
             .collect();
         for cell in covered {
-            if kept_raw.is_empty() {
-                if let Some(raw) = self.raw(cell) {
-                    if !raw.is_empty() {
-                        kept_raw = raw.to_string();
-                    }
-                }
+            let removed = self.cells.remove(&cell);
+            if kept.is_none() {
+                kept = removed.filter(has_content);
             }
-            self.cells.remove(&cell);
         }
-        if !kept_raw.is_empty() && self.raw(anchor) != Some(kept_raw.as_str()) {
-            self.set_raw(anchor, &kept_raw);
+        if let Some(cell) = kept {
+            self.cells.insert(anchor, cell);
         }
         self.merged_ranges.push(range);
         self.merged_ranges
@@ -1561,6 +1559,16 @@ impl Sheet {
     /// Set a cell's exact raw input at a resolved cell reference.
     pub fn set_raw(&mut self, r: CellRef, raw: impl Into<String>) {
         self.cells.insert(r, Cell::new(raw));
+    }
+
+    /// The cell that replacing `r`'s text with `raw` should store: literal
+    /// text stays literal instead of turning into a formula.
+    pub fn replaced_cell(&self, r: CellRef, raw: impl Into<String>) -> Cell {
+        if self.cells.get(&r).is_some_and(|cell| cell.text) {
+            Cell::literal(raw)
+        } else {
+            Cell::new(raw)
+        }
     }
 
     /// Set a cell's contents from typed user input, recognizing percentages,
