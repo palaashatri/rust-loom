@@ -60,13 +60,62 @@ fn table_cells_keep_emphasis_and_their_footnote_references() {
     doc.footnotes.push(FootnoteEntry {
         id: 3,
         block_id: id,
-        offset: 0,
+        // The end of the cell's text "bold": the reference follows it.
+        offset: 4,
         body: "in a cell".into(),
     });
     let book = PackageArchive::from_bytes(&export_epub(&doc).expect("export")).expect("zip");
     let text = String::from_utf8(book.get("OEBPS/text.xhtml").expect("text").to_vec()).unwrap();
     assert!(
         text.contains("<b>bold</b><sup><a epub:type=\"noteref\" href=\"#fn3\">"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_nested_item_without_a_parent_shows_no_marker_or_number() {
+    let mut doc = WriterDocument::new("draft", "Draft");
+    let mut deep = RichBlock::new(1, "list-numbered", "deep");
+    deep.style.list_level = 2;
+    let mut next = RichBlock::new(2, "list-numbered", "first real");
+    next.style.list_level = 0;
+    doc.blocks = vec![deep, next];
+
+    let book = PackageArchive::from_bytes(&export_epub(&doc).expect("export")).expect("zip");
+    let text = String::from_utf8(book.get("OEBPS/text.xhtml").expect("text").to_vec()).unwrap();
+    // The outer wrapper is a block: it renders no marker and takes no number.
+    assert!(
+        text.contains(
+            "<ol><li style=\"display:block;list-style:none\"><ol><li style=\"display:block;list-style:none\"><ol><li>deep"
+        ),
+        "{text}"
+    );
+    roxmltree::Document::parse(&text).expect("well-formed");
+}
+
+#[test]
+fn a_table_cell_reference_sits_at_its_offset_in_the_text() {
+    let mut doc = WriterDocument::new("draft", "Draft");
+    doc.blocks = vec![RichBlock::new(1, "paragraph", "")];
+    doc.insert_table_block(0, 1, 2).expect("table");
+    let block = doc
+        .blocks
+        .iter_mut()
+        .find(|b| b.table.is_some())
+        .expect("table");
+    let id = block.id;
+    let table = std::sync::Arc::make_mut(block.table.as_mut().expect("table"));
+    table.rows[0].cells[0].content.runs = vec![loom_objects::TextRun::plain("ab")];
+    doc.footnotes.push(FootnoteEntry {
+        id: 4,
+        block_id: id,
+        offset: 1,
+        body: "between".into(),
+    });
+    let book = PackageArchive::from_bytes(&export_epub(&doc).expect("export")).expect("zip");
+    let text = String::from_utf8(book.get("OEBPS/text.xhtml").expect("text").to_vec()).unwrap();
+    assert!(
+        text.contains("a<sup><a epub:type=\"noteref\" href=\"#fn4\">1</a></sup>b"),
         "{text}"
     );
 }

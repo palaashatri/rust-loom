@@ -40,8 +40,17 @@ pub fn export_epub(doc: &WriterDocument) -> Result<Vec<u8>, ArchiveError> {
                 body.push_str("</li>\n<li>");
             }
             while lists.len() < depth {
+                // A level entered without a parent item is only a wrapper. It
+                // is a block, not a list item, so it shows no marker and takes
+                // no number, and the items it holds number from one.
+                let wrapper = lists.len() + 1 < depth;
                 lists.push(tag);
-                body.push_str(&format!("<{tag}><li>"));
+                let item = if wrapper {
+                    "<li style=\"display:block;list-style:none\">"
+                } else {
+                    "<li>"
+                };
+                body.push_str(&format!("<{tag}>{item}"));
             }
         }
 
@@ -79,12 +88,16 @@ pub fn export_epub(doc: &WriterDocument) -> Result<Vec<u8>, ArchiveError> {
                     if cell.is_covered {
                         continue;
                     }
-                    let mut content = cell_inline(&cell.content.runs);
+                    // Each reference sits at its own offset in the cell's text.
+                    let cell_start = map.cell_range(r, c).map_or(0, |range| range.start);
+                    let mut marks = Vec::new();
                     for note in &anchored {
                         if map.cell_at(note.offset) == Some((r, c)) {
-                            content.push_str(&note_ref(note, &mut note_number, &mut notes));
+                            let relative = note.offset.saturating_sub(cell_start);
+                            marks.push((relative, note_ref(note, &mut note_number, &mut notes)));
                         }
                     }
+                    let content = cell_inline_with_marks(&cell.content.runs, &marks);
                     body.push_str(&format!(
                         "<td colspan=\"{}\" rowspan=\"{}\">{content}</td>",
                         cell.col_span, cell.row_span
@@ -263,27 +276,59 @@ fn block_refs(
         .collect()
 }
 
-/// A table cell's runs with their emphasis.
-fn cell_inline(runs: &[TextRun]) -> String {
-    runs.iter()
-        .filter(|run| !run.text.is_empty())
-        .map(|run| {
-            let mut piece = escape(&run.text).replace('\n', "<br/>");
-            for (on, tag) in [
-                (run.bold, "b"),
-                (run.italic, "i"),
-                (run.underline, "u"),
-                (run.strikethrough, "s"),
-                (run.superscript, "sup"),
-                (run.subscript, "sub"),
-            ] {
-                if on {
-                    piece = format!("<{tag}>{piece}</{tag}>");
-                }
+/// A table cell's runs with their emphasis, with each `(offset, html)` mark
+/// placed at that cell-relative byte offset. A run is split where a mark falls;
+/// marks past the cell's text go at its end.
+fn cell_inline_with_marks(runs: &[TextRun], marks: &[(usize, String)]) -> String {
+    let mut out = String::new();
+    let mut pending = marks.iter().peekable();
+    let mut run_start = 0usize;
+    for run in runs.iter().filter(|run| !run.text.is_empty()) {
+        let text = run.text.as_str();
+        let run_end = run_start + text.len();
+        let mut local = 0usize;
+        while let Some((offset, html)) = pending.peek() {
+            if *offset > run_end {
+                break;
             }
-            piece
-        })
-        .collect()
+            let mut cut = offset.saturating_sub(run_start).clamp(local, text.len());
+            while cut < text.len() && !text.is_char_boundary(cut) {
+                cut += 1;
+            }
+            if cut > local {
+                out.push_str(&styled_run_text(run, &text[local..cut]));
+                local = cut;
+            }
+            out.push_str(html);
+            pending.next();
+        }
+        if local < text.len() {
+            out.push_str(&styled_run_text(run, &text[local..]));
+        }
+        run_start = run_end;
+    }
+    for (_, html) in pending {
+        out.push_str(html);
+    }
+    out
+}
+
+/// One piece of a run's text with the run's emphasis and link.
+fn styled_run_text(run: &TextRun, text: &str) -> String {
+    let mut piece = escape(text).replace('\n', "<br/>");
+    for (on, tag) in [
+        (run.bold, "b"),
+        (run.italic, "i"),
+        (run.underline, "u"),
+        (run.strikethrough, "s"),
+        (run.superscript, "sup"),
+        (run.subscript, "sub"),
+    ] {
+        if on {
+            piece = format!("<{tag}>{piece}</{tag}>");
+        }
+    }
+    piece
 }
 
 /// `time` as the `YYYY-MM-DDThh:mm:ssZ` form EPUB requires.
