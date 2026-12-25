@@ -1876,8 +1876,11 @@ fn run_gui_with_dialogs(args: &Args, dialogs: Rc<dyn FileDialogService>) -> Resu
         .map_err(|error| error.to_string())?;
     let csv_filter =
         FileFilter::new("Comma-separated values", ["csv"]).map_err(|error| error.to_string())?;
-    let import_filter = FileFilter::new("CSV, TSV or macro workbook", ["csv", "tsv", "xlsm"])
-        .map_err(|error| error.to_string())?;
+    let import_filter = FileFilter::new(
+        "CSV, TSV, macro or Excel 97 workbook",
+        ["csv", "tsv", "xlsm", "xls"],
+    )
+    .map_err(|error| error.to_string())?;
     let xlsx_filter =
         FileFilter::new("Excel Spreadsheet", ["xlsx"]).map_err(|error| error.to_string())?;
     let state = Rc::new(GuiState::new(

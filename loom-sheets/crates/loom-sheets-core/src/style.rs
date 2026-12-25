@@ -9,12 +9,27 @@ pub enum NumberFormat {
     #[default]
     General,
     Currency,
+    /// Currency shown with `€`, as typed.
+    CurrencyEuro,
+    /// Currency shown with `£`, as typed.
+    CurrencyPound,
     Percentage,
     Number,
     Scientific,
     DateIso,
     Time,
     PlainText,
+}
+
+impl NumberFormat {
+    /// The symbol of a currency format; `$` for any other.
+    pub fn currency_symbol(self) -> &'static str {
+        match self {
+            Self::CurrencyEuro => "€",
+            Self::CurrencyPound => "£",
+            _ => "$",
+        }
+    }
 }
 
 /// Formats a numeric value as currency (e.g. "$1,234.50").
@@ -60,9 +75,9 @@ pub fn format_cell_display(raw: &str, format: NumberFormat) -> String {
     }
     match format {
         NumberFormat::General | NumberFormat::PlainText => raw.to_string(),
-        NumberFormat::Currency => {
+        NumberFormat::Currency | NumberFormat::CurrencyEuro | NumberFormat::CurrencyPound => {
             if let Some(num) = crate::number_text::parse_finite_number(raw) {
-                format_number_currency(num, "$", 2)
+                format_number_currency(num, format.currency_symbol(), 2)
             } else {
                 raw.to_string()
             }
@@ -388,7 +403,9 @@ impl CellStyle {
         // If decimal places are explicitly set, format numerical values accordingly.
         if let Some(num) = crate::number_text::parse_finite_number(raw) {
             let decimals = self.decimal_places.unwrap_or(match self.number_format {
-                NumberFormat::Currency => 2,
+                NumberFormat::Currency
+                | NumberFormat::CurrencyEuro
+                | NumberFormat::CurrencyPound => 2,
                 NumberFormat::Percentage => 1,
                 _ => 2,
             }) as usize;
@@ -413,7 +430,11 @@ impl CellStyle {
                     crate::functions_format::round_decimals(num, decimals),
                     decimals
                 ),
-                NumberFormat::Currency => format_number_currency(num, "$", decimals),
+                NumberFormat::Currency
+                | NumberFormat::CurrencyEuro
+                | NumberFormat::CurrencyPound => {
+                    format_number_currency(num, self.number_format.currency_symbol(), decimals)
+                }
                 NumberFormat::Percentage => format_number_percentage(num, decimals),
                 NumberFormat::Scientific => format!("{:e}", num),
                 NumberFormat::DateIso => {

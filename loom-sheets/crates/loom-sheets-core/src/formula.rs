@@ -66,13 +66,15 @@ enum Token {
 /// length. Only the complete spelling of a known literal is taken, so a
 /// following operator such as the `/` in `#REF!/2` is left for the lexer.
 fn error_literal_prefix(text: &str) -> Option<(CalcError, usize)> {
-    const LITERALS: [(&str, CalcError); 6] = [
+    const LITERALS: [(&str, CalcError); 8] = [
         ("#DIV/0!", CalcError::DivZero),
         ("#N/A", CalcError::NA),
         ("#VALUE!", CalcError::Value),
         ("#NAME?", CalcError::Name),
         ("#REF!", CalcError::Ref),
         ("#NUM!", CalcError::Num),
+        ("#NULL!", CalcError::Null),
+        ("#SPILL!", CalcError::Spill),
     ];
     LITERALS.iter().find_map(|(spelling, error)| {
         text.get(..spelling.len())

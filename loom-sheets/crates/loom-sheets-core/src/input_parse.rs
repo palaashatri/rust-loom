@@ -156,11 +156,13 @@ fn try_currency(s: &str) -> Option<ParsedUserInput> {
     } else {
         (false, inner)
     };
-    let rest = rest
-        .strip_prefix('$')
-        .or_else(|| rest.strip_prefix('€'))
-        .or_else(|| rest.strip_prefix('£'))?
-        .trim();
+    let (format, rest) = [
+        ('$', NumberFormat::Currency),
+        ('€', NumberFormat::CurrencyEuro),
+        ('£', NumberFormat::CurrencyPound),
+    ]
+    .into_iter()
+    .find_map(|(symbol, format)| Some((format, rest.strip_prefix(symbol)?.trim())))?;
     let (rest, post_neg) = if let Some(r) = rest.strip_prefix('-') {
         (r.trim(), true)
     } else {
@@ -182,7 +184,7 @@ fn try_currency(s: &str) -> Option<ParsedUserInput> {
     Some(ParsedUserInput {
         raw: final_val.to_string(),
         text: false,
-        number_format: Some(NumberFormat::Currency),
+        number_format: Some(format),
         decimal_places: Some(dec),
     })
 }
@@ -390,5 +392,24 @@ mod wave_c3_input_parse_tests {
         assert_eq!(pct.raw, "-0.0125");
         assert_eq!(pct.number_format, Some(crate::NumberFormat::Percentage));
         assert_eq!(pct.decimal_places, Some(2));
+    }
+}
+
+#[cfg(test)]
+mod currency_symbol_tests {
+    use super::*;
+    use crate::{format_cell_display, NumberFormat};
+
+    #[test]
+    fn a_typed_currency_keeps_its_symbol() {
+        for (input, format, shown) in [
+            ("$5", NumberFormat::Currency, "$5.00"),
+            ("€10", NumberFormat::CurrencyEuro, "€10.00"),
+            ("-£2,500", NumberFormat::CurrencyPound, "-£2,500.00"),
+        ] {
+            let parsed = parse_user_input(input);
+            assert_eq!(parsed.number_format, Some(format), "{input}");
+            assert_eq!(format_cell_display(&parsed.raw, format), shown);
+        }
     }
 }

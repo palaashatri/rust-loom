@@ -484,8 +484,12 @@ pub(crate) fn load_workbook_with_report(path: &Path) -> Result<LoadedWorkbook, S
             warnings: Vec::new(),
         });
     }
-    if extension == "xlsx" || extension == "xlsm" {
-        let imported = import_xlsx_sheets(&bytes)?;
+    if extension == "xlsx" || extension == "xlsm" || extension == "xls" {
+        let imported = if extension == "xls" {
+            loom_sheets_core::import_xls_sheets(&bytes)?
+        } else {
+            import_xlsx_sheets(&bytes)?
+        };
         if imported.sheets.is_empty() {
             return Err("xlsx workbook has no worksheets".to_string());
         }
