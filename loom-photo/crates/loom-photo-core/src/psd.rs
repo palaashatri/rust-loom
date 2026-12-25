@@ -500,6 +500,13 @@ fn seek_lr16(r: &mut Reader, end: usize, is_psb: bool) -> Result<Option<usize>, 
         }
         let key = r.bytes(4, "global block key")?;
         let wide = is_psb && (sig == b"8B64" || is_long_size_key(key));
+        // The length field must lie inside the block: the reader itself is
+        // bounded only by the file, so a cut-off wide length would otherwise
+        // read into the merged image.
+        let length_bytes = if wide { 8 } else { 4 };
+        if end.saturating_sub(r.pos) < length_bytes {
+            return Err("PSD global block header is truncated".into());
+        }
         let size = r.section_len(wide, "global block length")?;
         if size > end.saturating_sub(r.pos) {
             return Err("PSD global block overruns layer and mask section".into());
@@ -798,23 +805,21 @@ pub fn decode_psd(bytes: &[u8]) -> Result<PsdDecoded, String> {
             }
         }
         if info_len > 0 {
-            match info_end {
-                Some(end) if end <= layer_section_end => {}
+            let info_end = match info_end {
+                Some(end) if end <= layer_section_end => end,
                 _ => return Err("PSD layer info overruns layer and mask section".into()),
-            }
+            };
+            // Layer records must stay inside the declared layer-info block.
             layer_budget = read_layers(
                 &r,
-                layer_section_end,
+                info_end,
                 is_psb,
                 bps,
                 &mut records,
                 &mut record_channels,
                 &mut warnings,
             )?;
-            r.seek(
-                info_end.expect("validated against section end above"),
-                "layer info",
-            )?;
+            r.seek(info_end, "layer info")?;
         }
         r.seek(layer_section_end, "layer and mask section")?;
         if layer_budget.is_some() {

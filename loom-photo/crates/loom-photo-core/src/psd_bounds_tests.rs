@@ -47,7 +47,42 @@ fn psb_lr16_seek_skips_preceding_long_size_global_blocks() {
     let mut bytes = plain[..34].to_vec();
     bytes.extend_from_slice(&(section.len() as u64).to_be_bytes());
     bytes.extend_from_slice(&section);
-    assert_eq!(decode_psd(&bytes).unwrap().layers.len(), 1);
+    let decoded = decode_psd(&bytes).unwrap();
+    assert_eq!(decoded.layers.len(), 1);
+    let image = decoded.layers[0].image.as_ref().unwrap();
+    assert_eq!(&image.pixels[..4], &[255, 0, 128, 255]);
+}
+
+#[test]
+fn psb_wide_global_block_header_must_be_complete() {
+    let plain = sixteen_bit_info(true);
+    // Layer section: zero layer-info length (8 bytes), zero global mask length,
+    // then an LMsk block whose wide length is cut off by the section end.
+    let mut section = vec![0u8; 8 + 4];
+    section.extend_from_slice(b"8BIMLMsk");
+    section.extend_from_slice(&[0; 4]);
+    let mut bytes = plain[..34].to_vec();
+    bytes.extend_from_slice(&(section.len() as u64).to_be_bytes());
+    bytes.extend_from_slice(&section);
+    // A raw black merged image follows the section: compression, then RGB.
+    bytes.extend_from_slice(&[0; 2 + 6]);
+    assert!(decode_psd(&bytes).is_err());
+}
+
+#[test]
+fn ordinary_layers_cannot_read_past_the_layer_info_block() {
+    let plain = sixteen_bit_info(false);
+    let info_len = u32::from_be_bytes(plain[38..42].try_into().unwrap());
+    let section_len = u32::from_be_bytes(plain[34..38].try_into().unwrap()) as usize;
+    let section_end = 38 + section_len;
+    // The declared layer info is 8 bytes shorter than its records and channel
+    // data, which still sit inside the layer and mask section.
+    let mut bytes = plain[..34].to_vec();
+    bytes.extend_from_slice(&plain[34..38]);
+    bytes.extend_from_slice(&(info_len - 8).to_be_bytes());
+    bytes.extend_from_slice(&plain[42..section_end]);
+    bytes.extend_from_slice(&plain[section_end..]);
+    assert!(decode_psd(&bytes).is_err());
 }
 
 #[test]
