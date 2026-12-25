@@ -22,6 +22,8 @@ const ROW_MAX: f32 = 160.0;
 const COLUMN_MIN: f32 = 32.0;
 const COLUMN_MAX: f32 = 400.0;
 
+mod metadata;
+
 pub(super) fn register(app: &SheetsApp, state: &Rc<GuiState>, menu_service: &Arc<NativeMenuBar>) {
     register_font_actions(app, state, menu_service);
     register_geometry_actions(app, state, menu_service);
@@ -526,6 +528,7 @@ pub(crate) fn delete_row(sheet: &Sheet, target_row: u32) -> Option<Sheet> {
         .iter()
         .filter_map(|object| object.after_deleted_row(target_row))
         .collect();
+    metadata::carry(sheet, &mut new_sheet, metadata::Deleted::Row(target_row));
     Some(new_sheet)
 }
 
@@ -708,5 +711,6 @@ pub(crate) fn delete_col(sheet: &Sheet, target_col: u32) -> Option<Sheet> {
         .iter()
         .filter_map(|object| object.after_deleted_col(target_col))
         .collect();
+    metadata::carry(sheet, &mut new_sheet, metadata::Deleted::Col(target_col));
     Some(new_sheet)
 }
