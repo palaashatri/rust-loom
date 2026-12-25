@@ -119,3 +119,37 @@ fn let_keeps_small_array_bindings_working() {
     assert_eq!(get(&sheet, "A1"), Some(Value::Number(8.0)));
     assert_eq!(get(&sheet, "A2"), Some(Value::Number(100.0)));
 }
+
+#[test]
+fn a_multi_cell_foreign_offset_spills_its_array() {
+    use loom_sheets_core::workbook::evaluate_workbook;
+    let mut main = Sheet::new("Main");
+    main.set_str("A1", "=OFFSET(Other!A1,0,0,2,2)");
+    main.set_str("D1", "=SUM(OFFSET(Other!A1,0,0,2,2))");
+    main.set_str("E1", "=OFFSET(Other!A1,0,0,1,1)");
+    let mut other = Sheet::new("Other");
+    for (a1, raw) in [("A1", "1"), ("B1", "2"), ("A2", "3"), ("B2", "4")] {
+        other.set_str(a1, raw);
+    }
+    let results = evaluate_workbook(&[main, other]);
+    let main = &results[0];
+    // The anchor holds the array, as a local OFFSET does; the rest spill.
+    assert_eq!(
+        main.get(&at("A1")),
+        Some(&Value::Array(
+            vec![
+                Value::Number(1.0),
+                Value::Number(2.0),
+                Value::Number(3.0),
+                Value::Number(4.0)
+            ],
+            2,
+            2
+        ))
+    );
+    assert_eq!(main.get(&at("B1")), Some(&Value::Number(2.0)));
+    assert_eq!(main.get(&at("A2")), Some(&Value::Number(3.0)));
+    assert_eq!(main.get(&at("B2")), Some(&Value::Number(4.0)));
+    assert_eq!(main.get(&at("D1")), Some(&Value::Number(10.0)));
+    assert_eq!(main.get(&at("E1")), Some(&Value::Number(1.0)));
+}

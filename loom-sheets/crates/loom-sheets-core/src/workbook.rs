@@ -902,10 +902,23 @@ fn fold_foreign_offsets(root: &Expr) -> Expr {
         local[0] = base;
         let (start, end) = crate::eval::static_offset_range(&local)?;
         let sheet = sheet.clone();
-        Some(if start == end {
-            Expr::SheetCell { sheet, cell: start }
-        } else {
-            Expr::SheetRange { sheet, start, end }
+        if start == end {
+            return Some(Expr::SheetCell { sheet, cell: start });
+        }
+        // The area is the foreign node the overlay reads. TAKE of the whole
+        // area keeps the result an array that spills, as a local OFFSET does;
+        // an OFFSET over the overlay would fail its bounds check, because the
+        // overlay sits at the top of the address space.
+        let area = Expr::SheetRange { sheet, start, end };
+        let rows = start.row.max(end.row) - start.row.min(end.row) + 1;
+        let cols = start.col.max(end.col) - start.col.min(end.col) + 1;
+        Some(Expr::Func {
+            name: "TAKE".to_string(),
+            args: vec![
+                area,
+                Expr::Number(f64::from(rows)),
+                Expr::Number(f64::from(cols)),
+            ],
         })
     })
 }
