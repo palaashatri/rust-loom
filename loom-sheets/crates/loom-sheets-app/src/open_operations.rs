@@ -457,6 +457,8 @@ impl OpenOperations {
 pub(super) enum PendingReplacement {
     NewWorkbook,
     OpenWorkbook,
+    /// A workbook picked from Recents; its path is in `pending_recent_path`.
+    OpenRecentWorkbook,
     OpenCandidate,
 }
 
@@ -925,6 +927,11 @@ fn continue_pending_replacement(
         Some(PendingReplacement::NewWorkbook) => begin_new_workbook(app, state, menu_service),
         Some(PendingReplacement::OpenWorkbook) => {
             open_workbook_from_picker(app, state, menu_service, authorized_dirty_revision)
+        }
+        Some(PendingReplacement::OpenRecentWorkbook) => {
+            if let Some(path) = state.pending_recent_path.take() {
+                open_workbook_at_path(app, state, path, authorized_dirty_revision)
+            }
         }
         Some(PendingReplacement::OpenCandidate) => {
             resume_open_candidate(app, state, menu_service, authorized_dirty_revision)
