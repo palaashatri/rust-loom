@@ -1,8 +1,11 @@
 #[path = "worker_export.rs"]
 mod worker_export;
+#[path = "worker_protection.rs"]
+mod worker_protection;
 #[path = "worker_recovery.rs"]
 mod worker_recovery;
 use worker_export::export_at_revision;
+use worker_protection::password as protection_password;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -141,6 +144,8 @@ pub(super) struct Shared {
     pub(super) journal_gate_revision: AtomicU64,
     /// Whether the worker mirror is the workbook recovery protects.
     pub(super) mirror_recoverable: AtomicBool,
+    /// The password of a protected workbook: recovery is off while it is set.
+    pub(super) protection: Mutex<Option<String>>,
     /// Sheet count of the worker's last applied model, for submit validation.
     pub(super) sheet_count: AtomicUsize,
     pub(super) journal_gap: Mutex<JournalGap>,
@@ -714,6 +719,10 @@ fn checkpoint_covered(
     source: Option<&Path>,
     covered: u64,
 ) -> Result<u64, String> {
+    if protection_password(shared).is_some() {
+        // A protected workbook is never checkpointed in the clear.
+        return Ok(covered);
+    }
     let mut slot = lock_recovery(shared);
     let Some(recovery) = slot.as_mut() else {
         return Err(startup_error
@@ -1081,10 +1090,11 @@ fn run_worker(
                     );
                     final_input_error = input_error;
                     active_sheet = batch.active_sheet.min(sheets.len().saturating_sub(1));
+                    let protected = protection_password(&shared).is_some();
                     // Retry Recovery arrives as a replacement: reopen a store
                     // that never opened before checkpointing it.
-                    if is_replacement && startup_error.is_some() {
-                        let needs_reopen = lock_recovery(&shared).is_none();
+                    if is_replacement && (startup_error.is_some() || !protected) {
+                        let needs_reopen = lock_recovery(&shared).is_none() && !protected;
                         if needs_reopen {
                             match reopen_recovery(location) {
                                 Ok(reopened) => {
@@ -1172,7 +1182,7 @@ fn run_worker(
                                 false
                             }
                         };
-                        if !pending_edits.is_empty() || active_needs_journal {
+                        if !protected && (!pending_edits.is_empty() || active_needs_journal) {
                             let outcome = {
                                 let mut slot = lock_recovery(&shared);
                                 slot.as_mut().map(|recovery| {
@@ -1361,13 +1371,17 @@ fn run_worker(
                 );
             }
             WorkerAction::Checkpoint(checkpoint) => {
-                let input_failure = match read_pending_input_failure(&shared) {
+                let input_failure = if protection_password(&shared).is_some() {
+                    Some("Save As to a Loom workbook is off for a password-protected workbook; export it as an encrypted XLSX instead".to_string())
+                } else {
+                    match read_pending_input_failure(&shared) {
                     Ok(Some(failure)) => Some(format!(
                         "Save blocked until the workbook is fully resynchronized after revision {} failed: {}",
                         failure.revision, failure.error
                     )),
                     Ok(None) => None,
                     Err(error) => Some(format!("Save blocked: {error}")),
+                }
                 };
                 if let Some(error) = input_failure {
                     let _ = save_completions.send(crate::save_operations::SaveCompletion {
@@ -1454,7 +1468,13 @@ fn run_worker(
                         "Export blocked until the workbook is fully resynchronized after revision {} failed: {}",
                         failure.revision, failure.error
                     )),
-                    Ok(None) => export_at_revision(&sheets, active_sheet, last_revision, &operation),
+                    Ok(None) => export_at_revision(
+                        &sheets,
+                        active_sheet,
+                        last_revision,
+                        &operation,
+                        protection_password(&shared).as_deref(),
+                    ),
                     Err(error) => Err(format!("Export blocked: {error}")),
                 };
                 #[cfg(test)]

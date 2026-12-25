@@ -11,11 +11,38 @@ pub(super) fn export_at_revision(
     active_sheet: usize,
     last_revision: u64,
     operation: &ExportOperation,
+    password: Option<&str>,
 ) -> Result<ExportOutputSummary, String> {
     if last_revision != operation.target_revision {
         return Err(format!(
             "revision {} is unavailable; worker is at revision {last_revision}",
             operation.target_revision
+        ));
+    }
+    // Plain writes must never replace a password-protected file, and a
+    // protected workbook is written only as an encrypted XLSX.
+    let target_sealed = std::fs::read(&operation.path)
+        .is_ok_and(|bytes| loom_package::protect::is_encrypted(&bytes));
+    if let Some(password) = password {
+        if operation.format != ExportFormat::Xlsx {
+            return Err(format!(
+                "{} export is off for a password-protected workbook: it would store the contents unencrypted",
+                operation.format.label()
+            ));
+        }
+        let (bytes, warnings) = loom_sheets_core::xlsx::export_protected_xlsx(sheets, password)
+            .map_err(|error| format!("XLSX generation failed: {error}"))?;
+        loom_storage::atomic_write(&operation.path, &bytes)
+            .map_err(|error| format!("XLSX write failed: {error}"))?;
+        return Ok(ExportOutputSummary::Xlsx {
+            sheet_count: sheets.len(),
+            warnings: warnings.into_iter().map(|w| w.to_string()).collect(),
+        });
+    }
+    if target_sealed {
+        return Err(format!(
+            "{} is password-protected; choose another name, or open it with its password first",
+            operation.path.display()
         ));
     }
     match operation.format {
