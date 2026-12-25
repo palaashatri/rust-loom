@@ -240,7 +240,7 @@ pub(super) fn render_styles_xml(keys: &[XfKey], dxfs: &[String]) -> String {
 
 pub(super) fn number_format_code(style: &CellStyle) -> String {
     let decimals = style.decimal_places.unwrap_or(match style.number_format {
-        crate::NumberFormat::Currency => 2,
+        format if format.is_currency() => 2,
         crate::NumberFormat::Percentage => 1,
         crate::NumberFormat::Number | crate::NumberFormat::Scientific => 2,
         _ => 0,
@@ -254,6 +254,8 @@ pub(super) fn number_format_code(style: &CellStyle) -> String {
     match style.number_format {
         crate::NumberFormat::General => "General".to_string(),
         crate::NumberFormat::Currency => format!("$#,##0{fraction}"),
+        crate::NumberFormat::CurrencyEuro => format!("[$€-407]#,##0{fraction}"),
+        crate::NumberFormat::CurrencyPound => format!("[$£-809]#,##0{fraction}"),
         crate::NumberFormat::Percentage => format!("0{fraction}%"),
         crate::NumberFormat::Number => format!("#,##0{fraction}"),
         crate::NumberFormat::Scientific => format!("0{fraction}E+00"),
@@ -311,4 +313,25 @@ fn color_distance(left: &str, right: &str) -> u32 {
         .zip(right)
         .map(|(a, b)| (i32::from(a) - i32::from(b)).unsigned_abs().pow(2))
         .sum()
+}
+
+#[cfg(test)]
+mod currency_symbol_tests {
+    use super::number_format_code;
+    use crate::style::{CellStyle, NumberFormat};
+
+    #[test]
+    fn euro_and_pound_export_with_their_own_symbol() {
+        // #199: exporting a € or £ cell must not rewrite it as dollars.
+        let euro = CellStyle {
+            number_format: NumberFormat::CurrencyEuro,
+            ..CellStyle::default()
+        };
+        assert_eq!(number_format_code(&euro), "[$€-407]#,##0.00");
+        let pound = CellStyle {
+            number_format: NumberFormat::CurrencyPound,
+            ..CellStyle::default()
+        };
+        assert_eq!(number_format_code(&pound), "[$£-809]#,##0.00");
+    }
 }

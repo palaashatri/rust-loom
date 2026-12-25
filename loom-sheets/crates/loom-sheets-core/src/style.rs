@@ -9,12 +9,36 @@ pub enum NumberFormat {
     #[default]
     General,
     Currency,
+    /// Currency shown with the euro sign (`€`).
+    CurrencyEuro,
+    /// Currency shown with the pound sign (`£`).
+    CurrencyPound,
     Percentage,
     Number,
     Scientific,
     DateIso,
     Time,
     PlainText,
+}
+
+impl NumberFormat {
+    /// The sign a currency format prefixes to its amount; `$` for the
+    /// generic currency format and for any non-currency format.
+    pub fn currency_symbol(self) -> &'static str {
+        match self {
+            NumberFormat::CurrencyEuro => "€",
+            NumberFormat::CurrencyPound => "£",
+            _ => "$",
+        }
+    }
+
+    /// Whether this is one of the currency formats.
+    pub fn is_currency(self) -> bool {
+        matches!(
+            self,
+            NumberFormat::Currency | NumberFormat::CurrencyEuro | NumberFormat::CurrencyPound
+        )
+    }
 }
 
 /// Formats a numeric value as currency (e.g. "$1,234.50").
@@ -60,9 +84,9 @@ pub fn format_cell_display(raw: &str, format: NumberFormat) -> String {
     }
     match format {
         NumberFormat::General | NumberFormat::PlainText => raw.to_string(),
-        NumberFormat::Currency => {
+        NumberFormat::Currency | NumberFormat::CurrencyEuro | NumberFormat::CurrencyPound => {
             if let Some(num) = crate::number_text::parse_finite_number(raw) {
-                format_number_currency(num, "$", 2)
+                format_number_currency(num, format.currency_symbol(), 2)
             } else {
                 raw.to_string()
             }
@@ -388,7 +412,7 @@ impl CellStyle {
         // If decimal places are explicitly set, format numerical values accordingly.
         if let Some(num) = crate::number_text::parse_finite_number(raw) {
             let decimals = self.decimal_places.unwrap_or(match self.number_format {
-                NumberFormat::Currency => 2,
+                format if format.is_currency() => 2,
                 NumberFormat::Percentage => 1,
                 _ => 2,
             }) as usize;
@@ -413,7 +437,11 @@ impl CellStyle {
                     crate::functions_format::round_decimals(num, decimals),
                     decimals
                 ),
-                NumberFormat::Currency => format_number_currency(num, "$", decimals),
+                NumberFormat::Currency
+                | NumberFormat::CurrencyEuro
+                | NumberFormat::CurrencyPound => {
+                    format_number_currency(num, self.number_format.currency_symbol(), decimals)
+                }
                 NumberFormat::Percentage => format_number_percentage(num, decimals),
                 NumberFormat::Scientific => format!("{:e}", num),
                 NumberFormat::DateIso => {

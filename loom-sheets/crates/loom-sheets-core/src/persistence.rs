@@ -314,6 +314,8 @@ fn number_format_as_str(format: NumberFormat) -> &'static str {
     match format {
         NumberFormat::General => "general",
         NumberFormat::Currency => "currency",
+        NumberFormat::CurrencyEuro => "currency-euro",
+        NumberFormat::CurrencyPound => "currency-pound",
         NumberFormat::Percentage => "percentage",
         NumberFormat::Number => "number",
         NumberFormat::Scientific => "scientific",
@@ -585,6 +587,8 @@ fn parse_number_format(raw: Option<&str>) -> Result<NumberFormat, String> {
     match raw.unwrap_or("general") {
         "general" => Ok(NumberFormat::General),
         "currency" => Ok(NumberFormat::Currency),
+        "currency-euro" => Ok(NumberFormat::CurrencyEuro),
+        "currency-pound" => Ok(NumberFormat::CurrencyPound),
         "percentage" => Ok(NumberFormat::Percentage),
         "number" => Ok(NumberFormat::Number),
         "scientific" => Ok(NumberFormat::Scientific),
@@ -1381,5 +1385,14 @@ mod tests {
         let json = sheet_to_json(&sheet);
         let err = sheet_from_json(&json).unwrap_err();
         assert!(err.contains("B1"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn euro_and_pound_formats_survive_save_and_reload() {
+        // #199: the saved format name must round-trip, not fall back to $.
+        for format in [NumberFormat::CurrencyEuro, NumberFormat::CurrencyPound] {
+            let name = number_format_as_str(format);
+            assert_eq!(parse_number_format(Some(name)), Ok(format));
+        }
     }
 }

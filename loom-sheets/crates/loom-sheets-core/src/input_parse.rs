@@ -156,11 +156,18 @@ fn try_currency(s: &str) -> Option<ParsedUserInput> {
     } else {
         (false, inner)
     };
-    let rest = rest
+    let (rest, format) = rest
         .strip_prefix('$')
-        .or_else(|| rest.strip_prefix('€'))
-        .or_else(|| rest.strip_prefix('£'))?
-        .trim();
+        .map(|r| (r, NumberFormat::Currency))
+        .or_else(|| {
+            rest.strip_prefix('€')
+                .map(|r| (r, NumberFormat::CurrencyEuro))
+        })
+        .or_else(|| {
+            rest.strip_prefix('£')
+                .map(|r| (r, NumberFormat::CurrencyPound))
+        })?;
+    let rest = rest.trim();
     let (rest, post_neg) = if let Some(r) = rest.strip_prefix('-') {
         (r.trim(), true)
     } else {
@@ -182,7 +189,7 @@ fn try_currency(s: &str) -> Option<ParsedUserInput> {
     Some(ParsedUserInput {
         raw: final_val.to_string(),
         text: false,
-        number_format: Some(NumberFormat::Currency),
+        number_format: Some(format),
         decimal_places: Some(dec),
     })
 }
@@ -357,6 +364,28 @@ mod tests {
             vals.get(&CellRef::parse("A2").unwrap()),
             Some(&Value::Number(-5.0))
         );
+    }
+
+    #[test]
+    fn typed_euro_and_pound_keep_their_currency_symbol() {
+        // #199: € and £ used to parse as dollars, so the symbol was lost.
+        let euro = parse_user_input("€10");
+        assert_eq!(euro.raw, "10");
+        assert_eq!(euro.number_format, Some(NumberFormat::CurrencyEuro));
+        let pound = parse_user_input("£25");
+        assert_eq!(pound.raw, "25");
+        assert_eq!(pound.number_format, Some(NumberFormat::CurrencyPound));
+        let negative = parse_user_input("-€1,234.50");
+        assert_eq!(negative.raw, "-1234.5");
+        assert_eq!(negative.number_format, Some(NumberFormat::CurrencyEuro));
+        assert_eq!(negative.decimal_places, Some(2));
+        let shown = crate::style::CellStyle {
+            number_format: NumberFormat::CurrencyEuro,
+            decimal_places: negative.decimal_places,
+            ..crate::style::CellStyle::default()
+        }
+        .format_value(&negative.raw);
+        assert_eq!(shown, "-€1,234.50");
     }
 
     #[test]
