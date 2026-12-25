@@ -291,6 +291,37 @@ fn test_cell_format_and_undo() {
 }
 
 #[test]
+fn test_typed_currency_keeps_the_format_of_its_first_entry() {
+    use loom_sheets_core::NumberFormat;
+    let state = make_test_state();
+    let cell = CellRef::parse("B3").unwrap();
+    commit_formula_edit(
+        &mut state.current.borrow_mut(),
+        &mut state.undo_stack.borrow_mut(),
+        &mut state.redo_stack.borrow_mut(),
+        cell,
+        "€20",
+    );
+    assert_eq!(
+        state.current.borrow().cell_style(cell).number_format,
+        NumberFormat::CurrencyEuro
+    );
+    // The cell now has a format, so a later typed symbol does not replace it.
+    commit_formula_edit(
+        &mut state.current.borrow_mut(),
+        &mut state.undo_stack.borrow_mut(),
+        &mut state.redo_stack.borrow_mut(),
+        cell,
+        "$20",
+    );
+    assert_eq!(
+        state.current.borrow().cell_style(cell).number_format,
+        NumberFormat::CurrencyEuro
+    );
+    assert_eq!(state.current.borrow().raw(cell), Some("20"));
+}
+
+#[test]
 fn test_chart_spec_normalization_pipeline() {
     let spec = ChartSpec {
         kind: ChartKind::Bar,
