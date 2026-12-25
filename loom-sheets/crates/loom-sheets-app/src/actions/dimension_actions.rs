@@ -22,6 +22,7 @@ const ROW_MAX: f32 = 160.0;
 const COLUMN_MIN: f32 = 32.0;
 const COLUMN_MAX: f32 = 400.0;
 
+mod formulas;
 mod metadata;
 
 pub(super) fn register(app: &SheetsApp, state: &Rc<GuiState>, menu_service: &Arc<NativeMenuBar>) {
@@ -489,6 +490,11 @@ pub(crate) fn delete_row(sheet: &Sheet, target_row: u32) -> Option<Sheet> {
             );
         }
     }
+    formulas::rewrite(
+        &mut new_sheet,
+        loom_sheets_core::ref_delete::DeletedLine::Row(target_row),
+        &sheet.name,
+    );
     new_sheet.pivots = sheet
         .pivots
         .iter()
@@ -646,6 +652,11 @@ pub(crate) fn delete_col(sheet: &Sheet, target_col: u32) -> Option<Sheet> {
             );
         }
     }
+    formulas::rewrite(
+        &mut new_sheet,
+        loom_sheets_core::ref_delete::DeletedLine::Col(target_col),
+        &sheet.name,
+    );
     new_sheet.pivots = sheet
         .pivots
         .iter()
@@ -713,4 +724,16 @@ pub(crate) fn delete_col(sheet: &Sheet, target_col: u32) -> Option<Sheet> {
         .collect();
     metadata::carry(sheet, &mut new_sheet, metadata::Deleted::Col(target_col));
     Some(new_sheet)
+}
+
+/// Commit a row deletion made by [`delete_row`].
+pub(crate) fn commit_row_deletion(state: &GuiState, before: Sheet, after: Sheet, row: u32) {
+    let line = loom_sheets_core::ref_delete::DeletedLine::Row(row);
+    formulas::commit(state, before, after, line);
+}
+
+/// Commit a column deletion made by [`delete_col`].
+pub(crate) fn commit_column_deletion(state: &GuiState, before: Sheet, after: Sheet, col: u32) {
+    let line = loom_sheets_core::ref_delete::DeletedLine::Col(col);
+    formulas::commit(state, before, after, line);
 }

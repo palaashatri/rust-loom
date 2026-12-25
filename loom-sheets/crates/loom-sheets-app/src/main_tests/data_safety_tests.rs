@@ -193,3 +193,48 @@ fn a_recent_workbook_chosen_with_unsaved_changes_is_the_one_opened() {
     );
     let _ = std::fs::remove_file(path);
 }
+
+#[test]
+fn deleting_a_row_keeps_formulas_pointing_at_their_data() {
+    let mut sheet = Sheet::new("Data");
+    sheet.set_str("A3", "5");
+    sheet.set_str("B3", "=A3*2");
+    sheet.set_literal(at("C3"), "=A3");
+    let after = delete_row(&sheet, 0).expect("delete row 1");
+    assert_eq!(after.raw(at("B2")), Some("=A2*2"));
+    assert_eq!(
+        after.raw(at("C2")),
+        Some("=A3"),
+        "literal text is not a formula"
+    );
+    assert_eq!(
+        evaluate(&after).get(&at("B2")),
+        Some(&loom_sheets_core::Value::Number(10.0))
+    );
+}
+
+#[test]
+fn deleting_a_row_updates_formulas_on_other_sheets_and_undoes_as_one_step() {
+    set_platform();
+    let app = SheetsApp::new().expect("create SheetsApp");
+    let state = cross_sheet_state();
+    state.current.borrow_mut().set_str("A2", "7");
+    state.sheets.borrow_mut()[1].set_str("A3", "=Data!A2");
+    let menu_service = std::sync::Arc::new(NativeMenuBar::new());
+    register_sheet_actions(&app, &state, &menu_service);
+    register_history_actions(&app, &state, &menu_service);
+    apply_sheet(&app, &state);
+    app.set_selected_cell("A1".into());
+
+    app.invoke_delete_row();
+    assert_eq!(
+        state.sheets.borrow()[1].raw(at("A3")),
+        Some("=Data!A1"),
+        "the other sheet follows the moved cell"
+    );
+    assert_eq!(state.current.borrow().raw(at("A1")), Some("7"));
+
+    app.invoke_undo();
+    assert_eq!(state.sheets.borrow()[1].raw(at("A3")), Some("=Data!A2"));
+    assert_eq!(state.current.borrow().raw(at("A2")), Some("7"));
+}

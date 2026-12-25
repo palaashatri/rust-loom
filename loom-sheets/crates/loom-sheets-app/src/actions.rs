@@ -1020,15 +1020,7 @@ pub(crate) fn register_sheet_actions(
                 if let Some(cell) = CellRef::parse(cell_str.as_str()) {
                     let before = state.current.borrow().clone();
                     if let Some(new_sheet) = delete_row(&before, cell.row) {
-                        commit_transaction(
-                            &mut state.current.borrow_mut(),
-                            &mut state.undo_stack.borrow_mut(),
-                            &mut state.redo_stack.borrow_mut(),
-                            SheetTransaction::Snapshot {
-                                before: Box::new(before),
-                                after: Box::new(new_sheet),
-                            },
-                        );
+                        commit_row_deletion(&state, before, new_sheet, cell.row);
                         let dims = state.current.borrow().dimensions();
                         let target_row = cell.row.min(dims.rows.saturating_sub(1));
                         select_cell(&app, &state, target_row as i32, cell.col as i32);
@@ -1060,15 +1052,7 @@ pub(crate) fn register_sheet_actions(
                     let before = state.current.borrow().clone();
                     if let Some(new_sheet) = delete_col(&before, cell.col) {
                         let col_letter = cell.to_a1().trim_end_matches('1').to_string();
-                        commit_transaction(
-                            &mut state.current.borrow_mut(),
-                            &mut state.undo_stack.borrow_mut(),
-                            &mut state.redo_stack.borrow_mut(),
-                            SheetTransaction::Snapshot {
-                                before: Box::new(before),
-                                after: Box::new(new_sheet),
-                            },
-                        );
+                        commit_column_deletion(&state, before, new_sheet, cell.col);
                         let dims = state.current.borrow().dimensions();
                         let target_col = cell.col.min(dims.cols.saturating_sub(1));
                         select_cell(&app, &state, cell.row as i32, target_col as i32);
@@ -1354,6 +1338,7 @@ pub(crate) fn select_all_range(sheet: &Sheet) -> GridSelection {
     GridSelection::new(start, end)
 }
 
+use dimension_actions::{commit_column_deletion, commit_row_deletion};
 pub(crate) use dimension_actions::{delete_col, delete_row};
 
 /// Last row below the header that Sort may move. Formula cells keep absolute row

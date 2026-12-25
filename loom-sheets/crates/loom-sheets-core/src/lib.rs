@@ -46,6 +46,7 @@ pub mod pdf_export;
 pub mod persistence;
 pub mod pivot_builder;
 pub mod pivots;
+pub mod ref_delete;
 pub mod refs;
 pub mod row_order;
 pub mod sheet_tables;
