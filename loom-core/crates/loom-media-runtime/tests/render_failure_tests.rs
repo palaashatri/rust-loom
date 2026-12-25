@@ -1,3 +1,6 @@
+// These tests drive a POSIX shell script in place of FFmpeg.
+#![cfg(unix)]
+
 use loom_media_runtime::{CompiledRender, GpuBackend, MediaRuntimeError};
 
 fn failing_render(script: &str) -> CompiledRender {
@@ -13,7 +16,6 @@ fn failing_render(script: &str) -> CompiledRender {
     }
 }
 
-#[cfg(unix)]
 #[test]
 fn a_failed_render_reports_the_encoder_diagnostic_not_only_its_status() {
     let render = failing_render("echo 'Invalid data found when processing input' >&2; exit 3");
@@ -27,7 +29,6 @@ fn a_failed_render_reports_the_encoder_diagnostic_not_only_its_status() {
     );
 }
 
-#[cfg(unix)]
 #[test]
 fn only_a_bounded_tail_of_diagnostics_is_kept() {
     let render =
