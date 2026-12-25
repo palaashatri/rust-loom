@@ -70,7 +70,7 @@ pub(crate) fn create_template_workbook(
     menu_service: &Arc<NativeMenuBar>,
     idx: i32,
 ) {
-    let idx = idx.clamp(0, 10);
+    let idx = idx.clamp(0, crate::template_catalog::LAST_TEMPLATE_ID);
     let mut recents: Vec<i32> = app
         .get_template_recents()
         .iter()
