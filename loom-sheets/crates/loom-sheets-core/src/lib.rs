@@ -1637,14 +1637,10 @@ impl Sheet {
             .map(|e| (e.min_col, e.min_row, e.max_col, e.max_row))
     }
 
-    /// Return the sparse worksheet's addressable dimensions.
-    ///
-    /// A sheet with no content still exposes one editable cell (`A1`).  The
-    /// dimensions are based on the furthest cell that is present, rather than
-    /// on a fixed UI grid, so a sparse value such as `AZ1000` projects a
-    /// 1,000-row by 52-column workbook without allocating the intervening
-    /// cells.
-    pub fn dimensions(&self) -> SheetDimensions {
+    /// Extent of populated content: cell values and placed objects. Sort,
+    /// pivot and chart work bound themselves to this, so empty layout
+    /// (merges and tables) that navigation can reach never adds rows to them.
+    pub fn populated_dimensions(&self) -> SheetDimensions {
         let (mut rows, mut cols) = self
             .used_range()
             .map(|(_, _, max_col, max_row)| (max_row.saturating_add(1), max_col.saturating_add(1)))
@@ -1653,6 +1649,19 @@ impl Sheet {
             rows = rows.max(object.anchor.row.saturating_add(1));
             cols = cols.max(object.anchor.col.saturating_add(1));
         }
+        SheetDimensions::new(rows, cols)
+    }
+
+    /// Return the sparse worksheet's addressable dimensions.
+    ///
+    /// A sheet with no content still exposes one editable cell (`A1`).  The
+    /// dimensions are based on the furthest cell that is present, rather than
+    /// on a fixed UI grid, so a sparse value such as `AZ1000` projects a
+    /// 1,000-row by 52-column workbook without allocating the intervening
+    /// cells.
+    pub fn dimensions(&self) -> SheetDimensions {
+        let populated = self.populated_dimensions();
+        let (mut rows, mut cols) = (populated.rows, populated.cols);
         for range in &self.merged_ranges {
             rows = rows.max(range.start.row.max(range.end.row).saturating_add(1));
             cols = cols.max(range.start.col.max(range.end.col).saturating_add(1));

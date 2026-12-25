@@ -88,7 +88,7 @@ pub(crate) fn label_value_columns(app: &SheetsApp, sheet: &Sheet) -> (u32, u32) 
     let range = sel.range();
     let min_col = range.start.col.min(range.end.col);
     let max_col = range.start.col.max(range.end.col);
-    let dims = sheet.dimensions();
+    let dims = sheet.populated_dimensions();
     if max_col > min_col && max_col < dims.cols {
         (min_col, min_col + 1)
     } else {
@@ -133,7 +133,7 @@ pub(crate) fn plan_pivot_sheet(
 ) -> Result<(Sheet, usize), String> {
     use loom_sheets_core::refs::quote_sheet_name;
 
-    let dims = sheet.dimensions();
+    let dims = sheet.populated_dimensions();
     if dims.rows < 2 {
         return Err("Pivot needs at least one data row below the header".to_string());
     }
@@ -221,7 +221,7 @@ pub(crate) fn plan_chart(sheet: &Sheet, cat_col: u32, val_col: u32) -> Result<Sh
         cat_col,
         val_col,
         1,
-        sheet.dimensions().rows.saturating_sub(1),
+        sheet.populated_dimensions().rows.saturating_sub(1),
     )
 }
 
@@ -303,7 +303,7 @@ pub(crate) fn chart_points_with_values(
     vals: &std::collections::HashMap<CellRef, loom_sheets_core::Value>,
     chart: &SheetChart,
 ) -> Vec<(String, f64, String)> {
-    let dims = sheet.dimensions();
+    let dims = sheet.populated_dimensions();
     let mut out = Vec::new();
     for row in chart.start_row
         ..=chart
@@ -332,7 +332,7 @@ pub(crate) fn stacked_chart_points_with_values(
     chart: &SheetChart,
     extra_col: u32,
 ) -> Vec<(String, f64, String, f64)> {
-    let dims = sheet.dimensions();
+    let dims = sheet.populated_dimensions();
     let mut out = Vec::new();
     for row in chart.start_row
         ..=chart

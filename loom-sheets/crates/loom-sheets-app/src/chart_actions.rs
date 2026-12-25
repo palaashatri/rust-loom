@@ -224,7 +224,7 @@ pub(crate) fn sync_chart_to_app(app: &SheetsApp, sheet: &Sheet) {
     app.set_chart_exists(true);
     let end_row = chart
         .end_row
-        .unwrap_or(sheet.dimensions().rows.saturating_sub(1));
+        .unwrap_or(sheet.populated_dimensions().rows.saturating_sub(1));
     let source = CellRange::new(
         CellRef {
             row: chart.start_row.saturating_sub(1),
@@ -645,7 +645,7 @@ pub(crate) fn copy_active_chart_to_clipboard(app: &SheetsApp, state: &GuiState) 
 
     let end_row = chart
         .end_row
-        .unwrap_or(sheet.dimensions().rows.saturating_sub(1));
+        .unwrap_or(sheet.populated_dimensions().rows.saturating_sub(1));
     let source_range = CellRange::new(
         CellRef {
             row: chart.start_row.saturating_sub(1),

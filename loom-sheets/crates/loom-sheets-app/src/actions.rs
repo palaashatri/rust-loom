@@ -1361,7 +1361,7 @@ pub(crate) use dimension_actions::{delete_col, delete_row};
 /// `#REF!` and wrong totals. Sort stops above the first row containing a formula
 /// and leaves that row and everything below it where it is.
 pub(crate) fn sortable_last_row(sheet: &Sheet) -> u32 {
-    let last_used = sheet.dimensions().rows.saturating_sub(1);
+    let last_used = sheet.populated_dimensions().rows.saturating_sub(1);
     let first_formula_row = sheet.first_cross_row_formula_row(1);
     match first_formula_row {
         Some(row) => row.saturating_sub(1).min(last_used),
@@ -1372,7 +1372,7 @@ pub(crate) fn sortable_last_row(sheet: &Sheet) -> u32 {
 /// Status line for a finished (or impossible) sort. `sorted` is the first row
 /// the sort moved, as [`sort_table_with_keys`] reports it.
 pub(crate) fn sort_status(sheet: &Sheet, sorted: Option<u32>, direction: &str) -> String {
-    let last_used = sheet.dimensions().rows.saturating_sub(1);
+    let last_used = sheet.populated_dimensions().rows.saturating_sub(1);
     let last_row = sortable_last_row(sheet);
     let Some(first_row) = sorted else {
         return "Nothing to sort: a sort needs at least two rows of data above any formulas"
@@ -1432,7 +1432,7 @@ pub(crate) fn sort_table_with_keys(
     if last_row <= first_row {
         return None;
     }
-    let dims = sheet.dimensions();
+    let dims = sheet.populated_dimensions();
     let range = CellRange::new(
         CellRef {
             row: first_row,

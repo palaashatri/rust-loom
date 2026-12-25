@@ -88,3 +88,57 @@ fn a_copied_chart_uses_the_custom_series_name() {
         "Amount"
     );
 }
+
+/// Data in A1:B3 plus an empty merge far below it. Navigation may reach the
+/// merge, but sort, pivot and chart work must stop at the populated rows.
+fn sheet_with_distant_empty_merge() -> Sheet {
+    let mut sheet = Sheet::new("Data");
+    sheet.set_str("A1", "Category");
+    sheet.set_str("B1", "Value");
+    sheet.set_str("A2", "x");
+    sheet.set_str("B2", "10");
+    sheet.set_str("A3", "y");
+    sheet.set_str("B3", "20");
+    sheet
+        .merged_ranges
+        .push(loom_sheets_core::CellRange::new(at("D10"), at("E10")));
+    sheet
+}
+
+#[test]
+fn sort_bounds_stop_at_populated_rows_not_empty_merges() {
+    let sheet = sheet_with_distant_empty_merge();
+    assert_eq!(sheet.dimensions().rows, 10);
+    assert_eq!(crate::actions::sortable_last_row(&sheet), 2);
+}
+
+#[test]
+fn pivot_ranges_stop_at_populated_rows_not_empty_merges() {
+    let mut sheet = Sheet::new("Data");
+    sheet.set_str("A1", "Category");
+    sheet.set_str("B1", "Value");
+    sheet.set_str("B2", "10");
+    sheet
+        .merged_ranges
+        .push(loom_sheets_core::CellRange::new(at("D5"), at("E5")));
+    let (pivot, _) =
+        crate::analysis::plan_pivot_sheet(&sheet, 0, 1, loom_sheets_core::PivotAggregation::Count)
+            .expect("pivot plans from the populated rows");
+    let formulas: Vec<String> = (0..8)
+        .flat_map(|row| (0..4).map(move |col| CellRef { row, col }))
+        .filter_map(|cell| pivot.raw(cell).map(str::to_string))
+        .filter(|raw| raw.starts_with('='))
+        .collect();
+    assert!(!formulas.is_empty(), "pivot wrote no formulas");
+    assert!(
+        formulas.iter().all(|raw| !raw.contains("$A$5")),
+        "formulas reach the empty merge: {formulas:?}"
+    );
+}
+
+#[test]
+fn chart_end_row_stops_at_populated_rows_not_empty_merges() {
+    let sheet = sheet_with_distant_empty_merge();
+    let chart = crate::analysis::plan_chart(&sheet, 0, 1).expect("chart plans");
+    assert_eq!(chart.end_row, Some(2));
+}
