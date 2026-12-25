@@ -372,10 +372,13 @@ fn a_deletion_too_large_for_the_history_budget_is_refused_before_it_changes_anyt
         after: Box::new(before_current),
     };
     assert!(
-        !crate::fits_history_budget(&entry, 0),
+        !crate::deletion_history::fits_history_budget(&entry, 0),
         "a zero budget admits no entry"
     );
-    assert!(crate::fits_history_budget(&entry, crate::MAX_HISTORY_BYTES));
+    assert!(crate::deletion_history::fits_history_budget(
+        &entry,
+        crate::MAX_HISTORY_BYTES
+    ));
     app.invoke_delete_row();
     assert_eq!(
         state.undo_stack.borrow().len(),

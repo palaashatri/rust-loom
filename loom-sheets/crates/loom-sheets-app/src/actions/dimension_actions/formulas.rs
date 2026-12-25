@@ -2,10 +2,8 @@
 use loom_sheets_core::ref_delete::{delete_in_formula, DeletedLine};
 use loom_sheets_core::Sheet;
 
-use crate::{
-    fits_history_budget, push_history, sync_current_to_tabs, CellChange, DeletionEdit, GuiState,
-    OtherTabEdit, SheetTransaction, MAX_HISTORY_BYTES,
-};
+use crate::deletion_history::{fits_history_budget, CellChange, DeletionEdit, OtherTabEdit};
+use crate::{push_history, sync_current_to_tabs, GuiState, SheetTransaction, MAX_HISTORY_BYTES};
 
 /// Rewrite every formula on `sheet` for a line deleted from sheet `edited`.
 /// Returns the cells that changed, with their content before and after.
