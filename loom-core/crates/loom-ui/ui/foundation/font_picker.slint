@@ -121,8 +121,8 @@ export component LoomFontPicker inherits Rectangle {
                 // resolved from highlighted-index (headings count as
                 // lines). Accept a consistent tracked line, sync the
                 // index from a valid tracked line, else fall back to
-                // the first selectable row (bounded prefix scan; the
-                // match row handles valid fonts at any depth).
+                // the first selectable row (the match row handles valid
+                // fonts at any depth).
                 let line: int = root.highlighted-line;
                 if (line >= 0 && line < root.lines.length && !root.lines[line].heading
                     && root.lines[line].index == root.highlighted-index) {
@@ -130,10 +130,8 @@ export component LoomFontPicker inherits Rectangle {
                 } else if (line >= 0 && line < root.lines.length && !root.lines[line].heading) {
                     root.highlighted-index = root.lines[line].index;
                 } else {
-                    let fallback-line: int = root.lines.length > 0 && !root.lines[0].heading ? 0
-                        : root.lines.length > 1 && !root.lines[1].heading ? 1
-                        : root.lines.length > 2 && !root.lines[2].heading ? 2
-                        : root.lines.length > 3 && !root.lines[3].heading ? 3 : -1;
+                    // The first selectable line: line 0, or the nearest one after a leading heading.
+                    let fallback-line: int = root.lines[0].heading ? root.lines[0].next-line : 0;
                     if (fallback-line >= 0) {
                         root.highlighted-index = root.lines[fallback-line].index;
                         root.highlighted-line = fallback-line;

@@ -25,6 +25,10 @@ import { LoomSearchField } from "controls.slint";
 /// shows; `tag` is an optional trailing note ("In use", "Not installed", …)
 /// drawn in the warning colour when `tag-alert` is set; `family` is the face
 /// the label is previewed in (empty keeps the chrome face).
+///
+/// `next-line` and `prev-line` are the nearest non-heading line after and
+/// before this line (-1 when there is none). The host computes them from
+/// `heading`, so keyboard movement crosses any run of headings in one step.
 export struct LoomFontLine {
     index: int,
     value: string,
@@ -33,6 +37,8 @@ export struct LoomFontLine {
     tag-alert: bool,
     family: string,
     heading: bool,
+    next-line: int,
+    prev-line: int,
 }
 
 /// The open list body: search field, virtualized rows and an optional
@@ -154,9 +160,9 @@ export component LoomFontList inherits Rectangle {
 
     // Rich-mode movement walks lines from `highlighted-line` (maintained by
     // every internal path that changes the highlight; hosts that set only
-    // `highlighted-index` get the index as an approximate line). Section
-    // headings are isolated single lines, so one nudge past a landed heading
-    // skips it; page moves count lines, plus that same nudge.
+    // `highlighted-index` get the index as an approximate line). A heading
+    // landed on is replaced by the nearest selectable line in the move
+    // direction (`next-line`/`prev-line`), however many headings are in a row.
     public function move-highlight(delta: int) {
         if (root.external-control) {
             root.move-requested(delta);
@@ -173,17 +179,14 @@ export component LoomFontList inherits Rectangle {
                 ? root.highlighted-line
                 : clamp(root.highlighted-index, 0, root.lines.length - 1);
             let target: int = clamp(cur-line + delta, 0, root.lines.length - 1);
-            if (root.lines[target].heading) {
-                let adjusted: int = clamp(target + dir, 0, root.lines.length - 1);
-                if (adjusted == target || root.lines[adjusted].heading) {
-                    return;
-                }
-                root.highlighted-index = root.lines[adjusted].index;
-                root.highlighted-line = adjusted;
-            } else {
-                root.highlighted-index = root.lines[target].index;
-                root.highlighted-line = target;
+            let landed: int = root.lines[target].heading
+                ? (dir > 0 ? root.lines[target].next-line : root.lines[target].prev-line)
+                : target;
+            if (landed < 0) {
+                return;
             }
+            root.highlighted-index = root.lines[landed].index;
+            root.highlighted-line = landed;
             root.reveal();
             return;
         }
