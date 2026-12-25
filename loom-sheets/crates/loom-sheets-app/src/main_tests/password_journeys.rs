@@ -1,0 +1,220 @@
+//! Password journeys for Sheets (#150): opening a protected XLSX, setting and
+//! removing a workbook password, and what the recovery store holds meanwhile.
+
+use super::*;
+use crate::password_prompt;
+use crate::{open_operations, PasswordState};
+use loom_desktop::NativeMenuBar;
+use loom_sheets_core::xlsx::export_protected_xlsx;
+use std::time::{Duration, Instant};
+
+fn scratch(name: &str) -> PathBuf {
+    let dir =
+        std::env::temp_dir().join(format!("loom-sheets-journey-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("scratch directory");
+    dir
+}
+
+fn encrypted_xlsx(name: &str, password: &str) -> PathBuf {
+    let mut sheet = Sheet::new("Secret");
+    sheet.set_str("A1", "classified");
+    let (bytes, _) = export_protected_xlsx(&[sheet], password).expect("seal workbook");
+    let path = scratch(name).join("budget.xlsx");
+    std::fs::write(&path, bytes).expect("write protected workbook");
+    path
+}
+
+/// Whether any recovery file holds `needle`, raw, as the journal's decimal
+/// byte list, or inside a package it contains.
+fn recovery_holds(directory: &std::path::Path, needle: &str) -> bool {
+    let decimal = needle
+        .bytes()
+        .map(|b| b.to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    let contains = |haystack: &[u8], text: &str| {
+        haystack
+            .windows(text.len())
+            .any(|window| window == text.as_bytes())
+    };
+    let versioned = directory.with_file_name(format!(
+        "{}.sheets-recovery-v1",
+        directory
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default()
+    ));
+    let mut files = Vec::new();
+    for root in [directory.to_path_buf(), versioned] {
+        collect_files(&root, &mut files);
+    }
+    files.iter().any(|file| {
+        std::fs::read(file).is_ok_and(|bytes| {
+            contains(&bytes, needle)
+                || contains(&bytes, &decimal)
+                || loom_package::PackageArchive::from_bytes(&bytes).is_ok_and(|archive| {
+                    archive
+                        .paths()
+                        .into_iter()
+                        .filter_map(|p| archive.get(p))
+                        .any(|entry| contains(entry, needle) || contains(entry, &decimal))
+                })
+        })
+    })
+}
+
+fn collect_files(path: &std::path::Path, found: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(path) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_files(&path, found);
+        } else {
+            found.push(path);
+        }
+    }
+}
+
+/// Process completions until `done` holds, failing after a few seconds.
+fn wait_until(app: &SheetsApp, state: &Rc<GuiState>, mut done: impl FnMut() -> bool) {
+    let menu = Arc::new(NativeMenuBar::new());
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !done() {
+        open_operations::process_completions(app, state, &menu);
+        assert!(Instant::now() < deadline, "password journey did not settle");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Flush the worker so everything queued so far is on disk.
+fn settle(state: &Rc<GuiState>) {
+    record_workbook_snapshot(state).expect("queue workbook snapshot");
+    let revision = state.last_queued_worker_revision.get();
+    let worker = state.workbook_worker.borrow();
+    worker
+        .as_ref()
+        .expect("worker")
+        .wait_for_result(revision)
+        .expect("snapshot result");
+}
+
+#[test]
+fn an_encrypted_xlsx_prompts_and_a_wrong_password_keeps_the_open_workbook() {
+    set_platform();
+    let app = SheetsApp::new().expect("create SheetsApp");
+    let state = cross_sheet_state();
+    // A clean workbook opens without the Save/Discard question, so the test
+    // reaches the password outcome itself.
+    state.mark_saved();
+    let recovery = attach_test_worker(&app, &state, "password-wrong");
+    password_prompt::wire(&app, &state);
+    let path = encrypted_xlsx("wrong", "right one");
+
+    open_operations::open_workbook_at_path(&app, &state, path, None);
+    let dialog = app.global::<PasswordState>();
+    assert!(dialog.get_open() && !dialog.get_setting());
+    assert_eq!(state.current.borrow().name, "Data");
+
+    dialog.invoke_submit("wrong one".into(), "".into());
+    wait_until(&app, &state, || {
+        dialog.get_open() && !dialog.get_error().is_empty()
+    });
+    assert_eq!(
+        state.current.borrow().name,
+        "Data",
+        "a wrong password keeps the workbook"
+    );
+    assert!(!password_prompt::is_protected_now());
+
+    // The formula bar shows the selected cell after each completion; mirror it
+    // so the fixture is not mistaken for a formula draft.
+    app.set_formula_edit_buffer(app.get_selection_formula());
+    dialog.invoke_submit("right one".into(), "".into());
+    wait_until(&app, &state, || state.current.borrow().name == "Secret");
+    assert!(!dialog.get_open());
+    assert!(password_prompt::is_protected_now());
+    state.current.borrow_mut().set_str("A2", "edited secret");
+    settle(&state);
+    assert!(
+        !recovery_holds(&recovery, "classified"),
+        "protected contents reached recovery"
+    );
+    assert!(
+        !recovery_holds(&recovery, "edited secret"),
+        "an edit to a protected workbook reached recovery"
+    );
+}
+
+#[test]
+fn setting_a_password_turns_recovery_off_and_removing_it_turns_recovery_back_on() {
+    set_platform();
+    let app = SheetsApp::new().expect("create SheetsApp");
+    let state = cross_sheet_state();
+    let recovery = attach_test_worker(&app, &state, "password-set");
+    password_prompt::wire(&app, &state);
+    let dialog = app.global::<PasswordState>();
+
+    state.current.borrow_mut().set_str("A1", "plain value");
+    settle(&state);
+    assert!(
+        recovery_holds(&recovery, "plain value"),
+        "control: unprotected work is recovered"
+    );
+
+    dialog.invoke_begin_set();
+    assert!(dialog.get_open() && dialog.get_setting());
+    dialog.invoke_submit("pass one".into(), "pass two".into());
+    assert!(dialog.get_open(), "a mismatch keeps the dialog open");
+    dialog.invoke_submit("pass one".into(), "pass one".into());
+    assert!(!dialog.get_open() && password_prompt::is_protected_now());
+    settle(&state);
+    assert!(
+        !recovery_holds(&recovery, "plain value"),
+        "setting a password must drop the draft"
+    );
+
+    state
+        .current
+        .borrow_mut()
+        .set_str("A2", "typed while protected");
+    settle(&state);
+    assert!(!recovery_holds(&recovery, "typed while protected"));
+
+    dialog.invoke_begin_set();
+    dialog.invoke_remove();
+    assert!(!password_prompt::is_protected_now());
+    settle(&state);
+    assert!(
+        recovery_holds(&recovery, "typed while protected"),
+        "removing the password restarts recovery"
+    );
+}
+
+#[test]
+fn an_open_password_prompt_refuses_another_open() {
+    set_platform();
+    let app = SheetsApp::new().expect("create SheetsApp");
+    let state = cross_sheet_state();
+    attach_test_worker(&app, &state, "password-busy");
+    password_prompt::wire(&app, &state);
+    let dialog = app.global::<PasswordState>();
+    dialog.invoke_begin_set();
+    let plain = scratch("busy").join("other.xlsx");
+    let mut other = Sheet::new("Other");
+    other.set_str("A1", "other");
+    std::fs::write(
+        &plain,
+        loom_sheets_core::export_xlsx_sheets(&[other]).expect("xlsx"),
+    )
+    .expect("write plain workbook");
+
+    open_operations::open_workbook_at_path(&app, &state, plain, None);
+    assert!(
+        dialog.get_open() && dialog.get_setting(),
+        "the prompt stays open"
+    );
+    assert_eq!(state.current.borrow().name, "Data");
+}

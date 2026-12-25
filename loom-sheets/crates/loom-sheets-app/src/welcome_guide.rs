@@ -136,6 +136,7 @@ fn load_practice_sheet(app: &SheetsApp, state: &GuiState, menu_service: &Arc<Nat
     crate::object_actions::cancel_active_gesture(app, state);
     state.open_operations.borrow_mut().document_replaced();
     let sheet = crate::starter_workbook();
+    crate::password_prompt::unprotect(state);
     state.install_workbook(vec![sheet], 0);
     *state.save_path.borrow_mut() = None;
     *state.import_stem.borrow_mut() = None;

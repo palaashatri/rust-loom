@@ -485,6 +485,12 @@ pub(crate) fn load_workbook_with_report(path: &Path) -> Result<LoadedWorkbook, S
         });
     }
     if extension == "xlsx" || extension == "xlsm" {
+        if loom_package::protect::is_encrypted(&bytes) {
+            return Err(format!(
+                "{} is password-protected; open it with File > Open to enter its password",
+                path.display()
+            ));
+        }
         let imported = import_xlsx_sheets(&bytes)?;
         if imported.sheets.is_empty() {
             return Err("xlsx workbook has no worksheets".to_string());

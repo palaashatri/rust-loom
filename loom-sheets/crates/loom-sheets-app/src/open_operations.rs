@@ -154,7 +154,6 @@ impl OpenCompletionQueue {
         })
     }
 
-    #[cfg(test)]
     fn start_load_with<F>(
         &self,
         operation: OpenOperation,
@@ -322,7 +321,6 @@ impl OpenOperations {
         Ok(operation)
     }
 
-    #[cfg(test)]
     pub(crate) fn start_picker_load_with<F>(
         &mut self,
         path: PathBuf,
@@ -481,7 +479,8 @@ pub(super) fn replace_opened_workbook(
     path: PathBuf,
     sheets: Vec<Sheet>,
     active: usize,
-) {
+) -> Result<(), String> {
+    crate::password_prompt::prepare_replacement(state, &path)?;
     crate::object_actions::cancel_active_gesture(app, state);
     state.advance_object_context();
     state.open_operations.borrow_mut().document_replaced();
@@ -508,6 +507,7 @@ pub(super) fn replace_opened_workbook(
     sync_sheet_tabs(app, state);
     state.set_startup_baseline(!native);
     sync_window_title(app, state);
+    Ok(())
 }
 
 pub(super) fn begin_new_workbook(
@@ -521,6 +521,7 @@ pub(super) fn begin_new_workbook(
     crate::object_actions::cancel_active_gesture(app, state);
     state.advance_object_context();
     state.open_operations.borrow_mut().document_replaced();
+    crate::password_prompt::unprotect(state);
     app.global::<crate::FormViewState>().set_open(false);
     let sheet = blank_sheet();
     *state.current.borrow_mut() = sheet.clone();
@@ -607,6 +608,14 @@ pub(crate) fn open_workbook_at_path(
     if crate::close_operations::reject_admission(app, state) {
         return;
     }
+    if crate::password_prompt::is_busy() {
+        app.set_status_left("Finish the password prompt first".into());
+        return;
+    }
+    if crate::password_prompt::is_protected_file(&path) {
+        crate::password_prompt::ask_to_open(app, path, authorized_dirty_revision);
+        return;
+    }
     let open_text = format!("Opening {}…", path.display());
     let result = state
         .open_operations
@@ -670,6 +679,11 @@ fn handle_completion(
         startup_options,
     } = completion;
     if reload_candidate_after_save_if_needed(app, state, path.clone(), operation, startup_options) {
+        return;
+    }
+    if crate::password_prompt::load_finished(app, &path, result.as_ref().err().map(String::as_str))
+    {
+        state.open_operations.borrow_mut().cancel(operation);
         return;
     }
     let loaded = match result {

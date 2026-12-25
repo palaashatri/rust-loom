@@ -1,0 +1,47 @@
+//! Opening a password-protected XLSX (#150): a wrong password loads nothing,
+//! and a plain-load of an encrypted file names the password instead of failing
+//! with a parser error.
+
+use super::*;
+use loom_sheets_core::xlsx::export_protected_xlsx;
+use loom_sheets_core::Sheet;
+
+fn protected_file(name: &str, password: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "loom-sheets-password-{name}-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).expect("scratch directory");
+    let path = dir.join("budget.xlsx");
+    let mut sheet = Sheet::new("Secret");
+    sheet.set_str("A1", "classified");
+    let (bytes, _) = export_protected_xlsx(&[sheet], password).expect("seal workbook");
+    std::fs::write(&path, bytes).expect("write protected workbook");
+    path
+}
+
+#[test]
+fn a_wrong_password_loads_nothing_and_the_right_one_loads_every_sheet() {
+    let path = protected_file("open", "right one");
+    let error = load_protected(&path, "wrong one")
+        .err()
+        .expect("wrong password refused");
+    assert_eq!(error, WRONG_PASSWORD);
+
+    let loaded = load_protected(&path, "right one").expect("right password opens");
+    assert_eq!(loaded.workbook.sheets.len(), 1);
+    assert_eq!(loaded.workbook.sheets[0].name, "Secret");
+    assert_eq!(
+        loaded.workbook.sheets[0].raw(loom_sheets_core::CellRef::parse("A1").unwrap()),
+        Some("classified")
+    );
+}
+
+#[test]
+fn a_plain_load_of_a_protected_file_asks_for_its_password() {
+    let path = protected_file("plain", "right one");
+    let error = crate::workbook_io::load_workbook_with_report(&path)
+        .err()
+        .expect("plain load refused");
+    assert!(error.contains("password-protected"), "{error}");
+}

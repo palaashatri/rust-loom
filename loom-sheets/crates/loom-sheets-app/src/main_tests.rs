@@ -43,6 +43,8 @@ mod object_accessibility_tests;
 mod text_field_accessibility_tests;
 
 mod local_menu_tests;
+#[path = "main_tests/password_journeys.rs"]
+mod password_journeys;
 
 #[path = "main_tests/app_startup_tests.rs"]
 mod app_startup_tests;

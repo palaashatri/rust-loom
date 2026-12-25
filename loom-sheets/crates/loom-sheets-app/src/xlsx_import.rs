@@ -108,13 +108,17 @@ pub(super) fn handle_loaded_workbook(
     }
     let imported = !is_native_workbook(&path);
     let tabs = loaded.workbook.sheets.len();
-    super::open_operations::replace_opened_workbook(
+    if let Err(error) = super::open_operations::replace_opened_workbook(
         app,
         state,
         path.clone(),
         loaded.workbook.sheets,
         loaded.workbook.active,
-    );
+    ) {
+        state.open_operations.borrow_mut().cancel(operation);
+        app.set_status_left(SharedString::from(format!("Open failed: {error}")));
+        return;
+    }
     sync_menu_state(menu_service, app, state);
     app.set_status_left(SharedString::from(if imported {
         format!(
@@ -185,13 +189,19 @@ pub(super) fn continue_pending_xlsx_import(
         .map(|warning| warning.label())
         .collect::<Vec<_>>()
         .join(", ");
-    super::open_operations::replace_opened_workbook(
+    if let Err(error) = super::open_operations::replace_opened_workbook(
         app,
         state,
         pending.path.clone(),
         pending.workbook.sheets,
         pending.workbook.active,
-    );
+    ) {
+        if let Some(operation) = pending.operation {
+            state.open_operations.borrow_mut().cancel(operation);
+        }
+        app.set_status_left(SharedString::from(format!("Open failed: {error}")));
+        return;
+    }
     sync_menu_state(menu_service, app, state);
     if let Some(options) = pending.startup_options {
         super::open_operations::apply_startup_projection(app, state, options);

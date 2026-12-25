@@ -50,6 +50,7 @@ mod grid_pointer;
 mod ink_actions;
 mod inspector_search;
 mod parity_actions;
+mod password_prompt;
 mod pivot_builder;
 mod rich_format_actions;
 mod sheet_tables;
@@ -2020,6 +2021,7 @@ fn run_gui_with_dialogs(args: &Args, dialogs: Rc<dyn FileDialogService>) -> Resu
     }
     close_operations::wire_save_changes_callbacks(&app, &state, &menu_service);
     wire_export_callbacks(&app, &state);
+    password_prompt::wire(&app, &state);
     close_operations::wire_window_close_handler(&app, &state);
     register_history_actions(&app, &state, &menu_service);
     {

@@ -13,7 +13,8 @@ pub(crate) fn dispatch_command(app: &SheetsApp, id: &str) -> bool {
     }
     // Keep every route that shares the canonical dispatcher behind the modal
     // decision. The global native menu does not obey the Slint overlay hitbox.
-    if app.get_xlsx_import_warning_open() {
+    // An open password prompt is the same kind of modal: nothing replaces it.
+    if app.get_xlsx_import_warning_open() || app.global::<crate::PasswordState>().get_open() {
         return false;
     }
     // Form view holds a record index into this sheet: a command that sorts,
@@ -61,6 +62,9 @@ pub(crate) fn dispatch_command(app: &SheetsApp, id: &str) -> bool {
         "sheets.retry-recovery" => app.invoke_retry_recovery(),
         "file.export_csv" | "sheets.export-csv" => app.invoke_export_csv(),
         "file.export_xlsx" | "sheets.export-xlsx" => app.invoke_export_xlsx(),
+        "file.set_password" | "sheets.set-password" => {
+            app.global::<crate::PasswordState>().invoke_begin_set();
+        }
         "file.export_pdf" | "sheets.export-pdf" => {
             app.global::<crate::SheetInspectorActions>()
                 .invoke_export_pdf();

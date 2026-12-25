@@ -80,6 +80,7 @@ pub(crate) fn create_template_workbook(
     recents.truncate(3);
     app.set_template_recents(Rc::new(VecModel::from(recents)).into());
     let sheet = crate::template_sheet(idx);
+    crate::password_prompt::unprotect(state);
     *state.current.borrow_mut() = sheet.clone();
     *state.sheets.borrow_mut() = vec![sheet];
     *state.active_sheet_index.borrow_mut() = 0;

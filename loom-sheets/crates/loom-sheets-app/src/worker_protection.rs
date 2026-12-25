@@ -17,10 +17,7 @@ pub(super) fn password(shared: &Shared) -> Option<String> {
 impl WorkbookWorker {
     /// Install (or clear) the password of the workbook the worker holds. Call
     /// after `discard_recovery` and before the replacement that installs the
-    /// workbook, so no plaintext checkpoint of it can be written. No production
-    /// caller exists yet: the open and set-password UI is not wired (see the
-    /// #150 handoff), so only tests install a password.
-    #[cfg(test)]
+    /// workbook, so no plaintext checkpoint of it can be written.
     pub(crate) fn set_protection(&self, password: Option<String>) {
         if let Ok(mut slot) = self.shared.protection.lock() {
             *slot = password;

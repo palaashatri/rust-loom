@@ -1,6 +1,6 @@
 import {TemplateChooserModal}from"template_chooser.slint";
 import {SheetModals}from"sheet_modals.slint";
-export {PivotBuilderState,PrintPreviewState,StartHubState,FormViewState,FormField}from"sheet_modals.slint";
+export {PivotBuilderState,PrintPreviewState,StartHubState,FormViewState,FormField,PasswordState}from"sheet_modals.slint";
 import {XlsxImportWarningDialog}from"xlsx_import_warning.slint";
 import {SaveChangesDialog}from"save_changes_dialog.slint";
 import {DataToolsOverlay,DataToolsState}from"data_tools.slint";
@@ -430,7 +430,6 @@ export component SheetsApp inherits Window {
                 minimize => { root.minimized = true; }
                 close => { root.window-close(); }
             }
-
             action-toolbar := SheetActionToolbar {
                 inspector-visible: root.inspector-visible;
                 inspector-preference: root.inspector-preference;
@@ -488,7 +487,6 @@ export component SheetsApp inherits Window {
                 horizontal-stretch: 1;
                 vertical-stretch: 1;
                 background: transparent;
-
                 HorizontalLayout {
                     height: parent.height;
                     spacing: 0px;
