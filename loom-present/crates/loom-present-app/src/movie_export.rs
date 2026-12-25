@@ -56,6 +56,7 @@ impl TempDir {
         let path =
             std::env::temp_dir().join(format!("loom-present-{tag}-{}-{stamp}", std::process::id()));
         // `create`, never reuse: stale frames must not be encoded.
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut builder = std::fs::DirBuilder::new();
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
