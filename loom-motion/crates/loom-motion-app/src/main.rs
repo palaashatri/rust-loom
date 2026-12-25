@@ -367,7 +367,9 @@ fn edit_transform_at_frame(
     if !local_time.is_finite() || local_time < 0.0 || local_time > layer_duration {
         return false;
     }
-    layer.add_keyframe(property, local_time, value);
+    // Sampling reads keys at the remapped time, so the edit is written there.
+    let source_time = layer.time_remap.source_time(local_time, layer_duration);
+    layer.add_keyframe(property, source_time, value);
     true
 }
 
