@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 use crate::list_text::{format_list_paragraphs, ListParagraph, ListStyle};
 use crate::pictures::ImageAsset;
+use crate::pptx_deck::{order_by_presentation, slide_background};
 use crate::pptx_layout::{
     inherited_alignment, layout_box_for, layout_placeholder_alignments,
     layout_placeholder_geometry, normalize_package_path, normalize_pptx_prefixes, placeholder_box,
@@ -74,11 +75,12 @@ pub fn import_pptx(pptx_bytes: &[u8]) -> Result<PresentationDocument, String> {
         );
     }
     slide_parts.sort_unstable_by_key(|(number, _)| *number);
+    order_by_presentation(&archive, &mut slide_parts);
 
     let title = archive
         .get("docProps/core.xml")
         .and_then(|bytes| std::str::from_utf8(bytes).ok())
-        .and_then(extract_core_title)
+        .and_then(|xml| extract_core_title(&normalize_pptx_prefixes(xml)))
         .unwrap_or_else(|| "Imported Presentation".to_string());
 
     let mut doc = PresentationDocument::new("imported-deck", title);
@@ -130,7 +132,7 @@ pub fn import_pptx(pptx_bytes: &[u8]) -> Result<PresentationDocument, String> {
         // Parse slide relationship part for images, layout and notes.
         let rels_path = format!("ppt/slides/_rels/slide{slide_num}.xml.rels");
         let typed_rels = if let Some(rels_data) = archive.get(&rels_path) {
-            parse_rels_typed(&String::from_utf8_lossy(rels_data))
+            parse_rels_typed(&String::from_utf8_lossy(rels_data), "ppt/slides")
         } else {
             BTreeMap::new()
         };
@@ -148,6 +150,10 @@ pub fn import_pptx(pptx_bytes: &[u8]) -> Result<PresentationDocument, String> {
         let layout_alignments =
             layout_placeholder_alignments(&archive, &typed_rels, &mut layout_alignment_cache);
 
+        if let Some(color) = slide_background(&slide_xml) {
+            slide.bg_color = color;
+        }
+
         // Extract shapes (title, subtitle, body text, rect, circle, stat card)
         let (shapes, emu_derived) =
             parse_slide_shapes(&slide_xml, &layout_geometry, &layout_alignments);
@@ -158,17 +164,15 @@ pub fn import_pptx(pptx_bytes: &[u8]) -> Result<PresentationDocument, String> {
         }
         slide.elements.extend(shapes);
 
-        // Extract tables (<p:graphicFrame> enclosing <a:tbl>)
         let tables = crate::tables::extract_pptx_slide_tables(&slide_xml);
         slide.elements.extend(tables);
 
-        // Extract charts (<p:graphicFrame> enclosing <c:chart>)
         let charts =
             crate::charts::extract_pptx_slide_charts_with_rels(&slide_xml, &rids, &archive);
         slide.elements.extend(charts);
 
         // Extract pictures (<p:pic>)
-        let pictures = parse_slide_pictures(&slide_xml, &rids, &archive, &mut doc.assets);
+        let pictures = parse_slide_pictures(&slide_xml, &rids, &archive, &mut doc);
         slide.elements.extend(pictures);
 
         doc.slides.push(slide);
@@ -216,20 +220,15 @@ pub fn inspect_pptx_unsupported(pptx_bytes: &[u8]) -> Result<Vec<String>, String
             && !chart_embeddings.contains(*path)
     });
 
+    if crate::pptx_media::has_unimported_media(&archive) {
+        warnings.push("Some embedded audio or video clips cannot be imported.".to_string());
+    }
+
     for path in archive.paths() {
         if (path.starts_with("ppt/diagrams/") || path.contains("diagram"))
             && !warnings.iter().any(|w: &String| w.contains("SmartArt"))
         {
             warnings.push("SmartArt diagrams are not supported and will be omitted.".to_string());
-        }
-        if path.starts_with("ppt/media/") {
-            let ext = path.rsplit('.').next().unwrap_or("").to_lowercase();
-            if ["mp4", "mov", "avi", "wmv", "mp3", "wav", "m4a", "wma"].contains(&ext.as_str())
-                && !warnings.iter().any(|w: &String| w.contains("media"))
-            {
-                warnings
-                    .push("Embedded audio and video media clips are not supported.".to_string());
-            }
         }
         if has_ole_object
             && !warnings.iter().any(|w: &String| w.contains("OLE"))
@@ -262,11 +261,12 @@ pub fn inspect_pptx_unsupported(pptx_bytes: &[u8]) -> Result<Vec<String>, String
 }
 
 pub(crate) fn extract_attr(tag_snippet: &str, attr_name: &str) -> Option<String> {
-    let needle = format!("{attr_name}=\"");
+    // The space stops `x` matching inside `cx`.
+    let needle = format!(" {attr_name}=\"");
     let pos = tag_snippet.find(&needle)?;
     let start = pos + needle.len();
     let end = tag_snippet[start..].find('"')?;
-    Some(tag_snippet[start..start + end].to_string())
+    Some(xml_unescape(&tag_snippet[start..start + end]))
 }
 
 fn emu_to_units(emu: i64) -> f32 {
@@ -327,7 +327,9 @@ fn chart_embedding_paths(archive: &PackageArchive) -> std::collections::BTreeSet
     for path in archive.paths() {
         if path.starts_with("ppt/charts/") && path.ends_with(".rels") {
             if let Some(bytes) = archive.get(path) {
-                for (target, _) in parse_rels_typed(&String::from_utf8_lossy(bytes)).into_values() {
+                for (target, _) in
+                    parse_rels_typed(&String::from_utf8_lossy(bytes), "ppt/charts").into_values()
+                {
                     if target.starts_with("ppt/embeddings/") {
                         paths.insert(target);
                     }
@@ -657,12 +659,15 @@ fn type_defaults(
         ElementType::StatCard => (22.86, true, true, Some("0071E3"), &["FFFFFF"]),
         ElementType::ShapeRectangle => (16.0, false, false, Some("E6F0FC"), &["1D1D1F"]),
         ElementType::ShapeCircle => (16.0, false, false, Some("E3F6EF"), &["1D1D1F"]),
+        ElementType::ShapeRoundedRect
+        | ElementType::ShapeArrowRight
+        | ElementType::ShapeCallout => (16.0, false, true, Some("E6F0FC"), &["1D1D1F"]),
         _ => (16.0, false, false, None, &["1D1D1F", "F5F5F7"]),
     }
 }
 
 /// The first `<a:srgbClr val=...>` inside `xml`, as `#RRGGBB`.
-fn first_srgb(xml: &str) -> Option<String> {
+pub(crate) fn first_srgb(xml: &str) -> Option<String> {
     let pos = xml.find("<a:srgbClr")?;
     let tag = &xml[pos..pos + xml[pos..].find('>')?];
     let value = extract_attr(tag, "val")?;
@@ -926,14 +931,16 @@ pub(crate) fn parse_shape_style_for_tests(sp_xml: &str, kind: &ElementType) -> E
 /// Parses `.rels` XML mapping Relationship ID (`rId...`) to target archive path.
 #[allow(dead_code)]
 fn parse_rels(rels_xml: &str) -> BTreeMap<String, String> {
-    parse_rels_typed(rels_xml)
+    parse_rels_typed(rels_xml, "ppt/slides")
         .into_iter()
         .map(|(id, (target, _))| (id, target))
         .collect()
 }
 
 /// Parses `.rels` XML mapping Relationship ID to (target archive path, type).
-pub(crate) fn parse_rels_typed(rels_xml: &str) -> BTreeMap<String, (String, String)> {
+/// `base` is the folder of the part that owns the relationships.
+pub(crate) fn parse_rels_typed(rels_xml: &str, base: &str) -> BTreeMap<String, (String, String)> {
+    let rels_xml = normalize_pptx_prefixes(rels_xml);
     let mut map = BTreeMap::new();
     let mut cursor = 0usize;
     while let Some(rel_pos) = rels_xml[cursor..].find("<Relationship") {
@@ -946,12 +953,10 @@ pub(crate) fn parse_rels_typed(rels_xml: &str) -> BTreeMap<String, (String, Stri
 
         if let (Some(id), Some(target)) = (extract_attr(tag, "Id"), extract_attr(tag, "Target")) {
             // Target is typically "../media/image1.png" -> normalize to "ppt/media/image1.png"
-            let normalized = normalize_package_path(&if target.starts_with("../") {
-                format!("ppt/{}", target.trim_start_matches("../"))
-            } else if target.starts_with('/') {
+            let normalized = normalize_package_path(&if target.starts_with('/') {
                 target.trim_start_matches('/').to_string()
             } else {
-                format!("ppt/slides/{target}")
+                format!("{base}/{target}")
             });
             let kind = extract_attr(tag, "Type").unwrap_or_default();
             map.insert(id, (normalized, kind));
@@ -965,7 +970,7 @@ fn parse_slide_pictures(
     slide_xml: &str,
     rids: &BTreeMap<String, String>,
     archive: &PackageArchive,
-    assets: &mut BTreeMap<String, ImageAsset>,
+    doc: &mut PresentationDocument,
 ) -> Vec<SlideElement> {
     let mut elements = Vec::new();
     let mut pic_cursor = 0usize;
@@ -982,7 +987,9 @@ fn parse_slide_pictures(
         let (x, y, width, height, rotation_deg) = parse_xfrm(pic_xml);
 
         // Find r:embed="rId..."
-        let Some(rid) = extract_attr(pic_xml, "r:embed") else {
+        // From the blip on: a clip's `p14:media` also has an `r:embed`.
+        let blip = &pic_xml[pic_xml.find("<a:blip").unwrap_or(0)..];
+        let Some(rid) = extract_attr(blip, "r:embed") else {
             continue;
         };
         let Some(target_path) = rids.get(&rid) else {
@@ -1001,7 +1008,15 @@ fn parse_slide_pictures(
 
         if let Ok(asset) = ImageAsset::from_bytes(&name, img_bytes.to_vec()) {
             let asset_id = asset.id.clone();
-            assets.insert(asset_id.clone(), asset);
+            doc.assets.insert(asset_id.clone(), asset);
+            let effects = crate::pptx_media::clip_in(pic_xml, rids, archive).map(|clip| {
+                let effects = crate::ElementEffects {
+                    media: Some(clip.id.clone()),
+                    ..Default::default()
+                };
+                doc.media.insert(clip.id.clone(), clip);
+                effects
+            });
 
             let id =
                 extract_attr(pic_xml, "name").unwrap_or_else(|| format!("picture-{pic_counter}"));
@@ -1020,7 +1035,7 @@ fn parse_slide_pictures(
 
                 style: Default::default(),
                 runs: Vec::new(),
-                effects: None,
+                effects,
                 group_id: None,
                 locked: false,
                 flip_h: false,

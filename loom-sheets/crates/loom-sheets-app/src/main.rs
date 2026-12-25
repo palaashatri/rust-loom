@@ -1861,9 +1861,10 @@ fn run_gui_with_dialogs(args: &Args, dialogs: Rc<dyn FileDialogService>) -> Resu
     let startup_recovery_error = startup.recovery_error.clone();
     let workbook_filter = FileFilter::new("Loom Sheets workbook", ["loomtable"])
         .map_err(|error| error.to_string())?;
-    let import_filter =
+    let csv_filter =
         FileFilter::new("Comma-separated values", ["csv"]).map_err(|error| error.to_string())?;
-    let csv_filter = import_filter.clone();
+    let import_filter = FileFilter::new("CSV, TSV or macro workbook", ["csv", "tsv", "xlsm"])
+        .map_err(|error| error.to_string())?;
     let xlsx_filter =
         FileFilter::new("Excel Spreadsheet", ["xlsx"]).map_err(|error| error.to_string())?;
     let state = Rc::new(GuiState::new(

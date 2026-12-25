@@ -15,7 +15,7 @@ use crate::{ElementType, TextAlign};
 
 /// The namespace URIs the string scanners below match on, with the
 /// conventional prefix each is rewritten to.
-const CANONICAL_PREFIXES: [(&str, &str); 3] = [
+const CANONICAL_PREFIXES: [(&str, &str); 5] = [
     (
         "http://schemas.openxmlformats.org/presentationml/2006/main",
         "p",
@@ -25,6 +25,11 @@ const CANONICAL_PREFIXES: [(&str, &str); 3] = [
         "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
         "r",
     ),
+    (
+        "http://schemas.openxmlformats.org/drawingml/2006/chart",
+        "c",
+    ),
+    ("http://purl.org/dc/elements/1.1/", "dc"),
 ];
 
 /// Rewrites non-canonical prefixes bound to the presentationml, drawingml or
@@ -37,10 +42,17 @@ const CANONICAL_PREFIXES: [(&str, &str); 3] = [
 /// unchanged. Prefixes are assumed declared consistently, as producers do.
 pub(crate) fn normalize_pptx_prefixes(xml: &str) -> Cow<'_, str> {
     let renames = discover_prefix_renames(xml);
-    if renames.is_empty() {
-        return Cow::Borrowed(xml);
+    let renamed = if renames.is_empty() {
+        Cow::Borrowed(xml)
+    } else {
+        Cow::Owned(rewrite_pptx_prefixes(xml, &renames))
+    };
+    let canonical = crate::pptx_xml::canonicalize(&renamed);
+    if canonical == xml {
+        Cow::Borrowed(xml)
+    } else {
+        Cow::Owned(canonical)
     }
-    Cow::Owned(rewrite_pptx_prefixes(xml, &renames))
 }
 
 fn find_special_markup_end(xml: &str, pos: usize) -> Option<usize> {
@@ -445,7 +457,7 @@ pub(crate) fn layout_placeholder_geometry(
         if let Some(master_path) = archive
             .get(&layout_rels_path)
             .and_then(|bytes| {
-                parse_rels_typed(&String::from_utf8_lossy(bytes))
+                parse_rels_typed(&String::from_utf8_lossy(bytes), "ppt/slideLayouts")
                     .values()
                     .find_map(|(target, kind)| {
                         kind.ends_with("/slideMaster").then(|| target.clone())
@@ -544,6 +556,14 @@ fn placeholder_alignment(sp_xml: &str) -> Option<TextAlign> {
 /// Placeholder alignments keyed by (type, idx), from a layout or master part.
 fn parse_placeholder_alignments(part_xml: &str) -> BTreeMap<PlaceholderKey, TextAlign> {
     let part_xml = normalize_pptx_prefixes(part_xml);
+    // A master also sets title and body alignment for all its placeholders.
+    let style_algn = |style: &str| {
+        let start = part_xml.find(&format!("<p:{style}>"))?;
+        let block = &part_xml[start..];
+        let level = &block[block.find("<a:lvl1pPr")?..];
+        first_algn(&level[..level.find('>')?])
+    };
+    let (title, body) = (style_algn("titleStyle"), style_algn("bodyStyle"));
     let mut alignments = BTreeMap::new();
     let mut cursor = 0usize;
     while let Some(rel) = find_tag_start(&part_xml[cursor..], "p:sp") {
@@ -553,8 +573,15 @@ fn parse_placeholder_alignments(part_xml: &str) -> BTreeMap<PlaceholderKey, Text
         };
         let sp_xml = &part_xml[start..start + close + "</p:sp>".len()];
         cursor = start + close + "</p:sp>".len();
-        if let (Some(key), Some(align)) = (placeholder_key(sp_xml), placeholder_alignment(sp_xml)) {
-            alignments.insert(key, align);
+        if let Some(key) = placeholder_key(sp_xml) {
+            let inherited = match key.0.as_str() {
+                "title" | "ctrTitle" => title,
+                "body" => body,
+                _ => None,
+            };
+            if let Some(align) = placeholder_alignment(sp_xml).or(inherited) {
+                alignments.insert(key, align);
+            }
         }
     }
     alignments
@@ -591,7 +618,7 @@ pub(crate) fn layout_placeholder_alignments(
         if let Some(master_path) = archive
             .get(&layout_rels_path)
             .and_then(|bytes| {
-                parse_rels_typed(&String::from_utf8_lossy(bytes))
+                parse_rels_typed(&String::from_utf8_lossy(bytes), "ppt/slideLayouts")
                     .values()
                     .find_map(|(target, kind)| {
                         kind.ends_with("/slideMaster").then(|| target.clone())
@@ -714,7 +741,8 @@ mod normalize_tests {
             normalized.contains("<a:t>use rel:id=example &lt;a:sp&gt;</a:t>"),
             "{normalized}"
         );
-        assert!(normalized.contains("<!-- rel:embed=1 -->"), "{normalized}");
+        // Comments are dropped so their contents are never read as elements.
+        assert!(!normalized.contains("rel:embed=1"), "{normalized}");
         assert!(
             normalized.contains("<a:blip r:embed=\"rId2\"/>"),
             "{normalized}"

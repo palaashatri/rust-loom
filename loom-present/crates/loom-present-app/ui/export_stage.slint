@@ -1,0 +1,23 @@
+import { MiniSlide, ThumbRows } from "slide_thumbs.slint";
+import { ElementInk } from "slide_canvas.slint";
+export { ElementInk }
+
+/// One slide filling a headless window, for movie export. Never shown on screen.
+export component ExportStage inherits Window {
+    in property <ThumbRows> rows;
+    in property <int> slide-number: 1;
+    in property <bool> wide: true;
+    // The slide's own colour, so its rounded frame leaves no white corners.
+    background: root.rows.bg-color;
+
+    MiniSlide {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        rows: root.rows;
+        description: "Slide";
+        aspect-ratio-wide: root.wide;
+        slide-number: root.slide-number;
+    }
+}

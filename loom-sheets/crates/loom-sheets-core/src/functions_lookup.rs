@@ -1,7 +1,9 @@
 //! Lookup functions: XLOOKUP, ROWS, COLUMNS.
 
-use crate::functions::wildcard_match;
+use std::cmp::Ordering;
+
 use crate::functions_logic::values_equal;
+use crate::functions_text::wildcard_match;
 use crate::functions_util::{grid, to_number};
 use crate::{eval_expr, CalcError, CellRef, Expr, Value};
 
@@ -75,6 +77,10 @@ fn eval_xlookup(raw_args: &[Expr], lookup: &dyn Fn(CellRef) -> Value) -> Option<
         1
     };
 
+    if !(-1..=2).contains(&match_mode) || !matches!(search_mode, -2 | -1 | 1 | 2) {
+        return Some(Value::Error(CalcError::Value));
+    }
+
     // Find the matching index in lookup_array
     let index = find_lookup_index(&lookup_value, &lookup_array, match_mode, search_mode);
 
@@ -128,6 +134,12 @@ fn eval_rows(raw_args: &[Expr], lookup: &dyn Fn(CellRef) -> Value) -> Option<Val
                 Some(Value::Error(CalcError::Ref))
             }
         }
+        Expr::Func { name, args } if name == "OFFSET" => Some(
+            match crate::functions::excel_more::offset_target_range(args, lookup) {
+                Ok((start, end)) => Value::Number((end.row - start.row + 1) as f64),
+                Err(error) => Value::Error(error),
+            },
+        ),
         Expr::Func { name, args } if name == "SEQUENCE" => {
             match crate::functions::sequence_dimensions(args, lookup) {
                 Ok((rows, _, _, _)) => Some(Value::Number(rows as f64)),
@@ -170,6 +182,12 @@ fn eval_columns(raw_args: &[Expr], lookup: &dyn Fn(CellRef) -> Value) -> Option<
                 Some(Value::Error(CalcError::Ref))
             }
         }
+        Expr::Func { name, args } if name == "OFFSET" => Some(
+            match crate::functions::excel_more::offset_target_range(args, lookup) {
+                Ok((start, end)) => Value::Number((end.col - start.col + 1) as f64),
+                Err(error) => Value::Error(error),
+            },
+        ),
         Expr::Func { name, args } if name == "SEQUENCE" => {
             match crate::functions::sequence_dimensions(args, lookup) {
                 Ok((_, cols, _, _)) => Some(Value::Number(cols as f64)),
@@ -193,8 +211,8 @@ pub(crate) fn find_lookup_index(
 ) -> Option<usize> {
     match match_mode {
         0 => find_exact_match(lookup_value, array, search_mode),
-        -1 => find_next_smaller(lookup_value, array, search_mode),
-        1 => find_next_larger(lookup_value, array, search_mode),
+        -1 => find_nearest(lookup_value, array, search_mode, Ordering::Less),
+        1 => find_nearest(lookup_value, array, search_mode, Ordering::Greater),
         2 => find_wildcard_match(lookup_value, array, search_mode),
         _ => None,
     }
@@ -220,64 +238,45 @@ fn find_exact_match(lookup_value: &Value, array: &[Value], search_mode: i32) -> 
     None
 }
 
-/// Find exact match or next smaller (match_mode = -1).
-fn find_next_smaller(lookup_value: &Value, array: &[Value], search_mode: i32) -> Option<usize> {
-    let num_val = match lookup_value {
-        Value::Number(n) => *n,
-        _ => return None,
-    };
-
-    let mut best_idx = None;
-    let mut best_val = f64::NEG_INFINITY;
-
-    let iter: Box<dyn Iterator<Item = (usize, &Value)>> = if search_mode < 0 {
-        Box::new(array.iter().enumerate().rev())
-    } else {
-        Box::new(array.iter().enumerate())
-    };
-
-    for (i, val) in iter {
-        if let Value::Number(n) = val {
-            if *n <= num_val && *n > best_val {
-                best_val = *n;
-                best_idx = Some(i);
-                if (*n - num_val).abs() < 1e-10 {
-                    return best_idx;
-                }
-            }
-        }
+/// Order of two values of the same type; approximate matching never crosses types.
+fn same_type_order(a: &Value, b: &Value) -> Option<Ordering> {
+    match (a, b) {
+        (Value::Number(a), Value::Number(b)) => a.partial_cmp(b),
+        (Value::Text(a), Value::Text(b)) => Some(a.to_lowercase().cmp(&b.to_lowercase())),
+        (Value::Bool(a), Value::Bool(b)) => Some(a.cmp(b)),
+        _ => None,
     }
-    best_idx
 }
 
-/// Find exact match or next larger (match_mode = 1).
-fn find_next_larger(lookup_value: &Value, array: &[Value], search_mode: i32) -> Option<usize> {
-    let num_val = match lookup_value {
-        Value::Number(n) => *n,
-        _ => return None,
-    };
-
-    let mut best_idx = None;
-    let mut best_val = f64::INFINITY;
-
-    let iter: Box<dyn Iterator<Item = (usize, &Value)>> = if search_mode < 0 {
-        Box::new(array.iter().enumerate().rev())
-    } else {
-        Box::new(array.iter().enumerate())
-    };
-
-    for (i, val) in iter {
-        if let Value::Number(n) = val {
-            if *n >= num_val && *n < best_val {
-                best_val = *n;
-                best_idx = Some(i);
-                if (*n - num_val).abs() < 1e-10 {
-                    return best_idx;
+/// The exact match, else the closest value on the `side` of it: `Less` for
+/// match_mode -1 (next smaller), `Greater` for 1 (next larger).
+fn find_nearest(
+    lookup_value: &Value,
+    array: &[Value],
+    search_mode: i32,
+    side: Ordering,
+) -> Option<usize> {
+    let mut best: Option<usize> = None;
+    for step in 0..array.len() {
+        let i = if search_mode < 0 {
+            array.len() - 1 - step
+        } else {
+            step
+        };
+        match same_type_order(&array[i], lookup_value) {
+            Some(Ordering::Equal) => return Some(i),
+            Some(order) if order == side => {
+                // Closer to the lookup value lies on the opposite side of `best`.
+                if best.map_or(true, |b| {
+                    same_type_order(&array[i], &array[b]) == Some(side.reverse())
+                }) {
+                    best = Some(i);
                 }
             }
+            _ => {}
         }
     }
-    best_idx
+    best
 }
 
 /// Find wildcard match (match_mode = 2).

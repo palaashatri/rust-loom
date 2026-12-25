@@ -91,7 +91,8 @@ pub struct ElementEffects {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mask: Option<ImageMaskShape>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub media_kind: Option<String>,
+    /// Id of the audio or video clip this picture is the poster of.
+    pub media: Option<String>,
 }
 
 impl Default for ElementEffects {
@@ -107,7 +108,7 @@ impl Default for ElementEffects {
             custom_path: None,
             crop: None,
             mask: None,
-            media_kind: None,
+            media: None,
         }
     }
 }
@@ -124,7 +125,7 @@ impl ElementEffects {
             && self.custom_path.is_none()
             && self.crop.is_none()
             && self.mask.is_none()
-            && self.media_kind.is_none()
+            && self.media.is_none()
     }
 }
 
