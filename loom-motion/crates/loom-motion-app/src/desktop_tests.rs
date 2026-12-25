@@ -818,3 +818,21 @@ fn same_named_layers_have_distinct_inspector_contexts() {
         "a draft must not carry over between same-named layers"
     );
 }
+
+#[test]
+fn transform_edit_under_time_remap_writes_the_key_that_is_sampled() {
+    let mut document = empty_motion();
+    document.frame_rate = 24.0;
+    document.duration_secs = 4.0;
+    let mut layer = MotionLayer::new("layer", "Layer", "VectorShape");
+    layer.duration = 4.0;
+    layer.time_remap.enabled = true;
+    layer.time_remap.speed = 2.0;
+    layer.add_keyframe("x", 0.0, 0.0);
+    layer.add_keyframe("x", 2.0, 200.0);
+    document.add_layer(layer);
+
+    assert!(edit_transform_at_frame(&mut document, 24, "x", 700.0));
+
+    assert_eq!(document.frame(24).layers[0].x, 700.0);
+}
