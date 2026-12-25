@@ -185,6 +185,19 @@ pub(super) fn wire(app: &SheetsApp, state: &Rc<GuiState>, menu_service: &Arc<Nat
         show_record(&app, &shared, 0);
         app.global::<FormViewState>().set_open(true);
     });
+    let (weak, shared, menu) = (app.as_weak(), Rc::clone(state), Arc::clone(menu_service));
+    form.on_save(move |save_as| {
+        let Some(app) = weak.upgrade() else { return };
+        // The drafts are committed here as well, so a refused record is reported
+        // in place and the workbook Save is not queued without it.
+        if let Err(error) = commit_before_save(&app, &shared, &menu) {
+            app.set_status_left(error.into());
+        } else if save_as {
+            app.invoke_save_as_sheet();
+        } else {
+            app.invoke_save_sheet();
+        }
+    });
     let weak = app.as_weak();
     form.on_retry_recovery(move || {
         let Some(app) = weak.upgrade() else { return };

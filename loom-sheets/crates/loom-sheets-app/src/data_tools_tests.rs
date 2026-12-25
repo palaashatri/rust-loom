@@ -396,6 +396,18 @@ fn form_view_drafts_are_committed_before_a_workbook_save() {
 }
 
 #[test]
+fn form_view_save_request_commits_the_draft_first() {
+    let (app, state, _menu) = test_app_and_state();
+    let a2 = CellRef::parse("A2").expect("a1");
+    dispatch_command(&app, "data.form_view");
+    app.global::<crate::FormViewState>()
+        .invoke_edit(0, "Gamma".into());
+    // Save with no file target reports its error; the draft must already be in.
+    app.global::<crate::FormViewState>().invoke_save(false);
+    assert_eq!(state.current.borrow().raw(a2), Some("Gamma"));
+}
+
+#[test]
 fn form_view_draft_that_breaks_a_list_rule_stays_unsaved_and_is_reported() {
     let (app, state, menu) = test_app_and_state();
     listed_a2(&state);
