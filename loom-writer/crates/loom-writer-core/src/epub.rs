@@ -1,0 +1,325 @@
+//! EPUB 3 export: one XHTML chapter, a navigation list built from the
+//! headings, embedded pictures and footnotes.
+
+use std::collections::BTreeSet;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use loom_objects::HyperlinkTarget;
+use loom_objects::TextRun;
+use loom_package::zip::{ArchiveError, PackageArchive};
+use loom_text::FontWeight;
+
+use crate::tables::TableTextMap;
+use crate::{FootnoteEntry, RichBlock, WriterDocument};
+
+/// The document as an `.epub` file.
+pub fn export_epub(doc: &WriterDocument) -> Result<Vec<u8>, ArchiveError> {
+    let mut book = PackageArchive::new();
+    let mut body = String::new();
+    let mut toc = String::new();
+    let mut notes = String::new();
+    let mut manifest = String::new();
+    // Open list tags, one per nesting level.
+    let mut lists: Vec<&str> = Vec::new();
+    let mut note_number = 0;
+
+    for block in &doc.blocks {
+        let kind = block.kind.as_str();
+        let list = match kind {
+            "list-bulleted" => Some("ul"),
+            "list-numbered" => Some("ol"),
+            _ => None,
+        };
+        let depth = list.map_or(0, |_| usize::from(block.effective_list_level()) + 1);
+        while lists.len() > depth || (lists.len() == depth && lists.last() != list.as_ref()) {
+            let Some(tag) = lists.pop() else { break };
+            body.push_str(&format!("</li></{tag}>\n"));
+        }
+        if let Some(tag) = list {
+            if lists.len() == depth {
+                body.push_str("</li>\n<li>");
+            }
+            while lists.len() < depth {
+                lists.push(tag);
+                body.push_str(&format!("<{tag}><li>"));
+            }
+        }
+
+        // These blocks do not print their own text, so their references are placed below.
+        let object = list.is_none()
+            && (block.typed_table().is_some()
+                || block.image.is_some()
+                || block.object_placeholder().is_some());
+        let text = if object {
+            String::new()
+        } else {
+            inline(doc, block, &mut note_number, &mut notes)
+        };
+        if list.is_some() {
+            body.push_str(&text);
+        } else if let Some(level) = kind
+            .strip_prefix("heading")
+            .and_then(|level| level.parse::<u8>().ok())
+        {
+            let id = format!("h{}", block.id);
+            body.push_str(&format!("<h{level} id=\"{id}\">{text}</h{level}>\n"));
+            let label = escape(block.text.as_str().trim());
+            if !label.is_empty() {
+                toc.push_str(&format!(
+                    "<li><a href=\"text.xhtml#{id}\">{label}</a></li>\n"
+                ));
+            }
+        } else if let Some(table) = block.typed_table() {
+            let map = TableTextMap::new(table);
+            let anchored = footnotes_of(doc, block);
+            body.push_str("<table>\n");
+            for (r, row) in table.rows.iter().enumerate() {
+                body.push_str("<tr>");
+                for (c, cell) in row.cells.iter().enumerate() {
+                    if cell.is_covered {
+                        continue;
+                    }
+                    let mut content = cell_inline(&cell.content.runs);
+                    for note in &anchored {
+                        if map.cell_at(note.offset) == Some((r, c)) {
+                            content.push_str(&note_ref(note, &mut note_number, &mut notes));
+                        }
+                    }
+                    body.push_str(&format!(
+                        "<td colspan=\"{}\" rowspan=\"{}\">{content}</td>",
+                        cell.col_span, cell.row_span
+                    ));
+                }
+                body.push_str("</tr>\n");
+            }
+            body.push_str("</table>\n");
+        } else if let Some(image) = &block.image {
+            let file = format!("image{}.{}", block.id, image.format.extension());
+            book.add(&format!("OEBPS/{file}"), image.bytes.to_vec())?;
+            manifest.push_str(&format!(
+                "<item id=\"i{}\" href=\"{file}\" media-type=\"{}\"/>\n",
+                block.id,
+                image.format.mime()
+            ));
+            body.push_str(&format!(
+                "<p><img src=\"{file}\" alt=\"{}\"/>{}</p>\n",
+                escape(&image.name),
+                block_refs(doc, block, &mut note_number, &mut notes)
+            ));
+        } else if let Some(placeholder) = block.object_placeholder() {
+            body.push_str(&format!(
+                "<p>{}{}</p>\n",
+                escape(&placeholder),
+                block_refs(doc, block, &mut note_number, &mut notes)
+            ));
+        } else if kind == "quote" {
+            body.push_str(&format!("<blockquote><p>{text}</p></blockquote>\n"));
+        } else {
+            body.push_str(&format!("<p>{text}</p>\n"));
+        }
+    }
+    while let Some(tag) = lists.pop() {
+        body.push_str(&format!("</li></{tag}>\n"));
+    }
+
+    let title = match doc.title.trim() {
+        "" => "Untitled".to_string(),
+        title => escape(title),
+    };
+    // A navigation list may not be empty.
+    if toc.is_empty() {
+        toc = format!("<li><a href=\"text.xhtml\">{title}</a></li>\n");
+    }
+    let page = |content: &str| {
+        format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+             <html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\">\n\
+             <head><title>{title}</title></head>\n<body>\n{content}</body>\n</html>\n"
+        )
+    };
+    let opf = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+         <package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\" unique-identifier=\"id\">\n\
+         <metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\">\n\
+         <dc:identifier id=\"id\">urn:loom:{}</dc:identifier>\n\
+         <dc:title>{title}</dc:title>\n<dc:language>und</dc:language>\n\
+         <meta property=\"dcterms:modified\">{}</meta>\n</metadata>\n\
+         <manifest>\n\
+         <item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/>\n\
+         <item id=\"text\" href=\"text.xhtml\" media-type=\"application/xhtml+xml\"/>\n\
+         {manifest}</manifest>\n<spine><itemref idref=\"text\"/></spine>\n</package>\n",
+        escape(doc.id.as_str()),
+        utc_timestamp(SystemTime::now())
+    );
+    let container = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+        <container version=\"1.0\" xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\">\n\
+        <rootfiles><rootfile full-path=\"OEBPS/content.opf\" \
+        media-type=\"application/oebps-package+xml\"/></rootfiles>\n</container>\n";
+
+    book.add("mimetype", b"application/epub+zip".to_vec())?;
+    book.add("META-INF/container.xml", container.into())?;
+    book.add("OEBPS/content.opf", opf.into())?;
+    book.add(
+        "OEBPS/nav.xhtml",
+        page(&format!("<nav epub:type=\"toc\"><ol>\n{toc}</ol></nav>\n")).into(),
+    )?;
+    book.add("OEBPS/text.xhtml", page(&format!("{body}{notes}")).into())?;
+    book.to_bytes_with_first("mimetype")
+}
+
+/// The block's text with its formatting, links and footnote references.
+fn inline(doc: &WriterDocument, block: &RichBlock, number: &mut u32, notes: &mut String) -> String {
+    let text = block.text.as_str();
+    let links = doc.hyperlinks.for_block(block.id);
+    let footnotes = footnotes_of(doc, block);
+    let mut cuts = BTreeSet::from([0, text.len()]);
+    cuts.extend(block.runs.iter().flat_map(|run| [run.start, run.end]));
+    cuts.extend(links.iter().flat_map(|span| [span.start, span.end]));
+    cuts.extend(footnotes.iter().map(|note| note.offset));
+    cuts.retain(|&cut| cut <= text.len() && text.is_char_boundary(cut));
+    let cuts: Vec<usize> = cuts.into_iter().collect();
+
+    let mut out = String::new();
+    for (index, &start) in cuts.iter().enumerate() {
+        for note in footnotes.iter().filter(|note| note.offset == start) {
+            out.push_str(&note_ref(note, number, notes));
+        }
+        let Some(&end) = cuts.get(index + 1) else {
+            break;
+        };
+        let mut piece = escape(&text[start..end]).replace('\n', "<br/>");
+        if let Some(run) = block
+            .runs
+            .iter()
+            .find(|r| r.start <= start && start < r.end)
+        {
+            let style = &run.style;
+            for (on, tag) in [
+                (style.weight.numeric() >= FontWeight::Bold.numeric(), "b"),
+                (style.italic, "i"),
+                (style.underline, "u"),
+                (style.strikethrough, "s"),
+                (style.superscript, "sup"),
+                (style.subscript, "sub"),
+            ] {
+                if on {
+                    piece = format!("<{tag}>{piece}</{tag}>");
+                }
+            }
+        }
+        if let Some(span) = links.iter().find(|l| l.start <= start && start < l.end) {
+            // Only web and mail addresses leave the document as live links.
+            let url = match &span.link.target {
+                HyperlinkTarget::Url(url)
+                    if url.starts_with("https://") || url.starts_with("http://") =>
+                {
+                    Some(url.clone())
+                }
+                HyperlinkTarget::Email(address) => Some(format!("mailto:{address}")),
+                _ => None,
+            };
+            if let Some(url) = url {
+                piece = format!("<a href=\"{}\">{piece}</a>", escape(&url));
+            }
+        }
+        out.push_str(&piece);
+    }
+    out
+}
+
+fn footnotes_of<'a>(doc: &'a WriterDocument, block: &RichBlock) -> Vec<&'a FootnoteEntry> {
+    let mut notes: Vec<_> = doc
+        .footnotes
+        .iter()
+        .filter(|note| note.block_id == block.id)
+        .collect();
+    notes.sort_by_key(|note| note.offset);
+    notes
+}
+
+/// The numbered reference for one footnote; its body is added to `notes`.
+fn note_ref(note: &FootnoteEntry, number: &mut u32, notes: &mut String) -> String {
+    *number += 1;
+    notes.push_str(&format!(
+        "<aside epub:type=\"footnote\" id=\"fn{}\"><p>{number}. {}</p></aside>\n",
+        note.id,
+        escape(&note.body)
+    ));
+    format!(
+        "<sup><a epub:type=\"noteref\" href=\"#fn{}\">{number}</a></sup>",
+        note.id
+    )
+}
+
+fn block_refs(
+    doc: &WriterDocument,
+    block: &RichBlock,
+    number: &mut u32,
+    notes: &mut String,
+) -> String {
+    footnotes_of(doc, block)
+        .into_iter()
+        .map(|note| note_ref(note, number, notes))
+        .collect()
+}
+
+/// A table cell's runs with their emphasis.
+fn cell_inline(runs: &[TextRun]) -> String {
+    runs.iter()
+        .filter(|run| !run.text.is_empty())
+        .map(|run| {
+            let mut piece = escape(&run.text).replace('\n', "<br/>");
+            for (on, tag) in [
+                (run.bold, "b"),
+                (run.italic, "i"),
+                (run.underline, "u"),
+                (run.strikethrough, "s"),
+                (run.superscript, "sup"),
+                (run.subscript, "sub"),
+            ] {
+                if on {
+                    piece = format!("<{tag}>{piece}</{tag}>");
+                }
+            }
+            piece
+        })
+        .collect()
+}
+
+/// `time` as the `YYYY-MM-DDThh:mm:ssZ` form EPUB requires.
+fn utc_timestamp(time: SystemTime) -> String {
+    let secs = time.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let (days, clock) = (secs / 86_400, secs % 86_400);
+    // Days since 1970 to a civil date (Howard Hinnant's algorithm).
+    let z = days + 719_468;
+    let (era, doe) = (z / 146_097, z % 146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + u64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        clock / 3600,
+        clock / 60 % 60,
+        clock % 60
+    )
+}
+
+/// Escapes text for XML and drops the characters XML 1.0 cannot hold.
+fn escape(text: &str) -> String {
+    text.chars()
+        .filter(|&c| {
+            matches!(c, '\t' | '\n' | '\r') || (c >= ' ' && c != '\u{fffe}' && c != '\u{ffff}')
+        })
+        .collect::<String>()
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+#[cfg(test)]
+#[path = "epub_tests.rs"]
+mod tests;

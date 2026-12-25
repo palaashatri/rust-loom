@@ -2,6 +2,7 @@
 
 #[path = "header_footer_import.rs"]
 mod import;
+pub(super) use import::resolve_target;
 
 use super::xml::{self, R_NS, W_NS, XML_DECLARATION};
 use crate::{HeaderFooterConfig, PageNumberFormat};

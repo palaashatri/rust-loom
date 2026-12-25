@@ -422,3 +422,22 @@ fn imported_header_line_breaks_are_rejected_instead_of_becoming_multiline_text()
 
     assert!(import_docx(&fixture).unwrap_err().contains("single line"));
 }
+
+#[test]
+fn deleted_header_text_is_not_imported_and_an_empty_paragraph_is_harmless() {
+    let mut document = rich_document();
+    document.header_footer = HeaderFooterConfig {
+        header_text: "kept".into(),
+        ..Default::default()
+    };
+    let exported = export_docx(&document).expect("export header");
+    let header = part_text(&exported.bytes, "word/header1.xml");
+    let edited = header.replace(
+        "</w:p>",
+        "<w:p/><w:del w:id=\"9\" w:author=\"a\"><w:r><w:delText>gone</w:delText></w:r></w:del></w:p>",
+    );
+    assert_ne!(edited, header);
+    let bytes = replace_part(&exported.bytes, "word/header1.xml", &edited);
+    let imported = import_docx(&bytes).expect("header imports");
+    assert_eq!(imported.header_footer.header_text, "kept");
+}

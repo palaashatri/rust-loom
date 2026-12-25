@@ -41,21 +41,21 @@ export component ImageWrapInspector inherits Rectangle {
                 LoomButton {
                     horizontal-stretch: 1; min-width: 0px; height: Theme.scaled-control-height;
                     label: "Inline";
-                    variant: root.wrap-mode-index == 0 ? "primary" : "secondary";
+                    variant: root.wrap-mode-index == 0 ? "secondary" : "ghost";
                     accessible-label: "Wrap mode: Inline";
                     clicked => { root.set-wrap-mode(0); }
                 }
                 LoomButton {
                     horizontal-stretch: 1; min-width: 0px; height: Theme.scaled-control-height;
                     label: "Square";
-                    variant: root.wrap-mode-index == 1 ? "primary" : "secondary";
+                    variant: root.wrap-mode-index == 1 ? "secondary" : "ghost";
                     accessible-label: "Wrap mode: Square";
                     clicked => { root.set-wrap-mode(1); }
                 }
                 LoomButton {
                     horizontal-stretch: 1; min-width: 0px; height: Theme.scaled-control-height;
                     label: "Tight";
-                    variant: root.wrap-mode-index == 2 ? "primary" : "secondary";
+                    variant: root.wrap-mode-index == 2 ? "secondary" : "ghost";
                     accessible-label: "Wrap mode: Tight";
                     clicked => { root.set-wrap-mode(2); }
                 }
@@ -66,21 +66,21 @@ export component ImageWrapInspector inherits Rectangle {
                 LoomButton {
                     horizontal-stretch: 1; min-width: 0px; height: Theme.scaled-control-height;
                     label: "Top/Bot";
-                    variant: root.wrap-mode-index == 3 ? "primary" : "secondary";
+                    variant: root.wrap-mode-index == 3 ? "secondary" : "ghost";
                     accessible-label: "Wrap mode: Top and Bottom";
                     clicked => { root.set-wrap-mode(3); }
                 }
                 LoomButton {
                     horizontal-stretch: 1; min-width: 0px; height: Theme.scaled-control-height;
                     label: "Behind";
-                    variant: root.wrap-mode-index == 4 ? "primary" : "secondary";
+                    variant: root.wrap-mode-index == 4 ? "secondary" : "ghost";
                     accessible-label: "Wrap mode: Behind Text";
                     clicked => { root.set-wrap-mode(4); }
                 }
                 LoomButton {
                     horizontal-stretch: 1; min-width: 0px; height: Theme.scaled-control-height;
                     label: "In Front";
-                    variant: root.wrap-mode-index == 5 ? "primary" : "secondary";
+                    variant: root.wrap-mode-index == 5 ? "secondary" : "ghost";
                     accessible-label: "Wrap mode: In Front of Text";
                     clicked => { root.set-wrap-mode(5); }
                 }
@@ -91,28 +91,28 @@ export component ImageWrapInspector inherits Rectangle {
                 LoomButton {
                     horizontal-stretch: 1; min-width: 0px; height: Theme.scaled-control-height;
                     label: "Both";
-                    variant: root.wrap-side-index == 0 ? "primary" : "secondary";
+                    variant: root.wrap-side-index == 0 ? "secondary" : "ghost";
                     accessible-label: "Wrap side: Both";
                     clicked => { root.set-wrap-side(0); }
                 }
                 LoomButton {
                     horizontal-stretch: 1; min-width: 0px; height: Theme.scaled-control-height;
                     label: "Left";
-                    variant: root.wrap-side-index == 1 ? "primary" : "secondary";
+                    variant: root.wrap-side-index == 1 ? "secondary" : "ghost";
                     accessible-label: "Wrap side: Left Only";
                     clicked => { root.set-wrap-side(1); }
                 }
                 LoomButton {
                     horizontal-stretch: 1; min-width: 0px; height: Theme.scaled-control-height;
                     label: "Right";
-                    variant: root.wrap-side-index == 2 ? "primary" : "secondary";
+                    variant: root.wrap-side-index == 2 ? "secondary" : "ghost";
                     accessible-label: "Wrap side: Right Only";
                     clicked => { root.set-wrap-side(2); }
                 }
                 LoomButton {
                     horizontal-stretch: 1; min-width: 0px; height: Theme.scaled-control-height;
                     label: "Largest";
-                    variant: root.wrap-side-index == 3 ? "primary" : "secondary";
+                    variant: root.wrap-side-index == 3 ? "secondary" : "ghost";
                     accessible-label: "Wrap side: Largest";
                     clicked => { root.set-wrap-side(3); }
                 }
@@ -123,21 +123,21 @@ export component ImageWrapInspector inherits Rectangle {
                 LoomButton {
                     horizontal-stretch: 1; min-width: 0px; height: Theme.scaled-control-height;
                     label: "Left";
-                    variant: root.wrap-align-index == 0 ? "primary" : "secondary";
+                    variant: root.wrap-align-index == 0 ? "secondary" : "ghost";
                     accessible-label: "Horizontal align: Left";
                     clicked => { root.set-wrap-align(0); }
                 }
                 LoomButton {
                     horizontal-stretch: 1; min-width: 0px; height: Theme.scaled-control-height;
                     label: "Center";
-                    variant: root.wrap-align-index == 1 ? "primary" : "secondary";
+                    variant: root.wrap-align-index == 1 ? "secondary" : "ghost";
                     accessible-label: "Horizontal align: Center";
                     clicked => { root.set-wrap-align(1); }
                 }
                 LoomButton {
                     horizontal-stretch: 1; min-width: 0px; height: Theme.scaled-control-height;
                     label: "Right";
-                    variant: root.wrap-align-index == 2 ? "primary" : "secondary";
+                    variant: root.wrap-align-index == 2 ? "secondary" : "ghost";
                     accessible-label: "Horizontal align: Right";
                     clicked => { root.set-wrap-align(2); }
                 }
