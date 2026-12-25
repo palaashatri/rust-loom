@@ -280,9 +280,11 @@ pub(crate) fn wire(app: &SheetsApp, state: &Rc<GuiState>) {
     let dialog = app.global::<PasswordState>();
     let (weak, gui) = (app.as_weak(), state.clone());
     dialog.on_submit(move |password, confirm| {
-        if let Some(app) = weak.upgrade() {
-            submit(&app, &gui, &password, &confirm);
+        let Some(app) = weak.upgrade() else { return };
+        if crate::mutation_guard::refused(&app, &gui) {
+            return;
         }
+        submit(&app, &gui, &password, &confirm);
     });
     let (weak, gui) = (app.as_weak(), state.clone());
     dialog.on_begin_set(move || {
@@ -295,6 +297,9 @@ pub(crate) fn wire(app: &SheetsApp, state: &Rc<GuiState>) {
     let (weak, gui) = (app.as_weak(), state.clone());
     dialog.on_remove(move || {
         let Some(app) = weak.upgrade() else { return };
+        if crate::mutation_guard::refused(&app, &gui) {
+            return;
+        }
         if let Err(error) = install(&gui, None) {
             app.set_status_left(error.into());
             return;
