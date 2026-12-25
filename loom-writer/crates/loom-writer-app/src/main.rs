@@ -1613,6 +1613,8 @@ fn refresh_writer_registry(app: &WriterApp, state: &GuiState) {
     // Keep Slint's can_undo/redo in sync with the same source-of-truth.
     app.set_can_undo(history.can_undo());
     app.set_can_redo(history.can_redo());
+    // The export rows of the toolbar menu follow the same content rule as the registry.
+    app.set_has_export_content(!doc.is_empty());
 }
 
 pub(crate) fn apply_state(app: &WriterApp, state: &GuiState) {

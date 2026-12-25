@@ -158,11 +158,6 @@ PictureAltDialog {}
         cancel-docx => { DocxSaveWarningState.cancel-docx(); }
     }
 
-    if PasswordState.open : PasswordDialog {
-        width: root.width;
-        height: root.height;
-    }
-
     LocalMenuPopup {
         x: 0px;
         y: 36px;
@@ -247,6 +242,13 @@ PictureAltDialog {}
             remove-link => { WriterFormatState.hyperlink-remove(); }
             cancel => { WriterFormatState.hyperlink-cancel(); }
         }
+    }
+
+    // Above the find bar and other nonmodal panels, so the password prompt is the
+    // topmost layer and blocks pointer input to the controls beneath it.
+    if PasswordState.open : PasswordDialog {
+        width: root.width;
+        height: root.height;
     }
 
     if LoomToasts.items.length > 0 : LoomToastStack {
