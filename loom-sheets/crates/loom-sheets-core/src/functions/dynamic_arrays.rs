@@ -56,6 +56,31 @@ pub(crate) fn check_size(rows: usize, cols: usize) -> Result<(), CalcError> {
     crate::eval_context::consume_ops(rows * cols)
 }
 
+/// Most text bytes one dynamic-array result may copy into its cells. A repeated
+/// source (CHOOSEROWS or CHOOSECOLS picks, VSTACK or HSTACK arguments) would
+/// otherwise copy one long string into every output cell.
+const MAX_ARRAY_TEXT_BYTES: usize = 16 * 1024 * 1024;
+
+/// Charges the text copied into a result against [`MAX_ARRAY_TEXT_BYTES`].
+#[derive(Default)]
+struct TextBudget {
+    used: usize,
+}
+
+impl TextBudget {
+    /// Clone `value` for the result, or `#VALUE!` once the copies are too large.
+    /// The check runs before the clone, so no oversized copy is made.
+    fn copy(&mut self, value: &Value) -> Result<Value, CalcError> {
+        if let Value::Text(text) = value {
+            self.used = self.used.saturating_add(text.len());
+            if self.used > MAX_ARRAY_TEXT_BYTES {
+                return Err(CalcError::Value);
+            }
+        }
+        Ok(value.clone())
+    }
+}
+
 /// Refuse a long `pad` value copied into too many cells.
 pub(crate) fn check_padding(cells: usize, pad: &Value) -> Result<(), CalcError> {
     match pad {
@@ -192,16 +217,17 @@ fn sortby(args: &[Expr], lookup: Lookup) -> Result<Value, CalcError> {
         Ordering::Equal
     });
     let mut cells = Vec::with_capacity(array.cells.len());
+    let mut budget = TextBudget::default();
     if by_rows {
         for &row in &order {
             for col in 0..array.cols {
-                cells.push(array.at(row, col).clone());
+                cells.push(budget.copy(array.at(row, col))?);
             }
         }
     } else {
         for row in 0..array.rows {
             for &col in &order {
-                cells.push(array.at(row, col).clone());
+                cells.push(budget.copy(array.at(row, col))?);
             }
         }
     }
@@ -282,9 +308,10 @@ fn take_or_drop(args: &[Expr], lookup: Lookup, take: bool) -> Result<Value, Calc
         None => (0, array.cols),
     };
     let mut cells = Vec::with_capacity(row_len * col_len);
+    let mut budget = TextBudget::default();
     for row in row_start..row_start + row_len {
         for col in col_start..col_start + col_len {
-            cells.push(array.at(row, col).clone());
+            cells.push(budget.copy(array.at(row, col))?);
         }
     }
     Ok(spill(cells, row_len, col_len))
@@ -312,6 +339,7 @@ fn stack(args: &[Expr], lookup: Lookup, vertical: bool) -> Result<Value, CalcErr
     };
     check_size(rows, cols)?;
     let mut cells = vec![Value::Error(CalcError::NA); rows * cols];
+    let mut budget = TextBudget::default();
     let mut offset = 0;
     for b in &blocks {
         for r in 0..b.rows {
@@ -321,7 +349,7 @@ fn stack(args: &[Expr], lookup: Lookup, vertical: bool) -> Result<Value, CalcErr
                 } else {
                     r * cols + offset + c
                 };
-                cells[target] = b.at(r, c).clone();
+                cells[target] = budget.copy(b.at(r, c))?;
             }
         }
         offset += if vertical { b.rows } else { b.cols };
@@ -354,15 +382,15 @@ fn flatten_block(args: &[Expr], lookup: Lookup, column: bool) -> Result<Value, C
     } else {
         ordered.extend(array.cells.iter());
     }
-    let kept: Vec<Value> = ordered
-        .into_iter()
-        .filter(|value| {
-            let drop_blank = ignore & 1 != 0 && matches!(value, Value::Empty);
-            let drop_error = ignore & 2 != 0 && matches!(value, Value::Error(_));
-            !(drop_blank || drop_error)
-        })
-        .cloned()
-        .collect();
+    let mut budget = TextBudget::default();
+    let mut kept: Vec<Value> = Vec::with_capacity(ordered.len());
+    for value in ordered {
+        let drop_blank = ignore & 1 != 0 && matches!(value, Value::Empty);
+        let drop_error = ignore & 2 != 0 && matches!(value, Value::Error(_));
+        if !(drop_blank || drop_error) {
+            kept.push(budget.copy(value)?);
+        }
+    }
     if kept.is_empty() {
         return Err(CalcError::Calc);
     }
@@ -403,13 +431,13 @@ fn wrap(args: &[Expr], lookup: Lookup, by_row: bool) -> Result<Value, CalcError>
     check_size(rows, cols)?;
     check_padding(rows * cols - vector.cells.len().min(rows * cols), &pad)?;
     // `pad` is cloned only into the gaps.
-    let cells = (0..rows * cols)
-        .map(|i| {
-            let (r, c) = (i / cols, i % cols);
-            let k = if by_row { r * size + c } else { c * size + r };
-            vector.cells.get(k).unwrap_or(&pad).clone()
-        })
-        .collect();
+    let mut budget = TextBudget::default();
+    let mut cells = Vec::with_capacity(rows * cols);
+    for i in 0..rows * cols {
+        let (r, c) = (i / cols, i % cols);
+        let k = if by_row { r * size + c } else { c * size + r };
+        cells.push(budget.copy(vector.cells.get(k).unwrap_or(&pad))?);
+    }
     Ok(spill(cells, rows, cols))
 }
 
@@ -441,16 +469,17 @@ fn choose(args: &[Expr], lookup: Lookup, columns: bool) -> Result<Value, CalcErr
     };
     check_size(rows, cols)?;
     let mut cells = Vec::with_capacity(rows * cols);
+    let mut budget = TextBudget::default();
     if columns {
         for row in 0..array.rows {
             for &col in &picks {
-                cells.push(array.at(row, col).clone());
+                cells.push(budget.copy(array.at(row, col))?);
             }
         }
     } else {
         for &row in &picks {
             for col in 0..array.cols {
-                cells.push(array.at(row, col).clone());
+                cells.push(budget.copy(array.at(row, col))?);
             }
         }
     }
@@ -483,13 +512,15 @@ fn expand(args: &[Expr], lookup: Lookup) -> Result<Value, CalcError> {
     };
     check_padding(rows * cols - array.rows * array.cols, &pad)?;
     let mut cells = Vec::with_capacity(rows * cols);
+    let mut budget = TextBudget::default();
     for row in 0..rows {
         for col in 0..cols {
-            cells.push(if row < array.rows && col < array.cols {
-                array.at(row, col).clone()
+            let source = if row < array.rows && col < array.cols {
+                array.at(row, col)
             } else {
-                pad.clone()
-            });
+                &pad
+            };
+            cells.push(budget.copy(source)?);
         }
     }
     Ok(spill(cells, rows, cols))

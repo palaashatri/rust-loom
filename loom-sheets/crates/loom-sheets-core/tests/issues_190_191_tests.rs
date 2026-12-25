@@ -96,3 +96,31 @@ fn indirect_in_lazy_branches() {
     let taken = [("A1", "=IFNA(NA(),INDIRECT(\"B1\"))"), ("B1", "=2+3")];
     assert_eq!(eval(&taken, "A1"), Value::Number(5.0));
 }
+
+/// A 32 KB text copied into ~1,000 output cells is about 32 MB of text.
+/// The dynamic-array producers must refuse it instead of copying it all.
+#[test]
+fn repeated_long_text_in_dynamic_arrays_is_capped() {
+    let picks = vec!["1"; 1000].join(",");
+    let choose = format!("=ROWS(CHOOSEROWS(REPT(\"a\",32767),{picks}))");
+    assert_eq!(one(&choose), Value::Error(CalcError::Value));
+    let long = "a".repeat(32767);
+    let refs = vec!["A1"; 2000].join(",");
+    let vstack = format!("=ROWS(VSTACK({refs}))");
+    assert_eq!(
+        eval(&[("A1", &long), ("Z1", &vstack)], "Z1"),
+        Value::Error(CalcError::Value)
+    );
+}
+
+/// Ordinary long text that fits the budget still works.
+#[test]
+fn moderate_long_text_in_dynamic_arrays_still_works() {
+    let picks = vec!["1"; 100].join(",");
+    let choose = format!("=ROWS(CHOOSEROWS(REPT(\"a\",32767),{picks}))");
+    assert_eq!(one(&choose), Value::Number(100.0));
+    assert_eq!(
+        one("=ROWS(EXPAND(REPT(\"a\",32767),500,500))"),
+        Value::Number(500.0)
+    );
+}
