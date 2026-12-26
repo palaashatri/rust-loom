@@ -115,12 +115,14 @@ fn pattern(code: &str) -> Pattern {
                 });
             }
             '\\' => {
+                // An escaped character is literal text, like a quoted one.
                 position += 1;
-                if let Some(escaped) = characters
-                    .get(position)
-                    .filter(|c| is_currency_symbol(&c.to_string()))
-                {
-                    body.push(*escaped);
+                if let Some(escaped) = characters.get(position) {
+                    body.push(if is_currency_symbol(&escaped.to_string()) {
+                        *escaped
+                    } else {
+                        '_'
+                    });
                 }
             }
             '_' | '*' => position += 1,
@@ -155,6 +157,16 @@ fn pattern(code: &str) -> Pattern {
         body,
         currency_symbols,
     }
+}
+
+/// Digit placeholders, grouping and one decimal point, with at least one
+/// digit placeholder: the only body a currency style can show exactly.
+fn is_plain_number_pattern(body: &str) -> bool {
+    body.contains(['0', '#', '?'])
+        && body
+            .chars()
+            .all(|c| matches!(c, '0' | '#' | '?' | ',' | '.'))
+        && body.matches('.').count() <= 1
 }
 
 fn fractional_digits(body: &str) -> Option<u8> {
@@ -200,6 +212,18 @@ pub(super) fn parse_number_format(code: Option<&str>) -> ParsedNumberFormat {
     if has_fraction_slash {
         return ParsedNumberFormat::lossy(NumberFormat::Number, decimals);
     }
+    // The prefix form this app writes reads back as it was. Only a body that
+    // is nothing but digit placeholders after the symbol is exact; a suffix
+    // or any other feature is kept as a lossy currency.
+    for format in [NumberFormat::CurrencyEuro, NumberFormat::CurrencyPound] {
+        if let Some(rest) = body.strip_prefix(format.currency_symbol()) {
+            return if is_plain_number_pattern(rest) {
+                ParsedNumberFormat::exact(format, decimals)
+            } else {
+                ParsedNumberFormat::lossy(format, decimals)
+            };
+        }
+    }
     let foreign_symbol = pattern
         .currency_symbols
         .iter()
@@ -221,6 +245,31 @@ mod tests {
     fn parsed(code: &str) -> (NumberFormat, Option<u8>, bool) {
         let result = parse_number_format(Some(code));
         (result.format, result.decimals, result.lossy)
+    }
+
+    #[test]
+    fn currency_is_exact_only_when_the_whole_pattern_is_supported() {
+        for (code, format) in [
+            ("€0.00\" net\"", NumberFormat::CurrencyEuro),
+            ("£#,##0\" pts\"", NumberFormat::CurrencyPound),
+            ("€#,##0.00 \"x\"", NumberFormat::CurrencyEuro),
+            ("€0.00\\!", NumberFormat::CurrencyEuro),
+            ("£#,##0\\k", NumberFormat::CurrencyPound),
+        ] {
+            let (read, _, lossy) = parsed(code);
+            assert_eq!((read, lossy), (format, true), "{code}");
+        }
+    }
+
+    #[test]
+    fn exported_euro_and_pound_codes_read_back() {
+        for (code, format) in [
+            ("€#,##0.00", NumberFormat::CurrencyEuro),
+            ("£#,##0", NumberFormat::CurrencyPound),
+        ] {
+            let (read, _, lossy) = parsed(code);
+            assert_eq!((read, lossy), (format, false), "{code}");
+        }
     }
 
     #[test]

@@ -14,6 +14,9 @@ export struct FontPickerLine {
     /// The family the name is previewed in; empty keeps the window's face.
     family: string,
     heading: bool,
+    /// Nearest non-heading line after and before this one; -1 for none.
+    next-line: int,
+    prev-line: int,
 }
 
 /// State shared by the font field in the inspector and the controller.

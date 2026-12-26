@@ -89,7 +89,7 @@ pub(super) fn is_plausible_formula(raw: &str) -> bool {
     }
     if matches!(
         body,
-        "#DIV/0!" | "#N/A" | "#VALUE!" | "#NAME?" | "#REF!" | "#NUM!"
+        "#DIV/0!" | "#N/A" | "#VALUE!" | "#NAME?" | "#REF!" | "#NUM!" | "#NULL!" | "#SPILL!"
     ) {
         return true;
     }

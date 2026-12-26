@@ -19,9 +19,15 @@ export component MotionStage inherits Rectangle {
     in property <bool> show-guides: true;
     in property <bool> show-safe-area: true;
     in property <bool> compact-layout: false;
+    in property <bool> inspector-visible: true;
     in property <bool> is-playing: false;
     // Percent of the fit-to-stage size.
     in property <float> zoom: 100.0;
+
+    // True when the selected artwork lies wholly outside the stage, where its outline is clipped.
+    out property <bool> selection-offstage: selected-object.visible
+        && (selected-object.x + selected-object.width <= 0px || selected-object.x >= stage.width
+            || selected-object.y + selected-object.height <= 0px || selected-object.y >= stage.height);
 
     callback transform-changed(string, float);
     callback transform-begin;
@@ -104,8 +110,10 @@ export component MotionStage inherits Rectangle {
                 property <float> selection-height-document: self.selected-layer-type == "Text" ? 86.0 : self.selected-layer-type == "VectorShape" ? 200.0 : 180.0;
                 property <float> selection-top-document: root.pos-y - (self.selected-layer-type == "Text" ? 70.0 : self.selection-height-document / 2.0);
                 visible: root.layer-labels.length > 0 && root.layer-visible.length > root.active-layer-index && root.layer-visible[root.active-layer-index];
-                x: clamp(root.pos-x / stage.document-width * parent.width - self.width / 2, 0px, parent.width - self.width);
-                y: clamp(self.selection-top-document / stage.document-height * parent.height, 0px, parent.height - self.height);
+                // Unclamped document-to-stage position: the outline and crosshair follow the artwork
+                // even when it is moved outside the stage (the stage clips what falls outside it).
+                x: root.pos-x / stage.document-width * parent.width - self.width / 2;
+                y: self.selection-top-document / stage.document-height * parent.height;
                 width: max(24px, self.selection-width-document / stage.document-width * parent.width * root.scale-val / 100.0);
                 height: max(24px, self.selection-height-document / stage.document-height * parent.height * root.scale-val / 100.0);
                 border-radius: Theme.tokens.metrics.radius-large;
@@ -125,10 +133,10 @@ export component MotionStage inherits Rectangle {
 
                 transform-focus := FocusScope {
                     key-pressed(event) => {
-                        if (event.text == Key.LeftArrow) { root.pos-x = max(0.0, root.pos-x - 1.0); root.transform-changed("pos-x", root.pos-x); return accept; }
-                        if (event.text == Key.RightArrow) { root.pos-x = min(stage.document-width, root.pos-x + 1.0); root.transform-changed("pos-x", root.pos-x); return accept; }
-                        if (event.text == Key.UpArrow) { root.pos-y = max(0.0, root.pos-y - 1.0); root.transform-changed("pos-y", root.pos-y); return accept; }
-                        if (event.text == Key.DownArrow) { root.pos-y = min(stage.document-height, root.pos-y + 1.0); root.transform-changed("pos-y", root.pos-y); return accept; }
+                        if (event.text == Key.LeftArrow) { root.pos-x = max(-stage.document-width, root.pos-x - 1.0); root.transform-changed("pos-x", root.pos-x); return accept; }
+                        if (event.text == Key.RightArrow) { root.pos-x = min(2.0 * stage.document-width, root.pos-x + 1.0); root.transform-changed("pos-x", root.pos-x); return accept; }
+                        if (event.text == Key.UpArrow) { root.pos-y = max(-stage.document-height, root.pos-y - 1.0); root.transform-changed("pos-y", root.pos-y); return accept; }
+                        if (event.text == Key.DownArrow) { root.pos-y = min(2.0 * stage.document-height, root.pos-y + 1.0); root.transform-changed("pos-y", root.pos-y); return accept; }
                         return reject;
                     }
                 }
@@ -150,8 +158,8 @@ export component MotionStage inherits Rectangle {
                     }
                     moved => {
                         if (self.pressed) {
-                            root.pos-x = clamp(self.start-pos-x + (self.mouse-x - self.pressed-x) / stage.width * stage.document-width, 0.0, stage.document-width);
-                            root.pos-y = clamp(self.start-pos-y + (self.mouse-y - self.pressed-y) / stage.height * stage.document-height, 0.0, stage.document-height);
+                            root.pos-x = clamp(self.start-pos-x + (self.mouse-x - self.pressed-x) / stage.width * stage.document-width, -stage.document-width, 2.0 * stage.document-width);
+                            root.pos-y = clamp(self.start-pos-y + (self.mouse-y - self.pressed-y) / stage.height * stage.document-height, -stage.document-height, 2.0 * stage.document-height);
                             root.transform-changed("pos-x", root.pos-x);
                             root.transform-changed("pos-y", root.pos-y);
                         }
@@ -160,8 +168,8 @@ export component MotionStage inherits Rectangle {
             }
 
             // Crosshair Guidelines on Drag
-            if drag.pressed : Rectangle { x: stage.x + selected-object.x + selected-object.width / 2; width: 1px; height: parent.height; background: Theme.palette().focus; }
-            if drag.pressed : Rectangle { y: stage.y + selected-object.y + selected-object.height / 2; width: parent.width; height: 1px; background: Theme.palette().focus; }
+            if drag.pressed : Rectangle { x: selected-object.x + selected-object.width / 2; width: 1px; height: parent.height; background: Theme.palette().focus; }
+            if drag.pressed : Rectangle { y: selected-object.y + selected-object.height / 2; width: parent.width; height: 1px; background: Theme.palette().focus; }
 
             // Drag indicator pill
             if drag.pressed : Rectangle {
@@ -180,6 +188,31 @@ export component MotionStage inherits Rectangle {
                     padding-right: Theme.tokens.space.md;
                     Icon { icon: "cursor"; size: 13px; tint: Theme.palette().accent; }
                     Text { text: "Direct transform · release to commit"; font-size: Theme.tokens.typography.caption; color: Theme.palette().ink-secondary; vertical-alignment: center; overflow: elide; }
+                }
+            }
+        }
+
+        // The stage clips an artwork moved wholly outside it, so this pill says where the selection went.
+        if root.selection-offstage : selection-offstage-indicator := Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: parent.height - self.height - Theme.tokens.space.md;
+            width: min(parent.width - 2 * Theme.tokens.space.md, 380px);
+            height: 26px;
+            border-radius: Theme.tokens.metrics.radius-medium;
+            background: Theme.palette().overlay;
+            border-width: 1px;
+            border-color: Theme.palette().border;
+            HorizontalLayout {
+                padding-left: Theme.tokens.space.md;
+                padding-right: Theme.tokens.space.md;
+                Text {
+                    text: root.inspector-visible
+                        ? "Selection is off stage. Set X or Y in the Inspector to bring it back."
+                        : "Selection is off stage. Open the Inspector and set X or Y.";
+                    font-size: Theme.tokens.typography.caption;
+                    color: Theme.palette().ink-secondary;
+                    vertical-alignment: center;
+                    overflow: elide;
                 }
             }
         }

@@ -70,7 +70,7 @@ fn detect_source_range(app: &SheetsApp, sheet: &Sheet) -> CellRange {
     if sel.end.row > sel.start.row {
         return sel;
     }
-    let dims = sheet.dimensions();
+    let dims = sheet.populated_dimensions();
     if dims.rows >= 2 && dims.cols >= 1 {
         CellRange::new(
             CellRef { row: 0, col: 0 },
