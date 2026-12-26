@@ -24,6 +24,7 @@ use slint::{ComponentHandle, Image, Model, ModelRc, PhysicalSize, SharedString, 
 slint::include_modules!();
 
 mod audio_keyframes;
+mod frame_svg;
 mod journey;
 mod menus;
 mod palette;
@@ -31,6 +32,7 @@ mod procedural_controls;
 mod sequence_export;
 mod video_export;
 mod window_chrome;
+use frame_svg::render_projected_frame_svg;
 use journey::run_journey;
 use palette::{master_palette, PaletteAction};
 
@@ -213,74 +215,6 @@ fn project_motion_frame(doc: &CompositionDocument, time_secs: f32) -> MotionFram
         time_secs: frame.time_secs,
         layers,
     }
-}
-
-fn xml_escape(value: &str) -> String {
-    value
-        .chars()
-        .filter(|character| {
-            matches!(*character, '\t' | '\n' | '\r')
-                || ('\u{20}'..='\u{D7FF}').contains(character)
-                || ('\u{E000}'..='\u{FFFD}').contains(character)
-                || ('\u{10000}'..='\u{10FFFF}').contains(character)
-        })
-        .collect::<String>()
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&apos;")
-}
-
-fn render_projected_frame_svg(frame: &MotionFrameProjection) -> String {
-    let mut svg = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}\" height=\"{}\" viewBox=\"0 0 {} {}\">\n  <rect width=\"{}\" height=\"{}\" fill=\"{}\"/>\n",
-        frame.width, frame.height, frame.width, frame.height, frame.width, frame.height, FRAME_BACKGROUND
-    );
-    for layer in &frame.layers {
-        if !layer.visible {
-            continue;
-        }
-        let name = xml_escape(&layer.name);
-        let transform = format!(
-            "translate({:.3} {:.3}) rotate({:.3}) scale({:.5})",
-            layer.x, layer.y, layer.rotation, layer.scale
-        );
-        match layer.layer_type.as_str() {
-            "Text" => svg.push_str(&format!(
-                "  <text transform=\"{transform}\" opacity=\"{:.5}\" text-anchor=\"middle\" fill=\"{FRAME_FOREGROUND}\" font-family=\"sans-serif\" font-size=\"72\">{name}</text>\n",
-                layer.opacity
-            )),
-            "VectorShape" => svg.push_str(&format!(
-                "  <rect transform=\"{transform}\" opacity=\"{:.5}\" x=\"-180\" y=\"-100\" width=\"360\" height=\"200\" rx=\"24\" fill=\"{FRAME_ACCENT}\"/>\n",
-                layer.opacity
-            )),
-            "ParticleEmitter" => {}
-            _ => svg.push_str(&format!(
-                "  <g transform=\"{transform}\" opacity=\"{:.5}\"><rect x=\"-160\" y=\"-90\" width=\"320\" height=\"180\" rx=\"16\" fill=\"{FRAME_SURFACE}\" stroke=\"{FRAME_ACCENT}\"/><text y=\"8\" text-anchor=\"middle\" fill=\"{FRAME_FOREGROUND}\" font-family=\"sans-serif\" font-size=\"28\">{name}</text></g>\n",
-                layer.opacity
-            )),
-        }
-        if !layer.particles.is_empty() {
-            svg.push_str(&format!(
-                "  <g transform=\"{transform}\" opacity=\"{:.5}\">",
-                layer.opacity
-            ));
-            for particle in &layer.particles {
-                svg.push_str(&format!(
-                    "<circle cx=\"{:.3}\" cy=\"{:.3}\" r=\"{:.3}\" fill=\"{}\" opacity=\"{:.5}\"/>",
-                    particle.x,
-                    particle.y,
-                    particle.radius_px,
-                    layer.particle_fill,
-                    particle.opacity
-                ));
-            }
-            svg.push_str("</g>\n");
-        }
-    }
-    svg.push_str("</svg>\n");
-    svg
 }
 
 fn export_svg_frame(doc: &CompositionDocument, time_secs: f32) -> String {
@@ -624,6 +558,7 @@ fn apply_motion_at(
         .map(|layer| layer.name.as_str())
         .unwrap_or("No layer selected");
     app.set_active_layer_index(doc.active_layer_index as i32);
+    app.set_active_layer_context(active_layer_context(doc).into());
     if let Some(layer) = projection.layers.get(doc.active_layer_index) {
         app.set_pos_x(layer.x);
         app.set_pos_y(layer.y);
@@ -705,8 +640,8 @@ fn responsive_toolbar_state(app: &MotionApp, width: u32) -> ResponsiveToolbarSta
     let width = width as f32;
     ResponsiveToolbarState {
         icon_only: width < policy.get_priority_1_icon_only_below(),
-        // Five-command toolbars: labels and primary actions fit until icons take over.
-        overflow: width < policy.get_priority_1_icon_only_below(),
+        // Low-priority commands move to overflow on the separate priority-2 contract value.
+        overflow: width < policy.get_priority_2_overflow_below(),
         labeled: width >= policy.get_priority_1_icon_only_below(),
         inspector_action_labeled: width < policy.get_priority_1_icon_only_below(),
     }
@@ -1006,6 +941,23 @@ fn refresh_motion(app: &MotionApp, state: &GuiState) {
 
 fn set_status(app: &MotionApp, value: impl Into<SharedString>) {
     app.set_status_left(value.into());
+}
+
+/// Puts the shared keyframe time back to the authoritative value after a
+/// rejected edit. The inspector and timeline write their draft into that
+/// two-way property before the document is checked.
+fn restore_rejected_keyframe_time(app: &MotionApp, selected: &SelectedKeyframe, error: &str) {
+    app.set_selected_keyframe_time(selected.time_secs);
+    set_status(app, error);
+}
+
+/// Identifies the active layer for inspector drafts. Same-named layers differ
+/// by index and document id, so a draft never follows a different layer.
+fn active_layer_context(doc: &CompositionDocument) -> String {
+    doc.layers
+        .get(doc.active_layer_index)
+        .map(|layer| format!("{}:{}", doc.active_layer_index, layer.id))
+        .unwrap_or_default()
 }
 
 fn initial_directory(path: Option<&Path>) -> Option<PathBuf> {
@@ -1380,7 +1332,7 @@ fn main() -> Result<(), String> {
                         refresh_motion(&app, &state);
                         report_recovery(&app, &state, format!("Moved keyframe to {target:.3}s"));
                     }
-                    Err(error) => set_status(&app, error),
+                    Err(error) => restore_rejected_keyframe_time(&app, &selected, &error),
                 }
             }
         });
@@ -1778,3 +1730,5 @@ mod desktop_tests;
 
 #[cfg(test)]
 mod audit_tests;
+#[cfg(test)]
+mod canvas_field_tests;

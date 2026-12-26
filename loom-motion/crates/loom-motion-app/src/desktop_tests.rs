@@ -3,6 +3,7 @@
 use super::*;
 use loom_desktop::ScriptedFileDialogs;
 use loom_motion_core::{LayerTimeRemapSettings, TimeRemapMode};
+use loom_test_support::region::region_changed;
 
 fn test_state_with_dialogs(
     dialogs: Rc<dyn FileDialogService>,
@@ -40,10 +41,10 @@ fn responsive_policy_transition_probes_are_exact() {
     let app = MotionApp::new().expect("create MotionApp");
     let expected = [
         (1179, true, true, false, true),
-        (1180, false, false, true, false),
-        (1279, false, false, true, false),
-        (1280, false, false, true, false),
-        (1319, false, false, true, false),
+        (1180, false, true, true, false),
+        (1279, false, true, true, false),
+        (1280, false, true, true, false),
+        (1319, false, true, true, false),
         (1320, false, false, true, false),
     ];
     for (width, icon_only, overflow, labeled, inspector_action_labeled) in expected {
@@ -835,13 +836,61 @@ fn zoom_resizes_the_stage_frame() {
     set_platform();
     let app = MotionApp::new().expect("create MotionApp");
     apply_motion(&app, &empty_motion()).expect("apply composition");
+    // The zoom label in the toolbar changes with the zoom value, so only the
+    // area below the toolbar row is compared; the stage must redraw there.
+    let toolbar_bottom = ResponsivePolicy::get(&app)
+        .invoke_toolbar_height(true)
+        .ceil() as u32;
     let render = |zoom: f32| {
         app.set_zoom_value(zoom);
-        let image = snapshot_component(&app, 1280.0, 800.0, 1.0).expect("snapshot");
-        image.into_raw()
+        snapshot_component(&app, 1280.0, 800.0, 1.0).expect("snapshot")
     };
     let fit = render(100.0);
-    assert_ne!(fit, render(50.0), "zoom must change what the stage draws");
+    let zoomed = render(50.0);
+    let stage_area = (0, toolbar_bottom, 1280, 800 - toolbar_bottom);
+    assert!(
+        region_changed(&fit, &zoomed, stage_area),
+        "zoom must resize the stage below the toolbar"
+    );
+}
+
+#[test]
+fn rejected_keyframe_time_edit_restores_shared_selected_time() {
+    set_platform();
+    let app = MotionApp::new().expect("create MotionApp");
+    let selected = SelectedKeyframe {
+        property: "x".into(),
+        source_secs: 2.0,
+        time_secs: 2.0,
+    };
+    // The inspector or timeline has already written the rejected value into the shared property.
+    app.set_selected_keyframe_time(0.0);
+    restore_rejected_keyframe_time(
+        &app,
+        &selected,
+        "Keyframe time must stay inside the layer interval",
+    );
+    assert_eq!(app.get_selected_keyframe_time(), 2.0);
+    assert_eq!(
+        app.get_status_left().as_str(),
+        "Keyframe time must stay inside the layer interval"
+    );
+}
+
+#[test]
+fn same_named_layers_have_distinct_inspector_contexts() {
+    let mut document = empty_motion();
+    document.add_layer(MotionLayer::new("first", "Layer", "VectorShape"));
+    document.add_layer(MotionLayer::new("second", "Layer", "VectorShape"));
+    document.active_layer_index = 0;
+    let first = active_layer_context(&document);
+    document.active_layer_index = 1;
+    let second = active_layer_context(&document);
+    assert!(!first.is_empty());
+    assert_ne!(
+        first, second,
+        "a draft must not carry over between same-named layers"
+    );
 }
 
 #[test]
