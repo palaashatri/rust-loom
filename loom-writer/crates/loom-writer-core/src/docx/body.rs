@@ -892,10 +892,11 @@ fn revision_attributes(revision: &RevisionRecord) -> String {
     )
 }
 
-fn revision_style_at(revision: &RevisionRecord, offset: usize) -> Option<&CharacterStyle> {
-    revision
-        .before
-        .as_ref()?
+/// The style stored at `offset` of a revision's payload. Formatting changes
+/// keep the previous style in `before`; insertions keep the inserted text's
+/// style in `after`.
+fn revision_style_at(payload: Option<&RevisionPayload>, offset: usize) -> Option<&CharacterStyle> {
+    payload?
         .runs
         .iter()
         .find(|run| run.start <= offset && offset < run.end)
@@ -1130,7 +1131,10 @@ fn push_revision_run(
         props.xml()
     };
     if let Some((revision, offset)) = formatting {
-        let previous = revision_style_xml(revision_style_at(revision, offset), kind_size);
+        let previous = revision_style_xml(
+            revision_style_at(revision.before.as_ref(), offset),
+            kind_size,
+        );
         let previous = previous
             .strip_prefix("<w:rPr>")
             .and_then(|value| value.strip_suffix("</w:rPr>"))
@@ -1348,7 +1352,7 @@ fn paragraph_content(
         let style = if let Some((revision, start, _, payload_offset)) = insertion {
             // A tracked insertion draws the style stored with its payload; an
             // empty payload means the range has no explicit character style.
-            revision_style_at(revision, payload_offset + at - start)
+            revision_style_at(revision.after.as_ref(), payload_offset + at - start)
         } else {
             block
                 .runs
