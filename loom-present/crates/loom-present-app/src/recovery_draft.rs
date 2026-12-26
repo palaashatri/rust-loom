@@ -36,11 +36,26 @@ pub(crate) struct Draft {
     pub(crate) package: Vec<u8>,
 }
 
+/// The live recovery store, for the application.
+fn live_store() -> Result<PathBuf, String> {
+    loom_production::snapshot::application_state_directory("org.loom.present")
+        .map_err(|error| error.to_string())
+}
+
 /// Where the live recovery store keeps its clips: beside the store.
 pub(crate) fn media_directory() -> Result<PathBuf, String> {
-    loom_production::snapshot::application_state_directory("org.loom.present")
-        .map(|store| media_directory_beside(&store))
-        .map_err(|error| error.to_string())
+    live_store().map(|store| media_directory_beside(&store))
+}
+
+/// Every folder the live store's clips may be in, the current one first. Builds
+/// before this one kept clips in a `media` folder inside the store, which a store
+/// reset removes; a draft they wrote still names those clips.
+pub(crate) fn media_sources() -> Result<Vec<PathBuf>, String> {
+    live_store().map(|store| media_sources_beside(&store))
+}
+
+fn media_sources_beside(store: &Path) -> Vec<PathBuf> {
+    vec![media_directory_beside(store), store.join("media")]
 }
 
 /// The clip folder for the recovery store at `store`. It sits beside the store,
@@ -97,40 +112,52 @@ fn payload_in(
     ))
 }
 
-/// Copies every clip in the store's `media` folder beside a kept unreadable draft,
-/// in a folder named after the draft. The draft's journal bytes name those clips,
-/// so the copy is what makes the draft repairable after the store is reset. A
-/// clip already copied is not written again.
+/// Copies every clip that `sources` hold beside a kept unreadable draft, in a
+/// folder named after the draft. The draft's journal bytes name those clips, so
+/// the copy is what makes the draft repairable after the store is reset. A clip
+/// already copied is not written again. Call this before the reset removes any
+/// of the sources.
 pub(crate) fn preserve_media_beside(
     preserved_draft: &Path,
-    store_media: &Path,
+    sources: &[PathBuf],
 ) -> Result<(), String> {
-    let entries = match std::fs::read_dir(store_media) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(format!("could not read the recovery media: {error}")),
-    };
     let mut folder = preserved_draft.as_os_str().to_os_string();
     folder.push(".media");
     let folder = PathBuf::from(folder);
-    std::fs::create_dir_all(&folder)
-        .map_err(|error| format!("could not create '{}': {error}", folder.display()))?;
-    for entry in entries {
-        let source = entry.map_err(|error| error.to_string())?.path();
-        let Some(name) = source.file_name() else {
-            continue;
+    for source_dir in sources {
+        let entries = match std::fs::read_dir(source_dir) {
+            Ok(entries) => entries,
+            // A source that is absent, or not a folder, holds no clips. Any other
+            // failure stops the reset, so clips that could not be read are not lost.
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
+                continue
+            }
+            Err(error) => return Err(format!("could not read the recovery media: {error}")),
         };
-        if !source.is_file() {
-            continue;
+        std::fs::create_dir_all(&folder)
+            .map_err(|error| format!("could not create '{}': {error}", folder.display()))?;
+        for entry in entries {
+            let source = entry.map_err(|error| error.to_string())?.path();
+            let Some(name) = source.file_name() else {
+                continue;
+            };
+            if !source.is_file() {
+                continue;
+            }
+            let bytes = std::fs::read(&source)
+                .map_err(|error| format!("could not read '{}': {error}", source.display()))?;
+            let target = folder.join(name);
+            if std::fs::read(&target).is_ok_and(|kept| kept == bytes) {
+                continue;
+            }
+            loom_storage::atomic_write(&target, &bytes)
+                .map_err(|error| format!("could not keep '{}': {error}", target.display()))?;
         }
-        let bytes = std::fs::read(&source)
-            .map_err(|error| format!("could not read '{}': {error}", source.display()))?;
-        let target = folder.join(name);
-        if std::fs::read(&target).is_ok_and(|kept| kept == bytes) {
-            continue;
-        }
-        loom_storage::atomic_write(&target, &bytes)
-            .map_err(|error| format!("could not keep '{}': {error}", target.display()))?;
     }
     Ok(())
 }
@@ -139,25 +166,11 @@ pub(crate) fn preserve_media_beside(
 /// that a kept draft in `kept_drafts` still names stays: that draft can be repaired
 /// only from it.
 pub(crate) fn prune_media(media: &Path, session: &PresentationSession, kept_drafts: &Path) {
-    let used = session.document.used_media();
-    for entry in std::fs::read_dir(media).into_iter().flatten().flatten() {
-        let keep = entry
-            .file_name()
-            .to_str()
-            .is_some_and(|id| used.contains(id) || named_by_kept_draft(id, kept_drafts));
-        if !keep {
-            let _ = std::fs::remove_file(entry.path());
-        }
-    }
+    prune_against(media, session, &kept_references(kept_drafts));
 }
 
-/// Whether a kept draft names the clip `id`. A draft's journal bytes name each clip
-/// by its id, so a search of the kept files finds every reference.
-fn named_by_kept_draft(id: &str, kept_drafts: &Path) -> bool {
-    let needle = id.as_bytes();
-    if needle.is_empty() {
-        return false;
-    }
+/// The contents of every kept draft, read once for a whole pruning pass.
+fn kept_references(kept_drafts: &Path) -> Vec<Vec<u8>> {
     std::fs::read_dir(kept_drafts)
         .into_iter()
         .flatten()
@@ -165,7 +178,32 @@ fn named_by_kept_draft(id: &str, kept_drafts: &Path) -> bool {
         .map(|entry| entry.path())
         .filter(|path| path.is_file())
         .filter_map(|path| std::fs::read(path).ok())
-        .any(|bytes| bytes.windows(needle.len()).any(|window| window == needle))
+        .collect()
+}
+
+/// Removes each clip in `media` that `session` does not use and that no collected
+/// kept draft names.
+fn prune_against(media: &Path, session: &PresentationSession, kept: &[Vec<u8>]) {
+    let used = session.document.used_media();
+    for entry in std::fs::read_dir(media).into_iter().flatten().flatten() {
+        let keep = entry
+            .file_name()
+            .to_str()
+            .is_some_and(|id| used.contains(id) || named_by_kept_draft(id, kept));
+        if !keep {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// Whether a kept draft names the clip `id`. A draft's journal bytes name each clip
+/// by its id, so a search of the kept contents finds every reference.
+fn named_by_kept_draft(id: &str, kept: &[Vec<u8>]) -> bool {
+    let needle = id.as_bytes();
+    !needle.is_empty()
+        && kept
+            .iter()
+            .any(|bytes| bytes.windows(needle.len()).any(|window| window == needle))
 }
 
 /// The header, the file path and the package, in that order: the draft 1 form,
@@ -222,18 +260,26 @@ pub(crate) fn split_entry(bytes: &[u8]) -> Result<Draft, String> {
 /// A recovery entry whose package also loads, with the deck it holds. The
 /// returned package is complete, so it can be written out as a deck file.
 pub(crate) fn read(bytes: &[u8]) -> Result<(Draft, PresentationSession), String> {
-    read_in(&media_directory()?, bytes)
+    read_from(&media_sources()?, bytes)
 }
 
-fn read_in(media: &Path, bytes: &[u8]) -> Result<(Draft, PresentationSession), String> {
+/// `read`, with the clips looked up in `sources` in order.
+fn read_from(sources: &[PathBuf], bytes: &[u8]) -> Result<(Draft, PresentationSession), String> {
     let mut draft = split_entry(bytes)?;
     let session = load_presentation_session_with_media(&draft.package, &|id| {
-        std::fs::read(media.join(id)).ok()
+        sources
+            .iter()
+            .find_map(|dir| std::fs::read(dir.join(id)).ok())
     })?;
     if !session.document.used_media().is_empty() {
         draft.package = save_presentation_session(&session)?;
     }
     Ok((draft, session))
+}
+
+#[cfg(test)]
+fn read_in(media: &Path, bytes: &[u8]) -> Result<(Draft, PresentationSession), String> {
+    read_from(&[media.to_path_buf()], bytes)
 }
 
 #[cfg(test)]
@@ -298,6 +344,23 @@ mod tests {
     }
 
     #[test]
+    fn a_draft_whose_clips_are_in_the_previous_builds_store_media_folder_still_reads() {
+        // The previous build wrote clips to `<store>/media`, which the store reset
+        // removes. Such a draft must read from there until it is preserved.
+        let _state_directory = crate::test_environment::StateDirectoryScratch::new();
+        let store = loom_production::snapshot::application_state_directory("org.loom.present")
+            .expect("recovery directory");
+        let legacy = store.join("media");
+        let mut session = sample_session();
+        let clip = loom_present_core::MediaAsset::from_bytes("a.mp3", vec![7; 64]).unwrap();
+        session.set_soundtrack(Some(clip.clone()));
+        let entry = payload_in(&legacy, &session, None).unwrap();
+
+        let (_, restored) = read(&entry).expect("a draft whose clips sit in the old folder reads");
+        assert!(restored.document.media.contains_key(&clip.id));
+    }
+
+    #[test]
     fn a_draft_with_clips_uses_a_header_the_previous_reader_rejects() {
         let mut session = sample_session();
         let clip = loom_present_core::MediaAsset::from_bytes("a.mp3", vec![7; 64]).unwrap();
@@ -337,7 +400,7 @@ mod tests {
         std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
         std::fs::write(&kept, b"journal").unwrap();
 
-        preserve_media_beside(&kept, &store_media).unwrap();
+        preserve_media_beside(&kept, std::slice::from_ref(&store_media)).unwrap();
         // The reset that follows removes the store's clips.
         std::fs::remove_dir_all(&store_media).unwrap();
 
@@ -372,6 +435,40 @@ mod tests {
         );
         let (_, restored) = read_in(&media, &entry).unwrap();
         assert!(restored.document.media.contains_key(&clip.id));
+    }
+
+    #[test]
+    fn a_pruning_pass_reads_the_kept_drafts_once_and_checks_each_clip_against_them() {
+        let dir = crate::movie_export::TempDir::new("recovery-prune-once").unwrap();
+        let media = dir.0.join("media");
+        let kept_drafts = dir.0.join("kept");
+        std::fs::create_dir_all(&media).unwrap();
+        std::fs::create_dir_all(&kept_drafts).unwrap();
+        let ids = [
+            "audio-0000000000000001.mp3",
+            "audio-0000000000000002.mp3",
+            "audio-0000000000000003.mp3",
+        ];
+        for id in ids {
+            std::fs::write(media.join(id), b"clip").unwrap();
+        }
+        let kept = kept_drafts.join("Deck (unsaved 1).recovered");
+        std::fs::write(&kept, format!("journal naming {} and {}", ids[0], ids[1])).unwrap();
+
+        // The kept contents are read once for the pass; the pass then needs no file.
+        let references = kept_references(&kept_drafts);
+        std::fs::remove_file(&kept).unwrap();
+        prune_against(&media, &sample_session(), &references);
+
+        assert!(
+            media.join(ids[0]).is_file(),
+            "a clip a kept draft names was removed"
+        );
+        assert!(
+            media.join(ids[1]).is_file(),
+            "a clip a kept draft names was removed"
+        );
+        assert!(!media.join(ids[2]).exists(), "an unused clip was kept");
     }
 
     #[test]

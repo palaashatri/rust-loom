@@ -520,10 +520,14 @@ thread_local! {
 /// Plays the slide on screen and, when recording, starts its take. Returns the
 /// first failure; one broken player or clip does not stop the rest.
 fn start_slide(show: &mut Show, document: &PresentationDocument) -> Result<(), String> {
-    reap();
     let Some(slide) = document.active_slide() else {
+        reap();
         return Ok(());
     };
+    // The outgoing slide's decoders are stopped first, so the ones that have already
+    // ended are reaped before this slide's videos are admitted.
+    drop(std::mem::take(&mut show.playing));
+    reap();
     show.playing = Playing {
         slide: slide.id.clone(),
         started: Some(Instant::now()),
@@ -952,6 +956,71 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(!folder.exists(), "the folder outlived its decoder");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_next_slide_gets_its_video_after_a_slide_of_four_videos_has_ended() {
+        use std::os::unix::fs::PermissionsExt;
+        let show_dir = TempDir::new("next-slide-video").unwrap();
+        // A stand-in FFmpeg that ends at once, so every outgoing decoder finishes.
+        let fake = show_dir.0.join("fake-ffmpeg");
+        std::fs::write(&fake, "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut playing = Playing::default();
+        for element in 0..MAX_LINGERING_DECODERS {
+            let source = show_dir.0.join(format!("outgoing-{element}.mp4"));
+            std::fs::write(&source, b"not a real clip").unwrap();
+            playing
+                .videos
+                .push(decode_with(fake.clone(), element, source, (64, 64)));
+        }
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline
+            && !playing.videos.iter().all(|video| {
+                video
+                    .worker
+                    .as_ref()
+                    .is_some_and(|worker| worker.thread.is_finished())
+            })
+        {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        let mut session =
+            loom_present_core::PresentationSession::new(PresentationDocument::new("d", "D"));
+        let mut png = Vec::new();
+        image::RgbaImage::new(2, 2)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let clip = MediaAsset::from_bytes("next.mp4", vec![9; 16]).unwrap();
+        let poster = ImageAsset::from_bytes("next.png", png).unwrap();
+        session.insert_media(clip, poster).unwrap();
+        let mut show = Show {
+            dir: show_dir,
+            playing,
+            soundtrack: None,
+            microphone: None,
+            recorder: None,
+            takes: 0,
+            saved: 0,
+            failure: None,
+            player: PathBuf::new(),
+        };
+
+        // The sound of the next clip may fail here (no player is installed in the
+        // test); the video admission is what this test checks.
+        if let Err(error) = start_slide(&mut show, &session.document) {
+            assert!(
+                !error.contains("still stopping"),
+                "the outgoing decoders that had already ended refused the next video: {error}"
+            );
+        }
+        assert_eq!(
+            show.playing.videos.len(),
+            1,
+            "the next slide's video was not started"
+        );
     }
 
     #[test]

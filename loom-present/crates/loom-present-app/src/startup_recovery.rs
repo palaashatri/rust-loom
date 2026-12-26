@@ -283,8 +283,8 @@ pub(crate) fn ensure_kept_draft_is_preserved(
         }
     };
     if !kept.readable {
-        let store_media = crate::recovery_replacement::store_media_directory()?;
-        crate::recovery_draft::preserve_media_beside(&path, &store_media)?;
+        let sources = crate::recovery_replacement::store_media_sources()?;
+        crate::recovery_draft::preserve_media_beside(&path, &sources)?;
     }
     Ok(path)
 }

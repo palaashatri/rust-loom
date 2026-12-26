@@ -56,6 +56,7 @@ export component PresentOverlays inherits Rectangle {
 
     callback focus-editor();
     callback view-state-changed();
+    callback sorter-window-changed(int, int);
     callback toggle-navigator();
     callback toggle-notes();
     callback undo();
@@ -245,6 +246,7 @@ export component PresentOverlays inherits Rectangle {
         active-index: max(0, ElementInk.active-slide-number - 1);
         select-slide(idx) => { root.select-slide(idx); ElementInk.slide-sorter-open = false; root.view-state-changed(); }
         close-sorter => { ElementInk.slide-sorter-open = false; root.view-state-changed(); }
+        sorter-window-changed(first, count) => { root.sorter-window-changed(first, count); }
     }
 
     if root.toolbar-popover-kind > 0 && !root.is-preview-mode : Rectangle {

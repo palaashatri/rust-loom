@@ -1446,6 +1446,18 @@ fn wire_app_callbacks(app: &PresentApp, state: &Rc<GuiState>) {
     {
         let state = state.clone();
         let app_ref = app.as_weak();
+        app.on_sorter_window_changed(move |first, count| {
+            picture_view::set_sorter_window(first, count);
+            if let Some(app) = app_ref.upgrade() {
+                if let Ok(session) = state.session.try_borrow() {
+                    picture_view::sync_thumbnails(&app, &session.document);
+                }
+            }
+        });
+    }
+    {
+        let state = state.clone();
+        let app_ref = app.as_weak();
         app.on_new_sample_deck(move || {
             if let Some(app) = app_ref.upgrade() {
                 if !request_deck_replacement(&app, &state, PendingReplacement::NewSampleDeck) {
