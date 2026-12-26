@@ -9,13 +9,19 @@
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use loom_sheets_core::persistence::WorkbookFile;
 use slint::{ComponentHandle, SharedString};
 
 use crate::open_operations::OpenOperation;
 use crate::workbook_io::LoadedWorkbook;
+use crate::workbook_worker::WorkbookResult;
 use crate::{GuiState, PasswordState, SheetsApp};
+
+/// How long Remove Password waits for the worker to confirm the recovery
+/// checkpoint of the unprotected workbook.
+const RECOVERY_CONFIRM_WAIT: Duration = Duration::from_secs(30);
 
 /// The message for a wrong password. The dialog shows it and keeps the
 /// current workbook.
@@ -45,6 +51,15 @@ struct State {
     candidate: Option<(OpenOperation, PathBuf, String)>,
     /// Set while the dialog is open or a protected file is loading.
     prompt: Option<Prompt>,
+    /// Remove Password is waiting for the worker to confirm a checkpoint.
+    recovery_confirmation: Option<PendingConfirmation>,
+}
+
+#[derive(Clone, Copy)]
+struct PendingConfirmation {
+    /// The checkpoint's worker revision; a newer result confirms it too.
+    revision: u64,
+    deadline: Instant,
 }
 
 thread_local! {
@@ -110,7 +125,15 @@ fn apply_in_place(state: &GuiState, password: Option<String>) -> Result<(), Stri
 /// stops using the old one.
 pub(crate) fn unprotect() -> bool {
     let was_protected = is_protected_now();
-    STATE.with_borrow_mut(|state_| state_.current = None);
+    STATE.with_borrow_mut(|state_| {
+        state_.current = None;
+        // A protected load still running was for the workbook being replaced.
+        // Its completion is now stale and would never clear the prompt.
+        if state_.prompt.as_ref().is_some_and(|prompt| prompt.loading) {
+            state_.prompt = None;
+            state_.candidate = None;
+        }
+    });
     was_protected
 }
 
@@ -230,9 +253,15 @@ pub(crate) fn load_finished(app: &SheetsApp, path: &Path, error: Option<&str>) -
     }
 }
 
-fn begin_set(app: &SheetsApp) {
+fn begin_set(app: &SheetsApp, state: &GuiState) {
     if is_busy() {
         app.set_status_left("Finish the password prompt first".into());
+        return;
+    }
+    // An open still loading may turn out to be encrypted and take over the
+    // dialog, so Set Password waits for it.
+    if state.open_operations.borrow().has_active_operation() {
+        app.set_status_left("Finish opening the workbook first".into());
         return;
     }
     STATE.with_borrow_mut(|state| state.prompt = Some(Prompt::default()));
@@ -303,6 +332,47 @@ fn submit(app: &SheetsApp, state: &Rc<GuiState>, password: &str, confirm: &str) 
     }
 }
 
+/// Queue a recovery checkpoint of the unprotected workbook and remember that
+/// Remove Password waits for its confirmation. Nothing here blocks: the worker
+/// timer calls `check_recovery_confirmation` with the worker's results.
+fn begin_recovery_confirmation(state: &GuiState) -> Result<(), String> {
+    if state.workbook_worker.borrow().is_none() {
+        return Err("the workbook worker is not running".into());
+    }
+    crate::record_workbook_snapshot(state)?;
+    let pending = PendingConfirmation {
+        revision: state.last_queued_worker_revision.get(),
+        deadline: Instant::now() + RECOVERY_CONFIRM_WAIT,
+    };
+    STATE.with_borrow_mut(|state_| state_.recovery_confirmation = Some(pending));
+    Ok(())
+}
+
+/// Called on every worker tick with the worker's newest result, if one was
+/// taken. Reports Remove Password's outcome once the worker has confirmed the
+/// checkpoint, or once the wait has run out.
+pub(crate) fn check_recovery_confirmation(app: &SheetsApp, result: Option<&WorkbookResult>) {
+    let Some(pending) = STATE.with_borrow(|state_| state_.recovery_confirmation) else {
+        return;
+    };
+    let outcome = match result.filter(|result| result.revision >= pending.revision) {
+        Some(result) => match &result.recovery_error {
+            None => Ok(()),
+            Some(error) => Err(error.clone()),
+        },
+        None if Instant::now() < pending.deadline => return,
+        None => Err("the worker did not confirm a recovery checkpoint in time".to_string()),
+    };
+    STATE.with_borrow_mut(|state_| state_.recovery_confirmation = None);
+    let status = match outcome {
+        Ok(()) => "Password removed. Crash recovery is on again.".to_string(),
+        Err(error) => format!(
+            "Password removed, but crash recovery could not restart: {error}. Save As to keep your work."
+        ),
+    };
+    app.set_status_left(status.into());
+}
+
 /// Route the dialog's callbacks and the Set/Change/Remove Password command.
 pub(crate) fn wire(app: &SheetsApp, state: &Rc<GuiState>) {
     let dialog = app.global::<PasswordState>();
@@ -320,7 +390,7 @@ pub(crate) fn wire(app: &SheetsApp, state: &Rc<GuiState>) {
         if crate::close_operations::blocks_admission(&gui) {
             return;
         }
-        begin_set(&app);
+        begin_set(&app, &gui);
     });
     let (weak, gui) = (app.as_weak(), state.clone());
     dialog.on_remove(move || {
@@ -334,16 +404,16 @@ pub(crate) fn wire(app: &SheetsApp, state: &Rc<GuiState>) {
         }
         close(&app);
         // Recovery is back on only once the worker has committed a checkpoint
-        // of the unprotected workbook: a queued snapshot is not enough.
-        let status = match crate::record_workbook_snapshot(&gui)
-            .and_then(|()| crate::confirm_recovery_checkpoint(&gui))
-        {
-            Ok(()) => "Password removed. Crash recovery is on again.".to_string(),
-            Err(error) => format!(
-                "Password removed, but crash recovery could not restart: {error}. Save As to keep your work."
+        // of the unprotected workbook: the worker timer reports that.
+        match begin_recovery_confirmation(&gui) {
+            Ok(()) => app.set_status_left("Password removed. Confirming crash recovery…".into()),
+            Err(error) => app.set_status_left(
+                format!(
+                    "Password removed, but crash recovery could not restart: {error}. Save As to keep your work."
+                )
+                .into(),
             ),
-        };
-        app.set_status_left(status.into());
+        }
     });
     let weak = app.as_weak();
     dialog.on_cancel(move || {

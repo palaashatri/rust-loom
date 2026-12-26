@@ -39,6 +39,28 @@ pub fn is_encrypted(bytes: &[u8]) -> bool {
             .is_ok_and(|file| file.exists("/EncryptionInfo"))
 }
 
+/// Whether the file at `path` is an encrypted OOXML container. The container
+/// is parsed through the file handle, so the file is never read whole: only the
+/// sectors the directory and the `EncryptionInfo` lookup need are read. An
+/// error means the file could not be read; it does not mean the file is plain.
+pub fn is_encrypted_file(path: &std::path::Path) -> std::io::Result<bool> {
+    use std::io::{ErrorKind, Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(path)?;
+    let mut magic = [0_u8; 4];
+    if let Err(error) = file.read_exact(&mut magic) {
+        return if error.kind() == ErrorKind::UnexpectedEof {
+            Ok(false)
+        } else {
+            Err(error)
+        };
+    }
+    if magic != [0xD0, 0xCF, 0x11, 0xE0] {
+        return Ok(false);
+    }
+    file.seek(SeekFrom::Start(0))?;
+    Ok(cfb::CompoundFile::open(file).is_ok_and(|container| container.exists("/EncryptionInfo")))
+}
+
 /// Real `EncryptionInfo` streams are a few kilobytes; the XML inside is parsed
 /// by `office-crypto`, whose XML dependency is not patched to a fixed release.
 const MAX_ENCRYPTION_INFO_BYTES: u64 = 64 * 1024;
@@ -101,6 +123,34 @@ pub fn encrypt(package: &[u8], password: &str) -> std::io::Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_is_recognised_as_encrypted_from_its_path_without_reading_it_whole() {
+        let dir = std::env::temp_dir().join(format!(
+            "loom-package-encrypted-file-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("scratch directory");
+        let mut archive = crate::PackageArchive::new();
+        archive.add("a.txt", b"plain text".to_vec()).expect("add");
+        let package = archive.to_bytes().expect("zip");
+        let sealed_path = dir.join("sealed.xlsx");
+        let plain_path = dir.join("plain.xlsx");
+        std::fs::write(
+            &sealed_path,
+            encrypt(&package, "pässword").expect("encrypt"),
+        )
+        .expect("write sealed");
+        std::fs::write(&plain_path, &package).expect("write plain");
+
+        assert!(is_encrypted_file(&sealed_path).expect("sealed file readable"));
+        assert!(!is_encrypted_file(&plain_path).expect("plain file readable"));
+        std::fs::write(dir.join("short.xlsx"), b"abc").expect("write short");
+        assert!(!is_encrypted_file(&dir.join("short.xlsx")).expect("short file readable"));
+        assert!(is_encrypted_file(&dir.join("missing.xlsx")).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn round_trip_and_refusal_of_wrong_password_and_damage() {

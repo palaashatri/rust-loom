@@ -501,6 +501,7 @@ impl WorkbookWorker {
     }
 
     /// Wait until the worker has published a result for `revision` or later.
+    #[cfg(test)]
     pub(crate) fn wait_for_result_timeout(
         &self,
         revision: u64,

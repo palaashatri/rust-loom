@@ -107,6 +107,7 @@ pub(crate) fn process_worker_tick(
         .borrow()
         .as_ref()
         .and_then(crate::workbook_worker::WorkbookWorker::take_latest_result);
+    crate::password_prompt::check_recovery_confirmation(app, result.as_ref());
     let mut worker_failures = result
         .as_ref()
         .and_then(|result| relevant_worker_failure(state, &completions, result));

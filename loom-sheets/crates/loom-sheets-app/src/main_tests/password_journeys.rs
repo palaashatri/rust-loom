@@ -6,21 +6,84 @@ use crate::password_prompt;
 use crate::{open_operations, PasswordState};
 use loom_desktop::NativeMenuBar;
 use loom_sheets_core::xlsx::export_protected_xlsx;
+use std::cell::RefCell;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Once;
 use std::time::{Duration, Instant};
 
-fn scratch(name: &str) -> PathBuf {
-    let dir =
-        std::env::temp_dir().join(format!("loom-sheets-journey-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("scratch directory");
-    dir
+static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(0);
+static SETTINGS: Once = Once::new();
+
+/// Point the settings file of this test process at a temporary directory, so
+/// recents are never written to the developer's own settings. The process has
+/// one settings directory, set once before any journey reads it.
+fn isolate_settings() {
+    SETTINGS.call_once(|| {
+        let dir = std::env::temp_dir().join(format!(
+            "loom-sheets-journey-settings-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("settings directory");
+        std::env::set_var("LOOM_CONFIG_DIR", &dir);
+    });
 }
 
-fn encrypted_xlsx(name: &str, password: &str) -> PathBuf {
+/// What a journey leaves behind. Dropped when the test ends, even on failure:
+/// the worker stops first, so nothing writes to its recovery directories, and
+/// then the fixture and recovery directories are removed.
+struct Journey {
+    state: Rc<GuiState>,
+    fixtures: RefCell<Vec<PathBuf>>,
+    recovery: RefCell<Vec<PathBuf>>,
+}
+
+impl Journey {
+    fn new(state: &Rc<GuiState>) -> Self {
+        isolate_settings();
+        Self {
+            state: Rc::clone(state),
+            fixtures: RefCell::default(),
+            recovery: RefCell::default(),
+        }
+    }
+
+    /// Keep the recovery directory of a worker attached for this journey.
+    fn recovery(&self, dir: PathBuf) -> PathBuf {
+        self.recovery.borrow_mut().push(dir.clone());
+        dir
+    }
+
+    /// A fresh fixture directory whose name no other journey shares.
+    fn scratch(&self, name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "loom-sheets-journey-{name}-{}-{}",
+            std::process::id(),
+            NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).expect("scratch directory");
+        self.fixtures.borrow_mut().push(dir.clone());
+        dir
+    }
+}
+
+impl Drop for Journey {
+    fn drop(&mut self) {
+        drop(self.state.workbook_worker.borrow_mut().take());
+        for dir in self.fixtures.borrow().iter() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+        for dir in self.recovery.borrow().iter() {
+            crate::cell_edit_recovery::remove_test_recovery_data(dir);
+        }
+    }
+}
+
+fn encrypted_xlsx(journey: &Journey, name: &str, password: &str) -> PathBuf {
     let mut sheet = Sheet::new("Secret");
     sheet.set_str("A1", "classified");
     let (bytes, _) = export_protected_xlsx(&[sheet], password).expect("seal workbook");
-    let path = scratch(name).join("budget.xlsx");
+    let path = journey.scratch(name).join("budget.xlsx");
     std::fs::write(&path, bytes).expect("write protected workbook");
     path
 }
@@ -106,12 +169,13 @@ fn an_encrypted_xlsx_prompts_and_a_wrong_password_keeps_the_open_workbook() {
     set_platform();
     let app = SheetsApp::new().expect("create SheetsApp");
     let state = cross_sheet_state();
+    let journey = Journey::new(&state);
     // A clean workbook opens without the Save/Discard question, so the test
     // reaches the password outcome itself.
     state.mark_saved();
-    let recovery = attach_test_worker(&app, &state, "password-wrong");
+    let recovery = journey.recovery(attach_test_worker(&app, &state, "password-wrong"));
     password_prompt::wire(&app, &state);
-    let path = encrypted_xlsx("wrong", "right one");
+    let path = encrypted_xlsx(&journey, "wrong", "right one");
 
     open_operations::open_workbook_at_path(&app, &state, path, None);
     let dialog = app.global::<PasswordState>();
@@ -154,7 +218,8 @@ fn setting_a_password_turns_recovery_off_and_removing_it_turns_recovery_back_on(
     set_platform();
     let app = SheetsApp::new().expect("create SheetsApp");
     let state = cross_sheet_state();
-    let recovery = attach_test_worker(&app, &state, "password-set");
+    let journey = Journey::new(&state);
+    let recovery = journey.recovery(attach_test_worker(&app, &state, "password-set"));
     password_prompt::wire(&app, &state);
     let dialog = app.global::<PasswordState>();
 
@@ -199,11 +264,12 @@ fn an_open_password_prompt_refuses_another_open() {
     set_platform();
     let app = SheetsApp::new().expect("create SheetsApp");
     let state = cross_sheet_state();
-    attach_test_worker(&app, &state, "password-busy");
+    let journey = Journey::new(&state);
+    journey.recovery(attach_test_worker(&app, &state, "password-busy"));
     password_prompt::wire(&app, &state);
     let dialog = app.global::<PasswordState>();
     dialog.invoke_begin_set();
-    let plain = scratch("busy").join("other.xlsx");
+    let plain = journey.scratch("busy").join("other.xlsx");
     let mut other = Sheet::new("Other");
     other.set_str("A1", "other");
     std::fs::write(
@@ -225,10 +291,11 @@ fn a_protected_open_is_detected_by_the_open_worker_not_on_the_ui_thread() {
     set_platform();
     let app = SheetsApp::new().expect("create SheetsApp");
     let state = cross_sheet_state();
+    let journey = Journey::new(&state);
     state.mark_saved();
-    let _recovery = attach_test_worker(&app, &state, "password-detect");
+    let _recovery = journey.recovery(attach_test_worker(&app, &state, "password-detect"));
     password_prompt::wire(&app, &state);
-    let path = encrypted_xlsx("detect", "right one");
+    let path = encrypted_xlsx(&journey, "detect", "right one");
 
     open_operations::open_workbook_at_path(&app, &state, path, None);
     let dialog = app.global::<PasswordState>();
@@ -245,10 +312,11 @@ fn a_protected_open_closes_the_template_chooser_like_a_plain_open() {
     set_platform();
     let app = SheetsApp::new().expect("create SheetsApp");
     let state = cross_sheet_state();
+    let journey = Journey::new(&state);
     state.mark_saved();
-    let _recovery = attach_test_worker(&app, &state, "password-chooser");
+    let _recovery = journey.recovery(attach_test_worker(&app, &state, "password-chooser"));
     password_prompt::wire(&app, &state);
-    let path = encrypted_xlsx("chooser", "right one");
+    let path = encrypted_xlsx(&journey, "chooser", "right one");
     app.set_template_chooser_open(true);
 
     open_operations::open_workbook_at_path(&app, &state, path, None);
@@ -263,10 +331,11 @@ fn a_cancelled_protected_open_does_not_hand_its_password_to_a_later_plain_workbo
     set_platform();
     let app = SheetsApp::new().expect("create SheetsApp");
     let state = cross_sheet_state();
+    let journey = Journey::new(&state);
     state.mark_saved();
-    let _recovery = attach_test_worker(&app, &state, "password-cancel");
+    let _recovery = journey.recovery(attach_test_worker(&app, &state, "password-cancel"));
     password_prompt::wire(&app, &state);
-    let path = encrypted_xlsx("cancel", "right one");
+    let path = encrypted_xlsx(&journey, "cancel", "right one");
 
     open_operations::open_workbook_at_path(&app, &state, path.clone(), None);
     let dialog = app.global::<PasswordState>();
@@ -300,10 +369,11 @@ fn a_reload_after_a_save_drops_the_typed_password_with_the_superseded_open() {
     set_platform();
     let app = SheetsApp::new().expect("create SheetsApp");
     let state = cross_sheet_state();
+    let journey = Journey::new(&state);
     state.mark_saved();
-    let _recovery = attach_test_worker(&app, &state, "password-reload");
+    let _recovery = journey.recovery(attach_test_worker(&app, &state, "password-reload"));
     password_prompt::wire(&app, &state);
-    let path = encrypted_xlsx("reload", "right one");
+    let path = encrypted_xlsx(&journey, "reload", "right one");
 
     open_operations::open_workbook_at_path(&app, &state, path, None);
     let dialog = app.global::<PasswordState>();
@@ -328,10 +398,16 @@ fn a_successful_protected_open_is_recorded_in_recents_and_a_failed_one_is_not() 
     set_platform();
     let app = SheetsApp::new().expect("create SheetsApp");
     let state = cross_sheet_state();
+    let journey = Journey::new(&state);
     state.mark_saved();
-    let _recovery = attach_test_worker(&app, &state, "password-recents");
+    let _recovery = journey.recovery(attach_test_worker(&app, &state, "password-recents"));
     password_prompt::wire(&app, &state);
-    let path = encrypted_xlsx("recents", "right one");
+    assert!(
+        loom_desktop::settings_file::path_for_application(crate::appearance::APPLICATION_ID)
+            .starts_with(std::env::temp_dir()),
+        "recents must go to the journey's own settings, not the developer's"
+    );
+    let path = encrypted_xlsx(&journey, "recents", "right one");
     let recorded = |path: &std::path::Path| {
         let text = path.to_string_lossy().to_string();
         crate::start_hub::load_recent_workbooks()
@@ -357,7 +433,8 @@ fn a_protected_workbook_cannot_be_printed_or_exported_as_pdf() {
     set_platform();
     let app = SheetsApp::new().expect("create SheetsApp");
     let state = cross_sheet_state();
-    let _recovery = attach_test_worker(&app, &state, "password-print");
+    let journey = Journey::new(&state);
+    let _recovery = journey.recovery(attach_test_worker(&app, &state, "password-print"));
     password_prompt::wire(&app, &state);
     let dialog = app.global::<PasswordState>();
     dialog.invoke_begin_set();
@@ -380,7 +457,8 @@ fn tab_reaches_remove_password_in_both_directions() {
     set_platform();
     let app = SheetsApp::new().expect("create SheetsApp");
     let state = cross_sheet_state();
-    let _recovery = attach_test_worker(&app, &state, "password-tab");
+    let journey = Journey::new(&state);
+    let _recovery = journey.recovery(attach_test_worker(&app, &state, "password-tab"));
     password_prompt::wire(&app, &state);
     let dialog = app.global::<PasswordState>();
     app.show().expect("show window");
@@ -419,4 +497,105 @@ fn tab_reaches_remove_password_in_both_directions() {
         !password_prompt::is_protected_now(),
         "Shift+Tab did not reach Remove Password"
     );
+}
+
+#[test]
+fn new_workbook_during_a_protected_load_leaves_password_entry_usable() {
+    set_platform();
+    let app = SheetsApp::new().expect("create SheetsApp");
+    let state = cross_sheet_state();
+    let journey = Journey::new(&state);
+    state.mark_saved();
+    let _recovery = journey.recovery(attach_test_worker(&app, &state, "password-superseded"));
+    password_prompt::wire(&app, &state);
+    let dialog = app.global::<PasswordState>();
+    let path = encrypted_xlsx(&journey, "superseded", "right one");
+
+    open_operations::open_workbook_at_path(&app, &state, path, None);
+    wait_until(&app, &state, || dialog.get_open());
+    dialog.invoke_submit("right one".into(), "".into());
+    assert!(password_prompt::is_busy(), "control: the load is running");
+
+    let menu = Arc::new(NativeMenuBar::new());
+    open_operations::begin_new_workbook(&app, &state, &menu);
+    assert!(
+        !password_prompt::is_busy(),
+        "New left the superseded protected load holding the password prompt"
+    );
+    // The stale completion arrives and must not disturb the new workbook.
+    open_operations::process_completions(&app, &state, &menu);
+    dialog.invoke_begin_set();
+    assert!(
+        dialog.get_open() && dialog.get_setting(),
+        "Set Password refused after New"
+    );
+    assert_ne!(
+        state.current.borrow().name,
+        "Secret",
+        "the stale protected load replaced the new workbook"
+    );
+}
+
+#[test]
+fn set_password_is_refused_while_an_open_is_still_loading() {
+    set_platform();
+    let app = SheetsApp::new().expect("create SheetsApp");
+    let state = cross_sheet_state();
+    let journey = Journey::new(&state);
+    state.mark_saved();
+    let _recovery = journey.recovery(attach_test_worker(&app, &state, "password-open-first"));
+    password_prompt::wire(&app, &state);
+    let dialog = app.global::<PasswordState>();
+    let path = encrypted_xlsx(&journey, "open-first", "right one");
+
+    open_operations::open_workbook_at_path(&app, &state, path, None);
+    // The open is still loading, so the encryption check has not answered yet.
+    dialog.invoke_begin_set();
+    assert!(
+        !(dialog.get_open() && dialog.get_setting()),
+        "Set Password opened while an open was loading"
+    );
+
+    wait_until(&app, &state, || dialog.get_open());
+    assert!(
+        !dialog.get_setting(),
+        "the open's password prompt replaced the Set Password dialog"
+    );
+}
+
+#[test]
+fn remove_password_reports_success_only_after_the_worker_confirms_recovery() {
+    set_platform();
+    let app = SheetsApp::new().expect("create SheetsApp");
+    let state = cross_sheet_state();
+    let journey = Journey::new(&state);
+    let _recovery = journey.recovery(attach_test_worker(&app, &state, "password-remove-confirm"));
+    password_prompt::wire(&app, &state);
+    let dialog = app.global::<PasswordState>();
+    dialog.invoke_begin_set();
+    dialog.invoke_submit("pass one".into(), "pass one".into());
+    assert!(password_prompt::is_protected_now());
+
+    // Nothing has processed the worker's results yet, so the checkpoint that
+    // restores recovery is not confirmed: the success message must not show.
+    dialog.invoke_begin_set();
+    dialog.invoke_remove();
+    assert!(!password_prompt::is_protected_now());
+    let status = app.get_status_left().to_string();
+    assert!(
+        !status.contains("Crash recovery is on again"),
+        "success was reported before the worker confirmed the checkpoint: {status}"
+    );
+
+    let menu = Arc::new(NativeMenuBar::new());
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !app
+        .get_status_left()
+        .to_string()
+        .contains("Crash recovery is on again")
+    {
+        close_operations::process_worker_tick(&app, &state, &menu);
+        assert!(Instant::now() < deadline, "the confirmation never arrived");
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }

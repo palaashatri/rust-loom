@@ -74,9 +74,10 @@ pub(super) fn export_at_revision(
 
 /// A plain export may replace only a missing file or a regular file. The
 /// metadata is read without opening the path, so a named pipe cannot block the
-/// worker here; the storage layer opens the destination without blocking too.
+/// worker here. A symlink is followed, as the write follows it: the guard in
+/// `write_plain` checks the file it resolves to.
 fn inspect_plain_target(path: &std::path::Path) -> Result<(), String> {
-    match std::fs::symlink_metadata(path) {
+    match std::fs::metadata(path) {
         Ok(meta) if meta.is_file() => Ok(()),
         Ok(_) => Err(format!(
             "{} is not a regular file; a plain export cannot replace it",
@@ -91,14 +92,26 @@ fn inspect_plain_target(path: &std::path::Path) -> Result<(), String> {
 }
 
 /// Write a plain export. The storage layer checks the file it is about to
-/// replace, after the new contents are written, and refuses a sealed one.
+/// replace, after the new contents are written, and refuses a sealed one. The
+/// check reads only the container's directory, never the whole file. A file
+/// that cannot be read is refused too: without reading it, Sheets cannot tell
+/// that it is not sealed, and a plain export must never replace a sealed file.
 fn write_plain(path: &std::path::Path, bytes: &[u8], label: &str) -> Result<(), String> {
-    loom_storage::atomic_write_guarded(path, bytes, |current| match current {
-        Some(existing) if loom_package::protect::is_encrypted(existing) => Err(format!(
-            "{} is password-protected; choose another name, or open it with its password first",
-            path.display()
-        )),
-        _ => Ok(()),
+    loom_storage::atomic_write_guarded_path(path, bytes, |current| {
+        let Some(existing) = current else {
+            return Ok(());
+        };
+        match loom_package::protect::is_encrypted_file(existing) {
+            Ok(false) => Ok(()),
+            Ok(true) => Err(format!(
+                "{} is password-protected; choose another name, or open it with its password first",
+                path.display()
+            )),
+            Err(error) => Err(format!(
+                "{} cannot be read, so Sheets cannot confirm it is not password-protected; choose another name ({error})",
+                path.display()
+            )),
+        }
     })
     .map_err(|error| format!("{label} write failed: {error}"))
 }

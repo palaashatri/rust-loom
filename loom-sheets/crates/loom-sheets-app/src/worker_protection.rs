@@ -59,9 +59,18 @@ pub(super) fn password(shared: &Shared) -> Option<String> {
 /// of an unprotected workbook.
 pub(super) fn discard_store(shared: &Shared, startup_error: &Option<String>) -> Result<(), String> {
     let result = with_recovery(shared, |store| store.discard_all()).unwrap_or(Ok(()));
-    if result.is_ok() {
-        *lock_recovery(shared) = None;
-        shared.mirror_recoverable.store(false, Ordering::SeqCst);
+    match &result {
+        Ok(()) => {
+            *lock_recovery(shared) = None;
+            shared.mirror_recoverable.store(false, Ordering::SeqCst);
+        }
+        // A failure part way through may have deleted the draft that recovery
+        // holds, and the workbook may already be protected. Latch the failure
+        // so the recovery pause shows until a complete checkpoint is written.
+        Err(error) => {
+            let error = error.clone();
+            let _ = with_recovery(shared, |store| store.mark_failed(error));
+        }
     }
     sync_recovery_pause(shared, startup_error);
     result

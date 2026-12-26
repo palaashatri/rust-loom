@@ -45,3 +45,26 @@ fn a_plain_load_of_a_protected_file_asks_for_its_password() {
         .expect("plain load refused");
     assert!(error.contains("password-protected"), "{error}");
 }
+
+#[test]
+fn replacing_the_workbook_ends_a_protected_load_that_was_superseded() {
+    // The dialog closed while its protected file loaded; New or a practice
+    // sheet then replaces the workbook, so the load's completion is stale and
+    // would never clear the prompt.
+    STATE.with_borrow_mut(|state| {
+        state.prompt = Some(Prompt {
+            path: Some(PathBuf::from("budget.xlsx")),
+            dirty_authorized: None,
+            loading: true,
+        });
+    });
+    assert!(
+        is_busy(),
+        "control: the protected load keeps the prompt busy"
+    );
+    unprotect();
+    assert!(
+        !is_busy(),
+        "a superseded protected load left the password prompt busy"
+    );
+}

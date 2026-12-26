@@ -384,6 +384,7 @@ fn a_queued_export_keeps_the_protection_of_the_revision_it_exports() {
     assert!(!contains(&written, SECRET));
 }
 
+#[cfg(unix)]
 #[test]
 fn a_plain_export_to_a_named_pipe_is_refused_without_blocking_the_worker() {
     let scratch = Scratch::new();
@@ -487,4 +488,118 @@ fn an_abandoned_protection_change_leaves_the_recovery_draft_alone() {
             .load(std::sync::atomic::Ordering::SeqCst),
         "edits are still held back for a protection change that will never apply"
     );
+}
+
+/// Make the legacy recovery store unreadable after the versioned store has
+/// been cleared, so a discard fails part way through.
+fn break_legacy_store(scratch: &Scratch) {
+    fs::remove_dir_all(&scratch.0).expect("remove the legacy store");
+    fs::write(&scratch.0, b"not a directory").expect("replace the legacy store with a file");
+}
+
+#[test]
+fn a_partly_failed_discard_latches_the_recovery_pause() {
+    let scratch = Scratch::new();
+    let (worker, _saves, _exports) = start(&scratch);
+    worker
+        .initialize_workbook(1, 0, vec![Sheet::new("Earlier")])
+        .expect("initialize");
+    worker.wait_for_result(1).expect("initial result");
+    worker
+        .submit_cell(edit(2, "A1", EARLIER))
+        .expect("earlier edit");
+    worker.wait_for_result(2).expect("earlier result");
+    assert!(
+        recovery_holds(&scratch, EARLIER),
+        "control: the draft exists"
+    );
+    assert!(worker.recovery_pause().is_none(), "control: no pause yet");
+
+    break_legacy_store(&scratch);
+    let outcome = worker.set_protection_confirmed(Some(PASSWORD.to_string()));
+    assert!(outcome.is_err(), "a failed discard is reported to the UI");
+    assert!(
+        worker.recovery_pause().is_some(),
+        "a partly deleted recovery store must show the recovery pause"
+    );
+}
+
+#[test]
+fn a_protected_replacement_whose_outgoing_draft_cannot_be_cleared_latches_the_pause() {
+    let scratch = Scratch::new();
+    let (worker, _saves, _exports) = start(&scratch);
+    worker
+        .initialize_workbook(1, 0, vec![Sheet::new("Earlier")])
+        .expect("initialize");
+    worker.wait_for_result(1).expect("initial result");
+    worker
+        .submit_cell(edit(2, "A1", EARLIER))
+        .expect("earlier edit");
+    worker.wait_for_result(2).expect("earlier result");
+
+    break_legacy_store(&scratch);
+    worker
+        .submit_replacement_protected(
+            3,
+            0,
+            vec![Sheet::new("Secret")],
+            None,
+            Some(PASSWORD.to_string()),
+        )
+        .expect("submit protected replacement");
+    worker
+        .wait_for_result(3)
+        .expect("protected replacement result");
+    assert!(
+        worker.recovery_pause().is_some(),
+        "the outgoing draft was not cleared, so the user must see the recovery pause"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_plain_export_follows_a_symlink_to_a_plain_file_but_never_replaces_a_sealed_one() {
+    use std::os::unix::fs::symlink;
+    let scratch = Scratch::new();
+    let (worker, _saves, exports) = start(&scratch);
+    worker
+        .initialize_workbook(1, 0, vec![Sheet::new("Plain")])
+        .expect("initialize");
+    worker.wait_for_result(1).expect("initial result");
+
+    let plain_target = scratch.0.join("plain-target.xlsx");
+    fs::write(&plain_target, b"old plain contents").expect("write plain target");
+    let plain_link = scratch.0.join("plain-link.xlsx");
+    symlink(&plain_target, &plain_link).expect("symlink to plain file");
+    queue_plain_export(&worker, 1, plain_link.clone());
+    let completion = exports
+        .recv_timeout(Duration::from_secs(5))
+        .expect("completion");
+    assert!(
+        completion.result.is_ok(),
+        "a plain export through a symlink to a plain file must still work: {:?}",
+        completion.result
+    );
+    assert_ne!(
+        fs::read(&plain_target).expect("plain target"),
+        b"old plain contents",
+        "the export replaced the file the symlink names"
+    );
+
+    let mut other = Sheet::new("Other");
+    other.set_raw(cell("A1"), SECRET);
+    let (sealed, _) = export_protected_xlsx(&[other], "someone-else").expect("seal");
+    let sealed_target = scratch.0.join("sealed-target.xlsx");
+    fs::write(&sealed_target, &sealed).expect("write sealed target");
+    let sealed_link = scratch.0.join("sealed-link.xlsx");
+    symlink(&sealed_target, &sealed_link).expect("symlink to sealed file");
+    queue_plain_export(&worker, 2, sealed_link);
+    let completion = exports
+        .recv_timeout(Duration::from_secs(5))
+        .expect("completion");
+    assert!(
+        completion.result.is_err(),
+        "a plain export through a symlink must never replace a sealed file"
+    );
+    assert_eq!(fs::read(&sealed_target).expect("sealed target"), sealed);
 }
