@@ -1394,7 +1394,7 @@ fn wire_application(app: &EncodeApp, state: Arc<AppState>) {
         let download_app = app.as_weak();
         app.on_open_download_page(move || {
             if let Some(app) = download_app.upgrade() {
-                media_setup::open_download_page_with(&app, loom_desktop::open_url);
+                media_setup::open_download_page_with(&app, loom_desktop::open_url_reporting);
             }
         });
         app.on_choose_backend(move || {

@@ -118,24 +118,34 @@ mod tests {
 
 pub(crate) const FFMPEG_DOWNLOAD_PAGE: &str = "https://ffmpeg.org/download.html";
 
+use slint::ComponentHandle;
+
 const DOWNLOAD_PAGE_ERROR: &str = "Could not open the FFmpeg download page";
 
-/// Opens the FFmpeg download page; a launch failure is shown in the setup
-/// notice together with the address for manual use and how to retry.
+fn show_download_failure(app: &crate::EncodeApp, why: &str) {
+    app.set_setup_error(
+        format!(
+            "{DOWNLOAD_PAGE_ERROR} ({why}). Visit {FFMPEG_DOWNLOAD_PAGE} in a browser to download FFmpeg, then choose the FFmpeg executable to retry."
+        )
+        .into(),
+    );
+}
+
+/// Opens the FFmpeg download page; a failure to launch, or a launcher that
+/// then fails, is shown in the setup notice with the address and how to retry.
 pub(crate) fn open_download_page_with(
     app: &crate::EncodeApp,
-    open: impl FnOnce(&'static str) -> std::io::Result<()>,
+    open: impl FnOnce(&'static str, loom_desktop::OpenFailure) -> std::io::Result<()>,
 ) {
-    match open(FFMPEG_DOWNLOAD_PAGE) {
-        Ok(()) if app.get_setup_error().starts_with(DOWNLOAD_PAGE_ERROR) => {
-            app.set_setup_error("".into());
-        }
-        Ok(()) => {}
-        Err(error) => app.set_setup_error(
-            format!(
-                "{DOWNLOAD_PAGE_ERROR} ({error}). Visit {FFMPEG_DOWNLOAD_PAGE} in a browser to download FFmpeg, then choose the FFmpeg executable to retry."
-            )
-            .into(),
-        ),
+    if app.get_setup_error().starts_with(DOWNLOAD_PAGE_ERROR) {
+        app.set_setup_error("".into());
+    }
+    let weak = app.as_weak();
+    let exit_failure = Box::new(move |why: String| {
+        // Fails only once the event loop is gone, and then nobody can read it.
+        let _ = weak.upgrade_in_event_loop(move |app| show_download_failure(&app, &why));
+    });
+    if let Err(error) = open(FFMPEG_DOWNLOAD_PAGE, exit_failure) {
+        show_download_failure(app, &error.to_string());
     }
 }

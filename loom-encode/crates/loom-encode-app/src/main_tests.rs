@@ -765,7 +765,7 @@ mod tests {
     #[test]
     fn download_page_launch_failure_is_shown_in_ui_with_address() {
         let (app, _state) = test_app_and_state(ScriptedFileDialogs::default());
-        crate::media_setup::open_download_page_with(&app, |url| {
+        crate::media_setup::open_download_page_with(&app, |url, _| {
             assert_eq!(url, crate::media_setup::FFMPEG_DOWNLOAD_PAGE);
             Err(std::io::Error::other("no browser"))
         });
@@ -782,20 +782,20 @@ mod tests {
     fn download_page_retry_clears_its_own_failure_only() {
         set_platform();
         let app = crate::EncodeApp::new().expect("create EncodeApp");
-        crate::media_setup::open_download_page_with(&app, |_| {
+        crate::media_setup::open_download_page_with(&app, |_, _| {
             Err(std::io::Error::other("no browser"))
         });
-        crate::media_setup::open_download_page_with(&app, |_| Ok(()));
+        crate::media_setup::open_download_page_with(&app, |_, _| Ok(()));
         assert_eq!(app.get_setup_error().to_string(), "");
         app.set_setup_error("unrelated".into());
-        crate::media_setup::open_download_page_with(&app, |_| Ok(()));
+        crate::media_setup::open_download_page_with(&app, |_, _| Ok(()));
         assert_eq!(app.get_setup_error().to_string(), "unrelated");
     }
 
     #[test]
     fn download_page_launch_success_leaves_setup_notice_clear() {
         let (app, _state) = test_app_and_state(ScriptedFileDialogs::default());
-        crate::media_setup::open_download_page_with(&app, |_| Ok(()));
+        crate::media_setup::open_download_page_with(&app, |_, _| Ok(()));
         assert_eq!(app.get_setup_error().to_string(), "");
     }
 }
