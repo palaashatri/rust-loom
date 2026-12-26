@@ -133,7 +133,7 @@ fn draw_dynamic_bg_pdf(
             let mut rgba = Vec::new();
             crate::render_dynamic_frame(bg, 0.0, W, H, &mut rgba);
             let mut rgb = Vec::with_capacity((W * H * 3) as usize);
-            for px in rgba.chunks_exact(4) {
+            for px in rgba.as_chunks::<4>().0.iter() {
                 rgb.extend_from_slice(&px[0..3]);
             }
             PdfImage::rgb(W, H, rgb, None).ok().map(|image| {

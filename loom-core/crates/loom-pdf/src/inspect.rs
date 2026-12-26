@@ -548,7 +548,9 @@ impl<'a> Document<'a> {
             let map = reference_after(cid, "/CIDToGIDMap")
                 .ok_or_else(|| format!("font {resource}: no /CIDToGIDMap"))?;
             self.stream(map)?
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
                 .collect()
         };

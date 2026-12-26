@@ -586,11 +586,11 @@ mod tests {
             let bg = DynamicBackground::new(preset);
             render_dynamic_frame(&bg, 0.0, 64, 36, &mut buf);
             assert_eq!(buf.len(), 64 * 36 * 4);
-            assert!(buf.chunks_exact(4).all(|px| px[3] == 255));
+            assert!(buf.as_chunks::<4>().0.iter().all(|px| px[3] == 255));
             // Must not be a flat single-color image.
             let first = &buf[0..4];
             assert!(
-                buf.chunks_exact(4).any(|px| px != first),
+                buf.as_chunks::<4>().0.iter().any(|px| px != first),
                 "{preset:?} rendered flat"
             );
             assert!(parse_hex_rgb(preset.static_fallback_hex()).is_some());

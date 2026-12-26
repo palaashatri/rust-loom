@@ -120,7 +120,7 @@ pub fn export_psd_reported(canvas: &PhotoCanvas) -> Result<PsdExport, String> {
         let mut planes: Vec<(i16, Vec<u8>)> = Vec::with_capacity(5);
         for (cid, channel) in [(0i16, 0usize), (1, 1), (2, 2), (-1, 3)] {
             let mut plane = vec![0u8; pixels];
-            for (dst, px) in plane.iter_mut().zip(image.pixels.chunks_exact(4)) {
+            for (dst, px) in plane.iter_mut().zip(image.pixels.as_chunks::<4>().0.iter()) {
                 *dst = px[channel];
             }
             planes.push((cid, plane));
@@ -228,7 +228,12 @@ pub fn export_psd_reported(canvas: &PhotoCanvas) -> Result<PsdExport, String> {
     out.extend_from_slice(b"8BPS");
     push_u16(&mut out, 1);
     out.extend_from_slice(&[0u8; 6]);
-    let composite_opaque = composite.pixels.chunks_exact(4).all(|p| p[3] == 255);
+    let composite_opaque = composite
+        .pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .all(|p| p[3] == 255);
     let header_channels: u16 = if composite_opaque { 3 } else { 4 };
     push_u16(&mut out, header_channels);
     push_u32(&mut out, doc.height);

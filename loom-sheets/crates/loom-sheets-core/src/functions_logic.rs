@@ -158,7 +158,8 @@ fn switch(args: &[Expr], lookup: Lookup) -> Value {
         return error(failure);
     }
     let rest = &args[1..];
-    for pair in rest.chunks_exact(2) {
+    let (pairs, remainder) = rest.as_chunks::<2>();
+    for pair in pairs {
         let candidate = eval_expr(&pair[0], lookup);
         if let Value::Error(failure) = candidate {
             return error(failure);
@@ -167,7 +168,7 @@ fn switch(args: &[Expr], lookup: Lookup) -> Value {
             return eval_expr(&pair[1], lookup);
         }
     }
-    match rest.chunks_exact(2).remainder() {
+    match remainder {
         [default] => eval_expr(default, lookup),
         _ => error(CalcError::NA),
     }

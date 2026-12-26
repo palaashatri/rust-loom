@@ -1070,7 +1070,9 @@ fn hex_decode(text: &str) -> Option<Vec<u8>> {
     }
     let value = |digit: u8| (digit as char).to_digit(16).map(|value| value as u8);
     digits
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|pair| Some(value(pair[0])? * 16 + value(pair[1])?))
         .collect()
 }

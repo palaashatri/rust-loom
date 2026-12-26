@@ -133,7 +133,7 @@ fn painted_cell_ink_center(app: &crate::WriterApp, label: &str, zoom: f32) -> (f
             continue;
         }
         let mut tile_ink = None::<(u32, u32, u32, u32)>;
-        for (index, pixel) in pixels.as_bytes().chunks_exact(4).enumerate() {
+        for (index, pixel) in pixels.as_bytes().as_chunks::<4>().0.iter().enumerate() {
             if pixel[3] == 0 {
                 continue;
             }
