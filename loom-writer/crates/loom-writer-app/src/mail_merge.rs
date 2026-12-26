@@ -163,7 +163,7 @@ fn create_private_file(path: &Path) -> std::io::Result<File> {
 }
 
 /// The identity of a file on disk, where the platform reports one. Rollback only
-/// removes a file whose identity matches the file this merge created.
+/// removes a file that is still the one this merge created.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct FileIdentity {
     #[cfg(unix)]
@@ -181,8 +181,7 @@ fn identity_of(metadata: &std::fs::Metadata) -> Option<FileIdentity> {
     })
 }
 
-/// Without a platform identity, a created file can never be proven to still be
-/// this merge's, so rollback leaves it in place and reports it.
+/// Without a platform identity (Windows), rollback compares contents instead.
 #[cfg(not(unix))]
 fn identity_of(_metadata: &std::fs::Metadata) -> Option<FileIdentity> {
     None
@@ -192,6 +191,28 @@ fn identity_of(_metadata: &std::fs::Metadata) -> Option<FileIdentity> {
 struct CreatedFile {
     path: PathBuf,
     identity: Option<FileIdentity>,
+    /// The staged document it was published from.
+    staged: PathBuf,
+    /// Whether all of the staged document reached it.
+    complete: bool,
+}
+
+impl CreatedFile {
+    /// Whether the entry now at `path` is still what this merge created.
+    fn is_still_ours(&self, metadata: &std::fs::Metadata) -> bool {
+        if self.identity.is_some() {
+            return identity_of(metadata) == self.identity;
+        }
+        if !metadata.is_file() {
+            return false;
+        }
+        match (std::fs::read(&self.path), std::fs::read(&self.staged)) {
+            (Ok(now), Ok(staged)) if self.complete => now == staged,
+            // A copy that failed part way left a beginning of the document.
+            (Ok(now), Ok(staged)) => staged.starts_with(&now),
+            _ => false,
+        }
+    }
 }
 
 /// Publishes each staged document at its target name, or none of them. A failure
@@ -232,6 +253,8 @@ fn publish(
             created.push(CreatedFile {
                 path: target.to_path_buf(),
                 identity,
+                staged: staged.to_path_buf(),
+                complete: true,
             });
             Ok(())
         }
@@ -259,12 +282,18 @@ fn copy_new(staged: &Path, target: &Path, created: &mut Vec<CreatedFile>) -> Res
             .metadata()
             .ok()
             .and_then(|metadata| identity_of(&metadata)),
+        staged: staged.to_path_buf(),
+        complete: false,
     });
     let mut source =
         File::open(staged).map_err(|error| format!("read {}: {error}", staged.display()))?;
     std::io::copy(&mut source, &mut file)
         .and_then(|_| file.sync_all())
-        .map_err(|error| format!("write {}: {error}", target.display()))
+        .map_err(|error| format!("write {}: {error}", target.display()))?;
+    if let Some(published) = created.last_mut() {
+        published.complete = true;
+    }
+    Ok(())
 }
 
 /// Removes the outputs this merge created. An output whose entry is now a different
@@ -275,7 +304,7 @@ fn rollback(created: &[CreatedFile], error: &str) -> String {
     for file in created.iter().rev() {
         match std::fs::symlink_metadata(&file.path) {
             Err(missing) if missing.kind() == std::io::ErrorKind::NotFound => {}
-            Ok(metadata) if file.identity.is_some() && identity_of(&metadata) == file.identity => {
+            Ok(metadata) if file.is_still_ours(&metadata) => {
                 if std::fs::remove_file(&file.path).is_err() && file.path.exists() {
                     kept.push(file.path.display().to_string());
                 }
@@ -516,6 +545,33 @@ mod tests {
         // With the collision gone, the same names merge cleanly.
         std::fs::remove_file(&second).expect("clear collision");
         assert_eq!(commit_all(&pairs).expect("retry").len(), 2);
+        assert!(staging.finish().is_empty());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn rollback_without_a_file_identity_removes_only_unchanged_outputs() {
+        let dir = scratch("loom-merge-contents");
+        let mut staging = Staging::create(&dir).expect("staging folder");
+        let kept = dir.join("letter-1.docx");
+        let removed = dir.join("letter-2.docx");
+        let mut created = Vec::new();
+        for (index, target) in [&kept, &removed].into_iter().enumerate() {
+            let staged = staging.stage(index, b"merged").expect("stage");
+            publish(&staged, target, &mut created, |_, _| {
+                Err(std::io::ErrorKind::Unsupported.into())
+            })
+            .expect("publish by copy");
+        }
+        for file in &mut created {
+            file.identity = None;
+        }
+        std::fs::write(&kept, b"someone else's work").expect("replacement");
+
+        let message = rollback(&created, "the third output failed");
+        assert!(!removed.exists(), "an unchanged output is rolled back");
+        assert_eq!(std::fs::read(&kept).expect("read"), b"someone else's work");
+        assert!(message.contains("letter-1.docx"), "{message}");
         assert!(staging.finish().is_empty());
         std::fs::remove_dir_all(dir).ok();
     }
