@@ -223,7 +223,7 @@ thread_local! {
 
 /// Test seam: run `action` once, between the hard-link inspection and the
 /// destination check, to simulate the path being replaced in that window.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn set_before_hard_link_check(action: Box<dyn FnOnce()>) {
     BEFORE_HARD_LINK_CHECK.with(|cell| *cell.borrow_mut() = Some(action));
 }
