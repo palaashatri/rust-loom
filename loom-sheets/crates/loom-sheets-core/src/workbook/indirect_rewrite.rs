@@ -526,12 +526,7 @@ fn scope_indirect_args(expr: &Expr, bound: &[Expr]) -> Expr {
                 if let [key, value] = pair {
                     out.push(key.clone());
                     out.push(scope_indirect_args(value, &visible));
-                    visible = visible
-                        .chunks(2)
-                        .filter(|outer| !matches!((&outer[0], key), (Expr::Name(a), Expr::Name(b)) if a == b))
-                        .flatten()
-                        .cloned()
-                        .collect();
+                    visible = hide_name(&visible, key);
                 } else {
                     out.push(scope_indirect_args(&pair[0], &visible));
                 }
@@ -583,6 +578,79 @@ fn with_bindings(expr: &Expr, bound: &[Expr]) -> Expr {
     }
 }
 
+/// `bound` as seen by a LET that rebinds `key`. An outer binding that reads
+/// `key` takes the value `key` had here, so the rebinding cannot change it: a
+/// lexical alias keeps the value it was bound with.
+fn hide_name(bound: &[Expr], key: &Expr) -> Vec<Expr> {
+    let Expr::Name(hidden) = key else {
+        return bound.to_vec();
+    };
+    let is_hidden = |pair: &[Expr]| matches!(pair.first(), Some(Expr::Name(n)) if n == hidden);
+    let Some(value) = bound
+        .chunks(2)
+        .rev()
+        .find(|pair| is_hidden(pair))
+        .and_then(|pair| pair.get(1))
+    else {
+        return bound.to_vec();
+    };
+    bound
+        .chunks(2)
+        .filter(|pair| !is_hidden(pair))
+        .flat_map(|pair| match pair {
+            [key, value_expr] => vec![key.clone(), replace_name(value_expr, hidden, value)],
+            _ => pair.to_vec(),
+        })
+        .collect()
+}
+
+/// `expr` with each read of `name` replaced by `with`. A nested LET that
+/// rebinds `name` hides it from the parts after that binding.
+fn replace_name(expr: &Expr, name: &str, with: &Expr) -> Expr {
+    let walk = |e: &Expr| replace_name(e, name, with);
+    match expr {
+        Expr::Name(n) if n == name => with.clone(),
+        Expr::Unary(inner) => Expr::Unary(Box::new(walk(inner))),
+        Expr::Binary { lhs, op, rhs } => Expr::Binary {
+            lhs: Box::new(walk(lhs)),
+            op: *op,
+            rhs: Box::new(walk(rhs)),
+        },
+        Expr::Func { name: func, args } if func == "LET" => {
+            let mut hidden = false;
+            let mut key_hides = false;
+            let mut out = Vec::with_capacity(args.len());
+            for (at, arg) in args.iter().enumerate() {
+                let is_key = at % 2 == 0 && at + 1 < args.len();
+                if is_key {
+                    key_hides = matches!(arg, Expr::Name(n) if n == name);
+                    out.push(arg.clone());
+                    continue;
+                }
+                out.push(if hidden { arg.clone() } else { walk(arg) });
+                if at % 2 == 1 && at + 1 < args.len() {
+                    hidden |= key_hides;
+                }
+            }
+            Expr::Func {
+                name: func.clone(),
+                args: out,
+            }
+        }
+        Expr::Func { name: func, args } => Expr::Func {
+            name: func.clone(),
+            args: args.iter().map(walk).collect(),
+        },
+        Expr::ArrayConst { rows } => Expr::ArrayConst {
+            rows: rows
+                .iter()
+                .map(|row| row.iter().map(walk).collect())
+                .collect(),
+        },
+        other => other.clone(),
+    }
+}
+
 fn contains_indirect(expr: &Expr) -> bool {
     match expr {
         Expr::Unary(inner) => contains_indirect(inner),
@@ -617,12 +685,7 @@ fn let_reads_binding(args: &[Expr], bound: &[Expr]) -> bool {
                 if uses_binding(value, &visible) {
                     return true;
                 }
-                visible = visible
-                    .chunks(2)
-                    .filter(|outer| !matches!((&outer[0], key), (Expr::Name(a), Expr::Name(b)) if a == b))
-                    .flatten()
-                    .cloned()
-                    .collect();
+                visible = hide_name(&visible, key);
             }
             [calculation] => return uses_binding(calculation, &visible),
             _ => {}

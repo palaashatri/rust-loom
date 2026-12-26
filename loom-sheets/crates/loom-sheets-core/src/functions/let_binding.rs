@@ -32,6 +32,13 @@ impl TextCopies {
         }
         Ok(())
     }
+
+    /// Charge the copy of a whole scope, every binding in it, before the copy is made.
+    fn charge_scope(&mut self, bindings: &Bindings) -> Result<(), CalcError> {
+        bindings
+            .iter()
+            .try_for_each(|(_, replacement)| self.charge(replacement))
+    }
 }
 
 /// Text bytes an evaluated copy of `expr` would carry.
@@ -178,10 +185,15 @@ fn substitute(expr: &Expr, bindings: &Bindings, copies: &mut TextCopies) -> Expr
             op: *op,
             rhs: Box::new(substitute(rhs, bindings, copies)),
         },
-        Expr::Func { name, args } if name == "LET" => Expr::Func {
-            name: name.clone(),
-            args: substitute_nested_let(args, bindings, copies),
-        },
+        Expr::Func { name, args } if name == "LET" => {
+            match substitute_nested_let(args, bindings, copies) {
+                Ok(args) => Expr::Func {
+                    name: name.clone(),
+                    args,
+                },
+                Err(error) => Expr::Error(error),
+            }
+        }
         Expr::Func { name, args } => Expr::Func {
             name: name.clone(),
             args: args
@@ -206,10 +218,16 @@ fn substitute(expr: &Expr, bindings: &Bindings, copies: &mut TextCopies) -> Expr
 /// Substitute inside a LET nested in a value or calculation. Its own names are
 /// kept as written: each of its values sees the outer bindings not yet
 /// shadowed, and the names it binds hide outer bindings for the rest of it.
-fn substitute_nested_let(args: &[Expr], bindings: &Bindings, copies: &mut TextCopies) -> Vec<Expr> {
+fn substitute_nested_let(
+    args: &[Expr],
+    bindings: &Bindings,
+    copies: &mut TextCopies,
+) -> Result<Vec<Expr>, CalcError> {
     let Some((calculation, pairs)) = args.split_last() else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
+    // The scope is a copy of the outer bindings, even when no name in it is read.
+    copies.charge_scope(bindings)?;
     let mut scope = bindings.clone();
     let mut out = Vec::with_capacity(args.len());
     for pair in pairs.chunks(2) {
@@ -222,5 +240,5 @@ fn substitute_nested_let(args: &[Expr], bindings: &Bindings, copies: &mut TextCo
         }
     }
     out.push(substitute(calculation, &scope, copies));
-    out
+    Ok(out)
 }

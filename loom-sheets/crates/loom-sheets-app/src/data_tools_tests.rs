@@ -338,6 +338,40 @@ fn form_view_keeps_a_newer_cell_and_closing_finishes_the_record() {
     assert_eq!(state.current.borrow().raw(a2), Some("Cy"));
 }
 
+#[test]
+fn form_view_save_keeps_the_record_open_and_commits_a_value_changed_back() {
+    let (app, state, menu) = test_app_and_state();
+    let a2 = CellRef { row: 1, col: 0 };
+    let form = app.global::<crate::FormViewState>();
+    dispatch_command(&app, "data.form_view");
+    form.invoke_edit(0, "Gamma".into());
+    crate::data_tools::form_view::commit_before_save(&app, &state, &menu).expect("Gamma commits");
+    assert_eq!(state.current.borrow().raw(a2), Some("Gamma"));
+    assert!(form.get_open());
+
+    // Back to the value the record showed before the first save.
+    form.invoke_edit(0, "Alpha".into());
+    crate::data_tools::form_view::commit_before_save(&app, &state, &menu).expect("Alpha commits");
+    assert_eq!(state.current.borrow().raw(a2), Some("Alpha"));
+    assert!(form.get_open());
+}
+
+#[test]
+fn form_view_clears_a_refusal_once_the_record_passes() {
+    let (app, state, menu) = test_app_and_state();
+    listed_a2(&state);
+    let form = app.global::<crate::FormViewState>();
+    dispatch_command(&app, "data.form_view");
+    form.invoke_edit(0, "Zeta".into());
+    assert!(crate::data_tools::form_view::commit_before_save(&app, &state, &menu).is_err());
+    assert!(!form.get_message().is_empty());
+
+    // Restoring the listed value leaves nothing to commit, and the record passes.
+    form.invoke_edit(0, "Alpha".into());
+    crate::data_tools::form_view::commit_before_save(&app, &state, &menu).expect("record passes");
+    assert!(form.get_message().is_empty());
+}
+
 /// A2 must be one of the values in B2:B4, and B2 currently offers it.
 fn listed_a2(state: &GuiState) {
     let mut sheet = state.current.borrow_mut();

@@ -88,7 +88,9 @@ fn save(app: &SheetsApp, state: &Rc<GuiState>, menu_service: &Arc<NativeMenuBar>
         .map(|field| (field.value != field.shown).then(|| field.value.to_string()))
         .collect();
     // With nothing typed there is nothing to refuse, so the form can be left.
+    // A refusal from an earlier Save no longer applies once the record passes.
     if drafts.iter().all(Option::is_none) {
+        form.set_message(Default::default());
         return true;
     }
     if crate::close_operations::reject_admission(app, state)
@@ -112,6 +114,16 @@ fn save(app: &SheetsApp, state: &Rc<GuiState>, menu_service: &Arc<NativeMenuBar>
             crate::commit_formula_edit(sheet, &mut undo, &mut redo, *cell, draft) || changed
         })
     });
+    // The sheet now holds what the fields show. Each baseline follows it, so an
+    // edit back to an earlier value is a change again, and the record stays open.
+    let fields = form.get_fields();
+    for index in 0..fields.row_count() {
+        if let Some(mut field) = fields.row_data(index) {
+            field.shown = field.value.clone();
+            fields.set_row_data(index, field);
+        }
+    }
+    form.set_message(Default::default());
     true
 }
 

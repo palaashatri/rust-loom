@@ -52,7 +52,7 @@ fn wrap_with_an_array_pad_and_no_gaps_is_accepted() {
     // Four values wrapped into two-row slices fill every cell: the pad is
     // never copied, so an array pad must not be refused.
     let mut sheet = Sheet::new("Main");
-    sheet.set_str("A1", "=SUM(WRAPROWS({1,2,3,4},2,{9}))");
+    sheet.set_str("A1", "=SUM(WRAPROWS({1,2,3,4},2,{9,10}))");
     sheet.set_str("A2", "=SUM(EXPAND({1,2},2,2,{9}))");
     assert_eq!(get(&sheet, "A1"), Some(Value::Number(10.0)));
     // The 2x2 result is {1,2;9,9}.

@@ -417,7 +417,7 @@ fn spill_children_stay_suppressed_after_the_cumulative_budget_is_spent() {
         "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">\
         <sheetData>\
         <row r=\"1\"><c r=\"A1\"><f t=\"array\" ref=\"A1:Z8000\">SEQUENCE(8000,26)</f><v>1</v></c>\
-        <c r=\"AB1\"><f t=\"array\" ref=\"AB1:BZ8000\">SEQUENCE(8000,26)</f><v>1</v></c></row>\
+        <c r=\"AB1\"><f t=\"array\" ref=\"AB1:BA8000\">SEQUENCE(8000,26)</f><v>1</v></c></row>\
         <row r=\"2\"><c r=\"A2\"><v>7</v></c><c r=\"AB2\"><v>5</v></c></row>\
         </sheetData></worksheet>";
     archive
