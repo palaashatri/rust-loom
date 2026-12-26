@@ -37,7 +37,10 @@ pub(super) fn initialize_editing_session(open: Option<&Path>) -> Result<StartupR
 fn start(open: Option<&Path>) -> Result<StartupRecovery, String> {
     RECOVERY_STARTED.with(|started| started.set(true));
     let kept_root = recovery_draft::quarantine_root()?;
-    recovery_draft::recover_interrupted(&kept_root)?;
+    {
+        let retirements = recovery_draft::lock_retirements(&kept_root)?;
+        recovery_draft::recover_interrupted(&kept_root, &retirements)?;
+    }
     let live = initialize_snapshot_recovery()?;
     let mut draft = None;
     let mut notice = None;
@@ -499,6 +502,9 @@ pub(super) fn end_replaced_session(app: &crate::WriterApp) {
 /// copy in the quarantine, including a backup of the open document's newest state.
 pub(super) struct Retirement {
     set_aside: recovery_draft::SetAside,
+    /// Held until the retirement commits or is abandoned, so another process cannot
+    /// return or discard the same kept drafts in between.
+    _lock: recovery_draft::RetirementLock,
 }
 
 /// Set aside the kept drafts of `source` and, when given, a backup of the open
@@ -516,9 +522,19 @@ pub(super) fn begin_retirement_in(
     source: Option<&Path>,
     backup: Option<Vec<u8>>,
 ) -> Result<Retirement, String> {
+    // With the live slot withheld, the stored draft cannot be cleared safely, so the
+    // change is refused rather than reported as done.
+    if LIVE_SLOT_WITHHELD.with(std::cell::Cell::get) {
+        return Err(
+            "protection is unavailable: a stored draft could not be preserved at startup. \
+             Restart Writer to change protection"
+                .into(),
+        );
+    }
+    let lock = recovery_draft::lock_retirements(root)?;
     // An earlier retirement that stopped midway must hand its drafts back first,
     // or they would stay outside the quarantine after this change succeeds.
-    recovery_draft::recover_interrupted(root)?;
+    recovery_draft::recover_interrupted(root, &lock)?;
     let mut set_aside = match source {
         Some(path) => recovery_draft::set_aside_kept_of(root, path)?,
         None => recovery_draft::SetAside::new(root),
@@ -528,7 +544,10 @@ pub(super) fn begin_retirement_in(
             return Err(restore_after(set_aside, error));
         }
     }
-    Ok(Retirement { set_aside })
+    Ok(Retirement {
+        set_aside,
+        _lock: lock,
+    })
 }
 
 impl Retirement {
@@ -536,7 +555,7 @@ impl Retirement {
     /// every draft to the quarantine and leaves the pending recovery write armed,
     /// so the protection change is refused without losing any copy.
     pub(super) fn commit(self) -> Result<(), String> {
-        let Retirement { set_aside } = self;
+        let Retirement { set_aside, _lock } = self;
         if let Err(error) = clear_live_slot() {
             return Err(restore_after(set_aside, error));
         }
@@ -787,6 +806,20 @@ mod tests {
         assert!(
             !DEFERRED.with(|deferred| deferred.is_stale()),
             "a committed change supersedes the pending write"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_withheld_live_slot_refuses_protection() {
+        let dir = scratch("withheld");
+        let root = dir.join("quarantine");
+        LIVE_SLOT_WITHHELD.with(|withheld| withheld.set(true));
+        let refused = begin_retirement_in(&root, None, None);
+        LIVE_SLOT_WITHHELD.with(|withheld| withheld.set(false));
+        assert!(
+            refused.is_err(),
+            "protection must not succeed over a stored draft that was not preserved"
         );
         let _ = std::fs::remove_dir_all(dir);
     }

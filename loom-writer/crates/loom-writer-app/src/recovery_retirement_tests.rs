@@ -90,3 +90,83 @@ fn an_interrupted_retirement_is_returned_to_the_quarantine_before_the_next_one()
     );
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Waits until `path` exists, for a child process to reach a known point.
+fn wait_for(path: &Path) {
+    for _ in 0..3000 {
+        if path.exists() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("{} never appeared", path.display());
+}
+
+#[test]
+fn a_retirement_lock_excludes_another_process() {
+    const TEST_NAME: &str =
+        "recovery_draft::recovery_retirement_tests::a_retirement_lock_excludes_another_process";
+    const ROOT: &str = "LOOM_RETIREMENT_LOCK_TEST_ROOT";
+    if let Some(root) = std::env::var_os(ROOT) {
+        // The child holds the retirement lock until the parent releases it.
+        let root = PathBuf::from(root);
+        let _lock = lock_retirements(&root.join("org.loom.writer-quarantine")).expect("child lock");
+        std::fs::write(root.join("held"), b"").expect("held marker");
+        wait_for(&root.join("release"));
+        std::process::exit(0);
+    }
+
+    let dir = scratch("cross-process");
+    let mut child = std::process::Command::new(std::env::current_exe().expect("test executable"))
+        .args(["--exact", TEST_NAME])
+        .env(ROOT, &dir)
+        .spawn()
+        .expect("spawn the lock holder");
+    wait_for(&dir.join("held"));
+
+    let lock_path = retirement_lock_path(&dir.join("org.loom.writer-quarantine"));
+    let contender = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&lock_path)
+        .expect("open the lock file");
+    assert!(
+        matches!(contender.try_lock(), Err(std::fs::TryLockError::WouldBlock)),
+        "another process must not retire or sweep while a retirement holds the lock"
+    );
+
+    std::fs::write(dir.join("release"), b"").expect("release");
+    assert!(child.wait().expect("holder exits").success());
+    assert!(
+        contender.try_lock().is_ok(),
+        "the lock is free once its holder exits"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn an_interrupted_backup_of_the_newest_edits_is_offered_again() {
+    let dir = scratch("interrupted-backup");
+    let root = dir.join("org.loom.writer-quarantine");
+    let other = dir.join("other.docx");
+    // The backup of the open document was set aside, and the change stopped before
+    // it was decided.
+    let mut set_aside = SetAside::new(&root);
+    set_aside
+        .add_backup(b"newest edits")
+        .expect("set the backup aside");
+    drop(set_aside);
+
+    // The next retirement hands it back before it does anything else.
+    let retirement = crate::recovery::begin_retirement_in(&root, Some(&other), None)
+        .expect("a later retirement starts");
+    drop(retirement);
+
+    let kept = try_kept_entries(&root).expect("list the quarantine");
+    assert_eq!(kept.len(), 1, "the interrupted backup is offered again");
+    assert_eq!(
+        read_kept(&kept[0]).expect("read kept backup"),
+        Some(b"newest edits".to_vec())
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}

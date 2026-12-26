@@ -7,6 +7,7 @@
 
 use loom_production::snapshot::SnapshotRecovery;
 use loom_writer_core::WriterDocument;
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -218,6 +219,45 @@ pub(crate) fn try_kept_entries(root: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(entries)
 }
 
+/// The lock file that serializes retirements, and the startup sweep, between Writer
+/// processes that share a quarantine. It sits beside the quarantine, as the
+/// retiring directory does.
+fn retirement_lock_path(root: &Path) -> PathBuf {
+    let name = root.file_name().map_or_else(
+        || "quarantine".into(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    root.with_file_name(format!("{name}-retirement.lock"))
+}
+
+/// Exclusive, cross-process ownership of the kept drafts of one quarantine. It is
+/// held from the moment a retirement sets drafts aside until it commits or is
+/// abandoned, and by the startup sweep while it returns interrupted entries. The
+/// lock is released when the value is dropped, including when a process exits.
+pub(crate) struct RetirementLock {
+    /// Keeps the file open, and so the lock, for the value's lifetime.
+    _file: File,
+}
+
+/// Waits for the retirement lock of `root`, then holds it.
+pub(crate) fn lock_retirements(root: &Path) -> Result<RetirementLock, String> {
+    let path = retirement_lock_path(root);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("create {}: {error}", parent.display()))?;
+    }
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(&path)
+        .map_err(|error| format!("could not open {}: {error}", path.display()))?;
+    file.lock()
+        .map_err(|error| format!("could not lock {}: {error}", path.display()))?;
+    Ok(RetirementLock { _file: file })
+}
+
 /// The directory that retirements move kept drafts into while a protection change
 /// is decided. A sibling of the quarantine, so nothing in it is offered on launch.
 fn aside_root(root: &Path) -> PathBuf {
@@ -392,7 +432,7 @@ pub(crate) fn set_aside_kept_of(root: &Path, file: &Path) -> Result<SetAside, St
 /// otherwise read. Each entry keeps its contents, under a free name when needed,
 /// so nothing is deleted or overwritten here. A failure is returned, and the
 /// caller must then refuse to continue.
-pub(crate) fn recover_interrupted(root: &Path) -> Result<usize, String> {
+pub(crate) fn recover_interrupted(root: &Path, _lock: &RetirementLock) -> Result<usize, String> {
     let aside = aside_root(root);
     let listing = match std::fs::read_dir(&aside) {
         Ok(listing) => listing,
