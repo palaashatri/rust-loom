@@ -1959,9 +1959,12 @@ fn run_gui_with_dialogs(args: &Args, dialogs: Rc<dyn FileDialogService>) -> Resu
     {
         let state = state.clone();
         let app_ref = app.as_weak();
+        let menu_service = menu_service.clone();
         app.on_save_sheet(move || {
             if let Some(app) = app_ref.upgrade() {
-                if let Err(error) = save_current_sheet(&app, &state, false) {
+                let saved = data_tools::form_view::commit_before_save(&app, &state, &menu_service)
+                    .and_then(|()| save_current_sheet(&app, &state, false));
+                if let Err(error) = saved {
                     app.set_status_left(SharedString::from(save_error_feedback(
                         "Save failed",
                         &error,
@@ -1973,9 +1976,12 @@ fn run_gui_with_dialogs(args: &Args, dialogs: Rc<dyn FileDialogService>) -> Resu
     {
         let state = state.clone();
         let app_ref = app.as_weak();
+        let menu_service = menu_service.clone();
         app.on_save_as_sheet(move || {
             if let Some(app) = app_ref.upgrade() {
-                if let Err(error) = save_current_sheet(&app, &state, true) {
+                let saved = data_tools::form_view::commit_before_save(&app, &state, &menu_service)
+                    .and_then(|()| save_current_sheet(&app, &state, true));
+                if let Err(error) = saved {
                     app.set_status_left(SharedString::from(save_error_feedback(
                         "Save As failed",
                         &error,

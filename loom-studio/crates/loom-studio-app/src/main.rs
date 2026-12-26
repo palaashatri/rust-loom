@@ -118,9 +118,9 @@ fn responsive_toolbar_state(app: &StudioApp, width: u32) -> ResponsiveToolbarSta
     let width = width as f32;
     ResponsiveToolbarState {
         icon_only: width < policy.get_priority_1_icon_only_below(),
-        // Five-command toolbars: labels and primary actions fit until icons take over.
-        overflow: width < policy.get_priority_1_icon_only_below(),
-        labeled: width >= policy.get_priority_1_icon_only_below(),
+        // P2 commands move to the overflow menu below their own contract breakpoint.
+        overflow: width < policy.get_priority_2_overflow_below(),
+        labeled: width >= policy.get_priority_2_overflow_below(),
     }
 }
 
@@ -252,6 +252,9 @@ struct GuiState {
     /// Last loaded/saved project and assets; dirty when either differs.
     saved_project: RefCell<StudioProject>,
     saved_assets: RefCell<AudioAssetStore>,
+    /// Cached `assets != saved_assets`, recomputed only when assets are replaced
+    /// or saved so refresh never compares PCM buffers.
+    assets_dirty: Cell<bool>,
     save_path: RefCell<Option<PathBuf>>,
     dialogs: Rc<dyn FileDialogService>,
     audio: RefCell<Option<AudioIo>>,
@@ -264,13 +267,20 @@ struct GuiState {
 
 impl GuiState {
     fn is_dirty(&self) -> bool {
-        self.session.borrow().project != *self.saved_project.borrow()
-            || *self.assets.borrow() != *self.saved_assets.borrow()
+        self.session.borrow().project != *self.saved_project.borrow() || self.assets_dirty.get()
+    }
+
+    /// Replaces the host asset store and refreshes the cached asset dirty flag.
+    fn replace_assets(&self, assets: AudioAssetStore) {
+        *self.assets.borrow_mut() = assets;
+        self.assets_dirty
+            .set(*self.assets.borrow() != *self.saved_assets.borrow());
     }
 
     fn mark_saved(&self) {
         *self.saved_project.borrow_mut() = self.session.borrow().project.clone();
         *self.saved_assets.borrow_mut() = self.assets.borrow().clone();
+        self.assets_dirty.set(false);
     }
 }
 
@@ -489,8 +499,8 @@ fn export_audio_request(save_path: Option<&Path>) -> SaveFileRequest {
 fn refresh(app: &StudioApp, state: &GuiState) {
     let session = state.session.borrow();
     let project = &session.project;
-    // Project only: every asset change also edits it, and comparing PCM here is too slow.
-    let unsaved = *project != *state.saved_project.borrow();
+    // Project compare plus the cached asset flag; PCM buffers are never compared here.
+    let unsaved = *project != *state.saved_project.borrow() || state.assets_dirty.get();
     let marker = if unsaved { "\u{2022} " } else { "" };
     app.set_song_title(format!("{marker}{}", project.name).into());
     app.set_bpm_val(project.bpm);
@@ -1042,7 +1052,7 @@ fn poll_job(app: &StudioApp, state: &GuiState) -> bool {
                     match edit_result {
                         Ok(()) => {
                             let assets = state.session.borrow().assets.clone();
-                            *state.assets.borrow_mut() = assets;
+                            state.replace_assets(assets);
                             state.job.borrow_mut().state =
                                 StudioJobState::Completed { kind: kind.clone() };
                             state.job.borrow_mut().warnings.clear();
@@ -1160,6 +1170,7 @@ fn render_headless(args: &Args, output: &str) -> Result<(), String> {
     let state = GuiState {
         saved_project: RefCell::new(session.project.clone()),
         saved_assets: RefCell::new(assets.clone()),
+        assets_dirty: Cell::new(false),
         session: RefCell::new(session),
         assets: RefCell::new(assets),
         save_path: RefCell::new(save_path),
@@ -1265,6 +1276,7 @@ fn run_journey(args: &Args, out_dir: &str) -> Result<(), String> {
     let state = Rc::new(GuiState {
         saved_project: RefCell::new(session.project.clone()),
         saved_assets: RefCell::new(assets.clone()),
+        assets_dirty: Cell::new(false),
         session: RefCell::new(session),
         assets: RefCell::new(assets),
         save_path: RefCell::new(save_path),
@@ -1298,10 +1310,11 @@ fn run_journey(args: &Args, out_dir: &str) -> Result<(), String> {
     // row.  The model is refreshed between move frames, so this also proves
     // child identity and pointer capture survive in-place row updates.
     let pointer_x = args.size.0 as f32 * 0.5;
-    // Import exposes the region-action row, so the first track starts around
-    // y=212px at both reference and compact capture sizes.  Keep the probe in
-    // the body of the first region rather than on that row's boundary.
-    let pointer_y = 240.0_f32;
+    // The arrangement header and region-action row sit above the first track,
+    // which starts near y=174px at the reference size (after the DocumentChrome
+    // removal).  The imported region spans roughly y=174..235, so keep the
+    // probe in its body rather than on the row boundary below it.
+    let pointer_y = 200.0_f32;
     let pointer = |event| app.window().dispatch_event(event);
     let pointer_position = |x| slint::LogicalPosition { x, y: pointer_y };
     let left = slint::platform::PointerEventButton::Left;
@@ -1540,7 +1553,7 @@ fn wire_application(app: &StudioApp, state: Rc<GuiState>) {
                 clear_transient_state(&state);
                 let (session, assets) = empty_session();
                 *state.session.borrow_mut() = session;
-                *state.assets.borrow_mut() = assets;
+                state.replace_assets(assets);
                 state.mark_saved();
                 *state.save_path.borrow_mut() = None;
                 // A replacement is a durable recovery boundary: a crash
@@ -1568,7 +1581,7 @@ fn wire_application(app: &StudioApp, state: Rc<GuiState>) {
                             clear_transient_state(&state);
                             *state.session.borrow_mut() =
                                 StudioSession::with_assets(project, assets.clone());
-                            *state.assets.borrow_mut() = assets;
+                            state.replace_assets(assets);
                             state.mark_saved();
                             *state.save_path.borrow_mut() = Some(path.clone());
                             // Record the loaded bundle immediately so a crash
@@ -1696,7 +1709,7 @@ fn wire_application(app: &StudioApp, state: Rc<GuiState>) {
                 let changed = state.session.borrow_mut().undo();
                 if changed {
                     let assets = state.session.borrow().assets.clone();
-                    *state.assets.borrow_mut() = assets;
+                    state.replace_assets(assets);
                     record_recovery_snapshot(&state);
                 }
                 refresh(&app, &state);
@@ -1711,7 +1724,7 @@ fn wire_application(app: &StudioApp, state: Rc<GuiState>) {
                 let changed = state.session.borrow_mut().redo();
                 if changed {
                     let assets = state.session.borrow().assets.clone();
-                    *state.assets.borrow_mut() = assets;
+                    state.replace_assets(assets);
                     record_recovery_snapshot(&state);
                 }
                 refresh(&app, &state);
@@ -2196,7 +2209,7 @@ fn wire_application(app: &StudioApp, state: Rc<GuiState>) {
                                     match result {
                                         Ok(()) => {
                                             let assets = state.session.borrow().assets.clone();
-                                            *state.assets.borrow_mut() = assets;
+                                            state.replace_assets(assets);
                                             record_recovery_snapshot(&state);
                                             refresh(&app, &state);
                                             app.set_status_left(
@@ -2240,6 +2253,7 @@ fn wire_application(app: &StudioApp, state: Rc<GuiState>) {
         let weak = app.as_weak();
         app.on_toggle_loop(move || {
             if let Some(app) = weak.upgrade() {
+                app.set_is_looping(!app.get_is_looping());
                 if let Some(audio) = state.audio.borrow().as_ref() {
                     audio.set_looping(app.get_is_looping());
                 }
@@ -2663,6 +2677,7 @@ fn main() -> Result<(), String> {
     let state = Rc::new(GuiState {
         saved_project: RefCell::new(session.project.clone()),
         saved_assets: RefCell::new(assets.clone()),
+        assets_dirty: Cell::new(false),
         session: RefCell::new(session),
         assets: RefCell::new(assets),
         save_path: RefCell::new(save_path),
