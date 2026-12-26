@@ -274,6 +274,27 @@ fn parse_pascal_name(r: &mut Reader, end: usize, ctx: &str) -> Result<String, St
     Ok(raw.iter().map(|&b| b as char).collect())
 }
 
+/// PSB widens the size field only for these tagged-block keys (Adobe spec,
+/// "Additional Layer Information"); all others stay 4 bytes.
+fn is_long_size_key(key: &[u8]) -> bool {
+    matches!(
+        key,
+        b"LMsk"
+            | b"Lr16"
+            | b"Lr32"
+            | b"Mt16"
+            | b"Mt32"
+            | b"Mtrn"
+            | b"Alph"
+            | b"FMsk"
+            | b"Lnk2"
+            | b"FEid"
+            | b"Fxid"
+            | b"FXid"
+            | b"PxSD"
+    )
+}
+
 fn parse_tagged_blocks(
     r: &mut Reader,
     end: usize,
@@ -287,25 +308,7 @@ fn parse_tagged_blocks(
             break;
         }
         let key = r.bytes(4, ctx)?.to_vec();
-        // PSB widens the size field only for these keys (Adobe spec,
-        // "Additional Layer Information"); all others stay 4 bytes.
-        let long_size = is_psb
-            && matches!(
-                key.as_slice(),
-                b"LMsk"
-                    | b"Lr16"
-                    | b"Lr32"
-                    | b"Mt16"
-                    | b"Mt32"
-                    | b"Mtrn"
-                    | b"Alph"
-                    | b"FMsk"
-                    | b"Lnk2"
-                    | b"FEid"
-                    | b"Fxid"
-                    | b"FXid"
-                    | b"PxSD"
-            );
+        let long_size = is_psb && is_long_size_key(&key);
         // A long size needs 8 bytes; a shorter tail is padding.
         if long_size && end.saturating_sub(r.pos) < 8 {
             break;
@@ -479,12 +482,16 @@ fn parse_record(
 
 /// Positions `r` at the layer count inside the global `Lr16` block, where
 /// Photoshop keeps the layers of a 16-bit file. `r` is just past a zero
-/// layer-info length. Returns `false` when there is no such block.
-fn seek_lr16(r: &mut Reader, end: usize, is_psb: bool) -> Result<bool, String> {
+/// layer-info length. Returns the end of that block, or `None` when there is
+/// no such block.
+fn seek_lr16(r: &mut Reader, end: usize, is_psb: bool) -> Result<Option<usize>, String> {
     if end.saturating_sub(r.pos) < 4 {
-        return Ok(false);
+        return Ok(None);
     }
     let global_mask_len = r.u32("global layer mask length")? as usize;
+    if global_mask_len > end - r.pos {
+        return Err("PSD global layer mask overruns layer and mask section".into());
+    }
     r.skip(global_mask_len, "global layer mask")?;
     while end.saturating_sub(r.pos) >= 12 {
         let sig = r.bytes(4, "global block signature")?;
@@ -492,19 +499,26 @@ fn seek_lr16(r: &mut Reader, end: usize, is_psb: bool) -> Result<bool, String> {
             break;
         }
         let key = r.bytes(4, "global block key")?;
-        let wide = is_psb && (sig == b"8B64" || key == b"Lr16");
+        let wide = is_psb && (sig == b"8B64" || is_long_size_key(key));
+        // The length field must lie inside the block: the reader itself is
+        // bounded only by the file, so a cut-off wide length would otherwise
+        // read into the merged image.
+        let length_bytes = if wide { 8 } else { 4 };
+        if end.saturating_sub(r.pos) < length_bytes {
+            return Err("PSD global block header is truncated".into());
+        }
         let size = r.section_len(wide, "global block length")?;
         if size > end.saturating_sub(r.pos) {
             return Err("PSD global block overruns layer and mask section".into());
         }
         if key == b"Lr16" {
-            return Ok(size >= 2);
+            return Ok((size >= 2).then_some(r.pos + size));
         }
         // Global blocks are padded to a multiple of four bytes.
         let padded = size.saturating_add((4 - size % 4) % 4);
         r.skip(padded.min(end - r.pos), "global block")?;
     }
-    Ok(false)
+    Ok(None)
 }
 
 /// Width and height of one channel's plane. Mask rectangles size their planes
@@ -531,15 +545,24 @@ fn plane_size(record: &RawRecord, cid: i16) -> Result<(usize, usize), String> {
     Ok((w.max(0) as usize, h.max(0) as usize))
 }
 
-/// Reads the layer records and channel planes, starting at the layer count.
+/// Reads the layer records and channel planes, starting at the layer count of
+/// `outer`. Reads stay before `end`, the end of the block or section holding
+/// them. Returns the memory-budget error, before any plane is decoded, when
+/// the layers do not fit.
 fn read_layers(
-    r: &mut Reader,
+    outer: &Reader,
+    end: usize,
     is_psb: bool,
     bps: usize,
     records: &mut Vec<RawRecord>,
     record_channels: &mut Vec<Vec<(i16, Vec<u8>)>>,
     warnings: &mut Vec<String>,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
+    let mut r = Reader {
+        data: &outer.data[..end],
+        pos: outer.pos,
+    };
+    let r = &mut r;
     let count_bytes = if is_psb { 4 } else { 2 };
     let signed_count = r.i16("layer count")?;
     if signed_count < 0 {
@@ -562,7 +585,9 @@ fn read_layers(
             let (w, h) = plane_size(record, cid)?;
             planes = planes.saturating_add(w as u64 * h as u64);
         }
-        charge(&mut total, planes.max(4 * lw as u64 * lh as u64))?;
+        if let Err(error) = charge(&mut total, planes.max(4 * lw as u64 * lh as u64)) {
+            return Ok(Some(error));
+        }
     }
     for (index, record) in records.iter().enumerate() {
         let ctx = format!("layer {} channel data", index + 1);
@@ -580,7 +605,7 @@ fn read_layers(
         }
         record_channels.push(decoded);
     }
-    Ok(())
+    Ok(None)
 }
 
 /// Decodes one layer channel block positioned at `channel_start`.
@@ -670,13 +695,15 @@ fn decode_merged(
         planes.push(vec![255u8; pixels]);
     }
     let mut image = RgbaImage::transparent(width, height)?;
-    for (px, (((&r_ch, &g_ch), &b_ch), &a_ch)) in image.pixels.chunks_exact_mut(4).zip(
-        planes[0]
-            .iter()
-            .zip(&planes[1])
-            .zip(&planes[2])
-            .zip(&planes[3]),
-    ) {
+    for (px, (((&r_ch, &g_ch), &b_ch), &a_ch)) in
+        image.pixels.as_chunks_mut::<4>().0.iter_mut().zip(
+            planes[0]
+                .iter()
+                .zip(&planes[1])
+                .zip(&planes[2])
+                .zip(&planes[3]),
+        )
+    {
         px[0] = r_ch;
         px[1] = g_ch;
         px[2] = b_ch;
@@ -761,38 +788,46 @@ pub fn decode_psd(bytes: &[u8]) -> Result<PsdDecoded, String> {
     }
     let mut records: Vec<RawRecord> = Vec::new();
     let mut record_channels: Vec<Vec<(i16, Vec<u8>)>> = Vec::new();
+    // Set when the layers exceed the memory budget: the merged image stands in.
+    let mut layer_budget: Option<String> = None;
     if layer_section_len > 0 {
         let info_len = r.section_len(is_psb, "layer info length")?;
         let info_end = r.pos.checked_add(info_len);
-        if info_len == 0 && bps == 2 && seek_lr16(&mut r, layer_section_end, is_psb)? {
-            read_layers(
-                &mut r,
-                is_psb,
-                bps,
-                &mut records,
-                &mut record_channels,
-                &mut warnings,
-            )?;
+        if info_len == 0 && bps == 2 {
+            if let Some(block_end) = seek_lr16(&mut r, layer_section_end, is_psb)? {
+                layer_budget = read_layers(
+                    &r,
+                    block_end,
+                    is_psb,
+                    bps,
+                    &mut records,
+                    &mut record_channels,
+                    &mut warnings,
+                )?;
+            }
         }
         if info_len > 0 {
-            match info_end {
-                Some(end) if end <= layer_section_end => {}
+            let info_end = match info_end {
+                Some(end) if end <= layer_section_end => end,
                 _ => return Err("PSD layer info overruns layer and mask section".into()),
-            }
-            read_layers(
-                &mut r,
+            };
+            // Layer records must stay inside the declared layer-info block.
+            layer_budget = read_layers(
+                &r,
+                info_end,
                 is_psb,
                 bps,
                 &mut records,
                 &mut record_channels,
                 &mut warnings,
             )?;
-            r.seek(
-                info_end.expect("validated against section end above"),
-                "layer info",
-            )?;
+            r.seek(info_end, "layer info")?;
         }
         r.seek(layer_section_end, "layer and mask section")?;
+        if layer_budget.is_some() {
+            records.clear();
+            record_channels.clear();
+        }
     }
 
     let merged_spec = PlaneSpec {
@@ -808,7 +843,18 @@ pub fn decode_psd(bytes: &[u8]) -> Result<PsdDecoded, String> {
         header_channels,
         &merged_spec,
         &mut warnings,
-    )?;
+    );
+    let merged = match layer_budget {
+        None => merged?,
+        // Refuse only when there is no flattened image to fall back on.
+        Some(error) => match merged {
+            Ok(Some(image)) => {
+                warnings.push(FLATTENED_WARNING.into());
+                Some(image)
+            }
+            _ => return Err(error),
+        },
+    };
 
     let mut layers: Vec<PsdLayer> = Vec::new();
     for (record, channels_data) in records.into_iter().zip(record_channels) {
@@ -1691,3 +1737,7 @@ mod tests {
         assert!(decoded.warnings.iter().any(|w| w.contains("clipped")));
     }
 }
+
+#[cfg(test)]
+#[path = "psd_bounds_tests.rs"]
+mod bounds_tests;

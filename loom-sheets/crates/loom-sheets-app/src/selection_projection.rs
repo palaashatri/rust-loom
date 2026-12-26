@@ -54,7 +54,7 @@ pub(crate) fn update_selection_range(
         | NumberFormat::Scientific
         | NumberFormat::DateIso
         | NumberFormat::Time => 0,
-        NumberFormat::Currency => 1,
+        NumberFormat::Currency | NumberFormat::CurrencyEuro | NumberFormat::CurrencyPound => 1,
         NumberFormat::Percentage => 2,
         NumberFormat::Number => 3,
     };

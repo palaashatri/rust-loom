@@ -108,6 +108,7 @@ export component MotionApp inherits Window {
     in-out property <bool> show-guides: true;
     in-out property <bool> show-safe-area: true;
     in-out property <bool> inspector-expanded: !root.compact-layout;
+    in property <string> active-layer-context: "";
 
     callback new-comp;
     callback open-comp;
@@ -280,6 +281,7 @@ export component MotionApp inherits Window {
                     expanded <=> root.inspector-expanded;
                     inspector-tab <=> root.inspector-tab;
                     layer-detail: root.active-layer-index >= 0 && root.active-layer-index < root.layer-labels.length ? root.layer-labels[root.active-layer-index] : "";
+                    layer-context: root.active-layer-context;
                     pos-x <=> root.pos-x;
                     pos-y <=> root.pos-y;
                     scale-val <=> root.scale-val;
@@ -333,6 +335,7 @@ export component MotionApp inherits Window {
 
                 // Center Stage Canvas
                 MotionStage {
+                    inspector-visible: root.inspector-expanded;
                     comp-name: root.comp-name;
                     zoom: root.zoom-value;
                     layer-labels: root.layer-labels;
@@ -372,6 +375,7 @@ export component MotionApp inherits Window {
                     expanded <=> root.inspector-expanded;
                     inspector-tab <=> root.inspector-tab;
                     layer-detail: root.active-layer-index >= 0 && root.active-layer-index < root.layer-labels.length ? root.layer-labels[root.active-layer-index] : "";
+                    layer-context: root.active-layer-context;
                     pos-x <=> root.pos-x;
                     pos-y <=> root.pos-y;
                     scale-val <=> root.scale-val;

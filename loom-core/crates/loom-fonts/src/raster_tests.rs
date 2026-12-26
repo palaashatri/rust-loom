@@ -47,7 +47,9 @@ fn bounds(origin_x_px: i64, origin_y_px: i64, width_px: u32, height_px: u32) -> 
 
 fn pixels(tile: &RasterTile) -> impl Iterator<Item = [u8; 4]> + '_ {
     tile.rgba_premultiplied
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| [p[0], p[1], p[2], p[3]])
 }
 

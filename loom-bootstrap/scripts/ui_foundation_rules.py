@@ -60,7 +60,92 @@ def application_accent_errors(source: str, tokens: dict, contract: dict) -> list
     return result
 
 
+def _skip_block_comment(source: str, index: int) -> int:
+    """Return the index just past a (nesting) block comment starting at ``index``."""
+    index += 2
+    depth = 1
+    while index < len(source) and depth:
+        if source.startswith("/*", index):
+            depth += 1
+            index += 2
+        elif source.startswith("*/", index):
+            depth -= 1
+            index += 2
+        else:
+            index += 1
+    return min(index, len(source))
+
+
+def _skip_slint_string(source: str, index: int) -> int:
+    """Return the index just past a double-quoted Slint string.
+
+    ``index`` points just after the opening quote. ``\\{`` opens a string
+    interpolation whose expression may itself contain strings, comments and
+    braces, so the closing quote of an outer string is found only after the
+    interpolation is consumed.
+    """
+    while index < len(source):
+        character = source[index]
+        if character == "\\":
+            if source.startswith("\\{", index):
+                index = _skip_slint_interpolation(source, index + 2)
+            else:
+                index += 2
+        elif character == '"':
+            return index + 1
+        else:
+            index += 1
+    return len(source)
+
+
+def _skip_slint_interpolation(source: str, index: int) -> int:
+    """Return the index just past the ``}`` closing an interpolation.
+
+    ``index`` points just after the ``\\{`` that opened it.
+    """
+    depth = 1
+    while index < len(source):
+        if source.startswith("//", index):
+            end = source.find("\n", index)
+            index = len(source) if end < 0 else end
+        elif source.startswith("/*", index):
+            index = _skip_block_comment(source, index)
+        elif source[index] == '"':
+            index = _skip_slint_string(source, index + 1)
+        elif source[index] == "'":
+            index = _skip_single_quoted(source, index + 1)
+        elif source[index] == "{":
+            depth += 1
+            index += 1
+        elif source[index] == "}":
+            depth -= 1
+            index += 1
+            if depth == 0:
+                return index
+        else:
+            index += 1
+    return len(source)
+
+
+def _skip_single_quoted(source: str, index: int) -> int:
+    while index < len(source):
+        if source[index] == "\\":
+            index += 2
+        elif source[index] == "'":
+            return index + 1
+        else:
+            index += 1
+    return len(source)
+
+
 def slint_code_without_comments_or_strings(source: str) -> str:
+    """Return ``source`` with comments and string literals blanked to spaces.
+
+    Newlines are kept so line numbers stay exact. Interpolated strings
+    (``"a \\{ expr } b"``) are masked as a whole, including any nested strings
+    inside the interpolation, so their quotes and comment markers cannot end
+    or extend the outer token.
+    """
     visible = list(source)
     index = 0
 
@@ -77,32 +162,17 @@ def slint_code_without_comments_or_strings(source: str) -> str:
             mask(index, end)
             index = end
         elif source.startswith("/*", index):
-            start = index
-            index += 2
-            depth = 1
-            while index < len(source) and depth:
-                if source.startswith("/*", index):
-                    depth += 1
-                    index += 2
-                elif source.startswith("*/", index):
-                    depth -= 1
-                    index += 2
-                else:
-                    index += 1
-            mask(start, index)
-        elif source[index] in ('"', "'"):
-            start = index
-            quote = source[index]
-            index += 1
-            while index < len(source):
-                if source[index] == "\\":
-                    index += 2
-                elif source[index] == quote:
-                    index += 1
-                    break
-                else:
-                    index += 1
-            mask(start, min(index, len(source)))
+            end = _skip_block_comment(source, index)
+            mask(index, end)
+            index = end
+        elif source[index] == '"':
+            end = _skip_slint_string(source, index + 1)
+            mask(index, end)
+            index = end
+        elif source[index] == "'":
+            end = _skip_single_quoted(source, index + 1)
+            mask(index, end)
+            index = end
         else:
             index += 1
     return "".join(visible)
