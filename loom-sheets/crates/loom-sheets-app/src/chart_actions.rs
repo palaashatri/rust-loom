@@ -176,6 +176,20 @@ pub(crate) fn sync_restored_chart_visibility(app: &SheetsApp, had_chart: bool, s
     }
 }
 
+/// The series name to show: the user's own, or the column header without its
+/// unit suffix.
+pub(crate) fn series_label<'a>(chart: &'a SheetChart, column_header: &'a str) -> &'a str {
+    let custom = chart.series_name.trim();
+    if !custom.is_empty() {
+        return custom;
+    }
+    column_header
+        .split_once('(')
+        .map(|(label, _)| label.trim())
+        .filter(|label| !label.is_empty())
+        .unwrap_or(column_header)
+}
+
 /// Synchronize active chart data from the worksheet model to the Slint UI.
 pub(crate) fn sync_chart_to_app(app: &SheetsApp, sheet: &Sheet) {
     let Some(chart) = sheet.chart.clone() else {
@@ -210,7 +224,7 @@ pub(crate) fn sync_chart_to_app(app: &SheetsApp, sheet: &Sheet) {
     app.set_chart_exists(true);
     let end_row = chart
         .end_row
-        .unwrap_or(sheet.dimensions().rows.saturating_sub(1));
+        .unwrap_or(sheet.populated_dimensions().rows.saturating_sub(1));
     let source = CellRange::new(
         CellRef {
             row: chart.start_row.saturating_sub(1),
@@ -230,16 +244,7 @@ pub(crate) fn sync_chart_to_app(app: &SheetsApp, sheet: &Sheet) {
         .map(|cell| cell.raw.as_str())
         .filter(|label| !label.is_empty())
         .unwrap_or("Values");
-    let derived_series = column_header
-        .split_once('(')
-        .map(|(label, _)| label.trim())
-        .filter(|label| !label.is_empty())
-        .unwrap_or(column_header);
-    let series = if chart.series_name.trim().is_empty() {
-        derived_series
-    } else {
-        chart.series_name.trim()
-    };
+    let series = series_label(&chart, column_header);
     let cfg = app.global::<SheetChartConfig>();
     cfg.set_chart_exists(true);
     cfg.set_show_legend(chart.show_legend);
@@ -640,7 +645,7 @@ pub(crate) fn copy_active_chart_to_clipboard(app: &SheetsApp, state: &GuiState) 
 
     let end_row = chart
         .end_row
-        .unwrap_or(sheet.dimensions().rows.saturating_sub(1));
+        .unwrap_or(sheet.populated_dimensions().rows.saturating_sub(1));
     let source_range = CellRange::new(
         CellRef {
             row: chart.start_row.saturating_sub(1),
@@ -657,10 +662,11 @@ pub(crate) fn copy_active_chart_to_clipboard(app: &SheetsApp, state: &GuiState) 
         row: chart.start_row.saturating_sub(1),
         col: chart.val_col,
     });
-    let series_name = header
+    let column_header = header
         .map(|cell| cell.raw.as_str())
         .filter(|label| !label.is_empty())
         .unwrap_or("Values");
+    let series_name = series_label(chart, column_header);
 
     let categories: Vec<String> = points.iter().map(|(cat, _, _)| cat.clone()).collect();
     let values: Vec<f64> = points.iter().map(|(_, val, _)| *val).collect();

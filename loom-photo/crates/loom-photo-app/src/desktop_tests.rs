@@ -27,10 +27,10 @@ fn responsive_policy_transition_probes_are_exact() {
     let app = PhotoApp::new().expect("create PhotoApp");
     let expected = [
         (1179, true, true, false, true),
-        (1180, false, false, true, false),
-        (1279, false, false, true, false),
-        (1280, false, false, true, false),
-        (1319, false, false, true, false),
+        (1180, false, true, true, false),
+        (1279, false, true, true, false),
+        (1280, false, true, true, false),
+        (1319, false, true, true, false),
         (1320, false, false, true, false),
     ];
     for (width, icon_only, overflow, labeled, inspector_action_labeled) in expected {
@@ -49,6 +49,47 @@ fn responsive_policy_transition_probes_are_exact() {
         assert_eq!(app.get_labeled_toolbar(), labeled);
         assert_eq!(app.get_inspector_action_labeled(), inspector_action_labeled);
     }
+}
+
+#[test]
+fn responsive_breakpoints_compare_base_width_at_enlarged_text() {
+    set_platform();
+    let app = PhotoApp::new().expect("create PhotoApp");
+    Theme::get(&app).set_text_scale(2.0);
+    // 1400 px at 2.0 text scale is 700 base px: the compact breakpoints apply.
+    assert_eq!(
+        responsive_toolbar_state(&app, 1400),
+        ResponsiveToolbarState {
+            icon_only: true,
+            overflow: true,
+            labeled: false,
+            inspector_action_labeled: true,
+        }
+    );
+    configure_responsive_width(&app, 1400);
+    assert!(app.get_icon_only_toolbar());
+    assert!(app.get_overflow_toolbar());
+    // 2640 px at 2.0 text scale is exactly the 1320 base px overflow probe.
+    assert_eq!(
+        responsive_toolbar_state(&app, 2640),
+        ResponsiveToolbarState {
+            icon_only: false,
+            overflow: false,
+            labeled: true,
+            inspector_action_labeled: false,
+        }
+    );
+    Theme::get(&app).set_text_scale(1.0);
+}
+
+#[test]
+fn headless_layout_applies_text_scale_before_the_breakpoints() {
+    set_platform();
+    let app = PhotoApp::new().expect("create PhotoApp");
+    configure_scaled_layout(&app, Some(2.0), (1400, 800));
+    assert!(app.get_overflow_toolbar());
+    assert!(app.get_icon_only_toolbar());
+    Theme::get(&app).set_text_scale(1.0);
 }
 
 #[test]

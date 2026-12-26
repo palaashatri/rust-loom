@@ -10,6 +10,7 @@
 //! the document, so a saved file never depends on where the picture came from.
 
 use crate::{RichBlock, WriterDocument};
+use loom_objects::raster_guard::{self, RasterLimits, RasterRefusal};
 use std::io::Cursor;
 use std::sync::Arc;
 
@@ -25,6 +26,38 @@ const MARKER_BASE: u32 = 0xE000;
 const MARKER_COUNT: u32 = 0x1800;
 /// A picture is shown at 96 pixels to the inch unless the page is narrower.
 const POINTS_PER_PIXEL: f32 = 0.75;
+/// Decoder allocation ceiling: the `image` crate's own default, so decoding is
+/// bounded exactly as before the shared checks.
+const DECODE_ALLOC_BYTES: u64 = 512 * 1024 * 1024;
+/// Header checks every embedded picture passes: PNG or JPEG only, at most
+/// `MAX_IMAGE_BYTES` and `MAX_IMAGE_PIXELS`.
+const PICTURE_LIMITS: RasterLimits = RasterLimits {
+    max_encoded_bytes: Some(MAX_IMAGE_BYTES as u64),
+    max_pixels: MAX_IMAGE_PIXELS,
+    max_alloc_bytes: DECODE_ALLOC_BYTES,
+    formats: &[image::ImageFormat::Png, image::ImageFormat::Jpeg],
+};
+
+/// The message a refused picture shows. Wording is the writer's own.
+fn refusal_message(refusal: RasterRefusal) -> String {
+    match refusal {
+        RasterRefusal::Empty => "the image file is empty".into(),
+        RasterRefusal::TooManyBytes { .. } => format!(
+            "the image is larger than {} MB",
+            MAX_IMAGE_BYTES / (1024 * 1024)
+        ),
+        RasterRefusal::Unreadable(error) | RasterRefusal::MalformedHeader(error) => {
+            format!("could not read the image: {error}")
+        }
+        RasterRefusal::UnsupportedFormat => "only PNG and JPEG pictures can be inserted".into(),
+        RasterRefusal::NoPixels => "the image has no pixels".into(),
+        RasterRefusal::TooManyPixels { width, height, .. } => format!(
+            "the image is too large ({width} x {height} pixels; the limit is {} million)",
+            MAX_IMAGE_PIXELS / 1_000_000
+        ),
+        RasterRefusal::DecodeFailed(error) => format!("could not decode the image: {error}"),
+    }
+}
 
 /// Image formats a document can embed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,42 +107,20 @@ impl InlineImage {
     /// Validates `bytes` as a PNG or JPEG of acceptable size and reads its
     /// dimensions. Nothing is decoded here.
     pub fn from_bytes(name: &str, bytes: Vec<u8>) -> Result<Self, String> {
-        if bytes.is_empty() {
-            return Err("the image file is empty".into());
-        }
-        if bytes.len() > MAX_IMAGE_BYTES {
-            return Err(format!(
-                "the image is larger than {} MB",
-                MAX_IMAGE_BYTES / (1024 * 1024)
-            ));
-        }
-        let reader = image::ImageReader::new(Cursor::new(&bytes))
-            .with_guessed_format()
-            .map_err(|error| format!("could not read the image: {error}"))?;
-        let format = match reader.format() {
-            Some(image::ImageFormat::Png) => ImageFormat::Png,
-            Some(image::ImageFormat::Jpeg) => ImageFormat::Jpeg,
-            _ => return Err("only PNG and JPEG pictures can be inserted".into()),
+        let header = raster_guard::check_header(Cursor::new(&bytes), &PICTURE_LIMITS)
+            .map_err(refusal_message)?;
+        let format = match header.format {
+            image::ImageFormat::Png => ImageFormat::Png,
+            image::ImageFormat::Jpeg => ImageFormat::Jpeg,
+            _ => return Err(refusal_message(RasterRefusal::UnsupportedFormat)),
         };
-        let (width_px, height_px) = reader
-            .into_dimensions()
-            .map_err(|error| format!("could not read the image: {error}"))?;
-        if width_px == 0 || height_px == 0 {
-            return Err("the image has no pixels".into());
-        }
-        if u64::from(width_px) * u64::from(height_px) > MAX_IMAGE_PIXELS {
-            return Err(format!(
-                "the image is too large ({width_px} x {height_px} pixels; the limit is {} million)",
-                MAX_IMAGE_PIXELS / 1_000_000
-            ));
-        }
         Ok(Self {
             name: name.to_string(),
             format,
-            width_px,
-            height_px,
-            width_pt: width_px as f32 * POINTS_PER_PIXEL,
-            height_pt: height_px as f32 * POINTS_PER_PIXEL,
+            width_px: header.width,
+            height_px: header.height,
+            width_pt: header.width as f32 * POINTS_PER_PIXEL,
+            height_pt: header.height as f32 * POINTS_PER_PIXEL,
             bytes: Arc::new(bytes),
             wrap: None,
             wrap_y_offset_pt: 0.0,
@@ -120,8 +131,14 @@ impl InlineImage {
     /// ratio) when either side exceeds `max_side`. Used for drawing; the
     /// stored bytes are untouched.
     pub fn preview_rgba(&self, max_side: u32) -> Result<(u32, u32, Vec<u8>), String> {
-        let mut decoded = image::load_from_memory(&self.bytes)
-            .map_err(|error| format!("could not decode picture '{}': {error}", self.name))?;
+        let mut decoded =
+            raster_guard::decode_checked(Cursor::new(self.bytes.as_slice()), &PICTURE_LIMITS)
+                .map_err(|refusal| match refusal {
+                    RasterRefusal::DecodeFailed(error) => {
+                        format!("could not decode picture '{}': {error}", self.name)
+                    }
+                    other => refusal_message(other),
+                })?;
         if max_side > 0 && decoded.width().max(decoded.height()) > max_side {
             decoded = decoded.resize(max_side, max_side, image::imageops::FilterType::Triangle);
         }

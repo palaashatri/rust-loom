@@ -16,7 +16,7 @@ use slint::{ComponentHandle, Model, SharedString, VecModel};
 pub(crate) use crate::chart_actions::sync_chart_to_app;
 
 use crate::analysis::{
-    label_value_columns, plan_chart_in_range, plan_pivot_sheet, unique_sheet_name,
+    label_value_columns, plan_chart_in_range, plan_pivot_sheet, unique_sheet_name, with_new_source,
 };
 use crate::formatting::{
     cycle_selection_fill, set_selection_decimal_places, set_selection_fill,
@@ -558,11 +558,11 @@ pub(crate) fn register_sheet_actions(
                     range.end.row,
                 );
                 match planned {
-                    Ok(mut chart) => {
-                        if let Some(existing) = existing {
-                            chart.kind = existing.kind;
-                            chart.title = existing.title;
-                        }
+                    Ok(planned) => {
+                        let chart = match existing {
+                            Some(existing) => with_new_source(existing, planned),
+                            None => planned,
+                        };
                         let before = state.current.borrow().clone();
                         let mut after = before.clone();
                         after.chart = Some(chart.clone());
@@ -1020,22 +1020,20 @@ pub(crate) fn register_sheet_actions(
                 if let Some(cell) = CellRef::parse(cell_str.as_str()) {
                     let before = state.current.borrow().clone();
                     if let Some(new_sheet) = delete_row(&before, cell.row) {
-                        commit_transaction(
-                            &mut state.current.borrow_mut(),
-                            &mut state.undo_stack.borrow_mut(),
-                            &mut state.redo_stack.borrow_mut(),
-                            SheetTransaction::Snapshot {
-                                before: Box::new(before),
-                                after: Box::new(new_sheet),
-                            },
-                        );
+                        let note = match commit_row_deletion(&state, before, new_sheet, cell.row) {
+                            Ok(cleared) => other_tabs_note(cleared),
+                            Err(message) => {
+                                app.set_status_left(message.into());
+                                return;
+                            }
+                        };
                         let dims = state.current.borrow().dimensions();
                         let target_row = cell.row.min(dims.rows.saturating_sub(1));
                         select_cell(&app, &state, target_row as i32, cell.col as i32);
                         apply_sheet(&app, &state);
                         sync_menu_state(&menu_service, &app, &state);
                         app.set_status_left(SharedString::from(format!(
-                            "Deleted row {}",
+                            "Deleted row {}{note}",
                             cell.row + 1
                         )));
                     } else {
@@ -1060,22 +1058,21 @@ pub(crate) fn register_sheet_actions(
                     let before = state.current.borrow().clone();
                     if let Some(new_sheet) = delete_col(&before, cell.col) {
                         let col_letter = cell.to_a1().trim_end_matches('1').to_string();
-                        commit_transaction(
-                            &mut state.current.borrow_mut(),
-                            &mut state.undo_stack.borrow_mut(),
-                            &mut state.redo_stack.borrow_mut(),
-                            SheetTransaction::Snapshot {
-                                before: Box::new(before),
-                                after: Box::new(new_sheet),
-                            },
-                        );
+                        let note = match commit_column_deletion(&state, before, new_sheet, cell.col)
+                        {
+                            Ok(cleared) => other_tabs_note(cleared),
+                            Err(message) => {
+                                app.set_status_left(message.into());
+                                return;
+                            }
+                        };
                         let dims = state.current.borrow().dimensions();
                         let target_col = cell.col.min(dims.cols.saturating_sub(1));
                         select_cell(&app, &state, cell.row as i32, target_col as i32);
                         apply_sheet(&app, &state);
                         sync_menu_state(&menu_service, &app, &state);
                         app.set_status_left(SharedString::from(format!(
-                            "Deleted column {col_letter}"
+                            "Deleted column {col_letter}{note}"
                         )));
                     } else {
                         app.set_status_left("Cannot delete the only column in table".into());
@@ -1354,6 +1351,7 @@ pub(crate) fn select_all_range(sheet: &Sheet) -> GridSelection {
     GridSelection::new(start, end)
 }
 
+use dimension_actions::{commit_column_deletion, commit_row_deletion, other_tabs_note};
 pub(crate) use dimension_actions::{delete_col, delete_row};
 
 /// Last row below the header that Sort may move. Formula cells keep absolute row
@@ -1361,7 +1359,7 @@ pub(crate) use dimension_actions::{delete_col, delete_row};
 /// `#REF!` and wrong totals. Sort stops above the first row containing a formula
 /// and leaves that row and everything below it where it is.
 pub(crate) fn sortable_last_row(sheet: &Sheet) -> u32 {
-    let last_used = sheet.dimensions().rows.saturating_sub(1);
+    let last_used = sheet.populated_dimensions().rows.saturating_sub(1);
     let first_formula_row = sheet.first_cross_row_formula_row(1);
     match first_formula_row {
         Some(row) => row.saturating_sub(1).min(last_used),
@@ -1372,7 +1370,7 @@ pub(crate) fn sortable_last_row(sheet: &Sheet) -> u32 {
 /// Status line for a finished (or impossible) sort. `sorted` is the first row
 /// the sort moved, as [`sort_table_with_keys`] reports it.
 pub(crate) fn sort_status(sheet: &Sheet, sorted: Option<u32>, direction: &str) -> String {
-    let last_used = sheet.dimensions().rows.saturating_sub(1);
+    let last_used = sheet.populated_dimensions().rows.saturating_sub(1);
     let last_row = sortable_last_row(sheet);
     let Some(first_row) = sorted else {
         return "Nothing to sort: a sort needs at least two rows of data above any formulas"
@@ -1432,7 +1430,7 @@ pub(crate) fn sort_table_with_keys(
     if last_row <= first_row {
         return None;
     }
-    let dims = sheet.dimensions();
+    let dims = sheet.populated_dimensions();
     let range = CellRange::new(
         CellRef {
             row: first_row,

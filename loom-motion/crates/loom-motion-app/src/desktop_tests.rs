@@ -2,6 +2,7 @@
 
 use super::*;
 use loom_desktop::ScriptedFileDialogs;
+use loom_motion_core::{LayerTimeRemapSettings, TimeRemapMode};
 use loom_test_support::region::region_changed;
 
 fn test_state_with_dialogs(
@@ -161,6 +162,77 @@ fn keyframe_time_move_preserves_channel_order_and_interval() {
 }
 
 #[test]
+fn keyframe_move_rejects_destination_its_marker_cannot_show() {
+    let state = test_state();
+    let mut document = empty_motion();
+    let mut layer = MotionLayer::new("layer", "Layer", "VectorShape");
+    layer.start_time = 0.0;
+    layer.duration = 4.0;
+    layer.time_remap = LayerTimeRemapSettings {
+        enabled: true,
+        speed: 2.0,
+        offset_secs: 0.0,
+        mode: TimeRemapMode::Hold,
+    };
+    layer.add_keyframe("x", 2.0, 10.0);
+    document.add_layer(layer);
+    *state.current.borrow_mut() = document.clone();
+    let selected = SelectedKeyframe {
+        property: "x".into(),
+        source_secs: 2.0,
+        time_secs: 1.0,
+    };
+
+    // Source 4 is the only time that moves this key to 3s, but it displays at 2s.
+    assert!(apply_keyframe_time_edit(&state, &selected, "x", 3.0).is_err());
+    assert!(state.history.borrow().undo.is_empty());
+    assert_eq!(*state.current.borrow(), document);
+
+    // A destination the marker can show is accepted and reports that time.
+    let moved = apply_keyframe_time_edit(&state, &selected, "x", 1.5).expect("representable move");
+    assert_eq!((moved.source_secs, moved.time_secs), (3.0, 1.5));
+}
+
+#[test]
+fn keyframe_selection_keeps_stored_key_through_remap_edits() {
+    let state = test_state();
+    let mut document = empty_motion();
+    let mut layer = MotionLayer::new("layer", "Layer", "VectorShape");
+    layer.start_time = 0.0;
+    layer.duration = 4.0;
+    layer.add_keyframe("x", 1.0, 10.0);
+    layer.add_keyframe("x", 2.0, 20.0);
+    document.add_layer(layer);
+    *state.current.borrow_mut() = document;
+    let selected = SelectedKeyframe {
+        property: "x".into(),
+        source_secs: 1.0,
+        time_secs: 1.0,
+    };
+
+    // A 2x hold remap moves the source-1 key to 0.5s and the source-2 key to 1.0s.
+    state.current.borrow_mut().layers[0].time_remap = LayerTimeRemapSettings {
+        enabled: true,
+        speed: 2.0,
+        offset_secs: 0.0,
+        mode: TimeRemapMode::Hold,
+    };
+    let refreshed = refresh_selected_keyframe(&state.current.borrow(), &selected)
+        .expect("selection still identifies the stored key");
+    assert_eq!((refreshed.source_secs, refreshed.time_secs), (1.0, 0.5));
+
+    // The edit moves the selected source-1 key, not the key displayed at 1.0s.
+    let moved = apply_keyframe_time_edit(&state, &refreshed, "x", 0.75).expect("timing edit");
+    assert_eq!((moved.source_secs, moved.time_secs), (1.5, 0.75));
+    let sources: Vec<f32> = state.current.borrow().layers[0]
+        .position_x_keys
+        .iter()
+        .map(|key| key.time_secs)
+        .collect();
+    assert_eq!(sources, vec![1.5, 2.0]);
+}
+
+#[test]
 fn rejected_keyframe_time_edit_does_not_create_history_entry() {
     let state = test_state();
     let mut document = empty_motion();
@@ -172,6 +244,7 @@ fn rejected_keyframe_time_edit_does_not_create_history_entry() {
     *state.current.borrow_mut() = document.clone();
     let selected = SelectedKeyframe {
         property: "x".into(),
+        source_secs: 0.0,
         time_secs: 2.0,
     };
 
@@ -835,4 +908,25 @@ fn transform_edit_under_time_remap_writes_the_key_that_is_sampled() {
     assert!(edit_transform_at_frame(&mut document, 24, "x", 700.0));
 
     assert_eq!(document.frame(24).layers[0].x, 700.0);
+}
+
+#[test]
+fn remapped_keyframe_markers_show_and_move_where_the_key_is_sampled() {
+    let mut document = empty_motion();
+    document.duration_secs = 6.0;
+    let mut layer = MotionLayer::new("layer", "Layer", "VectorShape");
+    layer.start_time = 1.0;
+    layer.duration = 4.0;
+    layer.time_remap.enabled = true;
+    layer.time_remap.speed = 2.0;
+    layer.add_keyframe("x", 2.0, 10.0);
+    document.add_layer(layer);
+
+    // Source second 2 plays one second into a layer running at double speed.
+    assert_eq!(selected_layer_keyframes(&document), vec![2.0]);
+
+    assert!(move_keyframe_at_time(&mut document, "x", 2.0, 2.5));
+    let layer = &document.layers[document.active_layer_index];
+    assert_eq!(layer.position_x_keys[0].time_secs, 3.0);
+    assert_eq!(selected_layer_keyframes(&document), vec![2.5]);
 }

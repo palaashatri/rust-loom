@@ -45,7 +45,7 @@ fn warning_message(warnings: &[XlsxImportWarning]) -> String {
         .collect::<Vec<_>>()
         .join("\n");
     format!(
-        "Loom will import the supported content and drop these Excel features:\n{items}\n\nContinue replaces the workbook that is open now. Cancel leaves it as it is.\nThe original .xlsx file will stay unchanged."
+        "Loom will import the supported content and drop these Excel features:\n{items}\n\nContinue replaces the workbook that is open now. Cancel leaves it as it is.\nThe original file will stay unchanged."
     )
 }
 

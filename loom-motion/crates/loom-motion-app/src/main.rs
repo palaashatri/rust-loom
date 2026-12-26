@@ -392,10 +392,14 @@ fn selected_layer_keyframe_markers(doc: &CompositionDocument) -> Vec<(f32, Strin
         ("opacity", &layer.opacity_keys),
     ] {
         for key in keys {
-            let time = start + key.time_secs;
+            let Some(local) = layer.time_remap.local_time(key.time_secs, layer_duration) else {
+                continue;
+            };
+            let time = start + local;
             if key.time_secs.is_finite()
                 && key.time_secs >= 0.0
                 && key.time_secs <= layer_duration
+                && local <= layer_duration
                 && time.is_finite()
                 && time >= 0.0
                 && time <= duration
@@ -422,55 +426,127 @@ fn selected_layer_keyframes(doc: &CompositionDocument) -> Vec<f32> {
     times
 }
 
-fn keyframe_exists_at(doc: &CompositionDocument, selected: &SelectedKeyframe) -> bool {
-    if doc.layers.get(doc.active_layer_index).is_none() {
-        return false;
+fn property_keys<'a>(
+    layer: &'a MotionLayer,
+    property: &str,
+) -> Option<&'a Vec<loom_motion_core::Keyframe>> {
+    match property {
+        "x" => Some(&layer.position_x_keys),
+        "y" => Some(&layer.position_y_keys),
+        "scale" => Some(&layer.scale_keys),
+        "rotation" => Some(&layer.rotation_keys),
+        "opacity" => Some(&layer.opacity_keys),
+        _ => None,
     }
-    let Some((time, _)) =
-        selected_layer_keyframe_markers(doc)
-            .into_iter()
-            .find(|(time, property)| {
-                property == &selected.property && (*time - selected.time_secs).abs() <= f32::EPSILON
-            })
-    else {
-        return false;
-    };
-    time.is_finite()
 }
 
+/// Absolute marker time of the stored key at `source_secs`, if it is sampled.
+fn keyframe_display_time(layer: &MotionLayer, source_secs: f32) -> Option<f32> {
+    let local = layer.time_remap.local_time(source_secs, layer.duration)?;
+    let time = layer.start_time + local;
+    (local.is_finite() && local <= layer.duration && time.is_finite() && time >= 0.0)
+        .then_some(time)
+}
+
+/// Source time of the stored key whose marker sits at `time_secs`.
+fn source_key_at_marker(doc: &CompositionDocument, property: &str, time_secs: f32) -> Option<f32> {
+    let layer = doc.layers.get(doc.active_layer_index)?;
+    property_keys(layer, property)?
+        .iter()
+        .map(|key| key.time_secs)
+        .find(|&source| {
+            keyframe_display_time(layer, source)
+                .is_some_and(|time| (time - time_secs).abs() <= f32::EPSILON)
+        })
+}
+
+/// Re-resolves a selection to the same stored key at its current marker time;
+/// `None` when that key is gone or no longer has a marker.
+fn refresh_selected_keyframe(
+    doc: &CompositionDocument,
+    selected: &SelectedKeyframe,
+) -> Option<SelectedKeyframe> {
+    let layer = doc.layers.get(doc.active_layer_index)?;
+    let keys = property_keys(layer, &selected.property)?;
+    if !keys
+        .iter()
+        .any(|key| (key.time_secs - selected.source_secs).abs() <= f32::EPSILON)
+    {
+        return None;
+    }
+    let time_secs = keyframe_display_time(layer, selected.source_secs)?;
+    (time_secs <= document_duration_secs(doc)).then(|| SelectedKeyframe {
+        property: selected.property.clone(),
+        source_secs: selected.source_secs,
+        time_secs,
+    })
+}
+
+/// Moves the key whose marker sits at `from_absolute` so it lands at
+/// `to_absolute`; false when no key or no representable destination exists.
 fn move_keyframe_at_time(
     doc: &mut CompositionDocument,
     property: &str,
     from_absolute: f32,
     to_absolute: f32,
 ) -> bool {
-    if !from_absolute.is_finite() || !to_absolute.is_finite() {
+    let Some(from_source) = source_key_at_marker(doc, property, from_absolute) else {
         return false;
+    };
+    move_stored_keyframe(doc, property, from_source, to_absolute).is_ok()
+}
+
+/// Moves the stored key at `from_source` so its marker lands at
+/// `to_absolute`. The destination must be a time that the key's marker
+/// actually displays at; otherwise nothing changes and the edit is rejected.
+fn move_stored_keyframe(
+    doc: &mut CompositionDocument,
+    property: &str,
+    from_source: f32,
+    to_absolute: f32,
+) -> Result<SelectedKeyframe, String> {
+    const INTERVAL_ERROR: &str = "Keyframe time must stay inside the layer interval";
+    if !from_source.is_finite() || !to_absolute.is_finite() {
+        return Err("Keyframe timing edit is invalid".into());
     }
-    let document_duration = document_duration_secs(doc);
-    if to_absolute < 0.0 || to_absolute > document_duration {
-        return false;
+    if !(0.0..=document_duration_secs(doc)).contains(&to_absolute) {
+        return Err(INTERVAL_ERROR.into());
     }
-    let target_absolute = to_absolute;
     let Some(layer) = doc.layers.get_mut(doc.active_layer_index) else {
-        return false;
+        return Err("Selected keyframe is no longer available".into());
     };
     if !layer.start_time.is_finite()
         || layer.start_time < 0.0
         || !layer.duration.is_finite()
         || layer.duration < 0.0
     {
-        return false;
+        return Err(INTERVAL_ERROR.into());
     }
-    let target_local = target_absolute - layer.start_time;
-    if target_local < 0.0 || target_local > layer.duration {
-        return false;
+    let target_local = to_absolute - layer.start_time;
+    if !(0.0..=layer.duration).contains(&target_local) {
+        return Err(INTERVAL_ERROR.into());
     }
-    let from_local = from_absolute - layer.start_time;
-    if from_local < 0.0 || from_local > layer.duration {
-        return false;
+    let has_key = property_keys(layer, property).is_some_and(|keys| {
+        keys.iter()
+            .any(|key| (key.time_secs - from_source).abs() <= f32::EPSILON)
+    });
+    if !has_key {
+        return Err("Selected keyframe is no longer available".into());
     }
-    layer.move_keyframe(property, from_local, target_local)
+    let to_source = layer.time_remap.source_time(target_local, layer.duration);
+    let shown = keyframe_display_time(layer, to_source)
+        .filter(|shown| (shown - to_absolute).abs() <= KEYFRAME_TIME_TOLERANCE_SECS)
+        .ok_or_else(|| {
+            format!("Keyframe cannot be shown at {to_absolute:.3}s; choose another time")
+        })?;
+    if !layer.move_keyframe(property, from_source, to_source) {
+        return Err("Keyframe could not be moved".into());
+    }
+    Ok(SelectedKeyframe {
+        property: property.to_string(),
+        source_secs: to_source,
+        time_secs: shown,
+    })
 }
 
 fn layer_timing(doc: &CompositionDocument) -> (Vec<f32>, Vec<f32>) {
@@ -747,11 +823,18 @@ struct GuiState {
     wav_filter: FileFilter,
 }
 
+/// A stored key, identified by its source time rather than its remapped
+/// marker time, which can move, be shared, or be absent after remap edits.
+/// `time_secs` is the marker time it currently displays at.
 #[derive(Debug, Clone, PartialEq)]
 struct SelectedKeyframe {
     property: String,
+    source_secs: f32,
     time_secs: f32,
 }
+
+/// Tolerance for a marker time matching a requested keyframe time.
+const KEYFRAME_TIME_TOLERANCE_SECS: f32 = 1e-4;
 
 impl GuiState {
     fn is_dirty(&self) -> bool {
@@ -790,26 +873,24 @@ fn apply_keyframe_time_edit(
     selected: &SelectedKeyframe,
     property: &str,
     new_time: f32,
-) -> Result<f32, String> {
+) -> Result<SelectedKeyframe, String> {
     if selected.property != property || !new_time.is_finite() {
         return Err("Keyframe timing edit is invalid".into());
     }
-    let (target, updated) = {
+    let (updated, moved) = {
         let current = state.current.borrow();
         let target = new_time.clamp(0.0, document_duration_secs(&current));
-        if !keyframe_exists_at(&current, selected) {
+        if refresh_selected_keyframe(&current, selected).is_none() {
             return Err("Selected keyframe is no longer available".into());
         }
         let mut updated = current.clone();
-        if !move_keyframe_at_time(
+        let moved = move_stored_keyframe(
             &mut updated,
             selected.property.as_str(),
-            selected.time_secs,
+            selected.source_secs,
             target,
-        ) {
-            return Err("Keyframe time must stay inside the layer interval".into());
-        }
-        (target, updated)
+        )?;
+        (updated, moved)
     };
 
     state.checkpoint(format!(
@@ -818,7 +899,7 @@ fn apply_keyframe_time_edit(
         selected.property
     ));
     *state.current.borrow_mut() = updated;
-    Ok(target)
+    Ok(moved)
 }
 
 /// Applies a transform edit through a validated document clone. History is
@@ -901,14 +982,12 @@ fn refresh_motion(app: &MotionApp, state: &GuiState) {
         set_status(app, format!("Motion stage preview failed: {error}"));
         return;
     }
-    let selection_invalid = state
+    let refreshed = state
         .selected_keyframe
         .borrow()
         .as_ref()
-        .is_some_and(|selected| !keyframe_exists_at(&doc, selected));
-    if selection_invalid {
-        *state.selected_keyframe.borrow_mut() = None;
-    }
+        .and_then(|selected| refresh_selected_keyframe(&doc, selected));
+    *state.selected_keyframe.borrow_mut() = refreshed;
     let selected = state.selected_keyframe.borrow();
     if let Some(selected) = selected.as_ref() {
         app.set_selected_keyframe_property(selected.property.clone().into());
@@ -1284,20 +1363,14 @@ fn main() -> Result<(), String> {
         app.on_select_keyframe(move |time_secs, property| {
             if let Some(app) = app_ref.upgrade() {
                 let property = property.to_string();
-                let valid = {
-                    let current = state.current.borrow();
-                    selected_layer_keyframe_markers(&current)
-                        .iter()
-                        .any(|(time, candidate)| {
-                            candidate == &property && (*time - time_secs).abs() <= f32::EPSILON
-                        })
-                };
-                if !valid {
+                let source = source_key_at_marker(&state.current.borrow(), &property, time_secs);
+                let Some(source_secs) = source else {
                     set_status(&app, "Keyframe is no longer available at that time");
                     return;
-                }
+                };
                 *state.selected_keyframe.borrow_mut() = Some(SelectedKeyframe {
                     property,
+                    source_secs,
                     time_secs,
                 });
                 state.history.borrow_mut().break_coalescing();
@@ -1318,11 +1391,9 @@ fn main() -> Result<(), String> {
                     return;
                 };
                 match apply_keyframe_time_edit(&state, &selected, property.as_str(), new_time) {
-                    Ok(target) => {
-                        *state.selected_keyframe.borrow_mut() = Some(SelectedKeyframe {
-                            property: selected.property,
-                            time_secs: target,
-                        });
+                    Ok(moved) => {
+                        let target = moved.time_secs;
+                        *state.selected_keyframe.borrow_mut() = Some(moved);
                         state.clock.borrow_mut().seek_seconds(target as f64);
                         refresh_motion(&app, &state);
                         report_recovery(&app, &state, format!("Moved keyframe to {target:.3}s"));
