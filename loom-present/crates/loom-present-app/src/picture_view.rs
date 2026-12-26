@@ -466,14 +466,20 @@ pub(crate) fn thumbnail_window(
 
 /// Thumbnails of the slides the strip is drawing (it reports them through
 /// `strip-first` and `strip-count`); every other row stays an empty
-/// placeholder until the strip scrolls to it. A thumbnail is rewritten only
-/// when its slide changed, so an edit costs the window, not the deck.
+/// placeholder until the strip scrolls to it. While the Slide Sorter is open it
+/// draws every slide, collapsed children included, so every slide is filled. A
+/// thumbnail is rewritten only when its slide changed, so an edit costs the
+/// window, not the deck.
 pub(crate) fn sync_thumbnails(app: &PresentApp, document: &PresentationDocument) {
     let first = usize::try_from(app.get_strip_first()).unwrap_or(0);
     let count = usize::try_from(app.get_strip_count()).unwrap_or(0);
     sync_strip_rows(app, document);
     let shown: Vec<i32> = app.get_strip_slides().iter().collect();
-    let window = thumbnail_window(first, count, document.slides.len(), &shown);
+    let window = if app.global::<crate::ElementInk>().get_slide_sorter_open() {
+        (0..document.slides.len()).collect()
+    } else {
+        thumbnail_window(first, count, document.slides.len(), &shown)
+    };
     let current = app.get_slide_thumbs();
     let model = current.as_any().downcast_ref::<VecModel<ThumbRows>>();
     match model {
@@ -605,5 +611,42 @@ mod thumbnail_window_tests {
     fn an_empty_window_has_no_thumbnails() {
         assert!(thumbnail_window(0, 0, 6, &[0, 1, 2]).is_empty());
         assert!(thumbnail_window(9, 3, 6, &[0, 1, 2]).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod sorter_thumbnail_tests {
+    use super::*;
+
+    #[test]
+    fn the_slide_sorter_gets_thumbnails_for_collapsed_children_the_strip_skips() {
+        loom_test_support::capture::set_platform();
+        let app = PresentApp::new().expect("create PresentApp");
+        let mut doc = PresentationDocument::new("test", "Test");
+        while doc.slides.len() < 4 {
+            doc.add_slide("Slide", "content");
+        }
+        // Slide 0 is a collapsed group; slides 1 and 2 are its hidden children.
+        doc.slides[0].section_collapsed = true;
+        doc.slides[1].indent_level = 1;
+        doc.slides[2].indent_level = 1;
+        // The strip draws slides 0 and 3 from the window 0..4.
+        app.set_strip_first(0);
+        app.set_strip_count(4);
+        app.set_strip_slides(ModelRc::new(VecModel::from(vec![0, 3])));
+        app.global::<crate::ElementInk>()
+            .set_slide_sorter_open(true);
+
+        sync_thumbnails(&app, &doc);
+
+        let thumbs = app.get_slide_thumbs();
+        for index in 0..doc.slides.len() {
+            let row = thumbs.row_data(index).expect("a row per slide");
+            assert!(
+                !row.key.is_empty(),
+                "slide {} has no thumbnail in the Slide Sorter",
+                index + 1
+            );
+        }
     }
 }

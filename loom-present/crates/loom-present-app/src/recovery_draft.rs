@@ -8,8 +8,10 @@
 //! untitled work.
 //!
 //! Audio and video never go into the journal, which is rewritten on every edit.
-//! Each clip is stored once, by content id, in `media/` beside it. Drafts that
-//! still carry their clips inside the package open as before.
+//! Each clip is stored once, by content id, in a folder beside the recovery store
+//! (not inside it: clearing the store removes everything inside it, and an older
+//! build that reads a draft 2 entry clears the store). Drafts that still carry
+//! their clips inside the package open as before.
 
 use std::path::{Path, PathBuf};
 
@@ -34,11 +36,24 @@ pub(crate) struct Draft {
     pub(crate) package: Vec<u8>,
 }
 
-/// Where the live recovery store keeps its clips.
-fn media_directory() -> Result<PathBuf, String> {
+/// Where the live recovery store keeps its clips: beside the store.
+pub(crate) fn media_directory() -> Result<PathBuf, String> {
     loom_production::snapshot::application_state_directory("org.loom.present")
-        .map(|store| store.join("media"))
+        .map(|store| media_directory_beside(&store))
         .map_err(|error| error.to_string())
+}
+
+/// The clip folder for the recovery store at `store`. It sits beside the store,
+/// because clearing the store removes every folder inside it.
+fn media_directory_beside(store: &Path) -> PathBuf {
+    let name = store.file_name().map_or_else(
+        || "recovery".into(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    store
+        .parent()
+        .unwrap_or(store)
+        .join(format!("{name}-media"))
 }
 
 /// The recovery entry for `session`, edited from `source` (`None` when untitled).
@@ -120,15 +135,37 @@ pub(crate) fn preserve_media_beside(
     Ok(())
 }
 
-/// Drops the clips of `store` that `session` no longer uses, after a save.
-pub(crate) fn prune_media(store: &Path, session: &PresentationSession) {
-    let keep = session.document.used_media();
-    for entry in std::fs::read_dir(store.join("media")).into_iter().flatten() {
-        let Ok(entry) = entry else { continue };
-        if !entry.file_name().to_str().is_some_and(|n| keep.contains(n)) {
+/// Drops the clips in `media` that `session` no longer uses, after a save. A clip
+/// that a kept draft in `kept_drafts` still names stays: that draft can be repaired
+/// only from it.
+pub(crate) fn prune_media(media: &Path, session: &PresentationSession, kept_drafts: &Path) {
+    let used = session.document.used_media();
+    for entry in std::fs::read_dir(media).into_iter().flatten().flatten() {
+        let keep = entry
+            .file_name()
+            .to_str()
+            .is_some_and(|id| used.contains(id) || named_by_kept_draft(id, kept_drafts));
+        if !keep {
             let _ = std::fs::remove_file(entry.path());
         }
     }
+}
+
+/// Whether a kept draft names the clip `id`. A draft's journal bytes name each clip
+/// by its id, so a search of the kept files finds every reference.
+fn named_by_kept_draft(id: &str, kept_drafts: &Path) -> bool {
+    let needle = id.as_bytes();
+    if needle.is_empty() {
+        return false;
+    }
+    std::fs::read_dir(kept_drafts)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.is_file())
+        .filter_map(|path| std::fs::read(path).ok())
+        .any(|bytes| bytes.windows(needle.len()).any(|window| window == needle))
 }
 
 /// The header, the file path and the package, in that order: the draft 1 form,
@@ -256,7 +293,7 @@ mod tests {
         assert!(read_in(&dir.0.join("none"), &old).is_ok());
 
         session.set_soundtrack(None);
-        prune_media(&dir.0, &session);
+        prune_media(&media, &session, &dir.0.join("no-kept-drafts"));
         assert!(!media.join(&clip.id).exists());
     }
 
@@ -310,6 +347,54 @@ mod tests {
             .join("Deck (unsaved 1).recovered.media")
             .join("audio-0000000000000001.mp3");
         assert_eq!(std::fs::read(copied).unwrap(), b"clip-bytes");
+    }
+
+    #[test]
+    fn an_older_builds_store_reset_cannot_remove_the_clips_of_a_draft_it_keeps() {
+        use loom_production::snapshot::SnapshotRecovery;
+        let dir = crate::movie_export::TempDir::new("recovery-reset").unwrap();
+        let store = dir.0.join("loom").join("org.loom.present");
+        std::fs::create_dir_all(&store).unwrap();
+        let mut session = sample_session();
+        let clip = loom_present_core::MediaAsset::from_bytes("a.mp3", vec![7; 64]).unwrap();
+        session.set_soundtrack(Some(clip.clone()));
+        let media = media_directory_beside(&store);
+        let entry = payload_in(&media, &session, None).unwrap();
+        SnapshotRecovery::open_at(&store)
+            .unwrap()
+            .record("edit", entry.clone())
+            .unwrap();
+        // An older build keeps the entry it cannot read, then clears the store.
+        SnapshotRecovery::open_at(&store).unwrap().clear().unwrap();
+        assert!(
+            media.join(&clip.id).is_file(),
+            "clearing the store removed the clip the kept draft names"
+        );
+        let (_, restored) = read_in(&media, &entry).unwrap();
+        assert!(restored.document.media.contains_key(&clip.id));
+    }
+
+    #[test]
+    fn a_save_keeps_the_clips_a_kept_draft_still_names() {
+        let dir = crate::movie_export::TempDir::new("recovery-prune-kept").unwrap();
+        let media = dir.0.join("media");
+        let kept_drafts = dir.0.join("kept");
+        std::fs::create_dir_all(&media).unwrap();
+        std::fs::create_dir_all(&kept_drafts).unwrap();
+        let clip = loom_present_core::MediaAsset::from_bytes("a.mp3", vec![7; 64]).unwrap();
+        std::fs::write(media.join(&clip.id), &*clip.bytes).unwrap();
+        let kept = kept_drafts.join("Unreadable recovered draft.recovered");
+        std::fs::write(&kept, format!("journal naming {}", clip.id)).unwrap();
+
+        prune_media(&media, &sample_session(), &kept_drafts);
+        assert!(
+            media.join(&clip.id).is_file(),
+            "a save removed a clip that a kept draft names"
+        );
+
+        std::fs::remove_file(&kept).unwrap();
+        prune_media(&media, &sample_session(), &kept_drafts);
+        assert!(!media.join(&clip.id).exists());
     }
 
     #[test]

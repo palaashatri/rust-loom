@@ -276,6 +276,28 @@ impl Stage<'_> {
     }
 }
 
+/// Holds a slide at `offsets` for `seconds`. `shown_at` is when the slide appeared
+/// in the movie. An animated background moves through the hold, so it is sampled
+/// across it; a static background is one still.
+fn hold_slide(
+    reel: &mut Reel,
+    stage: &Stage,
+    index: usize,
+    offsets: &[(f32, f32, f32)],
+    (shown_at, animated): (f64, bool),
+    seconds: f64,
+) -> Result<(), String> {
+    if !animated {
+        return reel.push(stage.render(index, offsets, 0.0)?, seconds);
+    }
+    let samples = (seconds / BACKGROUND_SAMPLE_SECS).ceil().max(1.0) as u32;
+    for _ in 0..samples {
+        let frame = stage.render(index, offsets, reel.seconds() - shown_at)?;
+        reel.push(frame, seconds / f64::from(samples))?;
+    }
+    Ok(())
+}
+
 /// The frame size and each voice-over with the second it starts at.
 type Recorded = ((u32, u32), Vec<(f64, String)>);
 
@@ -322,15 +344,19 @@ fn record(session: &PresentationSession, reel: &mut Reel) -> Result<Recorded, St
         // A narrated slide keeps the length it had while recording: a build that
         // would run past it is cut short and the final state holds instead.
         let budget = narration.map(|n| f64::from(n.ms) / 1000.0);
-        let fits = |reel: &Reel, secs: f64| budget.map_or(true, |b| phase(reel) + secs <= b);
+        let fits = |reel: &Reel, secs: f64| budget.is_none_or(|b| phase(reel) + secs <= b);
         reel.push(first, tick)?;
         for (number, &length) in stages.iter().enumerate() {
             if number > 0 {
                 if !fits(reel, CLICK_SECS) {
                     break;
                 }
-                reel.push(
-                    stage.render(index, &offsets(number, 0), phase(reel))?,
+                hold_slide(
+                    reel,
+                    &stage,
+                    index,
+                    &offsets(number, 0),
+                    (shown_at, animated),
                     CLICK_SECS,
                 )?;
             }
@@ -353,16 +379,14 @@ fn record(session: &PresentationSession, reel: &mut Reel) -> Result<Recorded, St
         // A narrated slide stays as long as it did while recording.
         let hold = budget.map_or(HOLD_SECS, |b| (b - phase(reel)).max(tick));
         let final_state = offsets(end, last_ms);
-        if animated {
-            // An animated background moves through the hold, so sample it across it.
-            let samples = (hold / BACKGROUND_SAMPLE_SECS).ceil().max(1.0) as u32;
-            for _ in 0..samples {
-                let frame = stage.render(index, &final_state, phase(reel))?;
-                reel.push(frame, hold / f64::from(samples))?;
-            }
-        } else {
-            reel.push(stage.render(index, &final_state, 0.0)?, hold)?;
-        }
+        hold_slide(
+            reel,
+            &stage,
+            index,
+            &final_state,
+            (shown_at, animated),
+            hold,
+        )?;
     }
     if reel.frames.is_empty() {
         return Err("every slide is skipped, so there is nothing to export".into());
@@ -719,6 +743,61 @@ mod tests {
         // A 3 s hold sampled through, not one still for the whole hold.
         assert!(reel.frames.len() > 10, "{} frames", reel.frames.len());
         assert!((2.9..3.2).contains(&reel.seconds()), "{}", reel.seconds());
+    }
+
+    /// A slide with two click builds: the hold after each click is the case under test.
+    fn two_click_slide(animated: bool) -> PresentationSession {
+        let mut session = PresentationSession::new(loom_present_core::PresentationDocument::new(
+            "movie", "Movie",
+        ));
+        if animated {
+            session.document.slides[0].dynamic_bg =
+                Some(loom_present_core::DynamicBackground::new(
+                    loom_present_core::DynamicBgPreset::AuroraVeil,
+                ));
+        }
+        let element = session.document.slides[0].elements[0].id.clone();
+        for _ in 0..2 {
+            add_animation(
+                &mut session.document.slides[0],
+                element.clone(),
+                AnimationEffect::FadeIn,
+                AnimationPhase::BuildIn,
+                BuildTrigger::OnClick,
+                200,
+            );
+        }
+        session
+    }
+
+    fn record_reel(session: &PresentationSession) -> Vec<f64> {
+        let mut reel = Reel {
+            dir: TempDir::new("movie-click").unwrap(),
+            frames: Vec::new(),
+            last: None,
+        };
+        record(session, &mut reel).unwrap();
+        reel.frames
+    }
+
+    #[test]
+    fn an_animated_background_is_sampled_through_click_holds_too() {
+        let frames = record_reel(&two_click_slide(true));
+        // Each click hold is sampled like the final hold: no frame lasts past one sample.
+        let longest = frames.iter().copied().fold(0.0_f64, f64::max);
+        assert!(
+            longest <= BACKGROUND_SAMPLE_SECS + 1e-9,
+            "a frame lasts {longest} s, so a click hold froze the background"
+        );
+    }
+
+    #[test]
+    fn a_static_background_keeps_one_frame_for_a_click_hold() {
+        let frames = record_reel(&two_click_slide(false));
+        assert!(
+            frames.iter().any(|s| (s - CLICK_SECS).abs() < 1e-9),
+            "{frames:?}"
+        );
     }
 
     #[test]

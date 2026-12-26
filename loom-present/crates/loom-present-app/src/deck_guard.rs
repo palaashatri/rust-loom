@@ -90,9 +90,15 @@ pub(crate) fn request_deck_replacement(
     state: &GuiState,
     operation: PendingReplacement,
 ) -> bool {
-    // A take still recording belongs to the deck on screen: store it first so
-    // the dirty check and Save see it.
-    slide_media::finish_take(app, state);
+    // A take still recording belongs to the deck on screen. Leaving the recording
+    // show stores it, so the dirty check and Save see it, and no recording goes on
+    // behind the question: a Cancel would otherwise drop the speech it captured.
+    // Toggling the show off runs the same teardown as the Exit control.
+    if app.get_is_preview_mode() && slide_media::recording_show_running() {
+        app.invoke_toggle_preview_mode();
+    } else {
+        slide_media::finish_take(app, state);
+    }
     if app.get_pptx_import_warning_open() {
         return operation != PendingReplacement::CloseWindow;
     }
