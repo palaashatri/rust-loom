@@ -1179,6 +1179,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     /// Fills the decoder limit with decoders that stay blocked until released.
     fn block_decoder_limit() {
         for _ in 0..MAX_LINGERING_DECODERS {
@@ -1196,6 +1197,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     fn release_decoder_limit() {
         LINGERING.with(|lingering| {
             for worker in &lingering.borrow().workers {
@@ -1204,6 +1206,7 @@ mod tests {
         });
     }
 
+    #[cfg(unix)]
     /// A show whose slide has one video, played with `player`.
     fn show_with_video(
         name: &str,
