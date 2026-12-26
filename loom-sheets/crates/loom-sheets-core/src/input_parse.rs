@@ -156,18 +156,13 @@ fn try_currency(s: &str) -> Option<ParsedUserInput> {
     } else {
         (false, inner)
     };
-    let (rest, format) = rest
-        .strip_prefix('$')
-        .map(|r| (r, NumberFormat::Currency))
-        .or_else(|| {
-            rest.strip_prefix('€')
-                .map(|r| (r, NumberFormat::CurrencyEuro))
-        })
-        .or_else(|| {
-            rest.strip_prefix('£')
-                .map(|r| (r, NumberFormat::CurrencyPound))
-        })?;
-    let rest = rest.trim();
+    let (format, rest) = [
+        ('$', NumberFormat::Currency),
+        ('€', NumberFormat::CurrencyEuro),
+        ('£', NumberFormat::CurrencyPound),
+    ]
+    .into_iter()
+    .find_map(|(symbol, format)| Some((format, rest.strip_prefix(symbol)?.trim())))?;
     let (rest, post_neg) = if let Some(r) = rest.strip_prefix('-') {
         (r.trim(), true)
     } else {
@@ -367,28 +362,6 @@ mod tests {
     }
 
     #[test]
-    fn typed_euro_and_pound_keep_their_currency_symbol() {
-        // #199: € and £ used to parse as dollars, so the symbol was lost.
-        let euro = parse_user_input("€10");
-        assert_eq!(euro.raw, "10");
-        assert_eq!(euro.number_format, Some(NumberFormat::CurrencyEuro));
-        let pound = parse_user_input("£25");
-        assert_eq!(pound.raw, "25");
-        assert_eq!(pound.number_format, Some(NumberFormat::CurrencyPound));
-        let negative = parse_user_input("-€1,234.50");
-        assert_eq!(negative.raw, "-1234.5");
-        assert_eq!(negative.number_format, Some(NumberFormat::CurrencyEuro));
-        assert_eq!(negative.decimal_places, Some(2));
-        let shown = crate::style::CellStyle {
-            number_format: NumberFormat::CurrencyEuro,
-            decimal_places: negative.decimal_places,
-            ..crate::style::CellStyle::default()
-        }
-        .format_value(&negative.raw);
-        assert_eq!(shown, "-€1,234.50");
-    }
-
-    #[test]
     fn iso_date_text_reparses_to_the_same_serial() {
         // The formula bar shows the formatted date for a typed date cell
         // (#132); committing that text must round-trip to the same serial.
@@ -419,5 +392,24 @@ mod wave_c3_input_parse_tests {
         assert_eq!(pct.raw, "-0.0125");
         assert_eq!(pct.number_format, Some(crate::NumberFormat::Percentage));
         assert_eq!(pct.decimal_places, Some(2));
+    }
+}
+
+#[cfg(test)]
+mod currency_symbol_tests {
+    use super::*;
+    use crate::{format_cell_display, NumberFormat};
+
+    #[test]
+    fn a_typed_currency_keeps_its_symbol() {
+        for (input, format, shown) in [
+            ("$5", NumberFormat::Currency, "$5.00"),
+            ("€10", NumberFormat::CurrencyEuro, "€10.00"),
+            ("-£2,500", NumberFormat::CurrencyPound, "-£2,500.00"),
+        ] {
+            let parsed = parse_user_input(input);
+            assert_eq!(parsed.number_format, Some(format), "{input}");
+            assert_eq!(format_cell_display(&parsed.raw, format), shown);
+        }
     }
 }

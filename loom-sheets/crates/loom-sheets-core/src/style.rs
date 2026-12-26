@@ -9,9 +9,9 @@ pub enum NumberFormat {
     #[default]
     General,
     Currency,
-    /// Currency shown with the euro sign (`€`).
+    /// Currency shown with `€`, as typed.
     CurrencyEuro,
-    /// Currency shown with the pound sign (`£`).
+    /// Currency shown with `£`, as typed.
     CurrencyPound,
     Percentage,
     Number,
@@ -22,22 +22,13 @@ pub enum NumberFormat {
 }
 
 impl NumberFormat {
-    /// The sign a currency format prefixes to its amount; `$` for the
-    /// generic currency format and for any non-currency format.
+    /// The symbol of a currency format; `$` for any other.
     pub fn currency_symbol(self) -> &'static str {
         match self {
-            NumberFormat::CurrencyEuro => "€",
-            NumberFormat::CurrencyPound => "£",
+            Self::CurrencyEuro => "€",
+            Self::CurrencyPound => "£",
             _ => "$",
         }
-    }
-
-    /// Whether this is one of the currency formats.
-    pub fn is_currency(self) -> bool {
-        matches!(
-            self,
-            NumberFormat::Currency | NumberFormat::CurrencyEuro | NumberFormat::CurrencyPound
-        )
     }
 }
 
@@ -412,7 +403,9 @@ impl CellStyle {
         // If decimal places are explicitly set, format numerical values accordingly.
         if let Some(num) = crate::number_text::parse_finite_number(raw) {
             let decimals = self.decimal_places.unwrap_or(match self.number_format {
-                format if format.is_currency() => 2,
+                NumberFormat::Currency
+                | NumberFormat::CurrencyEuro
+                | NumberFormat::CurrencyPound => 2,
                 NumberFormat::Percentage => 1,
                 _ => 2,
             }) as usize;

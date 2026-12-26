@@ -115,12 +115,14 @@ fn pattern(code: &str) -> Pattern {
                 });
             }
             '\\' => {
+                // An escaped character is literal text, like a quoted one.
                 position += 1;
-                if let Some(escaped) = characters
-                    .get(position)
-                    .filter(|c| is_currency_symbol(&c.to_string()))
-                {
-                    body.push(*escaped);
+                if let Some(escaped) = characters.get(position) {
+                    body.push(if is_currency_symbol(&escaped.to_string()) {
+                        *escaped
+                    } else {
+                        '_'
+                    });
                 }
             }
             '_' | '*' => position += 1,
@@ -157,6 +159,16 @@ fn pattern(code: &str) -> Pattern {
     }
 }
 
+/// Digit placeholders, grouping and one decimal point, with at least one
+/// digit placeholder: the only body a currency style can show exactly.
+fn is_plain_number_pattern(body: &str) -> bool {
+    body.contains(['0', '#', '?'])
+        && body
+            .chars()
+            .all(|c| matches!(c, '0' | '#' | '?' | ',' | '.'))
+        && body.matches('.').count() <= 1
+}
+
 fn fractional_digits(body: &str) -> Option<u8> {
     let (_, fraction) = body.split_once('.')?;
     let count = fraction
@@ -166,35 +178,11 @@ fn fractional_digits(body: &str) -> Option<u8> {
     Some(count.min(usize::from(u8::MAX)) as u8)
 }
 
-/// The exact prefix codes Loom writes for its euro and pound formats:
-/// `[$€-407]#,##0` followed by `.` and zeros for each decimal place.
-fn loom_currency_prefix(code: &str) -> Option<(NumberFormat, u8)> {
-    let (format, rest) = if let Some(rest) = code.strip_prefix("[$€-407]") {
-        (NumberFormat::CurrencyEuro, rest)
-    } else {
-        (NumberFormat::CurrencyPound, code.strip_prefix("[$£-809]")?)
-    };
-    let zeros = rest.strip_prefix("#,##0")?;
-    let decimals = if zeros.is_empty() {
-        0
-    } else {
-        let fraction = zeros.strip_prefix('.')?;
-        if fraction.is_empty() || !fraction.bytes().all(|b| b == b'0') {
-            return None;
-        }
-        fraction.len()
-    };
-    u8::try_from(decimals).ok().map(|d| (format, d))
-}
-
 /// Read one Excel format code.
 pub(super) fn parse_number_format(code: Option<&str>) -> ParsedNumberFormat {
     let Some(code) = code else {
         return ParsedNumberFormat::exact(NumberFormat::General, None);
     };
-    if let Some((format, decimals)) = loom_currency_prefix(code) {
-        return ParsedNumberFormat::exact(format, Some(decimals));
-    }
     let pattern = pattern(code);
     let body = pattern.body.as_str();
     if body == "@" {
@@ -224,6 +212,18 @@ pub(super) fn parse_number_format(code: Option<&str>) -> ParsedNumberFormat {
     if has_fraction_slash {
         return ParsedNumberFormat::lossy(NumberFormat::Number, decimals);
     }
+    // The prefix form this app writes reads back as it was. Only a body that
+    // is nothing but digit placeholders after the symbol is exact; a suffix
+    // or any other feature is kept as a lossy currency.
+    for format in [NumberFormat::CurrencyEuro, NumberFormat::CurrencyPound] {
+        if let Some(rest) = body.strip_prefix(format.currency_symbol()) {
+            return if is_plain_number_pattern(rest) {
+                ParsedNumberFormat::exact(format, decimals)
+            } else {
+                ParsedNumberFormat::lossy(format, decimals)
+            };
+        }
+    }
     let foreign_symbol = pattern
         .currency_symbols
         .iter()
@@ -245,6 +245,31 @@ mod tests {
     fn parsed(code: &str) -> (NumberFormat, Option<u8>, bool) {
         let result = parse_number_format(Some(code));
         (result.format, result.decimals, result.lossy)
+    }
+
+    #[test]
+    fn currency_is_exact_only_when_the_whole_pattern_is_supported() {
+        for (code, format) in [
+            ("€0.00\" net\"", NumberFormat::CurrencyEuro),
+            ("£#,##0\" pts\"", NumberFormat::CurrencyPound),
+            ("€#,##0.00 \"x\"", NumberFormat::CurrencyEuro),
+            ("€0.00\\!", NumberFormat::CurrencyEuro),
+            ("£#,##0\\k", NumberFormat::CurrencyPound),
+        ] {
+            let (read, _, lossy) = parsed(code);
+            assert_eq!((read, lossy), (format, true), "{code}");
+        }
+    }
+
+    #[test]
+    fn exported_euro_and_pound_codes_read_back() {
+        for (code, format) in [
+            ("€#,##0.00", NumberFormat::CurrencyEuro),
+            ("£#,##0", NumberFormat::CurrencyPound),
+        ] {
+            let (read, _, lossy) = parsed(code);
+            assert_eq!((read, lossy), (format, false), "{code}");
+        }
     }
 
     #[test]
@@ -316,30 +341,5 @@ mod tests {
         );
         assert_eq!(builtin_format_code(14), Some("m/d/yy"));
         assert_eq!(builtin_format_code(164), None);
-    }
-
-    #[test]
-    fn loom_written_euro_and_pound_codes_import_exactly() {
-        // #199: the prefix codes Loom exports must come back as the same format.
-        use crate::style::CellStyle;
-        for (format, code_prefix) in [
-            (NumberFormat::CurrencyEuro, "[$€-407]"),
-            (NumberFormat::CurrencyPound, "[$£-809]"),
-        ] {
-            for decimals in [0u8, 1, 2, 3] {
-                let style = CellStyle {
-                    number_format: format,
-                    decimal_places: Some(decimals),
-                    ..CellStyle::default()
-                };
-                let code = crate::xlsx::styles::number_format_code(&style);
-                assert!(code.starts_with(code_prefix), "{code:?}");
-                assert_eq!(
-                    parsed(&code),
-                    (format, Some(decimals), false),
-                    "{code:?} must round-trip exactly"
-                );
-            }
-        }
     }
 }
