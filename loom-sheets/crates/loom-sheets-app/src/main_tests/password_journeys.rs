@@ -343,3 +343,43 @@ fn a_protected_workbook_cannot_be_printed_or_exported_as_pdf() {
         "the refusal names the password: {error}"
     );
 }
+
+/// Tab reaches every control of the dialog, including Remove Password, which
+/// exists only while a password is already set.
+#[test]
+fn tab_reaches_remove_password_in_both_directions() {
+    use slint::platform::{Key, WindowEvent};
+    set_platform();
+    let app = SheetsApp::new().expect("create SheetsApp");
+    let dialog = app.global::<PasswordState>();
+    let removed = Rc::new(std::cell::Cell::new(0));
+    dialog.on_remove({
+        let removed = Rc::clone(&removed);
+        move || removed.set(removed.get() + 1)
+    });
+    app.show().expect("show window");
+    let press = |key: Key| {
+        slint::platform::update_timers_and_animations();
+        app.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: key.into() });
+        app.window()
+            .dispatch_event(WindowEvent::KeyReleased { text: key.into() });
+    };
+
+    // password -> repeat -> Remove Password
+    dialog.set_setting(true);
+    dialog.set_protected(true);
+    dialog.set_open(true);
+    press(Key::Tab);
+    press(Key::Tab);
+    press(Key::Return);
+    assert_eq!(removed.get(), 1, "Tab did not reach Remove Password");
+
+    // Backwards, the whole cycle from there: repeat, password, Set Password,
+    // Cancel, and back to Remove Password.
+    for _ in 0..5 {
+        press(Key::Backtab);
+    }
+    press(Key::Return);
+    assert_eq!(removed.get(), 2, "Shift+Tab did not reach Remove Password");
+}
