@@ -13,12 +13,17 @@ use std::rc::Rc;
 use loom_sheets_core::persistence::WorkbookFile;
 use slint::{ComponentHandle, SharedString};
 
+use crate::open_operations::OpenOperation;
 use crate::workbook_io::LoadedWorkbook;
 use crate::{GuiState, PasswordState, SheetsApp};
 
 /// The message for a wrong password. The dialog shows it and keeps the
 /// current workbook.
 pub(crate) const WRONG_PASSWORD: &str = "The password is not correct";
+
+/// The open worker's result for an encrypted XLSX opened without a password.
+/// The UI turns it into the password prompt; it is never shown as an error.
+pub(crate) const PASSWORD_REQUIRED: &str = "This workbook needs a password";
 
 #[derive(Default)]
 struct Prompt {
@@ -35,8 +40,9 @@ struct State {
     /// Password of the workbook on screen.
     current: Option<String>,
     /// Password for the protected file whose load is running or waiting for
-    /// its replacement.
-    candidate: Option<(PathBuf, String)>,
+    /// its replacement, with the open that asked for it. Only that open can
+    /// hand the password over: a cancelled, superseded or failed open drops it.
+    candidate: Option<(OpenOperation, PathBuf, String)>,
     /// Set while the dialog is open or a protected file is loading.
     prompt: Option<Prompt>,
 }
@@ -64,6 +70,16 @@ pub(crate) fn is_protected_file(path: &Path) -> bool {
     xlsx && std::fs::read(path).is_ok_and(|bytes| loom_package::protect::is_encrypted(&bytes))
 }
 
+/// The loader for an open from the picker or Recents. It runs on the open
+/// worker, so the encryption check never blocks the UI thread: an encrypted
+/// file comes back as `PASSWORD_REQUIRED` and the UI asks for its password.
+pub(crate) fn load_for_open(path: &Path) -> Result<LoadedWorkbook, String> {
+    if is_protected_file(path) {
+        return Err(PASSWORD_REQUIRED.to_string());
+    }
+    crate::workbook_io::load_workbook_with_report(path)
+}
+
 /// Read a protected XLSX with `password`. A wrong password loads nothing.
 pub(crate) fn load_protected(path: &Path, password: &str) -> Result<LoadedWorkbook, String> {
     let bytes = std::fs::read(path).map_err(|error| format!("read {}: {error}", path.display()))?;
@@ -80,52 +96,63 @@ pub(crate) fn load_protected(path: &Path, password: &str) -> Result<LoadedWorkbo
     })
 }
 
-/// Hand the password to the worker, after clearing the recovery draft that
-/// would otherwise keep the earlier, unprotected contents on disk. `None`
-/// ends protection and leaves recovery to the next snapshot.
-fn install(state: &GuiState, password: Option<String>) -> Result<(), String> {
+/// Change the protection of the workbook on screen, in place. The worker
+/// applies it in its mailbox order and clears the recovery draft first when
+/// protection starts (see `set_protection_confirmed`). A failed change leaves
+/// both the worker and the prompt as they were.
+fn apply_in_place(state: &GuiState, password: Option<String>) -> Result<(), String> {
     if let Some(worker) = state.workbook_worker.borrow().as_ref() {
-        if password.is_some() {
-            worker.discard_recovery().map_err(|error| {
-                format!(
-                    "could not clear the recovery draft, so protection was not applied: {error}"
-                )
-            })?;
-        }
-        worker.set_protection(password.clone());
+        worker.set_protection_confirmed(password.clone())?;
     }
     STATE.with_borrow_mut(|state_| state_.current = password);
     Ok(())
 }
 
 /// The workbook is replaced by one that is not the protected file just
-/// opened: end protection so it is not carried over.
-pub(crate) fn unprotect(state: &GuiState) {
-    if is_protected_now() {
-        let _ = install(state, None);
+/// opened. Returns whether protection was on, so the caller submits the new
+/// workbook with its protection (`record_workbook_snapshot`) and the worker
+/// stops using the old one.
+pub(crate) fn unprotect() -> bool {
+    let was_protected = is_protected_now();
+    STATE.with_borrow_mut(|state_| state_.current = None);
+    was_protected
+}
+
+/// Called before a workbook replaces the one on screen. Takes the password of
+/// the protected file being opened when `operation` is the open that asked for
+/// it, or ends protection of the old workbook. Returns whether the replacement
+/// must be submitted to the worker with its protection: it is protected now,
+/// or it was before.
+pub(crate) fn prepare_replacement(path: &Path, operation: Option<OpenOperation>) -> bool {
+    let candidate = STATE.with_borrow_mut(|state_| match state_.candidate.take() {
+        Some((candidate_operation, candidate_path, password))
+            if candidate_path == path
+                && operation.is_some_and(|op| op.is_same_operation(candidate_operation)) =>
+        {
+            Some(password)
+        }
+        _ => None,
+    });
+    match candidate {
+        Some(password) => {
+            // The replacement carries the protection to the worker when it is
+            // submitted; nothing is sent here, so the old workbook is never
+            // left unprotected in the worker's mailbox.
+            STATE.with_borrow_mut(|state_| state_.current = Some(password));
+            true
+        }
+        None => unprotect(),
     }
 }
 
-/// Called before a workbook replaces the one on screen. Installs the password
-/// of the protected file being opened, or ends protection of the old one.
-pub(crate) fn prepare_replacement(state: &GuiState, path: &Path) -> Result<(), String> {
-    let candidate = STATE.with_borrow_mut(|state_| match state_.candidate.take() {
-        Some((candidate_path, password)) if candidate_path == path => Some(password),
-        other => {
-            state_.candidate = other;
-            None
-        }
-    });
-    match candidate {
-        Some(password) => install(state, Some(password)).inspect_err(|_| {
-            // The file was not opened; the prompt is finished with.
-            STATE.with_borrow_mut(|state_| state_.prompt = None);
-        }),
-        None => {
-            unprotect(state);
-            Ok(())
-        }
-    }
+/// Drop the password of an open that was cancelled or is no longer wanted.
+pub(crate) fn forget_candidate() {
+    STATE.with_borrow_mut(|state_| state_.candidate = None);
+}
+
+/// The password the workbook on screen is protected with, for the worker.
+pub(crate) fn current_password() -> Option<String> {
+    STATE.with_borrow(|state_| state_.current.clone())
 }
 
 fn show(app: &SheetsApp, setting: bool, file_name: &str) {
@@ -236,7 +263,7 @@ fn submit(app: &SheetsApp, state: &Rc<GuiState>, password: &str, confirm: &str) 
             dialog.set_error("The two passwords do not match".into());
             return;
         }
-        if let Err(error) = install(state, Some(password.to_string())) {
+        if let Err(error) = apply_in_place(state, Some(password.to_string())) {
             dialog.set_error(error.into());
             return;
         }
@@ -263,7 +290,7 @@ fn submit(app: &SheetsApp, state: &Rc<GuiState>, password: &str, confirm: &str) 
                     .authorize_dirty_replacement(operation, revision);
             }
             STATE.with_borrow_mut(|state_| {
-                state_.candidate = Some((path.clone(), typed));
+                state_.candidate = Some((operation, path.clone(), typed));
                 if let Some(open) = state_.prompt.as_mut() {
                     open.loading = true;
                 }
@@ -300,12 +327,16 @@ pub(crate) fn wire(app: &SheetsApp, state: &Rc<GuiState>) {
         if crate::mutation_guard::refused(&app, &gui) {
             return;
         }
-        if let Err(error) = install(&gui, None) {
+        if let Err(error) = apply_in_place(&gui, None) {
             app.set_status_left(error.into());
             return;
         }
         close(&app);
-        let status = match crate::record_workbook_snapshot(&gui) {
+        // Recovery is back on only once the worker has committed a checkpoint
+        // of the unprotected workbook: a queued snapshot is not enough.
+        let status = match crate::record_workbook_snapshot(&gui)
+            .and_then(|()| crate::confirm_recovery_checkpoint(&gui))
+        {
             Ok(()) => "Password removed. Crash recovery is on again.".to_string(),
             Err(error) => format!(
                 "Password removed, but crash recovery could not restart: {error}. Save As to keep your work."

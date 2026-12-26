@@ -107,6 +107,7 @@ pub(crate) struct CheckpointRequest {
 }
 
 enum WorkerMessage {
+    Protection(worker_protection::ProtectionChange),
     Initialize(InitializationRequest),
     Batch(PendingBatch),
     Checkpoint(CheckpointRequest),
@@ -145,7 +146,12 @@ pub(super) struct Shared {
     /// Whether the worker mirror is the workbook recovery protects.
     pub(super) mirror_recoverable: AtomicBool,
     /// The password of a protected workbook: recovery is off while it is set.
+    /// Only the worker changes it, when it reaches the matching mailbox entry.
     pub(super) protection: Mutex<Option<String>>,
+    /// Set when a protection change is queued and cleared by none: while it is
+    /// set, edits are not journaled at submit, so no plaintext can reach the
+    /// recovery journal ahead of the worker's discard.
+    pub(super) protection_queued: AtomicBool,
     /// Sheet count of the worker's last applied model, for submit validation.
     pub(super) sheet_count: AtomicUsize,
     pub(super) journal_gap: Mutex<JournalGap>,
@@ -325,39 +331,6 @@ impl WorkbookWorker {
             .map_err(|error| format!("workbook initialization failed: {error}"))
     }
 
-    /// Replace the whole workbook. `source` is the file it now saves to.
-    pub(crate) fn submit_replacement(
-        &self,
-        revision: u64,
-        active_sheet: usize,
-        sheets: Vec<Sheet>,
-        source: Option<PathBuf>,
-    ) -> Result<(), String> {
-        let mut mailbox = self
-            .shared
-            .mailbox
-            .lock()
-            .map_err(|_| "workbook worker mailbox is unavailable".to_string())?;
-        if mailbox.stopping {
-            return Err("workbook worker is stopping".to_string());
-        }
-        self.shared
-            .journal_gate_revision
-            .fetch_max(revision, Ordering::SeqCst);
-        Self::push_to_mailbox(
-            &mut mailbox,
-            PendingUpdate::Replace {
-                revision,
-                active_sheet,
-                sheets,
-                source,
-            },
-        );
-        drop(mailbox);
-        self.shared.work_available.notify_one();
-        Ok(())
-    }
-
     pub(crate) fn submit_active(
         &self,
         revision: u64,
@@ -527,11 +500,11 @@ impl WorkbookWorker {
         self.wait_for_result_timeout(revision, Duration::from_secs(5))
     }
 
-    #[cfg(test)]
-    pub(super) fn wait_for_result_timeout(
+    /// Wait until the worker has published a result for `revision` or later.
+    pub(crate) fn wait_for_result_timeout(
         &self,
         revision: u64,
-        timeout: Duration,
+        timeout: std::time::Duration,
     ) -> Option<WorkbookResult> {
         let deadline = Instant::now() + timeout;
         let mut latest = self.shared.latest_result.lock().ok()?;
@@ -650,6 +623,7 @@ fn open_recovery(
 }
 
 enum WorkerAction {
+    Protection(worker_protection::ProtectionChange),
     Initialize(InitializationRequest),
     Batch(PendingBatch),
     Checkpoint(CheckpointRequest),
@@ -755,6 +729,7 @@ fn next_action(shared: &Shared, deadline: Option<Instant>) -> WorkerAction {
     loop {
         if let Some(msg) = mailbox.queue.pop_front() {
             return match msg {
+                WorkerMessage::Protection(change) => WorkerAction::Protection(change),
                 WorkerMessage::Initialize(req) => WorkerAction::Initialize(req),
                 WorkerMessage::Batch(batch) => WorkerAction::Batch(batch),
                 WorkerMessage::Checkpoint(req) => WorkerAction::Checkpoint(req),
@@ -1493,14 +1468,11 @@ fn run_worker(
                 let _ = release.recv();
             }
             WorkerAction::DiscardRecovery(reply) => {
-                let result = with_recovery(&shared, |store| store.discard_all()).unwrap_or(Ok(()));
-                if result.is_ok() {
-                    // The store is gone on purpose; nothing may recreate it.
-                    *lock_recovery(&shared) = None;
-                    shared.mirror_recoverable.store(false, Ordering::SeqCst);
-                }
-                sync_recovery_pause(&shared, &startup_error);
+                let result = worker_protection::discard_store(&shared, &startup_error);
                 let _ = reply.send(result);
+            }
+            WorkerAction::Protection(change) => {
+                worker_protection::apply(&shared, change, &startup_error);
             }
             WorkerAction::Stop => return,
         }

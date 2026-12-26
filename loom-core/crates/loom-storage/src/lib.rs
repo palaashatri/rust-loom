@@ -173,6 +173,28 @@ fn active_fail_point() -> Option<FailPoint> {
 /// destination fails, if the destination is read-only, if it is not a regular
 /// file, or if symlink resolution loops.
 pub fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {
+    write_atomic(path, data, None)
+}
+
+/// Like `atomic_write`, but `guard` sees the destination's current bytes
+/// (`None` when it does not exist) immediately before the replacement, after
+/// the new contents are on disk. A refusal leaves the destination untouched.
+///
+/// The guard and the rename are two steps. Another process can still replace
+/// the file between them; the guard narrows that window to its own step but
+/// does not close it, because POSIX has no compare-and-swap on a path.
+pub fn atomic_write_guarded(
+    path: &Path,
+    data: &[u8],
+    mut guard: impl FnMut(Option<&[u8]>) -> std::result::Result<(), String>,
+) -> Result<()> {
+    write_atomic(path, data, Some(&mut guard))
+}
+
+/// The guard type `write_atomic` accepts.
+type DestinationGuard<'a> = &'a mut dyn FnMut(Option<&[u8]>) -> std::result::Result<(), String>;
+
+fn write_atomic(path: &Path, data: &[u8], mut guard: Option<DestinationGuard<'_>>) -> Result<()> {
     // The destination must name a file, but the staging name stays short
     // and independent of it: a 240-byte destination basename would push a
     // derived staging name past the 255-byte component limit.
@@ -197,6 +219,7 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {
     // crash-safety trade-off in the crate docs).
     if let Some(existing) = &existing {
         if existing.hard_links > 1 {
+            check_destination(&final_path, &mut guard)?;
             return in_place::write_in_place(&final_path, parent, data, existing);
         }
     }
@@ -245,6 +268,11 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {
                 final_path.display()
             )));
         }
+    }
+    // The guard sees the file that the rename is about to replace.
+    if let Err(error) = check_destination(&final_path, &mut guard) {
+        stage.discard();
+        return Err(error);
     }
 
     #[cfg(windows)]
@@ -299,6 +327,52 @@ const MAX_SYMLINK_HOPS: usize = 40;
 /// for the caller (and the OS) to handle. Symlinked *parent* components are
 /// not resolved — the OS collapses those identically for the staged sibling
 /// and the rename, which is all correctness here needs.
+/// Give `guard` the current bytes of the destination, read without blocking on
+/// a named pipe or other special file that appears there.
+fn check_destination(final_path: &Path, guard: &mut Option<DestinationGuard<'_>>) -> Result<()> {
+    let Some(guard) = guard.as_mut() else {
+        return Ok(());
+    };
+    let current = match open_nonblocking(final_path) {
+        Ok(mut file) => {
+            if !file.metadata()?.is_file() {
+                return Err(StorageError::UnsafePath(format!(
+                    "destination '{}' is not a regular file",
+                    final_path.display()
+                )));
+            }
+            let mut bytes = Vec::new();
+            file.read_to_end(&mut bytes)?;
+            Some(bytes)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error.into()),
+    };
+    guard(current.as_deref()).map_err(StorageError::UnsafePath)
+}
+
+#[cfg(target_os = "linux")]
+const O_NONBLOCK: i32 = 0o4000;
+#[cfg(all(unix, not(target_os = "linux")))]
+const O_NONBLOCK: i32 = 0x0004;
+
+/// Open for reading without waiting for a writer, so a named pipe at the
+/// destination cannot stall the caller.
+fn open_nonblocking(path: &Path) -> std::io::Result<File> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        OpenOptions::new()
+            .read(true)
+            .custom_flags(O_NONBLOCK)
+            .open(path)
+    }
+    #[cfg(not(unix))]
+    {
+        File::open(path)
+    }
+}
+
 fn resolve_final_path(path: &Path) -> Result<PathBuf> {
     let mut current = path.to_path_buf();
     let mut hops = 0_usize;

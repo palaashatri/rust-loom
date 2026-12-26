@@ -420,6 +420,24 @@ pub(crate) fn project_sheet_without_reveal(app: &SheetsApp, sheet: &Sheet) {
     project_sheet_inner(app, sheet, &vals, false);
 }
 
+/// Wait until the worker has committed a recovery checkpoint of the workbook
+/// most recently submitted with `record_workbook_snapshot`. Recovery counts as
+/// on only once that checkpoint is confirmed; a queued snapshot is not enough.
+pub(crate) fn confirm_recovery_checkpoint(state: &GuiState) -> Result<(), String> {
+    let revision = state.last_queued_worker_revision.get();
+    let worker = state.workbook_worker.borrow();
+    let Some(worker) = worker.as_ref() else {
+        return Err("the workbook worker is not running".into());
+    };
+    match worker.wait_for_result_timeout(revision, std::time::Duration::from_secs(30)) {
+        Some(result) => match result.recovery_error {
+            None => Ok(()),
+            Some(error) => Err(error),
+        },
+        None => Err("the worker did not confirm a recovery checkpoint in time".into()),
+    }
+}
+
 /// Send the full workbook to the worker after a non-cell mutation. The worker
 /// evaluates it and records a recovery snapshot away from the UI thread.
 pub(crate) fn record_workbook_snapshot(state: &GuiState) -> Result<(), String> {
@@ -436,7 +454,10 @@ pub(crate) fn record_workbook_snapshot(state: &GuiState) -> Result<(), String> {
     // The store records the file the workbook saves to, so a restart can return
     // an unsaved draft to it.
     let source = state.save_path.borrow().clone();
-    if let Err(error) = worker.submit_replacement(revision, active, sheets, source) {
+    let password = password_prompt::current_password();
+    if let Err(error) =
+        worker.submit_replacement_protected(revision, active, sheets, source, password)
+    {
         state.mark_worker_submission_failure(revision, error.clone());
         return Err(error);
     }

@@ -833,3 +833,58 @@ fn new_target_keeps_the_umask_default_mode() {
     assert_eq!(fs::metadata(&target).unwrap().mode() & 0o7777, expected);
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn guarded_write_refuses_the_file_it_is_about_to_replace_and_leaves_it_alone() {
+    let dir = temp_dir("guarded-refuse");
+    let p = dir.join("book.xlsx");
+    fs::write(&p, b"sealed-by-someone-else").unwrap();
+
+    let mut seen = Vec::new();
+    let result = atomic_write_guarded(&p, b"plain", |current| {
+        seen.push(current.map(<[u8]>::to_vec));
+        Err("destination is protected".to_string())
+    });
+    assert!(result.is_err(), "a refusing guard must stop the write");
+    assert_eq!(
+        seen,
+        vec![Some(b"sealed-by-someone-else".to_vec())],
+        "the guard sees the bytes of the file being replaced"
+    );
+    assert_eq!(read_file(&p).unwrap(), b"sealed-by-someone-else");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn guarded_write_sees_no_destination_for_a_new_file() {
+    let dir = temp_dir("guarded-new");
+    let p = dir.join("new.csv");
+    let mut seen = Vec::new();
+    atomic_write_guarded(&p, b"a,b", |current| {
+        seen.push(current.is_none());
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(seen, vec![true]);
+    assert_eq!(read_file(&p).unwrap(), b"a,b");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn guarded_write_does_not_block_on_a_named_pipe_at_the_destination() {
+    let dir = temp_dir("guarded-fifo");
+    let p = dir.join("pipe.xlsx");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&p)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let result = atomic_write_guarded(&p, b"data", |_| Ok(()));
+    assert!(
+        result.is_err(),
+        "a named pipe is not replaced by a workbook"
+    );
+    let _ = fs::remove_file(&p);
+    let _ = fs::remove_dir_all(&dir);
+}

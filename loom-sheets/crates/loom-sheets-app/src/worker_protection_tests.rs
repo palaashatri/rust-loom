@@ -285,3 +285,199 @@ fn save_as_loom_workbook_is_refused_while_protected() {
         "a protected workbook must not be saved in the clear"
     );
 }
+
+fn queue_plain_export(worker: &WorkbookWorker, operation_id: u64, path: PathBuf) {
+    worker
+        .queue_export(crate::export_operations::ExportOperation {
+            operation_id,
+            document_generation: 1,
+            target_revision: 1,
+            format: crate::export_operations::ExportFormat::Xlsx,
+            path,
+            source_name: "Plain".into(),
+        })
+        .expect("queue export");
+}
+
+#[test]
+fn a_queued_unprotect_does_not_expose_an_earlier_protected_replacement() {
+    let scratch = Scratch::new();
+    let (worker, _saves, _exports) = start(&scratch);
+    worker
+        .initialize_workbook(1, 0, vec![Sheet::new("Earlier")])
+        .expect("initialize");
+    worker.wait_for_result(1).expect("initial result");
+
+    // Everything below is queued while the worker is held at the gate, the way
+    // a fast New or Remove Password follows a protected edit in the app.
+    let (entered, release) = worker.enqueue_test_gate();
+    entered
+        .recv_timeout(Duration::from_secs(5))
+        .expect("worker reached the gate");
+    let mut budget = Sheet::new("Budget");
+    budget.set_raw(cell("A1"), SECRET);
+    worker.set_protection(Some(PASSWORD.to_string()));
+    worker
+        .submit_replacement(2, 0, vec![budget], None)
+        .expect("protected replacement");
+    worker.set_protection(None);
+    // An edit to the protected workbook queued after the unprotect would be
+    // journaled in the clear if the worker applied the unprotect too early.
+    worker
+        .submit_cell(edit(3, "A2", SECRET))
+        .expect("edit to the protected workbook");
+    release.send(()).expect("release the worker");
+
+    // Checked before the plain replacement is submitted: a later checkpoint
+    // would overwrite a leaked draft and hide the leak.
+    worker.wait_for_result(3).expect("protected edit result");
+    assert!(
+        !recovery_holds(&scratch, SECRET),
+        "the protected workbook was written to recovery in the clear after unprotect was queued"
+    );
+
+    let mut plain = Sheet::new("Plain");
+    plain.set_raw(cell("A1"), "plain marker");
+    worker
+        .submit_replacement(4, 0, vec![plain], None)
+        .expect("plain replacement");
+    worker.wait_for_result(4).expect("plain result");
+    assert!(recovery_holds(&scratch, "plain marker"));
+    assert!(!recovery_holds(&scratch, SECRET));
+}
+
+#[test]
+fn a_queued_export_keeps_the_protection_of_the_revision_it_exports() {
+    let scratch = Scratch::new();
+    let (worker, _saves, exports) = start(&scratch);
+    let mut budget = Sheet::new("Budget");
+    budget.set_raw(cell("A1"), SECRET);
+    open_protected(&worker, budget, 1);
+
+    let (entered, release) = worker.enqueue_test_gate();
+    entered
+        .recv_timeout(Duration::from_secs(5))
+        .expect("worker reached the gate");
+    let xlsx = scratch.0.join("budget.xlsx");
+    worker
+        .queue_export(crate::export_operations::ExportOperation {
+            operation_id: 1,
+            document_generation: 1,
+            target_revision: 1,
+            format: crate::export_operations::ExportFormat::Xlsx,
+            path: xlsx.clone(),
+            source_name: "Budget".into(),
+        })
+        .expect("queue export");
+    worker.set_protection(None);
+    release.send(()).expect("release the worker");
+
+    let completion = exports
+        .recv_timeout(Duration::from_secs(5))
+        .expect("export completion");
+    assert!(completion.result.is_ok(), "{:?}", completion.result);
+    let written = fs::read(&xlsx).expect("export written");
+    assert!(
+        is_protected_xlsx(&written),
+        "an export queued under a password must be sealed even if the password is removed after it"
+    );
+    assert!(!contains(&written, SECRET));
+}
+
+#[test]
+fn a_plain_export_to_a_named_pipe_is_refused_without_blocking_the_worker() {
+    let scratch = Scratch::new();
+    let (worker, _saves, exports) = start(&scratch);
+    worker
+        .initialize_workbook(1, 0, vec![Sheet::new("Plain")])
+        .expect("initialize");
+    worker.wait_for_result(1).expect("initial result");
+
+    let pipe = scratch.0.join("target.xlsx");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&pipe)
+        .status()
+        .expect("run mkfifo");
+    assert!(made.success(), "mkfifo failed");
+    // A worker stuck on the pipe must not be joined when the test fails.
+    let worker = std::mem::ManuallyDrop::new(worker);
+    queue_plain_export(&worker, 1, pipe);
+    let completion = exports
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the worker keeps running while the target is a named pipe");
+    assert!(
+        completion.result.is_err(),
+        "a named pipe is not a workbook file"
+    );
+}
+
+#[test]
+fn a_plain_export_stops_when_its_target_cannot_be_inspected() {
+    let scratch = Scratch::new();
+    let (worker, _saves, exports) = start(&scratch);
+    worker
+        .initialize_workbook(1, 0, vec![Sheet::new("Plain")])
+        .expect("initialize");
+    worker.wait_for_result(1).expect("initial result");
+
+    // The parent is a file, so reading the target fails for a reason other
+    // than the target being missing.
+    let blocker = scratch.0.join("blocker.txt");
+    fs::write(&blocker, b"not a directory").expect("write blocker");
+    let target = blocker.join("budget.xlsx");
+    queue_plain_export(&worker, 1, target.clone());
+    let completion = exports
+        .recv_timeout(Duration::from_secs(5))
+        .expect("export completion");
+    let message = completion.result.expect_err("the export must stop");
+    assert!(
+        message.contains("could not be inspected"),
+        "unexpected refusal: {message}"
+    );
+    assert!(!target.exists());
+}
+
+#[test]
+fn an_abandoned_protection_change_leaves_the_recovery_draft_alone() {
+    let scratch = Scratch::new();
+    let (worker, _saves, _exports) = start(&scratch);
+    worker
+        .initialize_workbook(1, 0, vec![Sheet::new("Earlier")])
+        .expect("initialize");
+    worker.wait_for_result(1).expect("initial result");
+    worker
+        .submit_cell(edit(2, "A1", EARLIER))
+        .expect("earlier edit");
+    worker.wait_for_result(2).expect("earlier result");
+    assert!(
+        recovery_holds(&scratch, EARLIER),
+        "control: the draft exists"
+    );
+
+    // The worker is held past the UI's reply deadline, so the UI gives up on
+    // the change before the worker reaches it.
+    let (entered, release) = worker.enqueue_test_gate();
+    entered
+        .recv_timeout(Duration::from_secs(5))
+        .expect("worker reached the gate");
+    let outcome = worker
+        .set_protection_confirmed_within(Some(PASSWORD.to_string()), Duration::from_millis(50));
+    assert!(
+        outcome.is_err(),
+        "a change the UI gave up on is reported as failed"
+    );
+    release.send(()).expect("release the worker");
+
+    worker
+        .submit_cell(edit(3, "A2", "typed after the abandoned change"))
+        .expect("later edit");
+    worker.wait_for_result(3).expect("later result");
+    assert!(
+        recovery_holds(&scratch, EARLIER),
+        "the abandoned protection change discarded the recovery draft"
+    );
+    assert!(
+        recovery_holds(&scratch, "typed after the abandoned change"),
+        "the abandoned protection change was applied anyway"
+    );
+}

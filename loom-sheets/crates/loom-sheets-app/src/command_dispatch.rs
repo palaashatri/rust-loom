@@ -273,25 +273,29 @@ pub(crate) fn dispatch_command(app: &SheetsApp, id: &str) -> bool {
     true
 }
 
+/// Run a native menu command on the UI thread. A command that an open modal
+/// (the import warning or the password prompt) holds back is not unsupported:
+/// the modal is still open and explains itself.
+pub(crate) fn run_menu_action(app: &SheetsApp, id: &str) {
+    // A native menu event can be queued immediately before a modal opens, so
+    // check again when the event reaches the UI.
+    if app.get_xlsx_import_warning_open() || app.global::<crate::PasswordState>().get_open() {
+        return;
+    }
+    if !dispatch_command(app, id) {
+        app.set_status_left(SharedString::from(format!(
+            "Unsupported menu command: {id}"
+        )));
+    }
+}
+
 pub(crate) fn schedule_menu_action(
     app_ref: &slint::Weak<SheetsApp>,
     action: CommandAction,
 ) -> Result<(), DesktopError> {
     let error_id = action.id.clone();
     app_ref
-        .upgrade_in_event_loop(move |app| {
-            // A native menu event can be queued immediately before an import
-            // warning opens, so check again when the event reaches the UI.
-            if app.get_xlsx_import_warning_open() {
-                return;
-            }
-            let id = action.id.as_str();
-            if !dispatch_command(&app, id) {
-                app.set_status_left(SharedString::from(format!(
-                    "Unsupported menu command: {id}"
-                )));
-            }
-        })
+        .upgrade_in_event_loop(move |app| run_menu_action(&app, action.id.as_str()))
         .map_err(|error| {
             DesktopError::InvalidRequest(format!(
                 "failed to schedule Sheets menu command {error_id}: {error}"

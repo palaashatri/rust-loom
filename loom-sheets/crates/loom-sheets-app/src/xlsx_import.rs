@@ -114,6 +114,7 @@ pub(super) fn handle_loaded_workbook(
         path.clone(),
         loaded.workbook.sheets,
         loaded.workbook.active,
+        Some(operation),
     ) {
         state.open_operations.borrow_mut().cancel(operation);
         app.set_status_left(SharedString::from(format!("Open failed: {error}")));
@@ -195,6 +196,7 @@ pub(super) fn continue_pending_xlsx_import(
         pending.path.clone(),
         pending.workbook.sheets,
         pending.workbook.active,
+        pending.operation,
     ) {
         if let Some(operation) = pending.operation {
             state.open_operations.borrow_mut().cancel(operation);
@@ -218,6 +220,7 @@ pub(super) fn continue_pending_xlsx_import(
 }
 
 pub(super) fn cancel_pending_xlsx_import(app: &SheetsApp, state: &GuiState) {
+    crate::password_prompt::forget_candidate();
     if let Some(pending) = state.pending_xlsx_import.borrow_mut().take() {
         if let Some(operation) = pending.operation {
             state.open_operations.borrow_mut().cancel(operation);

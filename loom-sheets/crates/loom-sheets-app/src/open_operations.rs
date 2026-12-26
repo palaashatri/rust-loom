@@ -27,6 +27,13 @@ pub(crate) struct OpenOperationCoordinator {
     active: Option<OpenOperation>,
 }
 
+impl OpenOperation {
+    /// Whether `other` is the same open, whatever its later revision ticket.
+    pub(crate) fn is_same_operation(self, other: OpenOperation) -> bool {
+        self.operation_id == other.operation_id
+    }
+}
+
 impl OpenOperationCoordinator {
     pub(crate) fn begin(&mut self, target_revision: u64, native_write_epoch: u64) -> OpenOperation {
         self.next_operation_id = self
@@ -133,12 +140,7 @@ impl OpenCompletionQueue {
     }
 
     pub(crate) fn start_load(&self, operation: OpenOperation, path: PathBuf) -> Result<(), String> {
-        self.schedule(
-            operation,
-            path,
-            None,
-            crate::workbook_io::load_workbook_with_report,
-        )
+        self.schedule(operation, path, None, crate::password_prompt::load_for_open)
     }
 
     pub(crate) fn start_startup_load(
@@ -485,8 +487,11 @@ pub(super) fn replace_opened_workbook(
     path: PathBuf,
     sheets: Vec<Sheet>,
     active: usize,
+    operation: Option<OpenOperation>,
 ) -> Result<(), String> {
-    crate::password_prompt::prepare_replacement(state, &path)?;
+    // The password of a protected file is taken only by the open that asked for
+    // it; any other replacement ends protection of the workbook on screen.
+    let protection_changed = crate::password_prompt::prepare_replacement(&path, operation);
     crate::object_actions::cancel_active_gesture(app, state);
     state.advance_object_context();
     state.open_operations.borrow_mut().document_replaced();
@@ -504,7 +509,7 @@ pub(super) fn replace_opened_workbook(
         path.file_stem()
             .map(|stem| stem.to_string_lossy().into_owned())
     };
-    *state.save_path.borrow_mut() = native.then_some(path);
+    *state.save_path.borrow_mut() = native.then_some(path.clone());
     state.undo_stack.borrow_mut().clear();
     state.redo_stack.borrow_mut().clear();
     *state.sheet_histories.borrow_mut() =
@@ -513,6 +518,19 @@ pub(super) fn replace_opened_workbook(
     sync_sheet_tabs(app, state);
     state.set_startup_baseline(!native);
     sync_window_title(app, state);
+    // The worker learns the new workbook's protection with its first snapshot
+    // when protection is involved, so a stale password never guards, or
+    // unguards, the workbook it does not belong to.
+    if protection_changed {
+        if let Err(error) = crate::record_workbook_snapshot(state) {
+            app.set_status_left(SharedString::from(format!(
+                "Workbook update unavailable: {error}"
+            )));
+        }
+    }
+    // Recents record a workbook once it is on screen, so a failed or cancelled
+    // open (including a wrong password) is not recorded.
+    crate::start_hub::record_recent_workbook(&path);
     Ok(())
 }
 
@@ -527,7 +545,7 @@ pub(super) fn begin_new_workbook(
     crate::object_actions::cancel_active_gesture(app, state);
     state.advance_object_context();
     state.open_operations.borrow_mut().document_replaced();
-    crate::password_prompt::unprotect(state);
+    let protection_changed = crate::password_prompt::unprotect();
     app.global::<crate::FormViewState>().set_open(false);
     let sheet = blank_sheet();
     *state.current.borrow_mut() = sheet.clone();
@@ -543,6 +561,14 @@ pub(super) fn begin_new_workbook(
     state.mark_saved();
     sync_window_title(app, state);
     sync_menu_state(menu_service, app, state);
+    if protection_changed {
+        if let Err(error) = crate::record_workbook_snapshot(state) {
+            app.set_status_left(SharedString::from(format!(
+                "Workbook update unavailable: {error}"
+            )));
+            return;
+        }
+    }
     app.set_status_left("Created new unsaved workbook".into());
 }
 
@@ -618,10 +644,6 @@ pub(crate) fn open_workbook_at_path(
         app.set_status_left("Finish the password prompt first".into());
         return;
     }
-    if crate::password_prompt::is_protected_file(&path) {
-        crate::password_prompt::ask_to_open(app, path, authorized_dirty_revision);
-        return;
-    }
     let open_text = format!("Opening {}…", path.display());
     let result = state
         .open_operations
@@ -637,7 +659,6 @@ pub(crate) fn open_workbook_at_path(
             }
             app.set_template_chooser_open(false);
             app.global::<crate::StartHubState>().set_open(false);
-            crate::start_hub::record_recent_workbook(&path);
             app.set_status_left(SharedString::from(open_text));
         }
         Err(error) => app.set_status_left(SharedString::from(format!("Open failed: {error}"))),
@@ -685,6 +706,19 @@ fn handle_completion(
         startup_options,
     } = completion;
     if reload_candidate_after_save_if_needed(app, state, path.clone(), operation, startup_options) {
+        return;
+    }
+    // An encrypted XLSX from the picker waits for its password. The open is
+    // done here; the password, if given, starts a new one.
+    if startup_options.is_none()
+        && matches!(&result, Err(error) if error == crate::password_prompt::PASSWORD_REQUIRED)
+    {
+        let dirty_authorized = state
+            .open_operations
+            .borrow()
+            .authorized_dirty_revision(operation);
+        state.open_operations.borrow_mut().cancel(operation);
+        crate::password_prompt::ask_to_open(app, path, dirty_authorized);
         return;
     }
     if crate::password_prompt::load_finished(app, &path, result.as_ref().err().map(String::as_str))
@@ -956,6 +990,7 @@ fn continue_pending_replacement(
 
 pub(super) fn cancel_pending_replacement(app: &SheetsApp, state: &GuiState) {
     if state.pending_replacement.get() == Some(PendingReplacement::OpenCandidate) {
+        crate::password_prompt::forget_candidate();
         let candidate = state.open_operations.borrow_mut().take_candidate();
         if let Some(candidate) = candidate {
             state

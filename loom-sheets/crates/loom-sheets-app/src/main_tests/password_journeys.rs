@@ -115,7 +115,8 @@ fn an_encrypted_xlsx_prompts_and_a_wrong_password_keeps_the_open_workbook() {
 
     open_operations::open_workbook_at_path(&app, &state, path, None);
     let dialog = app.global::<PasswordState>();
-    assert!(dialog.get_open() && !dialog.get_setting());
+    wait_until(&app, &state, || dialog.get_open());
+    assert!(!dialog.get_setting());
     assert_eq!(state.current.borrow().name, "Data");
 
     dialog.invoke_submit("wrong one".into(), "".into());
@@ -217,4 +218,128 @@ fn an_open_password_prompt_refuses_another_open() {
         "the prompt stays open"
     );
     assert_eq!(state.current.borrow().name, "Data");
+}
+
+#[test]
+fn a_protected_open_is_detected_by_the_open_worker_not_on_the_ui_thread() {
+    set_platform();
+    let app = SheetsApp::new().expect("create SheetsApp");
+    let state = cross_sheet_state();
+    state.mark_saved();
+    let _recovery = attach_test_worker(&app, &state, "password-detect");
+    password_prompt::wire(&app, &state);
+    let path = encrypted_xlsx("detect", "right one");
+
+    open_operations::open_workbook_at_path(&app, &state, path, None);
+    let dialog = app.global::<PasswordState>();
+    assert!(
+        !dialog.get_open(),
+        "the encryption check runs in the open worker, so the prompt cannot open synchronously"
+    );
+    wait_until(&app, &state, || dialog.get_open());
+    assert!(!dialog.get_setting());
+}
+
+#[test]
+fn a_protected_open_closes_the_template_chooser_like_a_plain_open() {
+    set_platform();
+    let app = SheetsApp::new().expect("create SheetsApp");
+    let state = cross_sheet_state();
+    state.mark_saved();
+    let _recovery = attach_test_worker(&app, &state, "password-chooser");
+    password_prompt::wire(&app, &state);
+    let path = encrypted_xlsx("chooser", "right one");
+    app.set_template_chooser_open(true);
+
+    open_operations::open_workbook_at_path(&app, &state, path, None);
+    assert!(
+        !app.get_template_chooser_open(),
+        "a protected open must close the template chooser as a plain open does"
+    );
+}
+
+#[test]
+fn a_cancelled_protected_open_does_not_hand_its_password_to_a_later_plain_workbook() {
+    set_platform();
+    let app = SheetsApp::new().expect("create SheetsApp");
+    let state = cross_sheet_state();
+    state.mark_saved();
+    let _recovery = attach_test_worker(&app, &state, "password-cancel");
+    password_prompt::wire(&app, &state);
+    let path = encrypted_xlsx("cancel", "right one");
+
+    open_operations::open_workbook_at_path(&app, &state, path.clone(), None);
+    let dialog = app.global::<PasswordState>();
+    wait_until(&app, &state, || dialog.get_open());
+    // Unsaved work makes the decoded workbook wait behind the Save/Discard
+    // question, which the user then cancels.
+    state.mark_content_dirty();
+    dialog.invoke_submit("right one".into(), "".into());
+    app.set_formula_edit_buffer(app.get_selection_formula());
+    wait_until(&app, &state, || app.get_save_changes_open());
+    open_operations::cancel_save_changes_dialog(&app, &state);
+
+    // Another application saves a plain workbook at the same path.
+    let mut plain = Sheet::new("Plain");
+    plain.set_str("A1", "plain");
+    let (bytes, _) =
+        loom_sheets_core::export_xlsx_sheets_with_warnings(&[plain]).expect("plain workbook");
+    std::fs::write(&path, bytes).expect("overwrite with plain workbook");
+    state.mark_saved();
+
+    open_operations::open_workbook_at_path(&app, &state, path, None);
+    wait_until(&app, &state, || state.current.borrow().name == "Plain");
+    assert!(
+        !password_prompt::is_protected_now(),
+        "the cancelled password must not protect the plain workbook"
+    );
+}
+
+#[test]
+fn a_successful_protected_open_is_recorded_in_recents_and_a_failed_one_is_not() {
+    set_platform();
+    let app = SheetsApp::new().expect("create SheetsApp");
+    let state = cross_sheet_state();
+    state.mark_saved();
+    let _recovery = attach_test_worker(&app, &state, "password-recents");
+    password_prompt::wire(&app, &state);
+    let path = encrypted_xlsx("recents", "right one");
+    let recorded = |path: &std::path::Path| {
+        let text = path.to_string_lossy().to_string();
+        crate::start_hub::load_recent_workbooks()
+            .iter()
+            .any(|entry| entry.path == text)
+    };
+
+    open_operations::open_workbook_at_path(&app, &state, path.clone(), None);
+    let dialog = app.global::<PasswordState>();
+    wait_until(&app, &state, || dialog.get_open());
+    dialog.invoke_submit("wrong one".into(), "".into());
+    wait_until(&app, &state, || !dialog.get_error().is_empty());
+    assert!(!recorded(&path), "a failed protected open is not recent");
+
+    app.set_formula_edit_buffer(app.get_selection_formula());
+    dialog.invoke_submit("right one".into(), "".into());
+    wait_until(&app, &state, || state.current.borrow().name == "Secret");
+    assert!(recorded(&path), "a successful protected open is recent");
+}
+
+#[test]
+fn a_protected_workbook_cannot_be_printed_or_exported_as_pdf() {
+    set_platform();
+    let app = SheetsApp::new().expect("create SheetsApp");
+    let state = cross_sheet_state();
+    let _recovery = attach_test_worker(&app, &state, "password-print");
+    password_prompt::wire(&app, &state);
+    let dialog = app.global::<PasswordState>();
+    dialog.invoke_begin_set();
+    dialog.invoke_submit("pass one".into(), "pass one".into());
+    assert!(password_prompt::is_protected_now());
+
+    let error = crate::print_preview::write_print_temp_pdf(&app, &state)
+        .expect_err("print must refuse a protected workbook");
+    assert!(
+        error.contains("password"),
+        "the refusal names the password: {error}"
+    );
 }

@@ -214,7 +214,17 @@ fn rgb_to_color((r, g, b): (f32, f32, f32)) -> Color {
 }
 
 /// Export the active sheet to a user-chosen PDF path using current Page Setup options.
+/// PDF output is plain text, so it is refused while the workbook is protected.
+/// Both write boundaries (PDF export and the temporary print file) check it.
+const PROTECTED_PDF: &str = "PDF export and printing are off while the workbook has a password: a PDF would hold its contents unencrypted";
+
 pub(crate) fn export_pdf_with_setup(app: &SheetsApp, state: &GuiState) {
+    if crate::password_prompt::is_protected_now() {
+        app.global::<PrintPreviewState>()
+            .set_status_message(PROTECTED_PDF.into());
+        app.set_status_left(PROTECTED_PDF.into());
+        return;
+    }
     let request = crate::export_pdf_request(state);
     match state.dialogs.save_file(&request) {
         Ok(Some(path)) => {
@@ -249,6 +259,9 @@ pub(crate) fn export_pdf_with_setup(app: &SheetsApp, state: &GuiState) {
 
 /// Write a temporary PDF for printing and return its path.
 pub(crate) fn write_print_temp_pdf(app: &SheetsApp, state: &GuiState) -> Result<PathBuf, String> {
+    if crate::password_prompt::is_protected_now() {
+        return Err(PROTECTED_PDF.to_string());
+    }
     let options = options_from_ui(app);
     let (sheets, active) = crate::workbook_sheets(state);
     let bytes = export_workbook_sheet_pdf_with_options(&sheets, active, options);
