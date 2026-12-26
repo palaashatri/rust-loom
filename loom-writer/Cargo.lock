@@ -3237,6 +3237,7 @@ dependencies = [
 name = "loom-objects"
 version = "0.1.0"
 dependencies = [
+ "image",
  "serde",
  "serde_json",
 ]

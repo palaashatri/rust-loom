@@ -39,6 +39,10 @@ pub fn is_encrypted(bytes: &[u8]) -> bool {
             .is_ok_and(|file| file.exists("/EncryptionInfo"))
 }
 
+/// Real `EncryptionInfo` streams are a few kilobytes; the XML inside is parsed
+/// by `office-crypto`, whose XML dependency is not patched to a fixed release.
+const MAX_ENCRYPTION_INFO_BYTES: u64 = 64 * 1024;
+
 /// A real encrypted package holds about ten directory entries.
 const MAX_ENTRIES: usize = 256;
 
@@ -49,9 +53,23 @@ fn few_entries(bytes: &[u8]) -> bool {
         .is_ok_and(|file| file.walk().nth(MAX_ENTRIES).is_none())
 }
 
+/// Whether every `EncryptionInfo` entry, at any depth and under any letter
+/// case, is within the cap. office-crypto selects its stream by lowercased
+/// name, and this walks every entry with that name, so whichever one it
+/// reads is covered.
+fn encryption_info_within_cap(bytes: &[u8]) -> bool {
+    cfb::CompoundFile::open(Cursor::new(bytes)).is_ok_and(|file| {
+        file.walk().all(|entry| {
+            !(entry.is_stream()
+                && entry.name().to_lowercase() == "encryptioninfo"
+                && entry.len() > MAX_ENCRYPTION_INFO_BYTES)
+        })
+    })
+}
+
 /// The ZIP package inside an encrypted container.
 pub fn decrypt(bytes: &[u8], password: &str) -> Result<Vec<u8>, ProtectError> {
-    if !few_entries(bytes) {
+    if !few_entries(bytes) || !encryption_info_within_cap(bytes) {
         return Err(ProtectError::Unsupported);
     }
     let owned = bytes.to_vec();
@@ -59,7 +77,8 @@ pub fn decrypt(bytes: &[u8], password: &str) -> Result<Vec<u8>, ProtectError> {
     let plain = std::panic::catch_unwind(|| office_crypto::decrypt_from_bytes(owned, password))
         .map_err(|_| ProtectError::Unsupported)?
         .map_err(|_| ProtectError::Unsupported)?;
-    if plain.starts_with(b"PK\x03\x04") {
+    // An empty archive holds only the end-of-central-directory record.
+    if plain.starts_with(b"PK\x03\x04") || plain.starts_with(b"PK\x05\x06") {
         Ok(plain)
     } else {
         Err(ProtectError::WrongPassword)
@@ -101,6 +120,89 @@ mod tests {
         assert!(decrypt(&sealed[..sealed.len() / 2], "pässword").is_err());
         assert!(decrypt(b"not a container", "x").is_err());
         assert!(encrypt(&package, "").is_err());
+    }
+
+    #[test]
+    fn empty_archive_round_trips_with_the_right_password() {
+        let package = crate::PackageArchive::new().to_bytes().expect("zip");
+        let sealed = encrypt(&package, "pässword").expect("encrypt");
+        assert_eq!(decrypt(&sealed, "pässword").expect("decrypt"), package);
+        assert_eq!(
+            decrypt(&sealed, "password"),
+            Err(ProtectError::WrongPassword)
+        );
+    }
+
+    /// Rebuilds `sealed` with `extra` appended to its `/EncryptionInfo` and a
+    /// further stream at `extra_path` when one is given.
+    fn rebuild_container(
+        sealed: &[u8],
+        extra_info: usize,
+        extra_path: Option<(&str, usize)>,
+    ) -> Vec<u8> {
+        let mut source = cfb::CompoundFile::open(Cursor::new(sealed)).expect("open");
+        let mut info = Vec::new();
+        std::io::Read::read_to_end(
+            &mut source.open_stream("/EncryptionInfo").expect("info"),
+            &mut info,
+        )
+        .expect("read");
+        let mut package = Vec::new();
+        std::io::Read::read_to_end(
+            &mut source.open_stream("/EncryptedPackage").expect("package"),
+            &mut package,
+        )
+        .expect("read");
+        info.resize(info.len() + extra_info, b' ');
+        let mut file = cfb::CompoundFile::create(Cursor::new(Vec::new())).expect("create");
+        file.create_stream("/EncryptionInfo")
+            .expect("stream")
+            .write_all(&info)
+            .expect("write");
+        file.create_stream("/EncryptedPackage")
+            .expect("stream")
+            .write_all(&package)
+            .expect("write");
+        if let Some((path, len)) = extra_path {
+            file.create_storage("/Sub").ok();
+            file.create_stream(path)
+                .expect("stream")
+                .write_all(&vec![b' '; len])
+                .expect("write");
+        }
+        file.flush().expect("flush");
+        file.into_inner().into_inner()
+    }
+
+    /// Before the size gate, a padded but otherwise valid container still
+    /// decrypts; the gate must refuse it before the XML reader sees it.
+    #[test]
+    fn oversized_encryption_info_is_refused_before_parsing() {
+        let mut archive = crate::PackageArchive::new();
+        archive.add("a.txt", b"hello".to_vec()).expect("add");
+        let package = archive.to_bytes().expect("zip");
+        let sealed = encrypt(&package, "pässword").expect("encrypt");
+        assert_eq!(decrypt(&sealed, "pässword").expect("baseline"), package);
+        let padded = rebuild_container(&sealed, MAX_ENCRYPTION_INFO_BYTES as usize, None);
+        assert_eq!(decrypt(&padded, "pässword"), Err(ProtectError::Unsupported));
+    }
+
+    /// A same-named stream below the root, which the cap must also cover.
+    #[test]
+    fn oversized_nested_encryption_info_name_is_refused() {
+        let mut archive = crate::PackageArchive::new();
+        archive.add("a.txt", b"hello".to_vec()).expect("add");
+        let package = archive.to_bytes().expect("zip");
+        let sealed = encrypt(&package, "pässword").expect("encrypt");
+        let nested = rebuild_container(
+            &sealed,
+            0,
+            Some((
+                "/Sub/encryptioninfo",
+                MAX_ENCRYPTION_INFO_BYTES as usize + 1,
+            )),
+        );
+        assert_eq!(decrypt(&nested, "pässword"), Err(ProtectError::Unsupported));
     }
 
     /// Without the entry cap this aborts the test process with a stack

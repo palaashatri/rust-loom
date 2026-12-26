@@ -240,7 +240,9 @@ pub(super) fn render_styles_xml(keys: &[XfKey], dxfs: &[String]) -> String {
 
 pub(super) fn number_format_code(style: &CellStyle) -> String {
     let decimals = style.decimal_places.unwrap_or(match style.number_format {
-        crate::NumberFormat::Currency => 2,
+        crate::NumberFormat::Currency
+        | crate::NumberFormat::CurrencyEuro
+        | crate::NumberFormat::CurrencyPound => 2,
         crate::NumberFormat::Percentage => 1,
         crate::NumberFormat::Number | crate::NumberFormat::Scientific => 2,
         _ => 0,
@@ -253,7 +255,11 @@ pub(super) fn number_format_code(style: &CellStyle) -> String {
     };
     match style.number_format {
         crate::NumberFormat::General => "General".to_string(),
-        crate::NumberFormat::Currency => format!("$#,##0{fraction}"),
+        crate::NumberFormat::Currency
+        | crate::NumberFormat::CurrencyEuro
+        | crate::NumberFormat::CurrencyPound => {
+            format!("{}#,##0{fraction}", style.number_format.currency_symbol())
+        }
         crate::NumberFormat::Percentage => format!("0{fraction}%"),
         crate::NumberFormat::Number => format!("#,##0{fraction}"),
         crate::NumberFormat::Scientific => format!("0{fraction}E+00"),
