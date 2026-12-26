@@ -860,6 +860,7 @@ fn rejected_keyframe_time_edit_restores_shared_selected_time() {
     let app = MotionApp::new().expect("create MotionApp");
     let selected = SelectedKeyframe {
         property: "x".into(),
+        source_secs: 2.0,
         time_secs: 2.0,
     };
     // The inspector or timeline has already written the rejected value into the shared property.

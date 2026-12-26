@@ -1796,3 +1796,5 @@ mod desktop_tests;
 
 #[cfg(test)]
 mod audit_tests;
+#[cfg(test)]
+mod canvas_field_tests;

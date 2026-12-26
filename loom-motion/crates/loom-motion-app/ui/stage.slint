@@ -23,6 +23,11 @@ export component MotionStage inherits Rectangle {
     // Percent of the fit-to-stage size.
     in property <float> zoom: 100.0;
 
+    // True when the selected artwork lies wholly outside the stage, where its outline is clipped.
+    out property <bool> selection-offstage: selected-object.visible
+        && (selected-object.x + selected-object.width <= 0px || selected-object.x >= stage.width
+            || selected-object.y + selected-object.height <= 0px || selected-object.y >= stage.height);
+
     callback transform-changed(string, float);
     callback transform-begin;
     callback transform-end;
@@ -104,8 +109,10 @@ export component MotionStage inherits Rectangle {
                 property <float> selection-height-document: self.selected-layer-type == "Text" ? 86.0 : self.selected-layer-type == "VectorShape" ? 200.0 : 180.0;
                 property <float> selection-top-document: root.pos-y - (self.selected-layer-type == "Text" ? 70.0 : self.selection-height-document / 2.0);
                 visible: root.layer-labels.length > 0 && root.layer-visible.length > root.active-layer-index && root.layer-visible[root.active-layer-index];
-                x: clamp(root.pos-x / stage.document-width * parent.width - self.width / 2, 0px, parent.width - self.width);
-                y: clamp(self.selection-top-document / stage.document-height * parent.height, 0px, parent.height - self.height);
+                // Unclamped document-to-stage position: the outline and crosshair follow the artwork
+                // even when it is moved outside the stage (the stage clips what falls outside it).
+                x: root.pos-x / stage.document-width * parent.width - self.width / 2;
+                y: self.selection-top-document / stage.document-height * parent.height;
                 width: max(24px, self.selection-width-document / stage.document-width * parent.width * root.scale-val / 100.0);
                 height: max(24px, self.selection-height-document / stage.document-height * parent.height * root.scale-val / 100.0);
                 border-radius: Theme.tokens.metrics.radius-large;
@@ -180,6 +187,29 @@ export component MotionStage inherits Rectangle {
                     padding-right: Theme.tokens.space.md;
                     Icon { icon: "cursor"; size: 13px; tint: Theme.palette().accent; }
                     Text { text: "Direct transform · release to commit"; font-size: Theme.tokens.typography.caption; color: Theme.palette().ink-secondary; vertical-alignment: center; overflow: elide; }
+                }
+            }
+        }
+
+        // The stage clips an artwork moved wholly outside it, so this pill says where the selection went.
+        if root.selection-offstage : selection-offstage-indicator := Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: parent.height - self.height - Theme.tokens.space.md;
+            width: min(parent.width - 2 * Theme.tokens.space.md, 380px);
+            height: 26px;
+            border-radius: Theme.tokens.metrics.radius-medium;
+            background: Theme.palette().overlay;
+            border-width: 1px;
+            border-color: Theme.palette().border;
+            HorizontalLayout {
+                padding-left: Theme.tokens.space.md;
+                padding-right: Theme.tokens.space.md;
+                Text {
+                    text: "Selection is off stage. Set X or Y in the Inspector to bring it back.";
+                    font-size: Theme.tokens.typography.caption;
+                    color: Theme.palette().ink-secondary;
+                    vertical-alignment: center;
+                    overflow: elide;
                 }
             }
         }
