@@ -212,9 +212,30 @@ fn glob(pattern: &[Piece], text: &[char], ignore_case: bool, prefix: bool) -> bo
 
 /// Case-insensitive whole-text wildcard match: `*`, `?`, and `~` escapes.
 pub(crate) fn wildcard_match(pattern: &str, text: &str) -> bool {
+    // Each source character folds on its own, so `*` and `?` keep counting the
+    // characters the cell holds. Folding the whole text would split `İ` into
+    // two characters and let the word-final sigma rule change a literal.
     // `~` escapes only a following character; a trailing one is literal.
-    let text: Vec<char> = text.chars().collect();
-    glob(&pattern_of(pattern), &text, true, false)
+    let mut pieces = pattern_of(pattern);
+    for piece in &mut pieces {
+        if let Piece::Literal(c) = piece {
+            *c = fold_char(*c);
+        }
+    }
+    let text: Vec<char> = text.chars().map(fold_char).collect();
+    glob(&pieces, &text, false, false)
+}
+
+/// The caseless form of one source character: its lowercase when that is a
+/// single character, with final sigma folded into sigma. Characters whose
+/// lowercase is several characters keep their own form.
+fn fold_char(c: char) -> char {
+    let mut lower = c.to_lowercase();
+    match (lower.next(), lower.next()) {
+        (Some('ς'), None) => 'σ',
+        (Some(folded), None) => folded,
+        _ => c,
+    }
 }
 
 /// PROPER: a letter is capitalised when the previous character is not a letter.

@@ -24,8 +24,9 @@ pub(super) fn is_used(expr: &Expr) -> bool {
 }
 
 /// Fold the calls whose offsets are literals; the rest wait for [`resolve`].
+/// `root` is the formula's own expression, so a top-level area spills.
 pub(super) fn fold(root: &Expr) -> Expr {
-    substitute_foreign(root, &|expr| match expr {
+    shape_top(root, &|expr| match expr {
         Expr::Func { name, args } if is_foreign_offset(name, args) => named_range(args),
         _ => None,
     })
@@ -33,8 +34,9 @@ pub(super) fn fold(root: &Expr) -> Expr {
 
 /// Evaluate the computed arguments of each foreign `OFFSET` with `value_of`,
 /// then fold it. A range off the sheet stays as it is and reads `#REF!`.
-pub(super) fn resolve(root: &Expr, value_of: &dyn Fn(&Expr) -> Value) -> Expr {
-    substitute_foreign(root, &|expr| {
+/// `top` is true only for the formula's own root, where the area must spill.
+pub(super) fn resolve(root: &Expr, top: bool, value_of: &dyn Fn(&Expr) -> Value) -> Expr {
+    let call = |expr: &Expr| {
         let Expr::Func { name, args } = expr else {
             return None;
         };
@@ -55,7 +57,48 @@ pub(super) fn resolve(root: &Expr, value_of: &dyn Fn(&Expr) -> Value) -> Expr {
             };
         }
         named_range(&literal)
-    })
+    };
+    if top {
+        shape_top(root, &call)
+    } else {
+        substitute_foreign(root, &call)
+    }
+}
+
+/// A top-level area is the formula's result, so it must stay an array that
+/// spills. TAKE of the whole area keeps the shape: the overlay sits at the top
+/// of the address space, where a local OFFSET would fail its bounds check.
+/// Nested foreign OFFSETs stay plain foreign ranges.
+fn shape_top(root: &Expr, call: &dyn Fn(&Expr) -> Option<Expr>) -> Expr {
+    if let Expr::Func { name, args } = root {
+        if is_foreign_offset(name, args) {
+            match call(root) {
+                Some(Expr::SheetRange {
+                    ref sheet,
+                    start,
+                    end,
+                }) => {
+                    let rows = start.row.max(end.row) - start.row.min(end.row) + 1;
+                    let cols = start.col.max(end.col) - start.col.min(end.col) + 1;
+                    return Expr::Func {
+                        name: "TAKE".to_string(),
+                        args: vec![
+                            Expr::SheetRange {
+                                sheet: sheet.clone(),
+                                start,
+                                end,
+                            },
+                            Expr::Number(f64::from(rows)),
+                            Expr::Number(f64::from(cols)),
+                        ],
+                    };
+                }
+                Some(other) => return other,
+                None => {}
+            }
+        }
+    }
+    substitute_foreign(root, call)
 }
 
 fn named_range(args: &[Expr]) -> Option<Expr> {

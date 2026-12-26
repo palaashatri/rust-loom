@@ -230,7 +230,7 @@ pub fn evaluate_workbook(sheets: &[Sheet]) -> Vec<HashMap<CellRef, Value>> {
                         evaluated.insert(node);
                         if let Some(formula) = parsed.get(&node) {
                             eval_context::set_active_cell(node.0, Some(node.1));
-                            let (mut value, seen) = eval_workbook_node(
+                            let (mut value, seen) = eval_formula_root(
                                 sheets,
                                 &names,
                                 &results,
@@ -468,11 +468,36 @@ pub(crate) fn eval_workbook_node(
     root: &Expr,
     track_reads: bool,
 ) -> (Value, Option<HashMap<Node, Value>>) {
+    eval_node(sheets, names, results, index, root, track_reads, false)
+}
+
+/// Evaluate a formula's own root, where a top-level foreign `OFFSET` area
+/// must spill as an array.
+fn eval_formula_root(
+    sheets: &[Sheet],
+    names: &HashMap<String, usize>,
+    results: &[HashMap<CellRef, Value>],
+    index: usize,
+    root: &Expr,
+    track_reads: bool,
+) -> (Value, Option<HashMap<Node, Value>>) {
+    eval_node(sheets, names, results, index, root, track_reads, true)
+}
+
+fn eval_node(
+    sheets: &[Sheet],
+    names: &HashMap<String, usize>,
+    results: &[HashMap<CellRef, Value>],
+    index: usize,
+    root: &Expr,
+    track_reads: bool,
+    top: bool,
+) -> (Value, Option<HashMap<Node, Value>>) {
     let seen = track_reads.then(|| RefCell::new(HashMap::<Node, Value>::new()));
     // An `OFFSET` over another sheet with computed arguments names its range
     // only now; the reads made finding it trigger a rerun like any other.
     let resolved = foreign_offset::is_used(root).then(|| {
-        foreign_offset::resolve(root, &|arg| {
+        foreign_offset::resolve(root, top, &|arg| {
             let (value, reads) =
                 eval_workbook_node(sheets, names, results, index, arg, track_reads);
             if let (Some(seen), Some(reads)) = (&seen, reads) {
