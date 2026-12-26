@@ -272,20 +272,21 @@ where
 
     if let Err(write_err) = write_outcome {
         if let Err(restore_err) = restore_from_backup(&mut file, &mut backup, existing.mode) {
-            // The path may now name other bytes or nothing, so it is not
-            // offered as a recovery copy. The verified handle still holds the
-            // original bytes: copy them into a new exclusively created file.
+            // The backup path may now name other bytes or nothing. The open
+            // handle still holds the original bytes, so copy them into a new
+            // exclusively created file. That path lives in the same folder and
+            // can be replaced after this returns, so it is not called verified.
             let preserved = match create_recovery_backup(&mut backup, parent) {
                 Ok((copy_path, copy)) => {
                     drop(copy);
                     format!(
-                        "verified original bytes saved at '{}'; the earlier copy at '{}' was not re-verified",
+                        "original bytes copied to '{}'; neither that path nor the earlier copy at '{}' is protected from other writers in this folder, so check the contents before relying on either",
                         copy_path.display(),
                         backup_path.display()
                     )
                 }
                 Err(copy_error) => format!(
-                    "could not save a verified recovery copy ({copy_error}); the earlier copy at '{}' was not verified and may not hold the original bytes",
+                    "could not save a new recovery copy ({copy_error}); the earlier copy at '{}' was not verified and may not hold the original bytes",
                     backup_path.display()
                 ),
             };
@@ -406,6 +407,12 @@ mod tests {
         let message = result.unwrap_err().to_string();
         assert!(message.contains("injected write failure"), "{message}");
         assert!(message.contains("restore failed"), "{message}");
+        // Neither path may be presented as trustworthy.
+        assert!(
+            message.contains("check the contents before relying"),
+            "{message}"
+        );
+        assert!(!message.contains("verified"), "{message}");
         // The copy the message names must hold the original bytes.
         let saved: Vec<PathBuf> = fs::read_dir(&dir)
             .unwrap()
