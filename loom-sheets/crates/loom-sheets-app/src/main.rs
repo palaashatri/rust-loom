@@ -426,6 +426,11 @@ pub(crate) fn record_workbook_snapshot(state: &GuiState) -> Result<(), String> {
     if close_operations::blocks_admission(state) {
         return Err("workbook edits are paused while the window is closing".into());
     }
+    // A snapshot queued behind a Set Password would carry the protection in
+    // force before it, and the worker would then apply the Set.
+    if password_prompt::protection_pending() {
+        return Err("the password change is still being applied".into());
+    }
     let worker = state.workbook_worker.borrow();
     let Some(worker) = worker.as_ref() else {
         return Ok(());

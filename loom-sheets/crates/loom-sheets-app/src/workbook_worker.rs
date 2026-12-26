@@ -1072,14 +1072,16 @@ fn run_worker(
                     // protected workbook never checkpoints, so the retry runs the
                     // ordered cleanup itself: it deletes the draft and clears the
                     // latch on success, and writes no protected contents.
-                    if is_replacement
+                    let cleanup_error = if is_replacement
                         && protected
                         && lock_recovery(&shared)
                             .as_ref()
                             .is_some_and(|recovery| recovery.failure().is_some())
                     {
-                        let _ = worker_protection::discard_store(&shared, &startup_error);
-                    }
+                        worker_protection::discard_store(&shared, &startup_error).err()
+                    } else {
+                        None
+                    };
                     // Retry Recovery arrives as a replacement: reopen a store
                     // that never opened before checkpointing it.
                     if is_replacement && (startup_error.is_some() || !protected) {
@@ -1095,6 +1097,12 @@ fn run_worker(
                         }
                     }
                     let mut batch_recovery_error = startup_error.clone();
+                    if let Some(error) = cleanup_error {
+                        batch_recovery_error = Some(match batch_recovery_error {
+                            Some(previous) => format!("{previous}; {error}"),
+                            None => error,
+                        });
+                    }
                     let mut journal_ok = true;
                     if is_replacement {
                         let snapshot_covered =

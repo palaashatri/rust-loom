@@ -120,7 +120,7 @@ pub(crate) fn sync(app: &SheetsApp, state: &GuiState) {
     }
     state.recovery_retry_revision.set(None);
     app.set_status_left(SharedString::from(match paused {
-        None => "Recovery restored. Your changes are protected again.".to_string(),
+        None => restored_message(crate::password_prompt::is_protected_now()).to_string(),
         Some(reason) => format!(
             "Recovery retry failed: {reason}. Free disk space and retry, or use Save As to keep your work."
         ),
@@ -135,4 +135,34 @@ pub(crate) fn wire(app: &SheetsApp, state: &Rc<GuiState>) {
             retry(&app, &state);
         }
     });
+}
+
+/// The status once a retry has restored recovery. A protected workbook is not
+/// checkpointed, so the retry only clears the outgoing draft: its changes are
+/// not recoverable and the status must not say they are.
+pub(crate) fn restored_message(protected: bool) -> &'static str {
+    if protected {
+        "Recovery paused cleared. Crash recovery is off for this protected workbook, so your changes are not kept in recovery. Save to keep them."
+    } else {
+        "Recovery restored. Your changes are protected again."
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_protected_retry_does_not_claim_changes_are_recoverable() {
+        let message = restored_message(true);
+        assert!(
+            !message.contains("protected again"),
+            "only the outgoing draft was cleared, so nothing is recoverable: {message}"
+        );
+        assert!(message.contains("not kept in recovery"), "{message}");
+        assert_eq!(
+            restored_message(false),
+            "Recovery restored. Your changes are protected again."
+        );
+    }
 }

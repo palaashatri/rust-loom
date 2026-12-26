@@ -654,6 +654,44 @@ fn a_retry_after_the_store_is_repaired_clears_the_pause_without_writing_the_prot
 }
 
 /// Undo `break_legacy_store`: the legacy store is an empty directory again.
+#[test]
+fn a_failed_cleanup_on_a_protected_retry_is_reported_in_its_result() {
+    let scratch = Scratch::new();
+    let (worker, _saves, _exports) = start(&scratch);
+    worker
+        .initialize_workbook(1, 0, vec![Sheet::new("Earlier")])
+        .expect("initialize");
+    worker.wait_for_result(1).expect("initial result");
+    worker
+        .submit_cell(edit(2, "A1", EARLIER))
+        .expect("earlier edit");
+    worker.wait_for_result(2).expect("earlier result");
+
+    break_legacy_store(&scratch);
+    worker
+        .submit_replacement_protected(
+            3,
+            0,
+            vec![Sheet::new("Secret")],
+            None,
+            Some(PASSWORD.to_string()),
+        )
+        .expect("submit protected replacement");
+    worker.wait_for_result(3).expect("replacement result");
+
+    // The store is still broken, so the retry's cleanup fails again. Its
+    // result must say so instead of reporting no recovery error.
+    let retry = Sheet::new("Secret");
+    worker
+        .submit_replacement_protected(4, 0, vec![retry], None, Some(PASSWORD.to_string()))
+        .expect("submit retry");
+    let result = worker.wait_for_result(4).expect("retry result");
+    assert!(
+        result.recovery_error.is_some(),
+        "a failed cleanup was discarded from the result"
+    );
+}
+
 fn repair_legacy_store(scratch: &Scratch) {
     fs::remove_file(&scratch.0).expect("remove the stand-in file");
     fs::create_dir_all(&scratch.0).expect("recreate the legacy store");

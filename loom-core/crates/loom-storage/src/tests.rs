@@ -888,3 +888,42 @@ fn guarded_write_does_not_block_on_a_named_pipe_at_the_destination() {
     let _ = fs::remove_file(&p);
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[cfg(unix)]
+#[test]
+fn hardlinked_write_is_refused_when_the_approved_file_is_not_the_written_one() {
+    let dir = temp_dir("hardlink-approved-identity");
+    let dest = dir.join("dest.txt");
+    let alias = dir.join("alias.txt");
+    let other = dir.join("other.txt");
+    fs::write(&dest, b"original").unwrap();
+    fs::hard_link(&dest, &alias).unwrap();
+    fs::write(&other, b"approved").unwrap();
+
+    // Before the check the name points at another inode whose bytes the guard
+    // approves; inside the guard the original inode is put back under the name.
+    let (swap_in, dest_for_hook) = (other.clone(), dest.clone());
+    set_before_hard_link_check(Box::new(move || {
+        fs::rename(&swap_in, &dest_for_hook).unwrap();
+    }));
+    let mut approved = false;
+    let (alias_for_guard, dest_for_guard) = (alias.clone(), dest.clone());
+    let result = atomic_write_guarded_file(&dest, b"new-content", |file| {
+        assert!(file.is_some(), "the guard receives the approved handle");
+        approved = true;
+        fs::rename(&alias_for_guard, &dest_for_guard).unwrap();
+        Ok(())
+    });
+
+    assert!(approved, "the guard must have run");
+    assert!(
+        result.is_err(),
+        "the write must not land in the original inode the guard never approved"
+    );
+    assert_eq!(
+        read_file(&dest).unwrap(),
+        b"original",
+        "the original bytes must survive a refused write"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}

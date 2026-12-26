@@ -669,3 +669,112 @@ fn a_later_protection_change_invalidates_a_pending_remove_confirmation() {
         "a stale removal confirmation reported recovery on for a protected workbook"
     );
 }
+
+#[test]
+fn adding_a_sheet_waits_while_a_set_password_is_queued() {
+    set_platform();
+    let app = SheetsApp::new().expect("create SheetsApp");
+    let state = cross_sheet_state();
+    let journey = Journey::new(&state);
+    let _recovery = journey.recovery(attach_test_worker(&app, &state, "password-busy-add"));
+    let menu = Arc::new(NativeMenuBar::new());
+    register_sheet_actions(&app, &state, &menu);
+    password_prompt::wire(&app, &state);
+    let dialog = app.global::<PasswordState>();
+    let sheets_before = workbook_sheets(&state).0.len();
+
+    dialog.invoke_begin_set();
+    dialog.invoke_submit("pass one".into(), "pass one".into());
+    assert!(
+        password_prompt::protection_pending(),
+        "control: the Set is still queued"
+    );
+    app.invoke_add_sheet();
+    assert_eq!(
+        workbook_sheets(&state).0.len(),
+        sheets_before,
+        "a sheet was added while the Set was queued; its snapshot would drop the password"
+    );
+
+    settle_protection_change(&app, &state);
+    assert!(password_prompt::is_protected_now());
+}
+
+#[test]
+fn cancelling_a_queued_set_password_abandons_it() {
+    set_platform();
+    let app = SheetsApp::new().expect("create SheetsApp");
+    let state = cross_sheet_state();
+    let journey = Journey::new(&state);
+    let _recovery = journey.recovery(attach_test_worker(&app, &state, "password-cancel"));
+    password_prompt::wire(&app, &state);
+    let dialog = app.global::<PasswordState>();
+    // Hold the worker so the Set is still queued when Cancel arrives.
+    let (entered, release) = {
+        let worker = state.workbook_worker.borrow();
+        worker.as_ref().expect("worker").enqueue_test_gate()
+    };
+    entered
+        .recv_timeout(Duration::from_secs(5))
+        .expect("worker reached the gate");
+
+    dialog.invoke_begin_set();
+    dialog.invoke_submit("pass one".into(), "pass one".into());
+    dialog.invoke_cancel();
+    assert!(
+        !password_prompt::protection_pending(),
+        "Cancel left the Set password queued"
+    );
+    assert!(!dialog.get_open(), "Cancel must close the dialog");
+
+    release.send(()).expect("release the worker");
+    settle(&state);
+    assert!(
+        !password_prompt::is_protected_now(),
+        "a cancelled Set password was applied"
+    );
+    assert!(
+        app.get_status_left().to_string().contains("cancelled"),
+        "the user must be told the change was cancelled: {}",
+        app.get_status_left()
+    );
+}
+
+#[test]
+fn a_removal_result_does_not_replace_a_queued_set_password_status() {
+    set_platform();
+    let app = SheetsApp::new().expect("create SheetsApp");
+    let state = cross_sheet_state();
+    let journey = Journey::new(&state);
+    let _recovery = journey.recovery(attach_test_worker(&app, &state, "password-status-order"));
+    password_prompt::wire(&app, &state);
+    let dialog = app.global::<PasswordState>();
+    dialog.invoke_begin_set();
+    dialog.invoke_submit("pass one".into(), "pass one".into());
+    settle_protection_change(&app, &state);
+
+    dialog.invoke_begin_set();
+    dialog.invoke_remove();
+    settle_protection_change(&app, &state);
+    let removal_revision = state.last_queued_worker_revision.get();
+    dialog.invoke_begin_set();
+    dialog.invoke_submit("pass two".into(), "pass two".into());
+    assert!(password_prompt::protection_pending());
+
+    let result = state
+        .workbook_worker
+        .borrow()
+        .as_ref()
+        .expect("worker")
+        .wait_for_result(removal_revision)
+        .expect("the removal checkpoint result");
+    password_prompt::check_recovery_confirmation(&app, Some(&result));
+    let status = app.get_status_left().to_string();
+    assert!(
+        status.contains("Setting the password"),
+        "a removal result replaced the status of the Set still queued: {status}"
+    );
+
+    settle_protection_change(&app, &state);
+    assert!(password_prompt::is_protected_now());
+}

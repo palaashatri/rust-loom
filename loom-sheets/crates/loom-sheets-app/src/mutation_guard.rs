@@ -293,6 +293,9 @@ pub(crate) const ALLOWED: &[&str] = &[
 /// refused because recovery cannot keep it safe. Call before touching the
 /// workbook so a refused change leaves no trace.
 pub(crate) fn refused(app: &SheetsApp, state: &GuiState) -> bool {
+    if crate::password_prompt::reject_while_protecting(app) {
+        return true;
+    }
     crate::recovery_pause::reject_edit(app, state)
 }
 

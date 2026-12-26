@@ -55,6 +55,8 @@ struct State {
     recovery_confirmation: Option<PendingConfirmation>,
     /// A protection change the worker has not answered yet.
     protection: Option<PendingProtection>,
+    /// A Remove Password outcome that waits while a Set Password is queued.
+    deferred_status: Option<String>,
 }
 
 /// What a settled protection change is for.
@@ -193,6 +195,8 @@ fn applied(app: &SheetsApp, state: &GuiState, password: Option<String>, action: 
     });
     match action {
         ProtectionAction::Set => {
+            // A newer Set supersedes any removal outcome still waiting.
+            STATE.with_borrow_mut(|state_| state_.deferred_status = None);
             close(app);
             app.set_status_left(
                 "Password set. Crash recovery is off for this workbook; XLSX exports are encrypted."
@@ -200,14 +204,70 @@ fn applied(app: &SheetsApp, state: &GuiState, password: Option<String>, action: 
             );
         }
         ProtectionAction::Remove => match begin_recovery_confirmation(state) {
-            Ok(()) => app.set_status_left("Password removed. Confirming crash recovery…".into()),
-            Err(error) => app.set_status_left(
+            Ok(()) => report_removal(app, "Password removed. Confirming crash recovery…".into()),
+            Err(error) => report_removal(
+                app,
                 format!(
                     "Password removed, but crash recovery could not restart: {error}. Save As to keep your work."
-                )
-                .into(),
+                ),
             ),
         },
+    }
+}
+
+/// Show a Remove Password outcome. While a Set Password is still queued the
+/// outcome waits: the queued change decides the status when it settles.
+fn report_removal(app: &SheetsApp, message: String) {
+    let set_queued = STATE.with_borrow(|state_| {
+        state_
+            .protection
+            .as_ref()
+            .is_some_and(|pending| pending.action == ProtectionAction::Set)
+    });
+    if set_queued {
+        STATE.with_borrow_mut(|state_| state_.deferred_status = Some(message));
+    } else {
+        app.set_status_left(message.into());
+    }
+}
+
+/// Refuse a workbook change or snapshot while a protection change is queued:
+/// it would carry the protection in force before the change.
+pub(crate) fn reject_while_protecting(app: &SheetsApp) -> bool {
+    if !protection_pending() {
+        return false;
+    }
+    app.set_status_left("Finish the password change first".into());
+    true
+}
+
+/// Cancel the dialog. A Set Password still queued in the worker is abandoned,
+/// so it is never applied. One the worker has already committed is applied,
+/// so the dialog stays open until that settles.
+pub(crate) fn cancel(app: &SheetsApp) {
+    let abandoned = STATE.with_borrow_mut(|state_| {
+        let pending = state_.protection.as_mut()?;
+        Some(pending.ticket.abandon())
+    });
+    match abandoned {
+        None => close(app),
+        Some(false) => app
+            .global::<PasswordState>()
+            .set_error("The password is being applied; this dialog closes when it is done.".into()),
+        Some(true) => {
+            let removal = STATE.with_borrow_mut(|state_| {
+                state_.protection = None;
+                state_.deferred_status.take()
+            });
+            close(app);
+            app.set_status_left(
+                match removal {
+                    Some(outcome) => format!("Password change cancelled. {outcome}"),
+                    None => "Password change cancelled.".to_string(),
+                }
+                .into(),
+            );
+        }
     }
 }
 
@@ -216,12 +276,16 @@ fn failed(app: &SheetsApp, state: &GuiState, error: String, action: ProtectionAc
         ProtectionAction::Set => {
             app.global::<PasswordState>()
                 .set_error(SharedString::from(error));
+            // A removal outcome that waited for this change is shown now.
+            if let Some(outcome) = STATE.with_borrow_mut(|state_| state_.deferred_status.take()) {
+                app.set_status_left(outcome.into());
+            }
             // The worker may have cleared the recovery draft before refusing
             // the change. A fresh unprotected checkpoint keeps the work recoverable.
             let _ = crate::record_workbook_snapshot(state);
         }
         ProtectionAction::Remove => {
-            app.set_status_left(format!("Password not removed: {error}").into());
+            report_removal(app, format!("Password not removed: {error}"));
         }
     }
 }
@@ -484,7 +548,7 @@ pub(crate) fn check_recovery_confirmation(app: &SheetsApp, result: Option<&Workb
             "Password removed, but crash recovery could not restart: {error}. Save As to keep your work."
         ),
     };
-    app.set_status_left(status.into());
+    report_removal(app, status);
 }
 
 /// Route the dialog's callbacks and the Set/Change/Remove Password command.
@@ -524,7 +588,7 @@ pub(crate) fn wire(app: &SheetsApp, state: &Rc<GuiState>) {
     let weak = app.as_weak();
     dialog.on_cancel(move || {
         if let Some(app) = weak.upgrade() {
-            close(&app);
+            cancel(&app);
         }
     });
 }

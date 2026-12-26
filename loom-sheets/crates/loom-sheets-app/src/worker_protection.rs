@@ -59,6 +59,19 @@ pub(crate) struct ProtectionTicket {
 }
 
 impl ProtectionTicket {
+    /// Stop waiting for a change the worker has not begun, so it is never
+    /// applied. Returns `false` once the worker has committed it: that change
+    /// is applied and the caller must wait for its answer.
+    pub(crate) fn abandon(&mut self) -> bool {
+        let mut phase = self.phase.lock().unwrap_or_else(PoisonError::into_inner);
+        if *phase == Phase::Pending {
+            *phase = Phase::Abandoned;
+            true
+        } else {
+            false
+        }
+    }
+
     /// The worker's answer once it has given one, `None` while the change is
     /// queued or being applied. A change the worker has not begun by the
     /// deadline is abandoned and reported as failed. One it has begun is

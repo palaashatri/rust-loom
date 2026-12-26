@@ -215,6 +215,26 @@ pub fn atomic_write_guarded(
     })
 }
 
+#[cfg(test)]
+thread_local! {
+    static BEFORE_HARD_LINK_CHECK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        std::cell::RefCell::new(None);
+}
+
+/// Test seam: run `action` once, between the hard-link inspection and the
+/// destination check, to simulate the path being replaced in that window.
+#[cfg(test)]
+pub(crate) fn set_before_hard_link_check(action: Box<dyn FnOnce()>) {
+    BEFORE_HARD_LINK_CHECK.with(|cell| *cell.borrow_mut() = Some(action));
+}
+
+#[cfg(test)]
+fn run_before_hard_link_check() {
+    if let Some(action) = BEFORE_HARD_LINK_CHECK.with(|cell| cell.borrow_mut().take()) {
+        action();
+    }
+}
+
 /// The guard type `write_atomic` accepts.
 type DestinationGuard<'a> = &'a mut dyn FnMut(Option<&mut File>) -> std::result::Result<(), String>;
 
@@ -243,7 +263,19 @@ fn write_atomic(path: &Path, data: &[u8], mut guard: Option<DestinationGuard<'_>
     // crash-safety trade-off in the crate docs).
     if let Some(existing) = &existing {
         if existing.hard_links > 1 {
-            check_destination(&final_path, &mut guard)?;
+            #[cfg(test)]
+            run_before_hard_link_check();
+            // The guard approves one inode; the in-place write must target
+            // that same inode, not whichever file the name points at later.
+            let approved = check_destination(&final_path, &mut guard)?;
+            if let Some(approved) = approved {
+                if !approved_matches(existing, approved) {
+                    return Err(StorageError::UnsafePath(format!(
+                        "destination '{}' changed identity between the check and the in-place write",
+                        final_path.display()
+                    )));
+                }
+            }
             return in_place::write_in_place(&final_path, parent, data, existing);
         }
     }
@@ -355,9 +387,12 @@ const MAX_SYMLINK_HOPS: usize = 40;
 /// handle is a regular file, and give `guard` that same handle, so the file the
 /// guard parses is the file that was checked. A named pipe or device is refused
 /// here without blocking the caller.
-fn check_destination(final_path: &Path, guard: &mut Option<DestinationGuard<'_>>) -> Result<()> {
+fn check_destination(
+    final_path: &Path,
+    guard: &mut Option<DestinationGuard<'_>>,
+) -> Result<Option<HandleId>> {
     let Some(guard) = guard.as_mut() else {
-        return Ok(());
+        return Ok(None);
     };
     let mut current = match open_nonblocking(final_path) {
         Ok(file) => {
@@ -377,7 +412,44 @@ fn check_destination(final_path: &Path, guard: &mut Option<DestinationGuard<'_>>
             )))
         }
     };
-    guard(current.as_mut()).map_err(StorageError::UnsafePath)
+    let approved = match current.as_ref() {
+        Some(file) => Some(handle_id(file)?),
+        None => None,
+    };
+    guard(current.as_mut()).map_err(StorageError::UnsafePath)?;
+    Ok(approved)
+}
+
+/// The identity of the inode a handle refers to.
+#[cfg(unix)]
+type HandleId = (u64, u64);
+#[cfg(not(unix))]
+type HandleId = ();
+
+#[cfg(unix)]
+fn handle_id(file: &File) -> std::io::Result<HandleId> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = file.metadata()?;
+    Ok((meta.dev(), meta.ino()))
+}
+
+#[cfg(not(unix))]
+fn handle_id(_file: &File) -> std::io::Result<HandleId> {
+    Ok(())
+}
+
+/// Whether the inode the guard approved is the one recorded for the write.
+#[cfg(unix)]
+fn approved_matches(existing: &ExistingDest, approved: HandleId) -> bool {
+    (existing.dev, existing.ino) == approved
+}
+
+/// Windows reopens the destination by its recorded file id, which
+/// `open_pinned_destination` checks. The approved handle's id is not compared
+/// here, so that check is still path-based on Windows.
+#[cfg(not(unix))]
+fn approved_matches(_existing: &ExistingDest, _approved: HandleId) -> bool {
+    true
 }
 
 #[cfg(target_os = "linux")]
