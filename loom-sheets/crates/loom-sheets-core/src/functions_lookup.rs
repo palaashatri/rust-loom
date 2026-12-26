@@ -265,13 +265,14 @@ fn find_nearest(
         };
         match same_type_order(&array[i], lookup_value) {
             Some(Ordering::Equal) => return Some(i),
-            Some(order) if order == side => {
-                // Closer to the lookup value lies on the opposite side of `best`.
-                if best.map_or(true, |b| {
-                    same_type_order(&array[i], &array[b]) == Some(side.reverse())
-                }) {
-                    best = Some(i);
-                }
+            // Closer to the lookup value lies on the opposite side of `best`.
+            Some(order)
+                if order == side
+                    && best.is_none_or(|b| {
+                        same_type_order(&array[i], &array[b]) == Some(side.reverse())
+                    }) =>
+            {
+                best = Some(i);
             }
             _ => {}
         }

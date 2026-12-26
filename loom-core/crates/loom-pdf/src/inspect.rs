@@ -805,7 +805,7 @@ fn decode_shown(
     standard: &HashSet<&str>,
 ) -> Result<String, String> {
     if standard.contains(font) {
-        if hex.len() % 2 != 0 {
+        if !hex.len().is_multiple_of(2) {
             return Err(format!("font /{font}: odd-length WinAnsi hex string"));
         }
         let mut out = String::new();

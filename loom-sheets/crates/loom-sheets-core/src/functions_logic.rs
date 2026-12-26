@@ -134,7 +134,7 @@ fn all_or_any(args: &[Expr], lookup: Lookup, all: bool) -> Value {
 /// IFS(condition1, value1, ...): the value after the first true condition;
 /// later pairs are not evaluated. No true condition is `#N/A`.
 fn ifs(args: &[Expr], lookup: Lookup) -> Value {
-    if args.is_empty() || args.len() % 2 != 0 {
+    if args.is_empty() || !args.len().is_multiple_of(2) {
         return error(CalcError::Value);
     }
     for pair in args.chunks(2) {

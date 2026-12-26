@@ -44,7 +44,7 @@ pub fn format_number_currency(value: f64, symbol: &str, decimals: usize) -> Stri
     let chars: Vec<char> = int_str.chars().collect();
     let len = chars.len();
     for (i, c) in chars.into_iter().enumerate() {
-        if i > 0 && (len - i) % 3 == 0 {
+        if i > 0 && (len - i).is_multiple_of(3) {
             grouped.push(',');
         }
         grouped.push(c);

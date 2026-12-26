@@ -58,7 +58,7 @@ fn split_cell_ranges(inner: &str) -> Vec<std::ops::Range<usize>> {
     let mut start = 0;
     let mut backslashes = 0usize;
     for (index, character) in inner.char_indices() {
-        if character == '|' && backslashes % 2 == 0 {
+        if character == '|' && backslashes.is_multiple_of(2) {
             cells.push(start..index);
             start = index + character.len_utf8();
         }

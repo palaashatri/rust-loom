@@ -361,7 +361,7 @@ impl PhotoDocument {
                 && layer
                     .adjustment_type
                     .as_deref()
-                    .map_or(true, |value| value.trim().is_empty())
+                    .is_none_or(|value| value.trim().is_empty())
             {
                 return Err(format!(
                     "adjustment layer '{}' must declare an adjustment type",

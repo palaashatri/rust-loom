@@ -233,7 +233,7 @@ pub(crate) fn wire_pro_callbacks(app: &PhotoApp, state: &Rc<GuiState>) {
                     let mut session = state.session.borrow_mut();
                     let kind = {
                         let active = session.canvas.document.active_layer();
-                        if active.map_or(true, |l| l.locked || l.kind != LayerKind::Adjustment) {
+                        if active.is_none_or(|l| l.locked || l.kind != LayerKind::Adjustment) {
                             None
                         } else {
                             active.and_then(|l| l.adjustment_type.clone())

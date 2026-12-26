@@ -1119,10 +1119,10 @@ impl AudioBuffer {
         if self.sample_rate == 0 || self.channels == 0 || self.channels > 32 {
             return Err("invalid audio format".into());
         }
-        if self.samples.len() % self.channels as usize != 0 {
+        if !self.samples.len().is_multiple_of(self.channels as usize) {
             return Err("interleaved sample count is not channel-aligned".into());
         }
-        if self.samples.iter().any(|sample| !sample.is_finite()) {
+        if self.samples.iter().any(|s| !s.is_finite()) {
             return Err("audio buffer contains non-finite samples".into());
         }
         Ok(())

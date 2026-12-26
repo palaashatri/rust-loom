@@ -198,7 +198,7 @@ pub fn export_psd_reported(canvas: &PhotoCanvas) -> Result<PsdExport, String> {
         // Pad the name field (length byte + data) to a multiple of 4.
         let name_field_len = 1 + pascal.len();
         let pad = (4 - name_field_len % 4) % 4;
-        extra.extend(std::iter::repeat(0u8).take(pad));
+        extra.extend(std::iter::repeat_n(0u8, pad));
         let needs_luni = !layer.name.is_ascii() || layer.name.len() > 255;
         if needs_luni {
             let units: Vec<u16> = layer.name.encode_utf16().collect();
