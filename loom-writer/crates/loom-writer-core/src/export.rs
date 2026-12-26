@@ -735,7 +735,7 @@ fn pdf_image(image: &crate::InlineImage) -> Result<loom_pdf::PdfImage, String> {
     let pixels = width as usize * height as usize;
     let mut rgb = Vec::with_capacity(pixels * 3);
     let mut alpha = Vec::with_capacity(pixels);
-    for pixel in rgba.chunks_exact(4) {
+    for pixel in rgba.as_chunks::<4>().0.iter() {
         rgb.extend_from_slice(&pixel[..3]);
         alpha.push(pixel[3]);
     }

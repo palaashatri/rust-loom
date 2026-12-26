@@ -153,7 +153,12 @@ impl JobHandle {
 
     /// Request cooperative cancellation and wake any waiting pauses.
     pub fn cancel(&self) {
-        self.cancelled.store(true, Ordering::Relaxed);
+        {
+            // Stored under the pause lock, so a worker cannot be between
+            // checking the flag and waiting when the notification is sent.
+            let _guard = self.paused.lock().unwrap_or_else(|e| e.into_inner());
+            self.cancelled.store(true, Ordering::Relaxed);
+        }
         self.pause_condvar.notify_all();
     }
 
@@ -296,7 +301,13 @@ impl JobQueue {
 
     /// Request graceful shutdown and join all worker threads.
     pub fn stop(self) {
-        self.shared.stop.store(true, Ordering::Relaxed);
+        {
+            // Stored under the queue lock for the same reason as in `cancel`:
+            // otherwise an idle worker can sleep through the wake-up and
+            // `join` below never returns.
+            let _guard = self.shared.queue.lock().unwrap_or_else(|e| e.into_inner());
+            self.shared.stop.store(true, Ordering::Relaxed);
+        }
         self.shared.wakeup_condvar.notify_all();
         for worker in self.workers {
             let _ = worker.join();
@@ -548,6 +559,51 @@ mod tests {
         assert_eq!(handle.join(), JobState::Succeeded);
         assert!(iterations.load(Ordering::SeqCst) >= count_during_pause);
         q.stop();
+    }
+
+    /// Runs `body` on its own thread and fails if it does not return, so a
+    /// lost wake-up reports as a failure instead of hanging the suite.
+    fn must_finish(body: impl FnOnce() + Send + 'static) {
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            body();
+            let _ = done.send(());
+        });
+        finished
+            .recv_timeout(std::time::Duration::from_secs(60))
+            .expect("a worker slept through its wake-up");
+    }
+
+    #[test]
+    fn stopping_an_idle_queue_never_loses_the_wake_up() {
+        must_finish(|| {
+            for _ in 0..20_000 {
+                let q = JobQueue::new(1);
+                // Let the worker reach its idle wait before stopping it.
+                std::thread::yield_now();
+                q.stop();
+            }
+        });
+    }
+
+    #[test]
+    fn cancelling_a_paused_job_never_loses_the_wake_up() {
+        must_finish(|| {
+            let q = JobQueue::new(1);
+            for _ in 0..20_000 {
+                let handle = q.submit(
+                    Arc::new(FnJob::new(|ctx| {
+                        ctx.wait_if_paused();
+                        Ok(())
+                    })),
+                    Priority::Normal,
+                );
+                handle.set_paused(true);
+                handle.cancel();
+                handle.join();
+            }
+            q.stop();
+        });
     }
 
     #[test]

@@ -548,7 +548,9 @@ impl<'a> Document<'a> {
             let map = reference_after(cid, "/CIDToGIDMap")
                 .ok_or_else(|| format!("font {resource}: no /CIDToGIDMap"))?;
             self.stream(map)?
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
                 .collect()
         };
@@ -805,7 +807,7 @@ fn decode_shown(
     standard: &HashSet<&str>,
 ) -> Result<String, String> {
     if standard.contains(font) {
-        if hex.len() % 2 != 0 {
+        if !hex.len().is_multiple_of(2) {
             return Err(format!("font /{font}: odd-length WinAnsi hex string"));
         }
         let mut out = String::new();

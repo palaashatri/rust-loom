@@ -37,6 +37,10 @@ export component MotionSliderRow inherits VerticalLayout {
     property <string> typed-draft: root.shown();
     property <bool> typed-focused: false;
     property <bool> typed-invalid: false;
+    // True only after the user types in the field; Enter commits only an edit,
+    // so an untouched draft that matches the rounded display never overwrites
+    // the full-precision host value. Cleared on commit, cancel, focus loss and context change.
+    property <bool> typed-edited: false;
     changed value => {
         if (!root.typed-focused) {
             root.typed-draft = root.shown();
@@ -45,6 +49,7 @@ export component MotionSliderRow inherits VerticalLayout {
 
     changed context => {
         root.typed-invalid = false;
+        root.typed-edited = false;
         root.typed-draft = root.shown();
     }
 
@@ -59,18 +64,25 @@ export component MotionSliderRow inherits VerticalLayout {
             field-min-width: 76px;
             invalid: root.typed-invalid;
             value <=> root.typed-draft;
+            edited => { root.typed-edited = true; }
             accepted(t) => {
                 if (t.is-float()) {
-                    root.value = clamp(t.to-float(), root.minimum, root.maximum);
-                    root.changed(root.value);
+                    // An explicit edit is committed even when its text equals the rounded
+                    // display (12.35 over 12.346); an untouched draft is not.
+                    if (root.typed-edited) {
+                        root.value = clamp(t.to-float(), root.minimum, root.maximum);
+                        root.changed(root.value);
+                    }
                     root.typed-invalid = false;
                 } else {
                     root.typed-invalid = true;
                 }
+                root.typed-edited = false;
                 root.typed-draft = root.shown();
             }
             cancelled => {
                 root.typed-invalid = false;
+                root.typed-edited = false;
                 root.typed-draft = root.shown();
             }
         }
@@ -79,6 +91,7 @@ export component MotionSliderRow inherits VerticalLayout {
             root.typed-focused = field-focused;
             if (!field-focused) {
                 root.typed-invalid = false;
+                root.typed-edited = false;
                 root.typed-draft = root.shown();
             }
         }

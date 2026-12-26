@@ -40,7 +40,10 @@ export component PhotoApp inherits Window {
   in-out property <int> local-menu-popup-selected-index: -1;
   callback local-menu-opened(int); callback local-menu-move(int); callback local-menu-action(string);
   callback request-new-dialog; callback request-quit; callback window-resized(length);
-  changed width => { root.window-resized(root.width); if (!ResponsivePolicy.priority-2-overflow(root.width)) { root.toolbar-overflow-open = false; } }
+  // Responsive transitions use the base-scale width (desktop-ui.toml [responsive]);
+  // main.rs toolbar_base_width applies the same division on the Rust side.
+  property <length> toolbar-base-width: root.width / max(1.0, Theme.text-scale);
+  changed width => { root.window-resized(root.width); if (!ResponsivePolicy.priority-2-overflow(root.toolbar-base-width)) { root.toolbar-overflow-open = false; } }
   in property <string> project-name: "Untitled Photo"; in property <string> dimensions-text: "0 × 0"; in property <string> status-left: "Ready"; in property <string> status-right: "Local";
   in property <[string]> layer-labels: []; in property <[bool]> layer-visibilities: []; in property <int> active-layer-index: 0; in property <bool> can-move-up: false; in property <bool> can-move-down: false;
   in property <string> active-blend-mode: "Normal"; in-out property <float> active-layer-opacity: 100.0; in property <bool> active-layer-locked: false; in property <image> preview-image; in property <bool> can-undo: false; in property <bool> can-redo: false; in property <bool> has-preview: false;
