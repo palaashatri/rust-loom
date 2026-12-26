@@ -122,9 +122,9 @@ fn responsive_toolbar_state(app: &VideoApp, width: u32) -> ResponsiveToolbarStat
     let width = width as f32;
     ResponsiveToolbarState {
         icon_only: width < policy.get_priority_1_icon_only_below(),
-        // Five-command toolbars: labels and primary actions fit until icons take over.
-        overflow: width < policy.get_priority_1_icon_only_below(),
-        labeled: width >= policy.get_priority_1_icon_only_below(),
+        // P2 commands move to the overflow menu below their own contract breakpoint.
+        overflow: width < policy.get_priority_2_overflow_below(),
+        labeled: width >= policy.get_priority_2_overflow_below(),
     }
 }
 
