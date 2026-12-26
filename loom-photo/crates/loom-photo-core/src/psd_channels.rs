@@ -89,7 +89,7 @@ fn store_samples(dst: &mut [u8], src: &[u8], bps: usize) {
     if bps == 1 {
         dst.copy_from_slice(src);
     } else {
-        for (out, pair) in dst.iter_mut().zip(src.chunks_exact(2)) {
+        for (out, pair) in dst.iter_mut().zip(src.as_chunks::<2>().0.iter()) {
             *out = downconvert_16_to_8(u16::from_be_bytes([pair[0], pair[1]]));
         }
     }

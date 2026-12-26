@@ -178,7 +178,7 @@ impl PhotoCanvas {
                 let idx = (y * w + x) as usize;
                 let selected = wand_mask
                     .and_then(|m| m.get(idx).copied())
-                    .map_or(true, |v| v > 0);
+                    .is_none_or(|v| v > 0);
                 if selected {
                     let dx = x as f32 + 0.5;
                     let dy = y as f32 + 0.5;

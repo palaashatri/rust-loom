@@ -158,7 +158,13 @@ pub(crate) fn add_radial_vignette_mask(session: &mut PhotoSession) -> Result<(),
         [255, 255, 255, 255],
         [0, 0, 0, 255],
     )?;
-    let mask: Vec<u8> = grad.pixels.chunks_exact(4).map(|px| px[0]).collect();
+    let mask: Vec<u8> = grad
+        .pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|px| px[0])
+        .collect();
     session.checkpoint();
     session.canvas.set_layer_mask(&id, mask)
 }

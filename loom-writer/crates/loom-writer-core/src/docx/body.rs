@@ -905,16 +905,14 @@ fn revision_style_at(payload: Option<&RevisionPayload>, offset: usize) -> Option
 
 fn revision_style_xml(style: Option<&CharacterStyle>, kind_size: f32) -> String {
     let mut properties = RunProps::of(style, false, kind_size).xml();
-    if style.map_or(true, |style| {
-        style.font_family.is_empty() && style.cs_font_family.is_none()
-    }) {
+    if style.is_none_or(|style| style.font_family.is_empty() && style.cs_font_family.is_none()) {
         remove_run_property(&mut properties, "w:rFonts");
     }
-    if style.map_or(true, |style| !style.has_own_size()) {
+    if style.is_none_or(|style| !style.has_own_size()) {
         remove_run_property(&mut properties, "w:sz");
         // A modeled complex-script size stands on its own; only the size
         // mirrored from the Latin axis is inherited with it.
-        if style.map_or(true, |style| style.cs_font_size.is_none()) {
+        if style.is_none_or(|style| style.cs_font_size.is_none()) {
             remove_run_property(&mut properties, "w:szCs");
         }
     }

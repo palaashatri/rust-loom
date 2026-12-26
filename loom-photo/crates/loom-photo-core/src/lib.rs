@@ -361,7 +361,7 @@ impl PhotoDocument {
                 && layer
                     .adjustment_type
                     .as_deref()
-                    .map_or(true, |value| value.trim().is_empty())
+                    .is_none_or(|value| value.trim().is_empty())
             {
                 return Err(format!(
                     "adjustment layer '{}' must declare an adjustment type",
@@ -578,7 +578,7 @@ impl RgbaImage {
     /// Creates an image filled with one RGBA color.
     pub fn solid(width: u32, height: u32, rgba: [u8; 4]) -> Result<Self, String> {
         let mut image = Self::transparent(width, height)?;
-        for pixel in image.pixels.chunks_exact_mut(4) {
+        for pixel in image.pixels.as_chunks_mut::<4>().0.iter_mut() {
             pixel.copy_from_slice(&rgba);
         }
         Ok(image)
@@ -906,7 +906,7 @@ impl RgbaImage {
 
     /// Applies a tone curve LUT to all RGB color channels, preserving alpha.
     pub fn apply_tone_curve(&mut self, lut: &ToneCurveLUT) {
-        for pixel in self.pixels.chunks_exact_mut(4) {
+        for pixel in self.pixels.as_chunks_mut::<4>().0.iter_mut() {
             pixel[0] = lut.map[pixel[0] as usize];
             pixel[1] = lut.map[pixel[1] as usize];
             pixel[2] = lut.map[pixel[2] as usize];
@@ -915,7 +915,7 @@ impl RgbaImage {
 
     /// Applies 3-way color grading (Lift, Gamma, Gain) to RGB channels, preserving alpha.
     pub fn apply_lift_gamma_gain(&mut self, lgg: &LiftGammaGain) {
-        for pixel in self.pixels.chunks_exact_mut(4) {
+        for pixel in self.pixels.as_chunks_mut::<4>().0.iter_mut() {
             for (idx, (lift, gamma, gain)) in [
                 (lgg.lift.0, lgg.gamma.0, lgg.gain.0),
                 (lgg.lift.1, lgg.gamma.1, lgg.gain.1),
@@ -939,8 +939,10 @@ impl RgbaImage {
 
         for (src, blur) in out
             .pixels
-            .chunks_exact_mut(4)
-            .zip(blurred.pixels.chunks_exact(4))
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(blurred.pixels.as_chunks::<4>().0.iter())
         {
             for i in 0..3 {
                 let diff = src[i] as f32 - blur[i] as f32 + 128.0;
@@ -963,8 +965,10 @@ impl RgbaImage {
 
         for (src, blur) in out
             .pixels
-            .chunks_exact_mut(4)
-            .zip(blurred.pixels.chunks_exact(4))
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(blurred.pixels.as_chunks::<4>().0.iter())
         {
             for i in 0..3 {
                 let diff = src[i] as f32 - blur[i] as f32;
@@ -1118,7 +1122,7 @@ impl RgbaImage {
         let h_rgb = hue_to_rgb(config.highlights_hue_deg);
         let balance_offset = config.balance.clamp(-1.0, 1.0) * 0.25;
 
-        for pixel in out.pixels.chunks_exact_mut(4) {
+        for pixel in out.pixels.as_chunks_mut::<4>().0.iter_mut() {
             let r = pixel[0] as f32 / 255.0;
             let g = pixel[1] as f32 / 255.0;
             let b = pixel[2] as f32 / 255.0;
@@ -1203,7 +1207,7 @@ impl RgbaImage {
     pub fn to_ppm(&self, background: [u8; 3]) -> Vec<u8> {
         let mut output = format!("P6\n{} {}\n255\n", self.width, self.height).into_bytes();
         output.reserve(self.width as usize * self.height as usize * 3);
-        for pixel in self.pixels.chunks_exact(4) {
+        for pixel in self.pixels.as_chunks::<4>().0.iter() {
             let alpha = pixel[3] as f32 / 255.0;
             for (source, backdrop) in pixel.iter().take(3).zip(background.iter()) {
                 let value = *source as f32 * alpha + *backdrop as f32 * (1.0 - alpha);
@@ -1219,7 +1223,7 @@ impl RgbaImage {
         let mut g = [0u32; 256];
         let mut b = [0u32; 256];
         let mut luma = [0u32; 256];
-        for pixel in self.pixels.chunks_exact(4) {
+        for pixel in self.pixels.as_chunks::<4>().0.iter() {
             let pr = pixel[0] as usize;
             let pg = pixel[1] as usize;
             let pb = pixel[2] as usize;
@@ -2348,7 +2352,7 @@ pub fn encode_png(image: &RgbaImage) -> Result<Vec<u8>, String> {
 pub fn encode_jpeg(image: &RgbaImage, quality: u8) -> Result<Vec<u8>, String> {
     image.validate()?;
     let mut rgb = Vec::with_capacity(image.width as usize * image.height as usize * 3);
-    for pixel in image.pixels.chunks_exact(4) {
+    for pixel in image.pixels.as_chunks::<4>().0.iter() {
         let alpha = pixel[3] as f32 / 255.0;
         for source in pixel.iter().take(3) {
             let value = *source as f32 * alpha + 255.0 * (1.0 - alpha);
@@ -2597,7 +2601,7 @@ pub fn apply_levels(image: &RgbaImage, config: &LevelsConfig) -> Result<RgbaImag
     let inv_gamma = 1.0 / config.gamma;
     let in_span = config.in_white - config.in_black;
     let out_span = config.out_white - config.out_black;
-    for pixel in out.pixels.chunks_exact_mut(4) {
+    for pixel in out.pixels.as_chunks_mut::<4>().0.iter_mut() {
         for channel in pixel.iter_mut().take(3) {
             let normalized = ((f32::from(*channel) - config.in_black) / in_span).clamp(0.0, 1.0);
             let mapped = config.out_black + normalized.powf(inv_gamma) * out_span;
@@ -4040,7 +4044,7 @@ mod tests {
         let spread = |image: &RgbaImage| {
             let mut lo = u8::MAX;
             let mut hi = u8::MIN;
-            for pixel in image.pixels.chunks_exact(4) {
+            for pixel in image.pixels.as_chunks::<4>().0.iter() {
                 for channel in &pixel[..3] {
                     lo = lo.min(*channel);
                     hi = hi.max(*channel);
@@ -4096,8 +4100,10 @@ mod tests {
         let mut max_delta = 0i32;
         for (original, adjusted) in full
             .pixels
-            .chunks_exact(4)
-            .zip(untouched.pixels.chunks_exact(4))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(untouched.pixels.as_chunks::<4>().0.iter())
         {
             for (original_channel, adjusted_channel) in original.iter().take(3).zip(&adjusted[..3])
             {
