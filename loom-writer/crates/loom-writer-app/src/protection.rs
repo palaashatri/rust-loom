@@ -14,7 +14,7 @@ use loom_desktop::NativeMenuBar;
 use loom_package::protect;
 use slint::{ComponentHandle, SharedString};
 
-use crate::{docx_actions, recovery, GuiState, PasswordState, WriterApp};
+use crate::{docx_actions, recovery, recovery_draft, GuiState, PasswordState, WriterApp};
 
 #[derive(Default)]
 struct State {
@@ -67,6 +67,21 @@ pub(crate) fn detach_protected_source(
     draft
 }
 
+/// Refuse a plaintext write over a file that is encrypted on disk while this
+/// session holds no protection for it, for example when another window protected
+/// it after this one opened it. Writing it would drop the protection unseen.
+pub(crate) fn check_destination(path: &Path) -> Result<(), String> {
+    let protected_here =
+        STATE.with_borrow(|state| state.password.is_some() || state.file_protected);
+    if protected_here || !is_encrypted_file(path) {
+        return Ok(());
+    }
+    Err(format!(
+        "{} is password protected on disk; it was not overwritten. Save As to write a new file.",
+        path.display()
+    ))
+}
+
 /// The bytes to write for the open document.
 pub(crate) fn seal(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
     STATE.with_borrow(|state| match &state.password {
@@ -84,6 +99,14 @@ pub(crate) fn saved() {
     });
 }
 
+#[cfg(test)]
+pub(crate) fn adopt_for_test(password: &str) {
+    STATE.with_borrow_mut(|state| {
+        state.password = Some(password.to_owned());
+        state.file_protected = true;
+    });
+}
+
 /// The open document came from a file encrypted with `password`.
 pub(crate) fn adopt(app: &WriterApp, password: String) {
     recovery::end_replaced_session(app);
@@ -93,16 +116,28 @@ pub(crate) fn adopt(app: &WriterApp, password: String) {
     });
 }
 
-/// Set or remove the password of the open document.
-fn change(app: &WriterApp, password: Option<String>) {
+/// Set or remove the password of the open document. Fails, changing nothing, when
+/// a stored recovery copy of the document cannot be retired: a plaintext draft
+/// must not outlive the protection that was asked for.
+fn change(state: &GuiState, password: Option<String>) -> Result<(), String> {
     let file_protected = STATE.with_borrow(|state| state.file_protected);
-    // Drops the draft already stored for this document.
-    recovery::end_replaced_session(app);
-    STATE.with_borrow_mut(|state| {
-        state.password = password;
-        state.file_protected = file_protected;
-        state.changed = true;
+    let source = state.save_path.borrow().clone();
+    // An unprotected document's newest state may exist only in the recovery
+    // store. A backup of it is set aside with the drafts, so a refusal keeps it.
+    let backup = if suppresses_recovery() {
+        None
+    } else {
+        let package = loom_writer_core::save_document(&state.current.borrow())
+            .map_err(|error| format!("could not prepare recovery data: {error}"))?;
+        Some(recovery_draft::encode(source.as_deref(), &package))
+    };
+    recovery::begin_retirement(source.as_deref(), backup)?.commit()?;
+    STATE.with_borrow_mut(|current| {
+        current.password = password;
+        current.file_protected = file_protected;
+        current.changed = true;
     });
+    Ok(())
 }
 
 /// Show the set/remove dialog for the open document.
@@ -177,7 +212,10 @@ pub(crate) fn wire(
                 dialog.set_error("The two passwords do not match".into());
                 return;
             }
-            change(&app, Some(password.to_string()));
+            if let Err(error) = change(&gui, Some(password.to_string())) {
+                dialog.set_error(error.into());
+                return;
+            }
             app.set_document_dirty(true);
             app.set_status_left(
                 "Password set. Save to apply it; crash recovery is off for this document.".into(),
@@ -195,9 +233,13 @@ pub(crate) fn wire(
         app.invoke_focus_page();
     });
     let app_ref = app.as_weak();
+    let gui = state.clone();
     dialog.on_remove(move || {
         let Some(app) = app_ref.upgrade() else { return };
-        change(&app, None);
+        if let Err(error) = change(&gui, None) {
+            app.global::<PasswordState>().set_error(error.into());
+            return;
+        }
         app.set_document_dirty(true);
         app.set_status_left("Password removed. Save to apply it.".into());
         app.global::<PasswordState>().set_open(false);

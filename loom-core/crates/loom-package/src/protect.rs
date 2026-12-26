@@ -53,6 +53,10 @@ fn few_entries(bytes: &[u8]) -> bool {
         .is_ok_and(|file| file.walk().nth(MAX_ENTRIES).is_none())
 }
 
+/// `office-crypto` checks the attributes of every element it reads, and that
+/// check is quadratic in an element's attribute count, so an oversized stream
+/// could stall the password prompt.
+///
 /// Whether every `EncryptionInfo` entry, at any depth and under any letter
 /// case, is within the cap. office-crypto selects its stream by lowercased
 /// name, and this walks every entry with that name, so whichever one it
@@ -218,5 +222,21 @@ mod tests {
         let bytes = file.into_inner().into_inner();
         assert!(is_encrypted(&bytes));
         assert_eq!(decrypt(&bytes, "x"), Err(ProtectError::Unsupported));
+    }
+
+    /// A huge `EncryptionInfo` stream is refused before the parser sees it.
+    #[test]
+    fn refuses_an_oversized_encryption_info_stream() {
+        use std::io::Write;
+        let mut file = cfb::CompoundFile::create(Cursor::new(Vec::new())).expect("create");
+        let mut stream = file.create_stream("/EncryptionInfo").expect("stream");
+        let oversized = vec![b' '; (MAX_ENCRYPTION_INFO_BYTES as usize) + 1];
+        stream.write_all(&oversized).expect("write");
+        drop(stream);
+        file.flush().expect("flush");
+        let bytes = file.into_inner().into_inner();
+        assert!(is_encrypted(&bytes));
+        assert_eq!(decrypt(&bytes, "x"), Err(ProtectError::Unsupported));
+        assert!(!encryption_info_within_cap(&bytes));
     }
 }

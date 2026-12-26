@@ -281,12 +281,15 @@ struct PartContent {
     alignment: String,
 }
 
-fn read_reference(
+/// The package part a header/footer reference resolves to, or `None` when the
+/// importer reads no part for it. Both the importer and the loss inspector use
+/// this, so they always agree on which parts count.
+fn resolve_reference(
     id: &Option<String>,
     expected_kind: &str,
     relationships: &BTreeMap<String, Relationship>,
     archive: &PackageArchive,
-) -> Result<Option<PartContent>, String> {
+) -> Result<Option<String>, String> {
     let Some(id) = id else { return Ok(None) };
     let Some(relationship) = relationships.get(id) else {
         // A dangling header/footer reference has no text to lose; treat the
@@ -300,6 +303,42 @@ fn read_reference(
         return Ok(None);
     }
     let path = resolve_target(&relationship.target)?;
+    Ok(archive.get(&path).is_some().then_some(path))
+}
+
+/// Package paths of the header and footer parts the final section references,
+/// in the same resolution the importer uses.
+pub(in crate::docx) fn resolved_part_paths(
+    document_xml: &str,
+    archive: &PackageArchive,
+) -> Result<Vec<String>, String> {
+    let section = section_xml(document_xml)?;
+    let references = parse_references(&section)?;
+    let relationships = parse_relationships(archive)?;
+    let slots = [
+        (&references.header_default, HEADER_REL),
+        (&references.header_first, HEADER_REL),
+        (&references.footer_default, FOOTER_REL),
+        (&references.footer_first, FOOTER_REL),
+    ];
+    let mut paths = Vec::new();
+    for (id, kind) in slots {
+        if let Some(path) = resolve_reference(id, kind, &relationships, archive)? {
+            paths.push(path);
+        }
+    }
+    Ok(paths)
+}
+
+fn read_reference(
+    id: &Option<String>,
+    expected_kind: &str,
+    relationships: &BTreeMap<String, Relationship>,
+    archive: &PackageArchive,
+) -> Result<Option<PartContent>, String> {
+    let Some(path) = resolve_reference(id, expected_kind, relationships, archive)? else {
+        return Ok(None);
+    };
     let Some(bytes) = archive.get(&path) else {
         return Ok(None);
     };

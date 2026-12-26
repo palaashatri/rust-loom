@@ -29,12 +29,18 @@ pub(super) fn initialize_editing_session(open: Option<&Path>) -> Result<StartupR
         // The live slot must stop recording now: a new edit appended to it would
         // become the newest record and displace the draft still stored there.
         let _ = LOOM_SNAPSHOT_RECOVERY.with(|slot| slot.borrow_mut().take());
+        LIVE_SLOT_WITHHELD.with(|withheld| withheld.set(true));
     }
     startup
 }
 
 fn start(open: Option<&Path>) -> Result<StartupRecovery, String> {
+    RECOVERY_STARTED.with(|started| started.set(true));
     let kept_root = recovery_draft::quarantine_root()?;
+    {
+        let retirements = recovery_draft::lock_retirements(&kept_root)?;
+        recovery_draft::recover_interrupted(&kept_root, &retirements)?;
+    }
     let live = initialize_snapshot_recovery()?;
     let mut draft = None;
     let mut notice = None;
@@ -151,7 +157,7 @@ pub(super) fn record_document(
     WRITES.with(|writes| writes.set(writes.get() + 1));
     let package = loom_writer_core::save_document(document)
         .map_err(|error| format!("could not prepare recovery data: {error}"))?;
-    record_snapshot_recovery("writer state", recovery_draft::encode(source, &package))
+    record_live("writer state", recovery_draft::encode(source, &package))
 }
 
 /// Write the draft from the timer without blocking the window: the document is
@@ -290,7 +296,7 @@ fn deliver_deferred_snapshot(snapshot: DeferredSnapshot, payload: Result<Vec<u8>
             if INJECT_FAILURE.with(std::cell::Cell::get) {
                 return Err("injected recovery failure".into());
             }
-            record_snapshot_recovery("writer state", payload)
+            record_live("writer state", payload)
         });
         match result {
             Ok(()) => {
@@ -456,6 +462,7 @@ pub(super) fn checkpoint_document(
     }
     let package = loom_writer_core::save_document(document)
         .map_err(|error| format!("could not prepare recovery checkpoint: {error}"))?;
+    live_slot_ready()?;
     checkpoint_snapshot_recovery(recovery_draft::encode(source, &package))
 }
 
@@ -488,6 +495,134 @@ pub(super) fn end_replaced_session(app: &crate::WriterApp) {
     if let Err(error) = cleared.and(reopened) {
         crate::warn_recovery_failed(app, &error);
     }
+}
+
+/// The stored recovery copies of the open document, set aside before it is
+/// protected. Nothing is deleted until `commit`, so a refused change leaves every
+/// copy in the quarantine, including a backup of the open document's newest state.
+pub(super) struct Retirement {
+    set_aside: recovery_draft::SetAside,
+    /// Held until the retirement commits or is abandoned, so another process cannot
+    /// return or discard the same kept drafts in between.
+    _lock: recovery_draft::RetirementLock,
+}
+
+/// Set aside the kept drafts of `source` and, when given, a backup of the open
+/// document. Drafts of other files stay where they are.
+pub(super) fn begin_retirement(
+    source: Option<&Path>,
+    backup: Option<Vec<u8>>,
+) -> Result<Retirement, String> {
+    let root = recovery_draft::quarantine_root()?;
+    begin_retirement_in(&root, source, backup)
+}
+
+pub(super) fn begin_retirement_in(
+    root: &Path,
+    source: Option<&Path>,
+    backup: Option<Vec<u8>>,
+) -> Result<Retirement, String> {
+    // With the live slot withheld, the stored draft cannot be cleared safely, so the
+    // change is refused rather than reported as done.
+    if LIVE_SLOT_WITHHELD.with(std::cell::Cell::get) {
+        return Err(
+            "protection is unavailable: a stored draft could not be preserved at startup. \
+             Restart Writer to change protection"
+                .into(),
+        );
+    }
+    let lock = recovery_draft::lock_retirements(root)?;
+    // An earlier retirement that stopped midway must hand its drafts back first,
+    // or they would stay outside the quarantine after this change succeeds.
+    recovery_draft::recover_interrupted(root, &lock)?;
+    let mut set_aside = match source {
+        Some(path) => recovery_draft::set_aside_kept_of(root, path)?,
+        None => recovery_draft::SetAside::new(root),
+    };
+    if let Some(payload) = backup {
+        if let Err(error) = set_aside.add_backup(&payload) {
+            return Err(restore_after(set_aside, error));
+        }
+    }
+    Ok(Retirement {
+        set_aside,
+        _lock: lock,
+    })
+}
+
+impl Retirement {
+    /// Clear the live slot, then delete the set-aside drafts. A failure returns
+    /// every draft to the quarantine and leaves the pending recovery write armed,
+    /// so the protection change is refused without losing any copy.
+    pub(super) fn commit(self) -> Result<(), String> {
+        let Retirement { set_aside, _lock } = self;
+        if let Err(error) = clear_live_slot() {
+            return Err(restore_after(set_aside, error));
+        }
+        set_aside.discard()?;
+        DEFERRED.with(DeferredWrite::settled);
+        Ok(())
+    }
+}
+
+fn restore_after(set_aside: recovery_draft::SetAside, error: String) -> String {
+    match set_aside.restore() {
+        Ok(()) => error,
+        Err(restore) => format!("{error}; {restore}"),
+    }
+}
+
+/// Clear the live slot's data, then reopen the empty slot. The slot is reopened
+/// whether or not the clear worked, as `end_replaced_session` does.
+fn clear_live_slot() -> Result<(), String> {
+    let Some(live) = LOOM_SNAPSHOT_RECOVERY.with(|slot| slot.borrow_mut().take()) else {
+        return Ok(());
+    };
+    let cleared = live.clear().map_err(|error| error.to_string());
+    let reopened = initialize_snapshot_recovery().map(|_| ());
+    cleared.and(reopened)
+}
+
+std::thread_local! {
+    /// Set once a session has started recovery. Only then does a missing live
+    /// slot get reopened: a headless or test run never opens the store.
+    static RECOVERY_STARTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Set when a startup failed after the live slot was dropped on purpose. The
+    /// slot then holds a draft this launch has not preserved, so no write may
+    /// reopen it for the rest of the session: a reopened slot would record over
+    /// that draft.
+    static LIVE_SLOT_WITHHELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Writes to the live slot. A slot that failed to reopen earlier is reopened
+/// here, so recovery resumes on the next write instead of silently storing nothing.
+fn record_live(label: &str, payload: Vec<u8>) -> Result<(), String> {
+    live_slot_ready()?;
+    record_snapshot_recovery(label, payload)
+}
+
+fn live_slot_ready() -> Result<(), String> {
+    ensure_live_slot_with(|| initialize_snapshot_recovery().map(|_| ()))
+}
+
+/// Run `open` when a started session has no live slot. A failed open is retried
+/// by the next call.
+pub(super) fn ensure_live_slot_with(
+    open: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    let started = RECOVERY_STARTED.with(std::cell::Cell::get);
+    let open_now = LOOM_SNAPSHOT_RECOVERY.with(|slot| slot.borrow().is_some());
+    if LIVE_SLOT_WITHHELD.with(std::cell::Cell::get) && !open_now {
+        return Err(
+            "recovery is off for this session: a stored draft could not be preserved. \
+             Restart Writer to resume recovery"
+                .into(),
+        );
+    }
+    if !started || open_now {
+        return Ok(());
+    }
+    open()
 }
 
 /// How long after an unrecorded keystroke before recovery serialization is
@@ -616,4 +751,76 @@ std::thread_local! {
 std::thread_local! {
     /// Drafts written on this thread, for tests of when writes happen.
     pub(super) static WRITES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("loom-recovery-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create test directory");
+        dir
+    }
+
+    #[test]
+    fn a_failed_reopen_is_retried_by_the_next_write() {
+        RECOVERY_STARTED.with(|started| started.set(true));
+        let mut attempts = 0;
+        let first = ensure_live_slot_with(|| {
+            attempts += 1;
+            Err("the live slot cannot be opened".into())
+        });
+        assert!(first.is_err(), "the failure is reported");
+        let second = ensure_live_slot_with(|| {
+            attempts += 1;
+            Ok(())
+        });
+        assert!(second.is_ok(), "the next write reopens the slot");
+        assert_eq!(attempts, 2, "the slot was reopened again, not skipped");
+        RECOVERY_STARTED.with(|started| started.set(false));
+    }
+
+    #[test]
+    fn a_refused_retirement_keeps_the_pending_write_armed() {
+        let dir = scratch("pending");
+        let protected = dir.join("secret.docx");
+        // The kept root is a file, so the retirement cannot inspect it.
+        let blocked = dir.join("kept");
+        std::fs::write(&blocked, b"not a directory").expect("blocking file");
+
+        DEFERRED.with(|deferred| {
+            deferred.note_edit();
+        });
+        assert!(DEFERRED.with(|deferred| deferred.is_stale()));
+        assert!(begin_retirement_in(&blocked, Some(&protected), None).is_err());
+        assert!(
+            DEFERRED.with(|deferred| deferred.is_stale()),
+            "a refused change must not drop the write it still owes"
+        );
+
+        let clean = dir.join("nothing-kept");
+        let retirement = begin_retirement_in(&clean, Some(&protected), None).expect("begin");
+        retirement.commit().expect("commit");
+        assert!(
+            !DEFERRED.with(|deferred| deferred.is_stale()),
+            "a committed change supersedes the pending write"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_withheld_live_slot_refuses_protection() {
+        let dir = scratch("withheld");
+        let root = dir.join("quarantine");
+        LIVE_SLOT_WITHHELD.with(|withheld| withheld.set(true));
+        let refused = begin_retirement_in(&root, None, None);
+        LIVE_SLOT_WITHHELD.with(|withheld| withheld.set(false));
+        assert!(
+            refused.is_err(),
+            "protection must not succeed over a stored draft that was not preserved"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

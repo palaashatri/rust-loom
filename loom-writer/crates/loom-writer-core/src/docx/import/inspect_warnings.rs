@@ -12,6 +12,7 @@ use super::{parse_rels, W_NS};
 pub(super) fn degradation_warnings(
     archive: &PackageArchive,
     document: Option<&roxmltree::Document<'_>>,
+    header_footer_parts: &[String],
     warnings: &mut Vec<String>,
 ) {
     // Constructs the importer now degrades instead of rejecting (issue
@@ -48,22 +49,64 @@ pub(super) fn degradation_warnings(
             warnings,
         );
     }
-    let formatted_comments = archive
-        .get("word/comments.xml")
-        .and_then(|bytes| std::str::from_utf8(bytes).ok())
+    // The comments importer reads the part the relationship selects, and it
+    // drops every run property, so any property inside a run's `rPr` is loss.
+    let comments_xml = super::super::comments_import::related_part_text(
+        archive,
+        super::super::comments_import::COMMENTS_REL,
+        "word/comments.xml",
+    )
+    .ok()
+    .flatten();
+    let formatted_comments = comments_xml
+        .as_deref()
         .and_then(|xml| roxmltree::Document::parse(xml).ok())
         .is_some_and(|part| {
             part.descendants().any(|node| {
                 matches!(
                     node.tag_name().name(),
-                    "b" | "i" | "u" | "strike" | "color" | "sz" | "rFonts" | "vertAlign"
-                )
+                    "b" | "i"
+                        | "u"
+                        | "strike"
+                        | "color"
+                        | "sz"
+                        | "rFonts"
+                        | "vertAlign"
+                        | "highlight"
+                ) || (node.is_element()
+                    && node.tag_name().namespace() == Some(W_NS)
+                    && !is_comment_marker_style(node)
+                    // `ancestors()` starts at the node itself, so skip it: the
+                    // property element `rPr` is not a property inside itself.
+                    && node
+                        .ancestors()
+                        .skip(1)
+                        .any(|ancestor| ancestor.has_tag_name((W_NS, "rPr"))))
             })
         });
     if formatted_comments {
         warn_once(
             "Comment formatting",
             "Comment formatting is not supported; comment text is imported as plain text.",
+            warnings,
+        );
+    }
+    let deleted_header_text = header_footer_parts.iter().any(|path| {
+        archive
+            .get(path)
+            .and_then(|bytes| std::str::from_utf8(bytes).ok())
+            .and_then(|xml| roxmltree::Document::parse(xml).ok())
+            .is_some_and(|part| {
+                part.descendants().any(|node| {
+                    node.has_tag_name((W_NS, "delText"))
+                        || node.has_tag_name((W_NS, "delInstrText"))
+                })
+            })
+    });
+    if deleted_header_text {
+        warn_once(
+            "header or footer deletions",
+            "Tracked deletions in headers and footers are removed from the imported header/footer text; the deleted words are not kept.",
             warnings,
         );
     }
@@ -183,4 +226,10 @@ pub(super) fn degradation_warnings(
             );
         }
     }
+}
+
+/// The run style Writer's export gives every comment's annotation marker. It
+/// is generated, not formatting the user applied to the comment text.
+fn is_comment_marker_style(node: roxmltree::Node<'_, '_>) -> bool {
+    node.has_tag_name((W_NS, "rStyle")) && node.attribute((W_NS, "val")) == Some("CommentReference")
 }
