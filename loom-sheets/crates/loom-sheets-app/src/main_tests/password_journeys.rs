@@ -296,6 +296,34 @@ fn a_cancelled_protected_open_does_not_hand_its_password_to_a_later_plain_workbo
 }
 
 #[test]
+fn a_reload_after_a_save_drops_the_typed_password_with_the_superseded_open() {
+    set_platform();
+    let app = SheetsApp::new().expect("create SheetsApp");
+    let state = cross_sheet_state();
+    state.mark_saved();
+    let _recovery = attach_test_worker(&app, &state, "password-reload");
+    password_prompt::wire(&app, &state);
+    let path = encrypted_xlsx("reload", "right one");
+
+    open_operations::open_workbook_at_path(&app, &state, path, None);
+    let dialog = app.global::<PasswordState>();
+    wait_until(&app, &state, || dialog.get_open());
+    dialog.invoke_submit("right one".into(), "".into());
+    // A Save finishes while the protected file is loading, so it is read again
+    // and the password is asked for again.
+    state
+        .open_operations
+        .borrow_mut()
+        .note_successful_native_write();
+    app.set_formula_edit_buffer(app.get_selection_formula());
+    wait_until(&app, &state, || dialog.get_open());
+    assert!(
+        !password_prompt::has_candidate(),
+        "the superseded open's password must not stay in memory"
+    );
+}
+
+#[test]
 fn a_successful_protected_open_is_recorded_in_recents_and_a_failed_one_is_not() {
     set_platform();
     let app = SheetsApp::new().expect("create SheetsApp");

@@ -812,6 +812,8 @@ pub(super) fn reload_candidate_after_save_if_needed(
         return false;
     }
 
+    // The reload asks for a protected file's password again.
+    crate::password_prompt::forget_candidate();
     let revision = state.worker_revision.get();
     let result = {
         let mut operations = state.open_operations.borrow_mut();

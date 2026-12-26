@@ -62,22 +62,18 @@ pub(crate) fn is_busy() -> bool {
     STATE.with_borrow(|state| state.prompt.is_some())
 }
 
-/// Whether `path` is an encrypted XLSX that needs a password to open.
-pub(crate) fn is_protected_file(path: &Path) -> bool {
-    let xlsx = path
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("xlsx") || ext.eq_ignore_ascii_case("xlsm"));
-    xlsx && std::fs::read(path).is_ok_and(|bytes| loom_package::protect::is_encrypted(&bytes))
-}
-
 /// The loader for an open from the picker or Recents. It runs on the open
 /// worker, so the encryption check never blocks the UI thread: an encrypted
 /// file comes back as `PASSWORD_REQUIRED` and the UI asks for its password.
 pub(crate) fn load_for_open(path: &Path) -> Result<LoadedWorkbook, String> {
-    if is_protected_file(path) {
+    let bytes = std::fs::read(path).map_err(|error| format!("read {}: {error}", path.display()))?;
+    let xlsx = path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("xlsx") || ext.eq_ignore_ascii_case("xlsm"));
+    if xlsx && loom_package::protect::is_encrypted(&bytes) {
         return Err(PASSWORD_REQUIRED.to_string());
     }
-    crate::workbook_io::load_workbook_with_report(path)
+    crate::workbook_io::load_workbook_bytes(path, &bytes)
 }
 
 /// Read a protected XLSX with `password`. A wrong password loads nothing.
@@ -151,6 +147,11 @@ pub(crate) fn forget_candidate() {
 }
 
 /// The password the workbook on screen is protected with, for the worker.
+#[cfg(test)]
+pub(crate) fn has_candidate() -> bool {
+    STATE.with_borrow(|state_| state_.candidate.is_some())
+}
+
 pub(crate) fn current_password() -> Option<String> {
     STATE.with_borrow(|state_| state_.current.clone())
 }
