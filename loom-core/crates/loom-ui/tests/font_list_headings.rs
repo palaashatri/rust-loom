@@ -228,6 +228,28 @@ fn type_ahead_and_search_edits_highlight_the_first_selectable_line_below_leading
     assert_eq!(window.get_highlighted_line(), 3);
 }
 
+#[test]
+fn type_ahead_highlights_in_the_list_the_host_filtered_during_search_changed() {
+    let window = rich_picker(vec![heading("A"), font(0, "Inter"), font(1, "Georgia")]);
+    window.set_type_ahead_enabled(true);
+    open_by_click(&window);
+    press(&window, Key::Escape);
+
+    // The host filters inside the callback and drops the font that was first.
+    let weak = window.as_weak();
+    window.on_searched(move |_| {
+        let lines = with_neighbours(vec![heading("A"), heading("B"), font(1, "Georgia")]);
+        weak.unwrap().set_lines(ModelRc::new(VecModel::from(lines)));
+    });
+    press_text(&window, "g");
+    assert_eq!(window.get_highlighted_index(), 1, "a font still listed");
+    assert_eq!(
+        window.get_highlighted_line(),
+        2,
+        "line in the filtered list"
+    );
+}
+
 fn press_text(window: &FontPickerProbeWindow, text: &str) {
     let text = SharedString::from(text);
     window

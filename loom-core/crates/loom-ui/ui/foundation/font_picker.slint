@@ -225,6 +225,10 @@ export component LoomFontPicker inherits Rectangle {
             return;
         }
         root.search-query = text;
+        root.open-popup();
+        root.search-focus-tick += 1;
+        root.search-changed(text);
+        // After search-changed, which may have replaced the model with a filtered one.
         if (root.rich-lines) {
             if (root.lines.length == 0) {
                 root.highlighted-index = -1;
@@ -239,9 +243,6 @@ export component LoomFontPicker inherits Rectangle {
             root.highlighted-index = 0;
             root.highlighted-line = -1;
         }
-        root.open-popup();
-        root.search-focus-tick += 1;
-        root.search-changed(text);
         root.type-ahead(text);
     }
 
