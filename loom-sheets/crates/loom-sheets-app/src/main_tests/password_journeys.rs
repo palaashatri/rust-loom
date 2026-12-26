@@ -379,12 +379,10 @@ fn tab_reaches_remove_password_in_both_directions() {
     use slint::platform::{Key, WindowEvent};
     set_platform();
     let app = SheetsApp::new().expect("create SheetsApp");
+    let state = cross_sheet_state();
+    let _recovery = attach_test_worker(&app, &state, "password-tab");
+    password_prompt::wire(&app, &state);
     let dialog = app.global::<PasswordState>();
-    let removed = Rc::new(std::cell::Cell::new(0));
-    dialog.on_remove({
-        let removed = Rc::clone(&removed);
-        move || removed.set(removed.get() + 1)
-    });
     app.show().expect("show window");
     let press = |key: Key| {
         slint::platform::update_timers_and_animations();
@@ -393,21 +391,32 @@ fn tab_reaches_remove_password_in_both_directions() {
         app.window()
             .dispatch_event(WindowEvent::KeyReleased { text: key.into() });
     };
+    let protect = || {
+        dialog.invoke_begin_set();
+        dialog.invoke_submit("pass one".into(), "pass one".into());
+        assert!(password_prompt::is_protected_now());
+        slint::platform::update_timers_and_animations();
+        dialog.invoke_begin_set();
+    };
 
     // password -> repeat -> Remove Password
-    dialog.set_setting(true);
-    dialog.set_protected(true);
-    dialog.set_open(true);
+    protect();
     press(Key::Tab);
     press(Key::Tab);
     press(Key::Return);
-    assert_eq!(removed.get(), 1, "Tab did not reach Remove Password");
+    assert!(
+        !password_prompt::is_protected_now(),
+        "Tab did not reach Remove Password"
+    );
 
-    // Backwards, the whole cycle from there: repeat, password, Set Password,
-    // Cancel, and back to Remove Password.
-    for _ in 0..5 {
+    // password -> Set Password -> Cancel -> Remove Password
+    protect();
+    for _ in 0..3 {
         press(Key::Backtab);
     }
     press(Key::Return);
-    assert_eq!(removed.get(), 2, "Shift+Tab did not reach Remove Password");
+    assert!(
+        !password_prompt::is_protected_now(),
+        "Shift+Tab did not reach Remove Password"
+    );
 }
