@@ -490,16 +490,30 @@ struct Playing {
     started: Option<Instant>,
     /// Replaying a recording: when to move on.
     advance_at: Option<Duration>,
-    /// Videos the decoder limit refused, started by a later tick.
-    waiting: Vec<Waiting>,
+    /// What the slide starts together, while a video waits for a decoder.
+    held: Option<Held>,
 }
 
-/// A video whose start waits until the stopping decoders have ended.
-struct Waiting {
+/// The media of a slide that starts together, once each of its videos has a decoder.
+struct Held {
+    since: Instant,
+    /// The deck the slide belongs to. Media of a deck that was replaced never starts.
+    generation: u64,
+    videos: Vec<HeldVideo>,
+    /// Every clip sound of the slide, in order.
+    sounds: Vec<PathBuf>,
+    narration: Option<PathBuf>,
+    advance_at: Option<Duration>,
+}
+
+struct HeldVideo {
     element: usize,
     file: PathBuf,
     size: (u32, u32),
 }
+
+/// How long a slide waits for its videos' decoders before it starts without them.
+const HOLD_LIMIT: Duration = Duration::from_secs(2);
 
 /// The size a slide's video is decoded at.
 fn video_size(element: &SlideElement) -> (u32, u32) {
@@ -547,7 +561,6 @@ fn start_slide(show: &mut Show, document: &PresentationDocument) -> Result<(), S
     reap();
     show.playing = Playing {
         slide: slide.id.clone(),
-        started: Some(Instant::now()),
         ..Default::default()
     };
     let mut outcome = Ok(());
@@ -559,66 +572,96 @@ fn start_slide(show: &mut Show, document: &PresentationDocument) -> Result<(), S
             Err(error) => outcome = Err(error),
         }
     }
+    let mut held = Held {
+        since: Instant::now(),
+        generation: crate::deck_generation::current(),
+        videos: Vec::new(),
+        sounds: Vec::new(),
+        narration: None,
+        advance_at: None,
+    };
     for (index, element) in slide.elements.iter().enumerate() {
         let Some(media) = document.media_for(element) else {
             continue;
         };
-        let played = file_in(&show.dir, media).and_then(|file| {
-            if media.is_video() {
-                if decoders_stopping_at_limit() {
-                    // Starts on a later tick with its sound, once a decoder has ended.
-                    show.playing.waiting.push(Waiting {
+        match file_in(&show.dir, media) {
+            Ok(file) => {
+                if media.is_video() {
+                    held.videos.push(HeldVideo {
                         element: index,
-                        file,
+                        file: file.clone(),
                         size: video_size(element),
                     });
-                    return Ok(None);
                 }
-                show.playing
-                    .videos
-                    .push(decode(index, file.clone(), video_size(element)));
+                held.sounds.push(file);
             }
-            Sound::play(&show.player, &file, false).map(Some)
-        });
-        match played {
-            Ok(Some(sound)) => show.playing.sounds.push(sound),
-            Ok(None) => {}
             Err(error) => outcome = outcome.and(Err(error)),
         }
     }
     let narration = document.narrations.get(&slide.id);
     if let Some(narration) = narration.filter(|_| show.microphone.is_none()) {
         if let Some(media) = document.media.get(&narration.media) {
-            show.playing.advance_at = Some(Duration::from_millis(u64::from(narration.ms)));
-            match file_in(&show.dir, media).and_then(|file| Sound::play(&show.player, &file, false))
-            {
-                Ok(sound) => show.playing.sounds.push(sound),
+            held.advance_at = Some(Duration::from_millis(u64::from(narration.ms)));
+            match file_in(&show.dir, media) {
+                Ok(file) => held.narration = Some(file),
                 Err(error) => outcome = outcome.and(Err(error)),
             }
         }
     }
-    outcome
+    show.playing.held = Some(held);
+    let released = start_held(show);
+    outcome.and(released)
 }
 
-/// Starts the videos the decoder limit refused, one at a time, while the limit
-/// holds. Only the videos start: a recording in progress is left alone.
-fn retry_waiting(show: &mut Show) {
-    if show.playing.waiting.is_empty() {
-        return;
+/// Starts the held media of the slide on screen, and its clock, once every video of
+/// the slide has a decoder. Narration, clip sound and the advance clock wait with the
+/// videos, so the slide plays as one. A video still refused after `HOLD_LIMIT` is
+/// left out and the rest start. Media of a replaced deck is dropped: the clock runs
+/// over an empty slide, so the show still moves on.
+fn start_held(show: &mut Show) -> Result<(), String> {
+    let Some(held) = show.playing.held.as_ref() else {
+        return Ok(());
+    };
+    if !held.videos.is_empty() {
+        // Decoders that have ended free their places before the limit is checked.
+        reap();
     }
-    reap();
-    while !show.playing.waiting.is_empty() && !decoders_stopping_at_limit() {
-        let waiting = show.playing.waiting.remove(0);
-        show.playing
-            .videos
-            .push(decode(waiting.element, waiting.file.clone(), waiting.size));
-        match Sound::play(&show.player, &waiting.file, false) {
+    let Some(held) = show.playing.held.as_ref() else {
+        return Ok(());
+    };
+    let usable = crate::deck_generation::is_current(held.generation);
+    let blocked = usable && !held.videos.is_empty() && decoders_stopping_at_limit();
+    if blocked && held.since.elapsed() < HOLD_LIMIT {
+        return Ok(());
+    }
+    let Some(held) = show.playing.held.take() else {
+        return Ok(());
+    };
+    show.playing.started = Some(Instant::now());
+    show.playing.advance_at = held.advance_at;
+    if !usable {
+        return Ok(());
+    }
+    let mut first_error = None;
+    if blocked {
+        first_error =
+            Some("earlier clips were still stopping, so a video did not start".to_string());
+    } else {
+        for video in held.videos {
+            show.playing
+                .videos
+                .push(decode(video.element, video.file, video.size));
+        }
+    }
+    for file in held.sounds.iter().chain(held.narration.iter()) {
+        match Sound::play(&show.player, file, false) {
             Ok(sound) => show.playing.sounds.push(sound),
             Err(error) => {
-                show.failure.get_or_insert(error);
+                first_error.get_or_insert(error);
             }
         }
     }
+    first_error.map_or(Ok(()), Err)
 }
 
 /// Ends the take in progress, if any, and stores it in the deck.
@@ -777,7 +820,10 @@ fn tick(app: &PresentApp, state: &GuiState) {
                 return Some(error);
             }
         }
-        retry_waiting(show);
+        if let Err(error) = start_held(show) {
+            show.failure.get_or_insert_with(|| error.clone());
+            return Some(error);
+        }
         let elapsed = show.playing.started.map_or(Duration::ZERO, |t| t.elapsed());
         if let Some(at) = show.playing.advance_at.filter(|at| elapsed >= *at) {
             advance = true;
@@ -1108,6 +1154,10 @@ mod tests {
             show.playing.videos.is_empty(),
             "a video started while the decoder limit held"
         );
+        assert!(
+            show.playing.started.is_none(),
+            "the slide clock started before its refused video"
+        );
 
         // Ending the stopped decoders frees the limit; a later tick starts the video.
         LINGERING.with(|lingering| {
@@ -1117,7 +1167,9 @@ mod tests {
         });
         let deadline = Instant::now() + Duration::from_secs(5);
         while show.playing.videos.is_empty() && Instant::now() < deadline {
-            retry_waiting(&mut show);
+            // The clip's sound fails here (no player is installed in the test); the
+            // video's admission is what this test checks.
+            let _ = start_held(&mut show);
             std::thread::sleep(Duration::from_millis(10));
         }
         assert_eq!(
@@ -1125,6 +1177,97 @@ mod tests {
             1,
             "the refused video never started after the decoders ended"
         );
+    }
+
+    /// Fills the decoder limit with decoders that stay blocked until released.
+    fn block_decoder_limit() {
+        for _ in 0..MAX_LINGERING_DECODERS {
+            let (release, blocked) = std::sync::mpsc::channel::<()>();
+            let thread = std::thread::spawn(move || {
+                let _ = blocked.recv();
+            });
+            let worker = Worker {
+                thread,
+                kill: Box::new(move || {
+                    let _ = release.send(());
+                }),
+            };
+            LINGERING.with(|lingering| lingering.borrow_mut().workers.push(worker));
+        }
+    }
+
+    fn release_decoder_limit() {
+        LINGERING.with(|lingering| {
+            for worker in &lingering.borrow().workers {
+                (worker.kill)();
+            }
+        });
+    }
+
+    /// A show whose slide has one video, played with `player`.
+    fn show_with_video(
+        name: &str,
+        player: PathBuf,
+    ) -> (Show, loom_present_core::PresentationSession) {
+        let mut session =
+            loom_present_core::PresentationSession::new(PresentationDocument::new("d", "D"));
+        let mut png = Vec::new();
+        image::RgbaImage::new(2, 2)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let clip = MediaAsset::from_bytes(name, vec![9; 16]).unwrap();
+        let poster = ImageAsset::from_bytes("poster.png", png).unwrap();
+        session.insert_media(clip, poster).unwrap();
+        let show = Show {
+            dir: TempDir::new("held-video").unwrap(),
+            playing: Playing::default(),
+            soundtrack: None,
+            microphone: None,
+            recorder: None,
+            takes: 0,
+            saved: 0,
+            failure: None,
+            player,
+        };
+        (show, session)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_video_queued_for_a_replaced_deck_does_not_start() {
+        block_decoder_limit();
+        let (mut show, session) = show_with_video("replaced.mp4", PathBuf::new());
+        start_slide(&mut show, &session.document).expect("the slide starts");
+        // Another deck replaces this one, with the same slide on screen.
+        crate::deck_generation::advance();
+        release_decoder_limit();
+        for _ in 0..50 {
+            let _ = start_held(&mut show);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            show.playing.videos.is_empty(),
+            "a video queued for the replaced deck started over the new deck"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_deferred_playback_failure_is_returned_to_the_caller() {
+        block_decoder_limit();
+        // The player is missing, so the clip's sound cannot start.
+        let (mut show, session) =
+            show_with_video("deferred-failure.mp4", PathBuf::from("no-such-ffplay"));
+        start_slide(&mut show, &session.document).expect("the video waits; nothing fails yet");
+        release_decoder_limit();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut result = Ok(());
+        while show.playing.videos.is_empty() && result.is_ok() && Instant::now() < deadline {
+            result = start_held(&mut show);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let error = result.expect_err("a deferred sound failure was not reported");
+        assert!(error.contains("ffplay"), "{error}");
     }
 
     #[test]

@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 use loom_present_core::{
     load_presentation_session_with_media, save_presentation_session,
-    save_presentation_session_without_media, PresentationSession,
+    save_presentation_session_without_media, MediaAsset, PresentationSession,
 };
 
 const HEADER: &[u8] = b"loom-present draft 1\n";
@@ -152,7 +152,14 @@ pub(crate) fn preserve_media_beside(
             let bytes = std::fs::read(&source)
                 .map_err(|error| format!("could not read '{}': {error}", source.display()))?;
             let target = folder.join(name);
-            if std::fs::read(&target).is_ok_and(|kept| kept == bytes) {
+            // A copy that is not the clip gives way to one that is, but never the reverse.
+            let id = name.to_string_lossy();
+            let write = match std::fs::read(&target) {
+                Err(_) => true,
+                Ok(kept) if kept == bytes => false,
+                Ok(kept) => clip_matches(&id, &bytes) && !clip_matches(&id, &kept),
+            };
+            if !write {
                 continue;
             }
             loom_storage::atomic_write(&target, &bytes)
@@ -250,6 +257,11 @@ fn wrap_under(header: &[u8], source: Option<&Path>, package: &[u8]) -> Vec<u8> {
     bytes
 }
 
+/// Whether `bytes` are the clip named `id`. A clip id is derived from its bytes.
+fn clip_matches(id: &str, bytes: &[u8]) -> bool {
+    MediaAsset::from_bytes(id, bytes.to_vec()).is_ok_and(|asset| asset.id == id)
+}
+
 /// Splits a recovery entry. Anything without a header is an older plain package.
 pub(crate) fn split_entry(bytes: &[u8]) -> Result<Draft, String> {
     let rest = bytes
@@ -288,13 +300,21 @@ pub(crate) fn read(bytes: &[u8]) -> Result<(Draft, PresentationSession), String>
     read_from(&media_sources()?, bytes)
 }
 
-/// `read`, with the clips looked up in `sources` in order.
+/// `read`, with the clips looked up in `sources` in order. A copy whose bytes are
+/// the clip wins over a readable copy that is not, wherever it is.
 fn read_from(sources: &[PathBuf], bytes: &[u8]) -> Result<(Draft, PresentationSession), String> {
     let mut draft = split_entry(bytes)?;
     let session = load_presentation_session_with_media(&draft.package, &|id| {
-        sources
-            .iter()
-            .find_map(|dir| std::fs::read(dir.join(id)).ok())
+        let mut first = None;
+        for dir in sources {
+            if let Ok(copy) = std::fs::read(dir.join(id)) {
+                if clip_matches(id, &copy) {
+                    return Some(copy);
+                }
+                first.get_or_insert(copy);
+            }
+        }
+        first
     })?;
     if !session.document.used_media().is_empty() {
         draft.package = save_presentation_session(&session)?;
@@ -383,6 +403,27 @@ mod tests {
 
         let (_, restored) = read(&entry).expect("a draft whose clips sit in the old folder reads");
         assert!(restored.document.media.contains_key(&clip.id));
+    }
+
+    #[test]
+    fn an_invalid_sibling_copy_does_not_hide_an_intact_legacy_copy() {
+        let _state_directory = crate::test_environment::StateDirectoryScratch::new();
+        let store = loom_production::snapshot::application_state_directory("org.loom.present")
+            .expect("recovery directory");
+        let legacy = store.join("media");
+        let sibling = media_directory_beside(&store);
+        let mut session = sample_session();
+        let clip = loom_present_core::MediaAsset::from_bytes("a.mp3", vec![7; 64]).unwrap();
+        session.set_soundtrack(Some(clip.clone()));
+        std::fs::create_dir_all(&legacy).unwrap();
+        std::fs::create_dir_all(&sibling).unwrap();
+        std::fs::write(legacy.join(&clip.id), &*clip.bytes).unwrap();
+        // A readable copy under the same id whose bytes are not the clip.
+        std::fs::write(sibling.join(&clip.id), b"damaged").unwrap();
+        let entry = payload_in(&legacy, &session, None).unwrap();
+
+        let (_, restored) = read(&entry).expect("the intact legacy copy restores the draft");
+        assert_eq!(*restored.document.media[&clip.id].bytes, *clip.bytes);
     }
 
     #[test]
