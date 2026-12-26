@@ -81,6 +81,7 @@ pub(super) fn apply(shared: &Shared, change: ProtectionChange, startup_error: &O
         let mut phase = phase.lock().unwrap_or_else(PoisonError::into_inner);
         if *phase == Phase::Abandoned {
             drop(phase);
+            resync_queued_flag(shared);
             if let Some(reply) = reply {
                 let _ = reply.send(Err(ABANDONED.to_string()));
             }
@@ -98,10 +99,30 @@ pub(super) fn apply(shared: &Shared, change: ProtectionChange, startup_error: &O
         if let Ok(mut slot) = shared.protection.lock() {
             *slot = password;
         }
+    } else {
+        resync_queued_flag(shared);
     }
     if let Some(reply) = reply {
         let _ = reply.send(discarded);
     }
+}
+
+/// After a change that was not applied, hold edits back only if the newest
+/// change still queued, or else the protection in force, calls for it.
+fn resync_queued_flag(shared: &Shared) {
+    let Ok(mailbox) = shared.mailbox.lock() else {
+        return;
+    };
+    let queued = mailbox
+        .queue
+        .iter()
+        .rev()
+        .find_map(|message| match message {
+            WorkerMessage::Protection(change) => Some(change.password.is_some()),
+            _ => None,
+        });
+    let protected = queued.unwrap_or_else(|| password(shared).is_some());
+    shared.protection_queued.store(protected, Ordering::SeqCst);
 }
 
 /// Queue a protection change behind the entries already accepted, under the

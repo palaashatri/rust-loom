@@ -148,9 +148,9 @@ pub(super) struct Shared {
     /// The password of a protected workbook: recovery is off while it is set.
     /// Only the worker changes it, when it reaches the matching mailbox entry.
     pub(super) protection: Mutex<Option<String>>,
-    /// Set when a protection change is queued and cleared by none: while it is
-    /// set, edits are not journaled at submit, so no plaintext can reach the
-    /// recovery journal ahead of the worker's discard.
+    /// Whether the newest queued or applied protection change sets a password.
+    /// While set, edits are not journaled at submit, so no plaintext can reach
+    /// the recovery journal ahead of the worker's discard.
     pub(super) protection_queued: AtomicBool,
     /// Sheet count of the worker's last applied model, for submit validation.
     pub(super) sheet_count: AtomicUsize,

@@ -480,4 +480,11 @@ fn an_abandoned_protection_change_leaves_the_recovery_draft_alone() {
         recovery_holds(&scratch, "typed after the abandoned change"),
         "the abandoned protection change was applied anyway"
     );
+    assert!(
+        !worker
+            .shared
+            .protection_queued
+            .load(std::sync::atomic::Ordering::SeqCst),
+        "edits are still held back for a protection change that will never apply"
+    );
 }
