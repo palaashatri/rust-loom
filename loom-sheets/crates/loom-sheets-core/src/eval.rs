@@ -97,7 +97,7 @@ fn statically_live_args<'a>(name: &str, args: &'a [Expr]) -> Option<Vec<&'a Expr
         "IFERROR" | "IFNA" if args.len() == 2 && is_literal(&args[0]) => Some(vec![&args[0]]),
         "IFS" if args.len() % 2 == 0 => {
             let mut live = Vec::new();
-            for pair in args.chunks_exact(2) {
+            for pair in args.as_chunks::<2>().0 {
                 match workbook::indirect_rewrite::literal_bool(&pair[0]) {
                     // A false condition never runs its value.
                     Some(false) => {}
