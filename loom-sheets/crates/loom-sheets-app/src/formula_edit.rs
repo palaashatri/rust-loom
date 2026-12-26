@@ -12,22 +12,17 @@ pub(crate) fn commit_formula_edit(
     selected: CellRef,
     draft: &str,
 ) -> bool {
-    // Typed percentages/currency/dates/times keep the format the user typed,
-    // but only onto a General cell. Currency symbols follow one rule: the
-    // first typed format sticks. A later symbol on a cell that already has
-    // a format (typed earlier or set in the menu) does not change it.
+    // Typed percentages, currency, dates and times set the cell's format.
+    // See `style_for_typed_format` for when a typed format replaces one the
+    // cell already has. The value and the format are one undo step.
     let parsed = loom_sheets_core::input_parse::parse_user_input(draft);
+    let current_style = sheet.cell_style(selected);
     let desired_style = parsed.number_format.and_then(|format| {
-        let current = sheet.cell_style(selected);
-        if current.number_format != loom_sheets_core::NumberFormat::General {
-            return None;
-        }
-        let mut style = current.clone();
-        style.number_format = format;
-        if let Some(decimals) = parsed.decimal_places {
-            style.decimal_places = Some(decimals);
-        }
-        (style != current).then_some(style)
+        loom_sheets_core::input_parse::style_for_typed_format(
+            &current_style,
+            format,
+            parsed.decimal_places,
+        )
     });
 
     let edit = RangeEdit::replace_user_input(sheet, selected, draft);
@@ -41,20 +36,21 @@ pub(crate) fn commit_formula_edit(
                 undo_stack,
                 redo_stack,
                 SheetTransaction::Style {
-                    before: vec![(selected, sheet.cell_style(selected))],
+                    before: vec![(selected, current_style)],
                     after: vec![(selected, new_style)],
                 },
             ),
             None => false,
         };
     }
-    let committed =
-        commit_transaction(sheet, undo_stack, redo_stack, SheetTransaction::Range(edit));
-    if committed {
-        // Styles are not part of the Range undo delta — see core docs.
-        if let Some(style) = desired_style {
-            sheet.set_cell_style(selected, style);
-        }
-    }
-    committed
+    let tx = match desired_style {
+        Some(after) => SheetTransaction::ValueAndStyle {
+            edit,
+            cell: selected,
+            before: current_style,
+            after,
+        },
+        None => SheetTransaction::Range(edit),
+    };
+    commit_transaction(sheet, undo_stack, redo_stack, tx)
 }

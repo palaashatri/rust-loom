@@ -1590,13 +1590,11 @@ impl Sheet {
             self.set_raw(r, parsed.raw);
         }
         if let Some(fmt) = parsed.number_format {
-            let mut st = self.cell_style(r);
-            if st.number_format == NumberFormat::General {
-                st.number_format = fmt;
-                if let Some(dec) = parsed.decimal_places {
-                    st.decimal_places = Some(dec);
-                }
-                self.set_cell_style(r, st);
+            let current = self.cell_style(r);
+            if let Some(style) =
+                input_parse::style_for_typed_format(&current, fmt, parsed.decimal_places)
+            {
+                self.set_cell_style(r, style);
             }
         }
     }
