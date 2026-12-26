@@ -53,6 +53,21 @@ fn toggle_loop_command_flips_the_loop_state() {
 }
 
 #[test]
+fn toggle_loop_chosen_in_the_overflow_palette_flips_the_loop_state() {
+    // Narrow windows hide the toolbar button; overflow opens this palette.
+    let (app, _state) = test_app_and_state(ScriptedFileDialogs::default());
+    wire_palette(&app);
+    let before = app.get_is_looping();
+    app.invoke_open_palette();
+    app.set_palette_query("Toggle Loop".into());
+    app.invoke_palette_query_changed("Toggle Loop".into());
+    assert_eq!(app.get_palette_commands().row_count(), 1);
+    app.invoke_palette_invoked(0);
+    assert_eq!(app.get_is_looping(), !before);
+    assert!(!app.get_palette_open());
+}
+
+#[test]
 fn new_song_creates_untitled_clean_state() {
     let scripted = ScriptedFileDialogs::default();
     let (app, state) = test_app_and_state(scripted);
