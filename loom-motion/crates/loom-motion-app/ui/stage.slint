@@ -19,6 +19,7 @@ export component MotionStage inherits Rectangle {
     in property <bool> show-guides: true;
     in property <bool> show-safe-area: true;
     in property <bool> compact-layout: false;
+    in property <bool> inspector-visible: true;
     in property <bool> is-playing: false;
     // Percent of the fit-to-stage size.
     in property <float> zoom: 100.0;
@@ -205,7 +206,9 @@ export component MotionStage inherits Rectangle {
                 padding-left: Theme.tokens.space.md;
                 padding-right: Theme.tokens.space.md;
                 Text {
-                    text: "Selection is off stage. Set X or Y in the Inspector to bring it back.";
+                    text: root.inspector-visible
+                        ? "Selection is off stage. Set X or Y in the Inspector to bring it back."
+                        : "Selection is off stage. Open the Inspector and set X or Y.";
                     font-size: Theme.tokens.typography.caption;
                     color: Theme.palette().ink-secondary;
                     vertical-alignment: center;
