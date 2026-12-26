@@ -12,10 +12,11 @@ use std::time::{Duration, Instant};
 
 use loom_desktop::{FileFilter, OpenFileRequest};
 use loom_media_runtime::{command, MediaCapabilities, PreviewConfiguration, PreviewSession};
-use loom_present_core::{ImageAsset, MediaAsset, PresentationDocument};
+use loom_present_core::{ImageAsset, MediaAsset, PresentationDocument, SlideElement};
 use slint::{Model, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode};
 
-use crate::movie_export::{ffmpeg_path, TempDir};
+use crate::deck_generation;
+use crate::movie_export::{ffmpeg_path, TempDir, PROTOCOL_WHITELIST};
 use crate::{refresh, set_failure_status, set_status, GuiState, PresentApp};
 
 const FPS: u32 = 25;
@@ -80,6 +81,7 @@ impl Sound {
             command.args(["-loop", "0"]);
         }
         command
+            .args(["-protocol_whitelist", PROTOCOL_WHITELIST])
             .arg(file)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -116,7 +118,8 @@ fn poster(source: &Path, video: bool) -> Result<Vec<u8>, String> {
     };
     let mut render = command(ffmpeg_path());
     render
-        .args(["-hide_banner", "-nostdin", "-y", "-loglevel", "error", "-i"])
+        .args(["-hide_banner", "-nostdin", "-y", "-loglevel", "error"])
+        .args(["-protocol_whitelist", PROTOCOL_WHITELIST, "-i"])
         .arg(source)
         .args(["-filter_complex", filter, "-frames:v", "1"])
         .arg(&output);
@@ -199,6 +202,7 @@ fn add_in_background(
         return set_status(app, "Still reading the previous file");
     }
     let target = on_screen(&state.session.borrow().document);
+    let generation = deck_generation::current();
     let (send, loaded) = std::sync::mpsc::channel();
     let mut worker = Some(std::thread::spawn(move || {
         let _ = send.send(load(&path, video));
@@ -219,7 +223,7 @@ fn add_in_background(
                 let _ = worker.join();
             }
             if let Some(app) = weak.upgrade() {
-                add_loaded(&app, &state, &target, soundtrack, result);
+                add_loaded(&app, &state, (generation, &target), soundtrack, result);
             }
         });
     });
@@ -234,16 +238,22 @@ fn on_screen(document: &PresentationDocument) -> (String, String) {
 fn add_loaded(
     app: &PresentApp,
     state: &GuiState,
-    target: &(String, String),
+    (generation, target): (u64, &(String, String)),
     soundtrack: bool,
     loaded: Result<(MediaAsset, ImageAsset), String>,
 ) {
     let inserted = loaded.and_then(|(media, image)| {
         let name = media.name.clone();
         let mut session = state.session.borrow_mut();
-        let (deck, slide) = on_screen(&session.document);
-        if deck != target.0 || (!soundtrack && slide != target.1) {
-            return Err(format!("the slide changed while '{name}' was being read"));
+        if let Some(error) = deck_generation::insertion_target_error(
+            generation,
+            deck_generation::current(),
+            target,
+            &session.document,
+            soundtrack,
+            &name,
+        ) {
+            return Err(error);
         }
         if soundtrack {
             session.set_soundtrack(Some(media));
@@ -296,6 +306,8 @@ struct Recorder {
     file: PathBuf,
     slide: String,
     started: Instant,
+    /// The deck generation when the take began; a take never joins another deck.
+    generation: u64,
 }
 
 impl Recorder {
@@ -315,6 +327,7 @@ impl Recorder {
             file,
             slide,
             started: Instant::now(),
+            generation: deck_generation::current(),
         })
     }
 
@@ -349,58 +362,120 @@ impl Drop for Recorder {
 struct Video {
     element: usize,
     frames: Option<Receiver<Vec<u8>>>,
-    thread: Option<std::thread::JoinHandle<()>>,
+    worker: Option<Worker>,
     size: (u32, u32),
     taken: u64,
 }
 
-// Waits for the decoder to stop its FFmpeg, which releases the clip file.
+/// A decoder thread, and what stops its FFmpeg process so the thread can end.
+struct Worker {
+    thread: std::thread::JoinHandle<()>,
+    kill: Box<dyn Fn() + Send>,
+}
+
+/// Stopped decoders that have not ended yet, and the folders they read from. A
+/// folder is removed only after no stopped decoder is left.
+#[derive(Default)]
+struct Lingering {
+    workers: Vec<Worker>,
+    folders: Vec<TempDir>,
+}
+
+/// How many stopped decoders may still be running before another clip is refused.
+const MAX_LINGERING_DECODERS: usize = 4;
+/// How often stopped decoders are checked for having ended.
+const REAP_INTERVAL: Duration = Duration::from_millis(50);
+
+// Stopping never waits on a decoder. It is killed, which ends a blocked read, and
+// the reaper joins its thread once that thread has ended.
 impl Drop for Video {
     fn drop(&mut self) {
         self.frames = None;
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
+        if let Some(worker) = self.worker.take() {
+            (worker.kill)();
+            LINGERING.with(|lingering| lingering.borrow_mut().workers.push(worker));
+            REAPER.with(|timer| timer.start(TimerMode::Repeated, REAP_INTERVAL, reap));
         }
     }
 }
 
-/// Decodes on its own thread, so a slow source never stalls the show. The
-/// thread ends when the receiver is dropped.
-fn decode(element: usize, source: PathBuf, size: (u32, u32)) -> Video {
-    let (send, frames) = std::sync::mpsc::sync_channel(2);
-    let thread = std::thread::spawn(move || {
-        // Only the program is used to decode; `probe` would also need a full path.
-        let capabilities = MediaCapabilities {
-            ffmpeg: ffmpeg_path(),
-            version: String::new(),
-            hardware_accelerators: Default::default(),
-            filters: Default::default(),
-            encoders: Default::default(),
-        };
-        let configuration = PreviewConfiguration {
-            source,
-            width: size.0,
-            height: size.1,
-            frames_per_second: f64::from(FPS),
-            sample_rate: 48_000,
-            channels: 2,
-            start_seconds: 0.0,
-            video_queue_frames: 1,
-            audio_queue_frames: 1,
-        };
-        let Ok(mut session) = PreviewSession::start(capabilities, configuration) else {
-            return;
-        };
-        while let Ok(frame) = session.decode_video_frame() {
-            if send.send(frame.rgba).is_err() {
-                break;
-            }
+/// Joins the stopped decoders that have ended, and drops their folders once none
+/// is left. Stops its own timer when nothing is left to check.
+fn reap() {
+    let idle = LINGERING.with(|lingering| {
+        let mut lingering = lingering.borrow_mut();
+        let (ended, running): (Vec<Worker>, Vec<Worker>) = std::mem::take(&mut lingering.workers)
+            .into_iter()
+            .partition(|worker| worker.thread.is_finished());
+        lingering.workers = running;
+        for worker in ended {
+            let _ = worker.thread.join();
         }
+        if lingering.workers.is_empty() {
+            lingering.folders.clear();
+        }
+        lingering.workers.is_empty()
     });
+    if idle {
+        REAPER.with(Timer::stop);
+    }
+}
+
+/// Whether so many stopped decoders are still running that another must wait.
+fn decoders_stopping_at_limit() -> bool {
+    LINGERING.with(|lingering| lingering.borrow().workers.len() >= MAX_LINGERING_DECODERS)
+}
+
+/// Decodes on its own thread, so a slow source never stalls the show. The
+/// thread ends when the receiver is dropped or the decoder is stopped.
+fn decode(element: usize, source: PathBuf, size: (u32, u32)) -> Video {
+    decode_with(ffmpeg_path(), element, source, size)
+}
+
+/// `decode`, with the FFmpeg program given.
+fn decode_with(ffmpeg: PathBuf, element: usize, source: PathBuf, size: (u32, u32)) -> Video {
+    let (send, frames) = std::sync::mpsc::sync_channel(2);
+    // Only the program is used to decode; `probe` would also need a full path.
+    let capabilities = MediaCapabilities {
+        ffmpeg,
+        version: String::new(),
+        hardware_accelerators: Default::default(),
+        filters: Default::default(),
+        encoders: Default::default(),
+    };
+    let configuration = PreviewConfiguration {
+        source,
+        width: size.0,
+        height: size.1,
+        frames_per_second: f64::from(FPS),
+        sample_rate: 48_000,
+        channels: 2,
+        start_seconds: 0.0,
+        video_queue_frames: 1,
+        audio_queue_frames: 1,
+    };
+    // Started here rather than on the thread, so the show holds the handle that
+    // stops the decoder.
+    let worker = PreviewSession::start(capabilities, configuration)
+        .ok()
+        .map(|mut session| {
+            let kill = session.kill_handle();
+            let thread = std::thread::spawn(move || {
+                while let Ok(frame) = session.decode_video_frame() {
+                    if send.send(frame.rgba).is_err() {
+                        break;
+                    }
+                }
+            });
+            Worker {
+                thread,
+                kill: Box::new(move || kill.kill()),
+            }
+        });
     Video {
         element,
         frames: Some(frames),
-        thread: Some(thread),
+        worker,
         size,
         taken: 0,
     }
@@ -415,6 +490,37 @@ struct Playing {
     started: Option<Instant>,
     /// Replaying a recording: when to move on.
     advance_at: Option<Duration>,
+    /// What the slide starts together, while a video waits for a decoder.
+    held: Option<Held>,
+}
+
+/// The media of a slide that starts together, once each of its videos has a decoder.
+struct Held {
+    since: Instant,
+    /// The deck the slide belongs to. Media of a deck that was replaced never starts.
+    generation: u64,
+    videos: Vec<HeldVideo>,
+    /// Every clip sound of the slide, in order.
+    sounds: Vec<PathBuf>,
+    narration: Option<PathBuf>,
+    advance_at: Option<Duration>,
+}
+
+struct HeldVideo {
+    element: usize,
+    file: PathBuf,
+    size: (u32, u32),
+}
+
+/// How long a slide waits for its videos' decoders before it starts without them.
+const HOLD_LIMIT: Duration = Duration::from_secs(2);
+
+/// The size a slide's video is decoded at.
+fn video_size(element: &SlideElement) -> (u32, u32) {
+    let width = (element.width.clamp(64.0, 640.0) as u32) & !1;
+    let height =
+        ((width as f32 * element.height / element.width.max(1.0)) as u32).clamp(2, 720) & !1;
+    (width, height)
 }
 
 struct Show {
@@ -438,17 +544,23 @@ thread_local! {
     static RECORD_NEXT: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
     static TIMER: Timer = Timer::default();
     static LOAD: Timer = Timer::default();
+    static REAPER: Timer = Timer::default();
+    static LINGERING: RefCell<Lingering> = RefCell::new(Lingering::default());
 }
 
 /// Plays the slide on screen and, when recording, starts its take. Returns the
 /// first failure; one broken player or clip does not stop the rest.
 fn start_slide(show: &mut Show, document: &PresentationDocument) -> Result<(), String> {
     let Some(slide) = document.active_slide() else {
+        reap();
         return Ok(());
     };
+    // The outgoing slide's decoders are stopped first, so the ones that have already
+    // ended are reaped before this slide's videos are admitted.
+    drop(std::mem::take(&mut show.playing));
+    reap();
     show.playing = Playing {
         slide: slide.id.clone(),
-        started: Some(Instant::now()),
         ..Default::default()
     };
     let mut outcome = Ok(());
@@ -460,39 +572,96 @@ fn start_slide(show: &mut Show, document: &PresentationDocument) -> Result<(), S
             Err(error) => outcome = Err(error),
         }
     }
+    let mut held = Held {
+        since: Instant::now(),
+        generation: crate::deck_generation::current(),
+        videos: Vec::new(),
+        sounds: Vec::new(),
+        narration: None,
+        advance_at: None,
+    };
     for (index, element) in slide.elements.iter().enumerate() {
         let Some(media) = document.media_for(element) else {
             continue;
         };
-        let played = file_in(&show.dir, media).and_then(|file| {
-            if media.is_video() {
-                let width = (element.width.clamp(64.0, 640.0) as u32) & !1;
-                let height = ((width as f32 * element.height / element.width.max(1.0)) as u32)
-                    .clamp(2, 720)
-                    & !1;
-                show.playing
-                    .videos
-                    .push(decode(index, file.clone(), (width, height)));
+        match file_in(&show.dir, media) {
+            Ok(file) => {
+                if media.is_video() {
+                    held.videos.push(HeldVideo {
+                        element: index,
+                        file: file.clone(),
+                        size: video_size(element),
+                    });
+                }
+                held.sounds.push(file);
             }
-            Sound::play(&show.player, &file, false)
-        });
-        match played {
-            Ok(sound) => show.playing.sounds.push(sound),
             Err(error) => outcome = outcome.and(Err(error)),
         }
     }
     let narration = document.narrations.get(&slide.id);
     if let Some(narration) = narration.filter(|_| show.microphone.is_none()) {
         if let Some(media) = document.media.get(&narration.media) {
-            show.playing.advance_at = Some(Duration::from_millis(u64::from(narration.ms)));
-            match file_in(&show.dir, media).and_then(|file| Sound::play(&show.player, &file, false))
-            {
-                Ok(sound) => show.playing.sounds.push(sound),
+            held.advance_at = Some(Duration::from_millis(u64::from(narration.ms)));
+            match file_in(&show.dir, media) {
+                Ok(file) => held.narration = Some(file),
                 Err(error) => outcome = outcome.and(Err(error)),
             }
         }
     }
-    outcome
+    show.playing.held = Some(held);
+    let released = start_held(show);
+    outcome.and(released)
+}
+
+/// Starts the held media of the slide on screen, and its clock, once every video of
+/// the slide has a decoder. Narration, clip sound and the advance clock wait with the
+/// videos, so the slide plays as one. A video still refused after `HOLD_LIMIT` is
+/// left out and the rest start. Media of a replaced deck is dropped: the clock runs
+/// over an empty slide, so the show still moves on.
+fn start_held(show: &mut Show) -> Result<(), String> {
+    let Some(held) = show.playing.held.as_ref() else {
+        return Ok(());
+    };
+    if !held.videos.is_empty() {
+        // Decoders that have ended free their places before the limit is checked.
+        reap();
+    }
+    let Some(held) = show.playing.held.as_ref() else {
+        return Ok(());
+    };
+    let usable = crate::deck_generation::is_current(held.generation);
+    let blocked = usable && !held.videos.is_empty() && decoders_stopping_at_limit();
+    if blocked && held.since.elapsed() < HOLD_LIMIT {
+        return Ok(());
+    }
+    let Some(held) = show.playing.held.take() else {
+        return Ok(());
+    };
+    show.playing.started = Some(Instant::now());
+    show.playing.advance_at = held.advance_at;
+    if !usable {
+        return Ok(());
+    }
+    let mut first_error = None;
+    if blocked {
+        first_error =
+            Some("earlier clips were still stopping, so a video did not start".to_string());
+    } else {
+        for video in held.videos {
+            show.playing
+                .videos
+                .push(decode(video.element, video.file, video.size));
+        }
+    }
+    for file in held.sounds.iter().chain(held.narration.iter()) {
+        match Sound::play(&show.player, file, false) {
+            Ok(sound) => show.playing.sounds.push(sound),
+            Err(error) => {
+                first_error.get_or_insert(error);
+            }
+        }
+    }
+    first_error.map_or(Ok(()), Err)
 }
 
 /// Ends the take in progress, if any, and stores it in the deck.
@@ -501,6 +670,18 @@ fn save_take(state: &GuiState) {
     let Some(recorder) = recorder else {
         return;
     };
+    if !deck_generation::is_current(recorder.generation) {
+        // Dropping the recorder stops FFmpeg; the take belongs to a deck that is gone.
+        drop(recorder);
+        SHOW.with(|cell| {
+            if let Some(show) = cell.borrow_mut().as_mut() {
+                show.failure.get_or_insert_with(|| {
+                    "a recording was for a deck that was replaced, so it was not kept".into()
+                });
+            }
+        });
+        return;
+    }
     let taken = recorder.finish();
     SHOW.with(|cell| {
         let mut cell = cell.borrow_mut();
@@ -520,6 +701,23 @@ fn save_take(state: &GuiState) {
     });
 }
 
+/// Stores a take still in progress, so the edit check and any replacement see it.
+pub(crate) fn finish_take(app: &PresentApp, state: &GuiState) {
+    let saved = |cell: &RefCell<Option<Show>>| cell.borrow().as_ref().map_or(0, |show| show.saved);
+    let before = SHOW.with(saved);
+    save_take(state);
+    if SHOW.with(saved) != before {
+        refresh(app, state);
+    }
+}
+
+/// Stops a take in progress without keeping it. Used before the deck it was
+/// recorded for is replaced.
+pub(crate) fn cancel_take() {
+    let recorder = SHOW.with(|cell| cell.borrow_mut().as_mut()?.recorder.take());
+    drop(recorder);
+}
+
 /// Starts the slideshow and records the voice-over and timing of each slide.
 pub(crate) fn record_show(app: &PresentApp) {
     if app.get_is_preview_mode() {
@@ -530,6 +728,33 @@ pub(crate) fn record_show(app: &PresentApp) {
         Ok(input) => RECORD_NEXT.set(Some(input)),
         Err(error) => return set_failure_status(app, format!("Cannot record: {error}")),
     }
+    app.invoke_toggle_preview_mode();
+}
+
+/// Whether a recording show is running: the slideshow was started to record.
+pub(crate) fn recording_show_running() -> bool {
+    SHOW.with(|cell| {
+        cell.borrow()
+            .as_ref()
+            .is_some_and(|show| show.microphone.is_some())
+    })
+}
+
+/// Whether a take is recording right now, for tests of the show's timing.
+#[cfg(test)]
+pub(crate) fn take_in_progress() -> bool {
+    SHOW.with(|cell| {
+        cell.borrow()
+            .as_ref()
+            .is_some_and(|show| show.recorder.is_some())
+    })
+}
+
+/// Starts a recording show with `input` in place of the microphone, so a test can
+/// record without a capture device.
+#[cfg(test)]
+pub(crate) fn record_show_with_input_for_tests(app: &PresentApp, input: &[&str]) {
+    RECORD_NEXT.set(Some(input.iter().map(|part| part.to_string()).collect()));
     app.invoke_toggle_preview_mode();
 }
 
@@ -594,6 +819,10 @@ fn tick(app: &PresentApp, state: &GuiState) {
                 show.failure.get_or_insert_with(|| error.clone());
                 return Some(error);
             }
+        }
+        if let Err(error) = start_held(show) {
+            show.failure.get_or_insert_with(|| error.clone());
+            return Some(error);
         }
         let elapsed = show.playing.started.map_or(Duration::ZERO, |t| t.elapsed());
         if let Some(at) = show.playing.advance_at.filter(|at| elapsed >= *at) {
@@ -716,13 +945,364 @@ pub(crate) fn stop() {
     }) = show
     {
         drop((playing, soundtrack, recorder));
-        drop(dir);
+        // A decoder still stopping reads its clips from `dir`, so the folder waits for it.
+        let stopping = LINGERING.with(|lingering| !lingering.borrow().workers.is_empty());
+        if stopping {
+            LINGERING.with(|lingering| lingering.borrow_mut().folders.push(dir));
+        } else {
+            drop(dir);
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stopping_decoders_are_bounded_while_they_are_still_running() {
+        for _ in 0..MAX_LINGERING_DECODERS {
+            let (release, blocked) = std::sync::mpsc::channel::<()>();
+            let thread = std::thread::spawn(move || {
+                let _ = blocked.recv();
+            });
+            let worker = Worker {
+                thread,
+                kill: Box::new(move || {
+                    let _ = release.send(());
+                }),
+            };
+            LINGERING.with(|lingering| lingering.borrow_mut().workers.push(worker));
+        }
+        assert!(
+            decoders_stopping_at_limit(),
+            "a full set of stopping decoders must refuse another clip"
+        );
+        // Ending them lets the reaper clear the list.
+        LINGERING.with(|lingering| {
+            for worker in &lingering.borrow().workers {
+                (worker.kill)();
+            }
+        });
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while decoders_stopping_at_limit() && Instant::now() < deadline {
+            reap();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            !decoders_stopping_at_limit(),
+            "the reaper did not clear them"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_stopped_decoder_is_killed_and_its_folder_outlives_it_only_until_it_ends() {
+        use std::os::unix::fs::PermissionsExt;
+        let show_dir = TempDir::new("stalled-show").unwrap();
+        let folder = show_dir.0.clone();
+        // A stand-in FFmpeg that never writes a frame, so its reads block.
+        let fake = folder.join("fake-ffmpeg");
+        std::fs::write(&fake, "#!/bin/sh\nexec sleep 30\n").unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let clip = folder.join("clip.mp4");
+        std::fs::write(&clip, b"not a real clip").unwrap();
+        let video = decode_with(fake, 0, clip, (64, 64));
+        let show = Show {
+            dir: show_dir,
+            playing: Playing {
+                videos: vec![video],
+                ..Default::default()
+            },
+            soundtrack: None,
+            microphone: None,
+            recorder: None,
+            takes: 0,
+            saved: 0,
+            failure: None,
+            player: PathBuf::new(),
+        };
+        SHOW.with(|cell| *cell.borrow_mut() = Some(show));
+        std::thread::sleep(Duration::from_millis(50));
+
+        let started = Instant::now();
+        stop();
+        assert!(
+            started.elapsed() < Duration::from_millis(200),
+            "stopping the show waited on its decoder"
+        );
+        assert!(
+            folder.exists(),
+            "the folder was removed while its decoder was still reading from it"
+        );
+        // Once the stopped decoder has ended, its folder is removed.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while folder.exists() && Instant::now() < deadline {
+            reap();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!folder.exists(), "the folder outlived its decoder");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_next_slide_gets_its_video_after_a_slide_of_four_videos_has_ended() {
+        use std::os::unix::fs::PermissionsExt;
+        let show_dir = TempDir::new("next-slide-video").unwrap();
+        // A stand-in FFmpeg that ends at once, so every outgoing decoder finishes.
+        let fake = show_dir.0.join("fake-ffmpeg");
+        std::fs::write(&fake, "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut playing = Playing::default();
+        for element in 0..MAX_LINGERING_DECODERS {
+            let source = show_dir.0.join(format!("outgoing-{element}.mp4"));
+            std::fs::write(&source, b"not a real clip").unwrap();
+            playing
+                .videos
+                .push(decode_with(fake.clone(), element, source, (64, 64)));
+        }
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline
+            && !playing.videos.iter().all(|video| {
+                video
+                    .worker
+                    .as_ref()
+                    .is_some_and(|worker| worker.thread.is_finished())
+            })
+        {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        let mut session =
+            loom_present_core::PresentationSession::new(PresentationDocument::new("d", "D"));
+        let mut png = Vec::new();
+        image::RgbaImage::new(2, 2)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let clip = MediaAsset::from_bytes("next.mp4", vec![9; 16]).unwrap();
+        let poster = ImageAsset::from_bytes("next.png", png).unwrap();
+        session.insert_media(clip, poster).unwrap();
+        let mut show = Show {
+            dir: show_dir,
+            playing,
+            soundtrack: None,
+            microphone: None,
+            recorder: None,
+            takes: 0,
+            saved: 0,
+            failure: None,
+            player: PathBuf::new(),
+        };
+
+        // The sound of the next clip may fail here (no player is installed in the
+        // test); the video admission is what this test checks.
+        if let Err(error) = start_slide(&mut show, &session.document) {
+            assert!(
+                !error.contains("still stopping"),
+                "the outgoing decoders that had already ended refused the next video: {error}"
+            );
+        }
+        assert_eq!(
+            show.playing.videos.len(),
+            1,
+            "the next slide's video was not started"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_video_the_decoder_limit_refused_starts_once_the_stopping_decoders_end() {
+        // Four decoders stay blocked after being stopped, which fills the limit.
+        for _ in 0..MAX_LINGERING_DECODERS {
+            let (release, blocked) = std::sync::mpsc::channel::<()>();
+            let thread = std::thread::spawn(move || {
+                let _ = blocked.recv();
+            });
+            let worker = Worker {
+                thread,
+                kill: Box::new(move || {
+                    let _ = release.send(());
+                }),
+            };
+            LINGERING.with(|lingering| lingering.borrow_mut().workers.push(worker));
+        }
+        let show_dir = TempDir::new("refused-video").unwrap();
+        let mut session =
+            loom_present_core::PresentationSession::new(PresentationDocument::new("d", "D"));
+        let mut png = Vec::new();
+        image::RgbaImage::new(2, 2)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let clip = MediaAsset::from_bytes("refused.mp4", vec![9; 16]).unwrap();
+        let poster = ImageAsset::from_bytes("refused.png", png).unwrap();
+        session.insert_media(clip, poster).unwrap();
+        let mut show = Show {
+            dir: show_dir,
+            playing: Playing::default(),
+            soundtrack: None,
+            microphone: None,
+            recorder: None,
+            takes: 0,
+            saved: 0,
+            failure: None,
+            player: PathBuf::new(),
+        };
+
+        start_slide(&mut show, &session.document)
+            .expect("a refused video is not a failure of the slide");
+        assert!(
+            show.playing.videos.is_empty(),
+            "a video started while the decoder limit held"
+        );
+        assert!(
+            show.playing.started.is_none(),
+            "the slide clock started before its refused video"
+        );
+
+        // Ending the stopped decoders frees the limit; a later tick starts the video.
+        LINGERING.with(|lingering| {
+            for worker in &lingering.borrow().workers {
+                (worker.kill)();
+            }
+        });
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while show.playing.videos.is_empty() && Instant::now() < deadline {
+            // The clip's sound fails here (no player is installed in the test); the
+            // video's admission is what this test checks.
+            let _ = start_held(&mut show);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(
+            show.playing.videos.len(),
+            1,
+            "the refused video never started after the decoders ended"
+        );
+    }
+
+    #[cfg(unix)]
+    /// Fills the decoder limit with decoders that stay blocked until released.
+    fn block_decoder_limit() {
+        for _ in 0..MAX_LINGERING_DECODERS {
+            let (release, blocked) = std::sync::mpsc::channel::<()>();
+            let thread = std::thread::spawn(move || {
+                let _ = blocked.recv();
+            });
+            let worker = Worker {
+                thread,
+                kill: Box::new(move || {
+                    let _ = release.send(());
+                }),
+            };
+            LINGERING.with(|lingering| lingering.borrow_mut().workers.push(worker));
+        }
+    }
+
+    #[cfg(unix)]
+    fn release_decoder_limit() {
+        LINGERING.with(|lingering| {
+            for worker in &lingering.borrow().workers {
+                (worker.kill)();
+            }
+        });
+    }
+
+    #[cfg(unix)]
+    /// A show whose slide has one video, played with `player`.
+    fn show_with_video(
+        name: &str,
+        player: PathBuf,
+    ) -> (Show, loom_present_core::PresentationSession) {
+        let mut session =
+            loom_present_core::PresentationSession::new(PresentationDocument::new("d", "D"));
+        let mut png = Vec::new();
+        image::RgbaImage::new(2, 2)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let clip = MediaAsset::from_bytes(name, vec![9; 16]).unwrap();
+        let poster = ImageAsset::from_bytes("poster.png", png).unwrap();
+        session.insert_media(clip, poster).unwrap();
+        let show = Show {
+            dir: TempDir::new("held-video").unwrap(),
+            playing: Playing::default(),
+            soundtrack: None,
+            microphone: None,
+            recorder: None,
+            takes: 0,
+            saved: 0,
+            failure: None,
+            player,
+        };
+        (show, session)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_video_queued_for_a_replaced_deck_does_not_start() {
+        block_decoder_limit();
+        let (mut show, session) = show_with_video("replaced.mp4", PathBuf::new());
+        start_slide(&mut show, &session.document).expect("the slide starts");
+        // Another deck replaces this one, with the same slide on screen.
+        crate::deck_generation::advance();
+        release_decoder_limit();
+        for _ in 0..50 {
+            let _ = start_held(&mut show);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            show.playing.videos.is_empty(),
+            "a video queued for the replaced deck started over the new deck"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_deferred_playback_failure_is_returned_to_the_caller() {
+        block_decoder_limit();
+        // The player is missing, so the clip's sound cannot start.
+        let (mut show, session) =
+            show_with_video("deferred-failure.mp4", PathBuf::from("no-such-ffplay"));
+        start_slide(&mut show, &session.document).expect("the video waits; nothing fails yet");
+        release_decoder_limit();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut result = Ok(());
+        while show.playing.videos.is_empty() && result.is_ok() && Instant::now() < deadline {
+            result = start_held(&mut show);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let error = result.expect_err("a deferred sound failure was not reported");
+        assert!(error.contains("ffplay"), "{error}");
+    }
+
+    #[test]
+    fn a_stalled_decoder_does_not_hold_up_the_window_when_the_show_ends() {
+        // Stands in for a decoder blocked on a pipe read that never returns.
+        let (release, blocked) = std::sync::mpsc::channel::<()>();
+        let thread = std::thread::spawn(move || {
+            let _ = blocked.recv();
+        });
+        let video = Video {
+            element: 0,
+            frames: None,
+            worker: Some(Worker {
+                thread,
+                kill: Box::new(move || {
+                    let _ = release.send(());
+                }),
+            }),
+            size: (2, 2),
+            taken: 0,
+        };
+        let (done_send, done) = std::sync::mpsc::channel::<()>();
+        std::thread::spawn(move || {
+            drop(video);
+            let _ = done_send.send(());
+        });
+        let returned = done.recv_timeout(Duration::from_secs(5)).is_ok();
+        assert!(
+            returned,
+            "dropping a show must not wait on a decoder that has stalled"
+        );
+    }
 
     #[test]
     fn a_picked_video_gets_a_poster_and_decodes_frames() {

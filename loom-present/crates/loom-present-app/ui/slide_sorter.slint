@@ -8,6 +8,8 @@ export component SlideSorterGrid inherits Rectangle {
     in property <int> active-index: 0;
     callback select-slide(int);
     callback close-sorter();
+    /// The rows the grid draws, as first slide index and count. Rust fills only these.
+    callback sorter-window-changed(int, int);
 
     background: Theme.palette().canvas;
 
@@ -42,6 +44,9 @@ export component SlideSorterGrid inherits Rectangle {
             );
             viewport-width: self.width;
             viewport-height: max(self.height, root.slides.length * self.row-stride);
+            init => { root.sorter-window-changed(self.first-visible, self.visible-count); }
+            changed first-visible => { root.sorter-window-changed(self.first-visible, self.visible-count); }
+            changed visible-count => { root.sorter-window-changed(self.first-visible, self.visible-count); }
 
             Rectangle {
                 width: sorter-flick.viewport-width;

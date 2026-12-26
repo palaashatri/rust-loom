@@ -341,9 +341,40 @@ fn kept_drafts_are_written_beside_the_recovery_store_and_never_overwritten() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// Installs a recovery service in a scratch folder for one test, and puts back the
+/// service that was installed before, however the test ends.
+struct ScratchRecovery {
+    previous: Option<loom_production::snapshot::SnapshotRecovery>,
+}
+
+impl ScratchRecovery {
+    fn install(directory: &Path) -> Self {
+        let recovery = loom_production::snapshot::SnapshotRecovery::open_at(directory)
+            .expect("open scratch recovery");
+        let previous = crate::PRESENT_RECOVERY.with(|slot| slot.borrow_mut().replace(recovery));
+        Self { previous }
+    }
+}
+
+impl Drop for ScratchRecovery {
+    fn drop(&mut self) {
+        let previous = self.previous.take();
+        crate::PRESENT_RECOVERY.with(|slot| *slot.borrow_mut() = previous);
+    }
+}
+
 #[test]
 fn unreadable_recovery_is_verified_byte_for_byte_before_a_choice_can_release_it() {
+    // The default recovery location is damaged on purpose: this test must neither
+    // read it nor depend on it.
+    let _state_directory = crate::test_environment::StateDirectoryScratch::new();
+    let damaged = loom_production::snapshot::application_state_directory("org.loom.present")
+        .expect("default recovery location");
+    std::fs::create_dir_all(damaged.parent().expect("state parent")).expect("state parent");
+    std::fs::write(&damaged, b"damaged recovery store").expect("damaged store");
+
     let dir = scratch("verified-unreadable");
+    let _recovery = ScratchRecovery::install(&dir.join("recovery"));
     let bytes = b"unreadable recovery bytes".to_vec();
     let kept = KeptDraft {
         name: "Unreadable recovered draft".into(),
@@ -366,6 +397,37 @@ fn unreadable_recovery_is_verified_byte_for_byte_before_a_choice_can_release_it(
     assert!(
         ensure_kept_draft_is_preserved(&dir, &kept, &mut preserved_path).is_err(),
         "a changed quarantine must not be reported as preserved"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn an_unreadable_draft_keeps_the_clips_the_previous_store_media_folder_holds() {
+    // The journal names clips that the previous build kept in `<store>/media`.
+    // Preservation must copy them beside the draft before the reset removes them.
+    let _state_directory = crate::test_environment::StateDirectoryScratch::new();
+    let store = loom_production::snapshot::application_state_directory("org.loom.present")
+        .expect("recovery directory");
+    let legacy = store.join("media");
+    std::fs::create_dir_all(&legacy).expect("legacy media folder");
+    std::fs::write(legacy.join("audio-0000000000000001.mp3"), b"clip-bytes").expect("clip");
+
+    let dir = scratch("legacy-clips");
+    let _recovery = ScratchRecovery::install(&dir.join("recovery"));
+    let kept = KeptDraft {
+        name: "Unreadable recovered draft".into(),
+        bytes: b"journal naming audio-0000000000000001.mp3".to_vec(),
+        readable: false,
+    };
+    let mut preserved_path = None;
+    let path = ensure_kept_draft_is_preserved(&dir, &kept, &mut preserved_path)
+        .expect("preserve the unreadable draft");
+
+    let copied =
+        PathBuf::from(format!("{}.media", path.display())).join("audio-0000000000000001.mp3");
+    assert_eq!(
+        std::fs::read(&copied).expect("clip kept beside the draft"),
+        b"clip-bytes"
     );
     let _ = std::fs::remove_dir_all(dir);
 }

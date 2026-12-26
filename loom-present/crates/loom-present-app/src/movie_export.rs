@@ -29,6 +29,12 @@ const CLICK_SECS: f64 = 1.0;
 const TRANSITION_FRAMES: u32 = 14;
 /// Longest click stage rendered.
 const MAX_STAGE_MS: u32 = 10 * 60 * 1000;
+/// How often an animated background is sampled while a slide holds still.
+const BACKGROUND_SAMPLE_SECS: f64 = 0.1;
+
+/// The only protocols FFmpeg and ffplay may open for staged media. This narrows
+/// what a decoder can be pointed at; it does not sandbox the decoder itself.
+pub(crate) const PROTOCOL_WHITELIST: &str = "file,pipe";
 
 /// `LOOM_FFMPEG` when set, else `ffmpeg` from PATH.
 pub(crate) fn ffmpeg_path() -> PathBuf {
@@ -41,16 +47,38 @@ pub(crate) fn ffmpeg_path() -> PathBuf {
 pub(crate) struct TempDir(pub(crate) PathBuf);
 
 impl TempDir {
+    /// A new folder in the system temporary root. Only the owner can enter it:
+    /// it holds the deck copy and every frame, and the root itself is shared.
     pub(crate) fn new(tag: &str) -> Result<Self, String> {
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
         let path =
             std::env::temp_dir().join(format!("loom-present-{tag}-{}-{stamp}", std::process::id()));
-        // `create_dir`, never reuse: stale frames must not be encoded.
-        std::fs::create_dir(&path).map_err(|e| format!("temporary folder: {e}"))?;
+        // `create`, never reuse: stale frames must not be encoded.
+        #[cfg_attr(not(unix), allow(unused_mut))]
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder
+            .create(&path)
+            .map_err(|e| format!("temporary folder: {e}"))?;
         Ok(Self(path))
     }
+}
+
+/// Writes `bytes` to a new file that only the owner can read, for a copy of the
+/// deck that exists only while an export runs.
+pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options
+        .open(path)
+        .map_err(|e| format!("temporary file: {e}"))?;
+    file.write_all(bytes).map_err(|e| e.to_string())
 }
 
 impl Drop for TempDir {
@@ -207,7 +235,14 @@ struct Stage<'a> {
 }
 
 impl Stage<'_> {
-    fn render(&self, index: usize, offsets: &[(f32, f32, f32)]) -> Result<RgbaImage, String> {
+    /// The slide at its offsets. `phase` is the animated background's time on the
+    /// slide; a static background ignores it.
+    fn render(
+        &self,
+        index: usize,
+        offsets: &[(f32, f32, f32)],
+        phase: f64,
+    ) -> Result<RgbaImage, String> {
         let document = &self.session.document;
         let slide = &document.slides[index];
         let mut rows = crate::picture_view::rows_for_index(document, Some(slide), Some(index));
@@ -226,14 +261,41 @@ impl Stage<'_> {
         ));
         if let Some(background) = &slide.dynamic_bg {
             // A still of the animated background, at the movie's resolution.
+            let phase = if background.animate {
+                phase as f32
+            } else {
+                0.0
+            };
             rows.dynamic_bg_image =
-                crate::dynamic_bg_view::still(background, self.size.0, self.size.1);
+                crate::dynamic_bg_view::still(background, self.size.0, self.size.1, phase);
         }
         self.window.set_rows(rows);
         self.window.set_slide_number(index as i32 + 1);
         snapshot_component(&self.window, self.size.0 as f32, self.size.1 as f32, 1.0)
             .map_err(|e| format!("could not draw slide {}: {e}", index + 1))
     }
+}
+
+/// Holds a slide at `offsets` for `seconds`. `shown_at` is when the slide appeared
+/// in the movie. An animated background moves through the hold, so it is sampled
+/// across it; a static background is one still.
+fn hold_slide(
+    reel: &mut Reel,
+    stage: &Stage,
+    index: usize,
+    offsets: &[(f32, f32, f32)],
+    (shown_at, animated): (f64, bool),
+    seconds: f64,
+) -> Result<(), String> {
+    if !animated {
+        return reel.push(stage.render(index, offsets, 0.0)?, seconds);
+    }
+    let samples = (seconds / BACKGROUND_SAMPLE_SECS).ceil().max(1.0) as u32;
+    for _ in 0..samples {
+        let frame = stage.render(index, offsets, reel.seconds() - shown_at)?;
+        reel.push(frame, seconds / f64::from(samples))?;
+    }
+    Ok(())
 }
 
 /// The frame size and each voice-over with the second it starts at.
@@ -261,7 +323,7 @@ fn record(session: &PresentationSession, reel: &mut Reel) -> Result<Recorded, St
         }
         let stages = crate::animation_playback::stage_lengths_ms(slide);
         let offsets = |s, ms| crate::animation_playback::offsets_at(slide, s, ms);
-        let first = stage.render(index, &offsets(0, 0))?;
+        let first = stage.render(index, &offsets(0, 0), 0.0)?;
         let transition = session.transition_for(&slide.id);
         if transition != TransitionKind::None {
             if let Some(previous) = reel.last.clone() {
@@ -276,26 +338,55 @@ fn record(session: &PresentationSession, reel: &mut Reel) -> Result<Recorded, St
         if let Some(narration) = narration {
             voices.push((shown_at, narration.media.clone()));
         }
+        let animated = slide.dynamic_bg.as_ref().is_some_and(|bg| bg.animate);
+        // The background's time on this slide, as the preview counts it.
+        let phase = |reel: &Reel| reel.seconds() - shown_at;
+        // A narrated slide keeps the length it had while recording: a build that
+        // would run past it is cut short and the final state holds instead.
+        let budget = narration.map(|n| f64::from(n.ms) / 1000.0);
+        let fits = |reel: &Reel, secs: f64| budget.is_none_or(|b| phase(reel) + secs <= b);
         reel.push(first, tick)?;
         for (number, &length) in stages.iter().enumerate() {
             if number > 0 {
-                reel.push(stage.render(index, &offsets(number, 0))?, CLICK_SECS)?;
+                if !fits(reel, CLICK_SECS) {
+                    break;
+                }
+                hold_slide(
+                    reel,
+                    &stage,
+                    index,
+                    &offsets(number, 0),
+                    (shown_at, animated),
+                    CLICK_SECS,
+                )?;
             }
             // Bounded and in u64: a chain of builds from a file can be huge.
             let length = u64::from(length.min(MAX_STAGE_MS));
             let steps = (length * u64::from(FPS)).div_ceil(1000);
             for step in 1..=steps {
+                if !fits(reel, tick) {
+                    break;
+                }
                 let ms = (step * 1000).div_ceil(u64::from(FPS)).min(length) as u32;
-                reel.push(stage.render(index, &offsets(number, ms))?, tick)?;
+                reel.push(
+                    stage.render(index, &offsets(number, ms), phase(reel))?,
+                    tick,
+                )?;
             }
         }
         let end = stages.len().saturating_sub(1);
         let last_ms = stages.last().copied().unwrap_or(0);
         // A narrated slide stays as long as it did while recording.
-        let hold = narration.map_or(HOLD_SECS, |n| {
-            (f64::from(n.ms) / 1000.0 - (reel.seconds() - shown_at)).max(tick)
-        });
-        reel.push(stage.render(index, &offsets(end, last_ms))?, hold)?;
+        let hold = budget.map_or(HOLD_SECS, |b| (b - phase(reel)).max(tick));
+        let final_state = offsets(end, last_ms);
+        hold_slide(
+            reel,
+            &stage,
+            index,
+            &final_state,
+            (shown_at, animated),
+            hold,
+        )?;
     }
     if reel.frames.is_empty() {
         return Err("every slide is skipped, so there is nothing to export".into());
@@ -312,9 +403,19 @@ struct Audio {
 
 fn encode_args(list: &Path, audio: &Audio, seconds: f64, output: &Path) -> Vec<String> {
     let gif = output.extension().is_some_and(|e| e == "gif");
-    let mut args: Vec<String> = ["-hide_banner", "-nostdin", "-y", "-f", "concat", "-i"]
-        .map(String::from)
-        .to_vec();
+    // Staged clips and frames are files; the concat list may not name anything else.
+    let mut args: Vec<String> = [
+        "-hide_banner",
+        "-nostdin",
+        "-y",
+        "-protocol_whitelist",
+        PROTOCOL_WHITELIST,
+        "-f",
+        "concat",
+        "-i",
+    ]
+    .map(String::from)
+    .to_vec();
     args.push(list.to_string_lossy().into_owned());
     let mut filters = Vec::new();
     let mut mix = String::new();
@@ -467,7 +568,7 @@ pub(crate) fn run_dialog(app: &PresentApp, state: &GuiState, gif: bool) {
     let deck =
         loom_present_core::save_presentation_session(&state.session.borrow()).and_then(|bytes| {
             let dir = TempDir::new("deck")?;
-            std::fs::write(dir.0.join("export.loomdeck"), bytes).map_err(|e| e.to_string())?;
+            write_private(&dir.0.join("export.loomdeck"), &bytes)?;
             Ok(dir)
         });
     let deck = match deck {
@@ -522,6 +623,43 @@ mod tests {
     use loom_present_core::{AnimationEffect, AnimationPhase, BuildTrigger};
 
     #[test]
+    fn the_encoder_may_open_only_files_before_it_reads_the_list() {
+        let args = encode_args(
+            Path::new("list.txt"),
+            &Audio::default(),
+            1.0,
+            Path::new("out.mp4"),
+        );
+        let whitelist = args
+            .iter()
+            .position(|a| a == "-protocol_whitelist")
+            .unwrap();
+        assert_eq!(args[whitelist + 1], PROTOCOL_WHITELIST);
+        let concat = args.iter().position(|a| a == "concat").unwrap();
+        assert!(whitelist < concat);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_export_copy_is_private_to_its_owner() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TempDir::new("private-test").unwrap();
+        let mode = std::fs::metadata(&dir.0).unwrap().permissions().mode() & 0o777;
+        assert_eq!(
+            mode, 0o700,
+            "the export folder must not be readable by others"
+        );
+        let file = dir.0.join("export.loomdeck");
+        write_private(&file, b"deck").unwrap();
+        let mode = std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        assert!(
+            write_private(&file, b"again").is_err(),
+            "an existing copy is never reused"
+        );
+    }
+
+    #[test]
     fn quitting_mid_export_kills_the_process_tree_and_removes_its_copy() {
         // A shell with a grandchild that holds the error stream open.
         let child = if cfg!(windows) {
@@ -554,6 +692,112 @@ mod tests {
         assert!(pptx_omissions(&session.document).contains("soundtrack"));
         assert!(movie_omissions(&session.document, true).contains("GIF"));
         assert_eq!(movie_omissions(&session.document, false), "");
+    }
+
+    #[test]
+    fn a_build_longer_than_the_narration_does_not_run_past_it() {
+        let mut session = PresentationSession::new(loom_present_core::PresentationDocument::new(
+            "movie", "Movie",
+        ));
+        let element = session.document.slides[0].elements[0].id.clone();
+        add_animation(
+            &mut session.document.slides[0],
+            element,
+            AnimationEffect::FadeIn,
+            AnimationPhase::BuildIn,
+            BuildTrigger::OnClick,
+            3000,
+        );
+        let slide = session.document.slides[0].id.clone();
+        let voice =
+            loom_present_core::MediaAsset::from_bytes("voice.wav", vec![1, 2, 3, 4]).unwrap();
+        session.record_narration(&slide, voice, 1000);
+        let mut reel = Reel {
+            dir: TempDir::new("movie-budget").unwrap(),
+            frames: Vec::new(),
+            last: None,
+        };
+        record(&session, &mut reel).unwrap();
+        // The narration is one second; the build is cut at it, with one frame of slack.
+        assert!(
+            reel.seconds() <= 1.0 + 2.0 / f64::from(FPS),
+            "{}",
+            reel.seconds()
+        );
+    }
+
+    #[test]
+    fn an_animated_background_moves_through_a_hold() {
+        let mut session = PresentationSession::new(loom_present_core::PresentationDocument::new(
+            "movie", "Movie",
+        ));
+        session.document.slides[0].dynamic_bg = Some(loom_present_core::DynamicBackground::new(
+            loom_present_core::DynamicBgPreset::AuroraVeil,
+        ));
+        let mut reel = Reel {
+            dir: TempDir::new("movie-animated").unwrap(),
+            frames: Vec::new(),
+            last: None,
+        };
+        record(&session, &mut reel).unwrap();
+        // A 3 s hold sampled through, not one still for the whole hold.
+        assert!(reel.frames.len() > 10, "{} frames", reel.frames.len());
+        assert!((2.9..3.2).contains(&reel.seconds()), "{}", reel.seconds());
+    }
+
+    /// A slide with two click builds: the hold after each click is the case under test.
+    fn two_click_slide(animated: bool) -> PresentationSession {
+        let mut session = PresentationSession::new(loom_present_core::PresentationDocument::new(
+            "movie", "Movie",
+        ));
+        if animated {
+            session.document.slides[0].dynamic_bg =
+                Some(loom_present_core::DynamicBackground::new(
+                    loom_present_core::DynamicBgPreset::AuroraVeil,
+                ));
+        }
+        let element = session.document.slides[0].elements[0].id.clone();
+        for _ in 0..2 {
+            add_animation(
+                &mut session.document.slides[0],
+                element.clone(),
+                AnimationEffect::FadeIn,
+                AnimationPhase::BuildIn,
+                BuildTrigger::OnClick,
+                200,
+            );
+        }
+        session
+    }
+
+    fn record_reel(session: &PresentationSession) -> Vec<f64> {
+        let mut reel = Reel {
+            dir: TempDir::new("movie-click").unwrap(),
+            frames: Vec::new(),
+            last: None,
+        };
+        record(session, &mut reel).unwrap();
+        reel.frames
+    }
+
+    #[test]
+    fn an_animated_background_is_sampled_through_click_holds_too() {
+        let frames = record_reel(&two_click_slide(true));
+        // Each click hold is sampled like the final hold: no frame lasts past one sample.
+        let longest = frames.iter().copied().fold(0.0_f64, f64::max);
+        assert!(
+            longest <= BACKGROUND_SAMPLE_SECS + 1e-9,
+            "a frame lasts {longest} s, so a click hold froze the background"
+        );
+    }
+
+    #[test]
+    fn a_static_background_keeps_one_frame_for_a_click_hold() {
+        let frames = record_reel(&two_click_slide(false));
+        assert!(
+            frames.iter().any(|s| (s - CLICK_SECS).abs() < 1e-9),
+            "{frames:?}"
+        );
     }
 
     #[test]

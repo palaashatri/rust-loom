@@ -49,7 +49,9 @@ pub(crate) fn order_by_presentation(archive: &PackageArchive, parts: &mut Vec<(u
 pub(crate) fn slide_background(slide_xml: &str) -> Option<String> {
     let start = slide_xml.find("<p:bgPr")?;
     let block = &slide_xml[start..start + slide_xml[start..].find("</p:bgPr>")?];
-    let fill = &block[block.find("<a:solidFill>")?..];
+    let from_fill = &block[block.find("<a:solidFill>")?..];
+    // Only the fill's own element: a colour in a later effect is not the background.
+    let fill = &from_fill[..from_fill.find("</a:solidFill>")?];
     first_srgb(fill).map(|color| color.to_ascii_lowercase())
 }
 
@@ -71,5 +73,23 @@ mod tests {
         let mut parts = vec![(1, "ppt/slides/slide1.xml".to_string())];
         order_by_presentation(&archive, &mut parts);
         assert_eq!(parts.len(), 1);
+    }
+
+    #[test]
+    fn a_background_colour_comes_only_from_its_own_fill() {
+        let slide =
+            "<p:sld><p:cSld><p:bg><p:bgPr><a:solidFill><a:schemeClr val=\"bg1\"/></a:solidFill>\
+            <a:effectLst><a:outerShdw><a:srgbClr val=\"000000\"/></a:outerShdw></a:effectLst>\
+            </p:bgPr></p:bg></p:cSld></p:sld>";
+        assert_eq!(slide_background(slide), None);
+    }
+
+    #[test]
+    fn a_background_colour_in_its_own_fill_is_read() {
+        let slide =
+            "<p:sld><p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val=\"102030\"/></a:solidFill>\
+            <a:effectLst><a:outerShdw><a:srgbClr val=\"000000\"/></a:outerShdw></a:effectLst>\
+            </p:bgPr></p:bg></p:cSld></p:sld>";
+        assert_eq!(slide_background(slide).as_deref(), Some("#102030"));
     }
 }

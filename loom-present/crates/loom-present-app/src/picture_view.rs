@@ -449,21 +449,66 @@ pub(crate) fn sync(app: &PresentApp, document: &PresentationDocument) {
     }
 }
 
-/// Thumbnails of the slides the strip is drawing (it reports them through
-/// `strip-first` and `strip-count`); every other row stays an empty
-/// placeholder until the strip scrolls to it. A thumbnail is rewritten only
-/// when its slide changed, so an edit costs the window, not the deck.
+/// The slides whose thumbnails the strip needs: those it shows within the window
+/// from `first` over `count` slide indices. A collapsed group's hidden children
+/// lie inside that span but have no row, so they are left out.
+pub(crate) fn thumbnail_window(
+    first: usize,
+    count: usize,
+    len: usize,
+    shown: &[i32],
+) -> Vec<usize> {
+    let end = first.saturating_add(count).min(len);
+    (first.min(len)..end)
+        .filter(|index| shown.contains(&(*index as i32)))
+        .collect()
+}
+
+thread_local! {
+    /// The rows the Slide Sorter draws, as first slide index and count, as Slint
+    /// reports them. Collapsed children are slides like any other in this range.
+    static SORTER_WINDOW: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+/// Records the rows the Slide Sorter draws. Its thumbnails follow this window.
+pub(crate) fn set_sorter_window(first: i32, count: i32) {
+    let first = usize::try_from(first).unwrap_or(0);
+    let count = usize::try_from(count).unwrap_or(0);
+    SORTER_WINDOW.with(|window| window.set((first, count)));
+}
+
+/// The slides the Slide Sorter draws, clipped to the deck.
+fn sorter_rows(len: usize) -> Vec<usize> {
+    let (first, count) = SORTER_WINDOW.with(std::cell::Cell::get);
+    (first.min(len)..first.saturating_add(count).min(len)).collect()
+}
+
+/// Thumbnails of the slides on screen: the strip's window (it reports them through
+/// `strip-first` and `strip-count`), or while the Slide Sorter is open, the rows the
+/// sorter reports. Every other row is an empty placeholder, so a thumbnail that is
+/// no longer on screen is released. A thumbnail is rewritten only when its slide
+/// changed, so an edit costs the window, not the deck.
 pub(crate) fn sync_thumbnails(app: &PresentApp, document: &PresentationDocument) {
     let first = usize::try_from(app.get_strip_first()).unwrap_or(0);
     let count = usize::try_from(app.get_strip_count()).unwrap_or(0);
-    let window =
-        first.min(document.slides.len())..first.saturating_add(count).min(document.slides.len());
     sync_strip_rows(app, document);
+    let shown: Vec<i32> = app.get_strip_slides().iter().collect();
+    let window: Vec<usize> = if app.global::<crate::ElementInk>().get_slide_sorter_open() {
+        sorter_rows(document.slides.len())
+    } else {
+        thumbnail_window(first, count, document.slides.len(), &shown)
+    };
     let current = app.get_slide_thumbs();
     let model = current.as_any().downcast_ref::<VecModel<ThumbRows>>();
     match model {
         Some(model) if model.row_count() == document.slides.len() => {
-            for index in window {
+            for index in 0..document.slides.len() {
+                if !window.contains(&index) {
+                    if model.row_data(index).is_some_and(|row| !row.key.is_empty()) {
+                        model.set_row_data(index, ThumbRows::default());
+                    }
+                    continue;
+                }
                 let slide = &document.slides[index];
                 let key = fingerprint(document, slide, index);
                 let stale = model
@@ -567,5 +612,75 @@ mod parts_revision_tests {
         }
         sync(&app, &doc);
         assert_eq!(PARTS_BUILT.with(|c| c.get()), 2);
+    }
+}
+
+#[cfg(test)]
+mod thumbnail_window_tests {
+    use super::thumbnail_window;
+
+    #[test]
+    fn a_collapsed_groups_hidden_children_get_no_thumbnail() {
+        // Slides 0..6 where 1 and 2 are hidden children of collapsed slide 0.
+        let shown = [0, 3, 4, 5];
+        assert_eq!(thumbnail_window(0, 4, 6, &shown), vec![0, 3]);
+    }
+
+    #[test]
+    fn a_window_past_the_end_is_cut_to_the_deck() {
+        assert_eq!(thumbnail_window(4, 10, 6, &[4, 5]), vec![4, 5]);
+    }
+
+    #[test]
+    fn an_empty_window_has_no_thumbnails() {
+        assert!(thumbnail_window(0, 0, 6, &[0, 1, 2]).is_empty());
+        assert!(thumbnail_window(9, 3, 6, &[0, 1, 2]).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod sorter_thumbnail_tests {
+    use super::*;
+
+    #[test]
+    fn the_slide_sorter_fills_only_the_rows_it_reports_including_collapsed_children() {
+        loom_test_support::capture::set_platform();
+        let app = PresentApp::new().expect("create PresentApp");
+        let mut doc = PresentationDocument::new("test", "Test");
+        while doc.slides.len() < 4 {
+            doc.add_slide("Slide", "content");
+        }
+        // Slide 0 is a collapsed group; slides 1 and 2 are its hidden children.
+        doc.slides[0].section_collapsed = true;
+        doc.slides[1].indent_level = 1;
+        doc.slides[2].indent_level = 1;
+        // The strip draws slides 0 and 3 from the window 0..4.
+        app.set_strip_first(0);
+        app.set_strip_count(4);
+        app.set_strip_slides(ModelRc::new(VecModel::from(vec![0, 3])));
+        app.global::<crate::ElementInk>()
+            .set_slide_sorter_open(true);
+        // The sorter draws rows 1 and 2: the collapsed children the strip skips.
+        set_sorter_window(1, 2);
+
+        sync_thumbnails(&app, &doc);
+
+        let thumbs = app.get_slide_thumbs();
+        for index in [1, 2] {
+            let row = thumbs.row_data(index).expect("a row per slide");
+            assert!(
+                !row.key.is_empty(),
+                "slide {} has no thumbnail in the Slide Sorter's window",
+                index + 1
+            );
+        }
+        for index in [0, 3] {
+            let row = thumbs.row_data(index).expect("a row per slide");
+            assert!(
+                row.key.is_empty(),
+                "slide {} was decoded although the Slide Sorter does not draw it",
+                index + 1
+            );
+        }
     }
 }

@@ -553,3 +553,24 @@ fn chart_workbook_embedding_is_not_an_ole_object_but_a_real_one_is() {
         "a real OLE object must still warn: {warnings:?}"
     );
 }
+
+#[test]
+fn an_explicit_centre_is_kept_for_a_shape_that_centres_by_default() {
+    let sp = r#"<p:sp><p:txBody><a:bodyPr/><a:p><a:pPr algn="ctr"/><a:r><a:rPr sz="1600"/><a:t>x</a:t></a:r></a:p></p:txBody></p:sp>"#;
+    let style = parse_shape_style_for_tests(sp, &ElementType::ShapeRoundedRect);
+    assert_eq!(style.align, Some(TextAlign::Center));
+}
+
+#[test]
+fn an_inherited_centre_still_matches_the_shape_default() {
+    let sp = r#"<p:sp><p:txBody><a:bodyPr/><a:p><a:r><a:rPr sz="1600"/><a:t>x</a:t></a:r></a:p></p:txBody></p:sp>"#;
+    let style = parse_shape_style(sp, &ElementType::ShapeRoundedRect, Some(TextAlign::Center));
+    assert_eq!(style.align, None);
+}
+
+#[test]
+fn a_typeface_is_decoded_once() {
+    let sp = r#"<p:sp><p:txBody><a:p><a:r><a:rPr><a:latin typeface="A&amp;amp;B"/></a:rPr><a:t>x</a:t></a:r></a:p></p:txBody></p:sp>"#;
+    let style = parse_shape_style_for_tests(sp, &ElementType::ShapeRectangle);
+    assert_eq!(style.font_family.as_deref(), Some("A&amp;B"));
+}

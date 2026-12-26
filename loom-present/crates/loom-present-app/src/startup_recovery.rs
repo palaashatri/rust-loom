@@ -261,18 +261,31 @@ pub(crate) fn write_kept_draft(
 
 /// Makes sure a recovered draft has been durably written before its recovery
 /// entry can be replaced or cleared. The output path is retained for retries.
+///
+/// The journal bytes of an unreadable draft name clips in the store's media
+/// folder, so those clips are kept beside the draft too. Without them the reset
+/// that follows would leave the kept draft with nothing to repair it from.
 pub(crate) fn ensure_kept_draft_is_preserved(
     directory: &Path,
     kept: &KeptDraft,
     preserved_path: &mut Option<PathBuf>,
 ) -> Result<PathBuf, String> {
-    if let Some(path) = preserved_path.as_ref() {
-        verify_kept_draft_file(path, kept)?;
-        return Ok(path.clone());
+    let path = match preserved_path.as_ref() {
+        Some(path) => {
+            verify_kept_draft_file(path, kept)?;
+            path.clone()
+        }
+        None => {
+            let path = write_kept_draft(directory, kept, unix_seconds())?;
+            verify_kept_draft_file(&path, kept)?;
+            *preserved_path = Some(path.clone());
+            path
+        }
+    };
+    if !kept.readable {
+        let sources = crate::recovery_replacement::store_media_sources()?;
+        crate::recovery_draft::preserve_media_beside(&path, &sources)?;
     }
-    let path = write_kept_draft(directory, kept, unix_seconds())?;
-    verify_kept_draft_file(&path, kept)?;
-    *preserved_path = Some(path.clone());
     Ok(path)
 }
 
