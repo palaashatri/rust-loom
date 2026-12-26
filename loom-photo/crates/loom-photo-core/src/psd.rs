@@ -695,13 +695,15 @@ fn decode_merged(
         planes.push(vec![255u8; pixels]);
     }
     let mut image = RgbaImage::transparent(width, height)?;
-    for (px, (((&r_ch, &g_ch), &b_ch), &a_ch)) in image.pixels.chunks_exact_mut(4).zip(
-        planes[0]
-            .iter()
-            .zip(&planes[1])
-            .zip(&planes[2])
-            .zip(&planes[3]),
-    ) {
+    for (px, (((&r_ch, &g_ch), &b_ch), &a_ch)) in
+        image.pixels.as_chunks_mut::<4>().0.iter_mut().zip(
+            planes[0]
+                .iter()
+                .zip(&planes[1])
+                .zip(&planes[2])
+                .zip(&planes[3]),
+        )
+    {
         px[0] = r_ch;
         px[1] = g_ch;
         px[2] = b_ch;

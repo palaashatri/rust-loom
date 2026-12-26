@@ -271,7 +271,7 @@ pub fn cmap_table(mapping: &[(u16, u16)]) -> Vec<u8> {
     for delta in &deltas {
         sub.extend_from_slice(&delta.to_be_bytes());
     }
-    sub.extend(std::iter::repeat(0u8).take(segments * 2));
+    sub.extend(std::iter::repeat_n(0u8, segments * 2));
     let mut out = Vec::new();
     for field in [0u16, 1, 3, 1] {
         out.extend_from_slice(&field.to_be_bytes());

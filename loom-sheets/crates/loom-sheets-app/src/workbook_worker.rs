@@ -1559,7 +1559,7 @@ fn publish_result(shared: &Shared, result: WorkbookResult) {
     if let Ok(mut latest) = shared.latest_result.lock() {
         if latest
             .as_ref()
-            .map_or(true, |previous| previous.revision <= result.revision)
+            .is_none_or(|previous| previous.revision <= result.revision)
         {
             *latest = Some(result);
         }

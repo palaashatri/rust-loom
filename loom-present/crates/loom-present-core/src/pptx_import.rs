@@ -914,9 +914,9 @@ fn parse_shape_runs(sp_xml: &str) -> Vec<crate::StyledTextRun> {
         return Vec::new();
     }
     if normalized.len() <= 1
-        && normalized.first().map_or(true, |r| {
-            !r.underline.unwrap_or(false) && !r.strikethrough.unwrap_or(false)
-        })
+        && normalized
+            .first()
+            .is_none_or(|r| !r.underline.unwrap_or(false) && !r.strikethrough.unwrap_or(false))
     {
         return Vec::new();
     }

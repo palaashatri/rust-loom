@@ -503,7 +503,7 @@ pub(crate) fn delete_row(sheet: &Sheet, target_row: u32) -> Option<Sheet> {
             let output_on_this_sheet = p
                 .last_output_sheet
                 .as_deref()
-                .map_or(true, |s| s == sheet.name);
+                .is_none_or(|s| s == sheet.name);
             let mut next = p.clone();
             next.source_range = source_range;
             if output_on_this_sheet {
@@ -667,7 +667,7 @@ pub(crate) fn delete_col(sheet: &Sheet, target_col: u32) -> Option<Sheet> {
             let output_on_this_sheet = p
                 .last_output_sheet
                 .as_deref()
-                .map_or(true, |s| s == sheet.name);
+                .is_none_or(|s| s == sheet.name);
             let mut next = p.clone();
             next.source_range = source_range;
             next.row_field = row_field;

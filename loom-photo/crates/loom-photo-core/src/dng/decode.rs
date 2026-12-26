@@ -78,7 +78,7 @@ pub(super) fn decode_chunk(
             if bits == 8 {
                 out.extend(raw.iter().map(|&b| b as u32));
             } else {
-                for pair in raw.chunks_exact(2) {
+                for pair in raw.as_chunks::<2>().0.iter() {
                     out.push(if little {
                         u16::from_le_bytes([pair[0], pair[1]]) as u32
                     } else {

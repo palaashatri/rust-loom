@@ -100,7 +100,9 @@ pub(super) fn tag_values(
     let &(ty, count, _) = ifd.get(&tag).unwrap();
     let count = count as usize;
     let u16s: Vec<u16> = bytes
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|c| {
             if little {
                 u16::from_le_bytes([c[0], c[1]])
@@ -110,7 +112,9 @@ pub(super) fn tag_values(
         })
         .collect();
     let u32s: Vec<u32> = bytes
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|c| {
             if little {
                 u32::from_le_bytes([c[0], c[1], c[2], c[3]])

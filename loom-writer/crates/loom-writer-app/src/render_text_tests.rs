@@ -166,9 +166,14 @@ fn positioned_render_runs_follow_shaped_mixed_direction_geometry() {
         "the page paints shaped glyph tiles"
     );
     let painted = row.glyph_tiles.iter().any(|tile| {
-        tile.source
-            .to_rgba8()
-            .is_some_and(|pixels| pixels.as_bytes().chunks_exact(4).any(|pixel| pixel[3] != 0))
+        tile.source.to_rgba8().is_some_and(|pixels| {
+            pixels
+                .as_bytes()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|pixel| pixel[3] != 0)
+        })
     });
     assert!(
         painted,
@@ -181,7 +186,9 @@ fn positioned_render_runs_follow_shaped_mixed_direction_geometry() {
         .flat_map(|pixels| {
             pixels
                 .as_bytes()
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .filter(|pixel| pixel[3] != 0)
                 .map(|pixel| [pixel[0], pixel[1], pixel[2], pixel[3]])
                 .collect::<Vec<_>>()

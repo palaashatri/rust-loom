@@ -1104,7 +1104,9 @@ fn slideshow_plays_the_arrival_slides_transition_and_the_editor_never_animates()
 #[test]
 fn mid_transition_frames_are_dimmed_for_dissolve_and_shifted_for_push() {
     fn lit_pixels(width: u32, raw: &[u8], x_range: std::ops::Range<u32>) -> usize {
-        raw.chunks_exact(4)
+        raw.as_chunks::<4>()
+            .0
+            .iter()
             .enumerate()
             .filter(|(index, pixel)| {
                 x_range.contains(&(*index as u32 % width))
@@ -1113,7 +1115,9 @@ fn mid_transition_frames_are_dimmed_for_dissolve_and_shifted_for_push() {
             .count()
     }
     fn brightness(raw: &[u8]) -> u64 {
-        raw.chunks_exact(4)
+        raw.as_chunks::<4>()
+            .0
+            .iter()
             .map(|pixel| pixel[0] as u64 + pixel[1] as u64 + pixel[2] as u64)
             .sum()
     }
