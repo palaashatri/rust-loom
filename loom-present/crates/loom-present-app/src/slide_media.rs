@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use loom_desktop::{FileFilter, OpenFileRequest};
 use loom_media_runtime::{command, MediaCapabilities, PreviewConfiguration, PreviewSession};
-use loom_present_core::{ImageAsset, MediaAsset, PresentationDocument};
+use loom_present_core::{ImageAsset, MediaAsset, PresentationDocument, SlideElement};
 use slint::{Model, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode};
 
 use crate::deck_generation;
@@ -490,6 +490,23 @@ struct Playing {
     started: Option<Instant>,
     /// Replaying a recording: when to move on.
     advance_at: Option<Duration>,
+    /// Videos the decoder limit refused, started by a later tick.
+    waiting: Vec<Waiting>,
+}
+
+/// A video whose start waits until the stopping decoders have ended.
+struct Waiting {
+    element: usize,
+    file: PathBuf,
+    size: (u32, u32),
+}
+
+/// The size a slide's video is decoded at.
+fn video_size(element: &SlideElement) -> (u32, u32) {
+    let width = (element.width.clamp(64.0, 640.0) as u32) & !1;
+    let height =
+        ((width as f32 * element.height / element.width.max(1.0)) as u32).clamp(2, 720) & !1;
+    (width, height)
 }
 
 struct Show {
@@ -549,22 +566,23 @@ fn start_slide(show: &mut Show, document: &PresentationDocument) -> Result<(), S
         let played = file_in(&show.dir, media).and_then(|file| {
             if media.is_video() {
                 if decoders_stopping_at_limit() {
-                    return Err(
-                        "earlier clips are still stopping; wait a moment and try again".into(),
-                    );
+                    // Starts on a later tick with its sound, once a decoder has ended.
+                    show.playing.waiting.push(Waiting {
+                        element: index,
+                        file,
+                        size: video_size(element),
+                    });
+                    return Ok(None);
                 }
-                let width = (element.width.clamp(64.0, 640.0) as u32) & !1;
-                let height = ((width as f32 * element.height / element.width.max(1.0)) as u32)
-                    .clamp(2, 720)
-                    & !1;
                 show.playing
                     .videos
-                    .push(decode(index, file.clone(), (width, height)));
+                    .push(decode(index, file.clone(), video_size(element)));
             }
-            Sound::play(&show.player, &file, false)
+            Sound::play(&show.player, &file, false).map(Some)
         });
         match played {
-            Ok(sound) => show.playing.sounds.push(sound),
+            Ok(Some(sound)) => show.playing.sounds.push(sound),
+            Ok(None) => {}
             Err(error) => outcome = outcome.and(Err(error)),
         }
     }
@@ -580,6 +598,27 @@ fn start_slide(show: &mut Show, document: &PresentationDocument) -> Result<(), S
         }
     }
     outcome
+}
+
+/// Starts the videos the decoder limit refused, one at a time, while the limit
+/// holds. Only the videos start: a recording in progress is left alone.
+fn retry_waiting(show: &mut Show) {
+    if show.playing.waiting.is_empty() {
+        return;
+    }
+    reap();
+    while !show.playing.waiting.is_empty() && !decoders_stopping_at_limit() {
+        let waiting = show.playing.waiting.remove(0);
+        show.playing
+            .videos
+            .push(decode(waiting.element, waiting.file.clone(), waiting.size));
+        match Sound::play(&show.player, &waiting.file, false) {
+            Ok(sound) => show.playing.sounds.push(sound),
+            Err(error) => {
+                show.failure.get_or_insert(error);
+            }
+        }
+    }
 }
 
 /// Ends the take in progress, if any, and stores it in the deck.
@@ -738,6 +777,7 @@ fn tick(app: &PresentApp, state: &GuiState) {
                 return Some(error);
             }
         }
+        retry_waiting(show);
         let elapsed = show.playing.started.map_or(Duration::ZERO, |t| t.elapsed());
         if let Some(at) = show.playing.advance_at.filter(|at| elapsed >= *at) {
             advance = true;
@@ -1020,6 +1060,70 @@ mod tests {
             show.playing.videos.len(),
             1,
             "the next slide's video was not started"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_video_the_decoder_limit_refused_starts_once_the_stopping_decoders_end() {
+        // Four decoders stay blocked after being stopped, which fills the limit.
+        for _ in 0..MAX_LINGERING_DECODERS {
+            let (release, blocked) = std::sync::mpsc::channel::<()>();
+            let thread = std::thread::spawn(move || {
+                let _ = blocked.recv();
+            });
+            let worker = Worker {
+                thread,
+                kill: Box::new(move || {
+                    let _ = release.send(());
+                }),
+            };
+            LINGERING.with(|lingering| lingering.borrow_mut().workers.push(worker));
+        }
+        let show_dir = TempDir::new("refused-video").unwrap();
+        let mut session =
+            loom_present_core::PresentationSession::new(PresentationDocument::new("d", "D"));
+        let mut png = Vec::new();
+        image::RgbaImage::new(2, 2)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let clip = MediaAsset::from_bytes("refused.mp4", vec![9; 16]).unwrap();
+        let poster = ImageAsset::from_bytes("refused.png", png).unwrap();
+        session.insert_media(clip, poster).unwrap();
+        let mut show = Show {
+            dir: show_dir,
+            playing: Playing::default(),
+            soundtrack: None,
+            microphone: None,
+            recorder: None,
+            takes: 0,
+            saved: 0,
+            failure: None,
+            player: PathBuf::new(),
+        };
+
+        start_slide(&mut show, &session.document)
+            .expect("a refused video is not a failure of the slide");
+        assert!(
+            show.playing.videos.is_empty(),
+            "a video started while the decoder limit held"
+        );
+
+        // Ending the stopped decoders frees the limit; a later tick starts the video.
+        LINGERING.with(|lingering| {
+            for worker in &lingering.borrow().workers {
+                (worker.kill)();
+            }
+        });
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while show.playing.videos.is_empty() && Instant::now() < deadline {
+            retry_waiting(&mut show);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(
+            show.playing.videos.len(),
+            1,
+            "the refused video never started after the decoders ended"
         );
     }
 

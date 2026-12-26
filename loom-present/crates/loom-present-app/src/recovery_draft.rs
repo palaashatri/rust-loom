@@ -164,46 +164,71 @@ pub(crate) fn preserve_media_beside(
 
 /// Drops the clips in `media` that `session` no longer uses, after a save. A clip
 /// that a kept draft in `kept_drafts` still names stays: that draft can be repaired
-/// only from it.
+/// only from it. Nothing is deleted unless every kept draft could be read, because
+/// a draft that cannot be read may name any clip.
 pub(crate) fn prune_media(media: &Path, session: &PresentationSession, kept_drafts: &Path) {
-    prune_against(media, session, &kept_references(kept_drafts));
-}
-
-/// The contents of every kept draft, read once for a whole pruning pass.
-fn kept_references(kept_drafts: &Path) -> Vec<Vec<u8>> {
-    std::fs::read_dir(kept_drafts)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| path.is_file())
-        .filter_map(|path| std::fs::read(path).ok())
-        .collect()
-}
-
-/// Removes each clip in `media` that `session` does not use and that no collected
-/// kept draft names.
-fn prune_against(media: &Path, session: &PresentationSession, kept: &[Vec<u8>]) {
     let used = session.document.used_media();
-    for entry in std::fs::read_dir(media).into_iter().flatten().flatten() {
-        let keep = entry
-            .file_name()
-            .to_str()
-            .is_some_and(|id| used.contains(id) || named_by_kept_draft(id, kept));
-        if !keep {
-            let _ = std::fs::remove_file(entry.path());
+    let Ok(entries) = std::fs::read_dir(media) else {
+        return;
+    };
+    let mut unused = Vec::new();
+    for entry in entries {
+        let Ok(entry) = entry else {
+            return;
+        };
+        let Some(id) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        if !used.contains(id.as_str()) {
+            unused.push((id, entry.path()));
+        }
+    }
+    if unused.is_empty() {
+        return;
+    }
+    let ids: Vec<&str> = unused.iter().map(|(id, _)| id.as_str()).collect();
+    let Ok(named) = named_by_kept_drafts(kept_drafts, &ids) else {
+        return;
+    };
+    for (id, path) in &unused {
+        if !named.contains(id.as_str()) {
+            let _ = std::fs::remove_file(path);
         }
     }
 }
 
-/// Whether a kept draft names the clip `id`. A draft's journal bytes name each clip
-/// by its id, so a search of the kept contents finds every reference.
-fn named_by_kept_draft(id: &str, kept: &[Vec<u8>]) -> bool {
-    let needle = id.as_bytes();
-    !needle.is_empty()
-        && kept
-            .iter()
-            .any(|bytes| bytes.windows(needle.len()).any(|window| window == needle))
+/// The ids among `ids` that occur in the raw bytes of a kept draft. A missing folder
+/// holds no kept drafts. Every kept file is read, one at a time, and its bytes are
+/// released before the next is read; any listing or read failure is an error.
+fn named_by_kept_drafts(
+    kept_drafts: &Path,
+    ids: &[&str],
+) -> Result<std::collections::HashSet<String>, std::io::Error> {
+    let mut found = std::collections::HashSet::new();
+    let entries = match std::fs::read_dir(kept_drafts) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(found),
+        Err(error) => return Err(error),
+    };
+    for entry in entries {
+        let path = entry?.path();
+        if !std::fs::metadata(&path)?.is_file() {
+            continue;
+        }
+        let bytes = std::fs::read(&path)?;
+        for id in ids {
+            if !id.is_empty() && !found.contains(*id) && contains_bytes(&bytes, id.as_bytes()) {
+                found.insert((*id).to_string());
+            }
+        }
+    }
+    Ok(found)
+}
+
+fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack
+        .windows(needle.len())
+        .any(|window| window == needle)
 }
 
 /// The header, the file path and the package, in that order: the draft 1 form,
@@ -438,37 +463,55 @@ mod tests {
     }
 
     #[test]
-    fn a_pruning_pass_reads_the_kept_drafts_once_and_checks_each_clip_against_them() {
-        let dir = crate::movie_export::TempDir::new("recovery-prune-once").unwrap();
+    fn a_pruning_pass_deletes_nothing_when_a_kept_draft_cannot_be_read() {
+        let dir = crate::movie_export::TempDir::new("recovery-prune-unreadable").unwrap();
         let media = dir.0.join("media");
         let kept_drafts = dir.0.join("kept");
         std::fs::create_dir_all(&media).unwrap();
         std::fs::create_dir_all(&kept_drafts).unwrap();
-        let ids = [
-            "audio-0000000000000001.mp3",
-            "audio-0000000000000002.mp3",
-            "audio-0000000000000003.mp3",
-        ];
-        for id in ids {
-            std::fs::write(media.join(id), b"clip").unwrap();
+        let named = "audio-0000000000000001.mp3";
+        let unnamed = "audio-0000000000000002.mp3";
+        std::fs::write(media.join(named), b"clip").unwrap();
+        std::fs::write(media.join(unnamed), b"clip").unwrap();
+        std::fs::write(
+            kept_drafts.join("readable.recovered"),
+            format!("journal naming {named}"),
+        )
+        .unwrap();
+        // A kept entry that cannot be read: its target does not exist.
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(dir.0.join("gone"), kept_drafts.join("broken.recovered"))
+            .unwrap();
+
+        #[cfg(unix)]
+        {
+            prune_media(&media, &sample_session(), &kept_drafts);
+            assert!(
+                media.join(unnamed).is_file(),
+                "a clip was deleted although a kept draft could not be read"
+            );
+            assert!(media.join(named).is_file());
         }
-        let kept = kept_drafts.join("Deck (unsaved 1).recovered");
-        std::fs::write(&kept, format!("journal naming {} and {}", ids[0], ids[1])).unwrap();
 
-        // The kept contents are read once for the pass; the pass then needs no file.
-        let references = kept_references(&kept_drafts);
-        std::fs::remove_file(&kept).unwrap();
-        prune_against(&media, &sample_session(), &references);
-
+        // A kept folder that cannot be listed leaves the same clips in place.
+        let not_a_folder = dir.0.join("not-a-folder");
+        std::fs::write(&not_a_folder, b"file").unwrap();
+        prune_media(&media, &sample_session(), &not_a_folder);
         assert!(
-            media.join(ids[0]).is_file(),
-            "a clip a kept draft names was removed"
+            media.join(unnamed).is_file(),
+            "a clip was deleted with the kept folder unlistable"
+        );
+
+        // A missing kept folder holds no kept drafts, so unused clips go.
+        prune_media(&media, &sample_session(), &dir.0.join("no-such-folder"));
+        assert!(
+            !media.join(unnamed).exists(),
+            "an unused clip was kept with no kept drafts"
         );
         assert!(
-            media.join(ids[1]).is_file(),
-            "a clip a kept draft names was removed"
+            !media.join(named).exists(),
+            "an unused clip was kept with no kept drafts"
         );
-        assert!(!media.join(ids[2]).exists(), "an unused clip was kept");
     }
 
     #[test]
