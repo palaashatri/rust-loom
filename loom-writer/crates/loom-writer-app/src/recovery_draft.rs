@@ -163,6 +163,10 @@ mod m3_persistence_tests;
 #[path = "recovery_docx_tests.rs"]
 mod recovery_docx_tests;
 
+#[cfg(test)]
+#[path = "recovery_retirement_tests.rs"]
+mod recovery_retirement_tests;
+
 /// The payload one kept entry holds, if it holds one.
 pub(crate) fn read_kept(entry: &Path) -> Result<Option<Vec<u8>>, String> {
     let mut store = SnapshotRecovery::open_at(entry).map_err(|error| error.to_string())?;
@@ -270,8 +274,15 @@ impl SetAside {
         Ok(())
     }
 
-    /// Return every set-aside entry to the quarantine, under a free name.
+    /// Return every set-aside entry to the quarantine, under a free name. The
+    /// quarantine is created first when it does not exist yet: a retirement can
+    /// fail before anything was kept there.
     pub(crate) fn restore(self) -> Result<(), String> {
+        if self.moved.is_empty() && self.backup.is_none() {
+            return Ok(());
+        }
+        std::fs::create_dir_all(&self.root)
+            .map_err(|error| format!("create {}: {error}", self.root.display()))?;
         let mut failures = Vec::new();
         for name in self.moved.iter().chain(self.backup.iter()) {
             let from = self.aside.join(name);
@@ -373,6 +384,45 @@ pub(crate) fn set_aside_kept_of(root: &Path, file: &Path) -> Result<SetAside, St
         set_aside.moved.push(name);
     }
     Ok(set_aside)
+}
+
+/// Return the entries of an interrupted retirement to the quarantine. A retirement
+/// that stopped after it moved drafts aside, and before it deleted them, leaves
+/// them in the sibling directory, which startup and later retirements do not
+/// otherwise read. Each entry keeps its contents, under a free name when needed,
+/// so nothing is deleted or overwritten here. A failure is returned, and the
+/// caller must then refuse to continue.
+pub(crate) fn recover_interrupted(root: &Path) -> Result<usize, String> {
+    let aside = aside_root(root);
+    let listing = match std::fs::read_dir(&aside) {
+        Ok(listing) => listing,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(error) => {
+            return Err(format!(
+                "could not list interrupted retirements in {}: {error}",
+                aside.display()
+            ))
+        }
+    };
+    let mut moved = Vec::new();
+    for entry in listing {
+        let entry = entry.map_err(|error| {
+            format!(
+                "could not list interrupted retirements in {}: {error}",
+                aside.display()
+            )
+        })?;
+        moved.push(entry.file_name().to_string_lossy().into_owned());
+    }
+    let count = moved.len();
+    SetAside {
+        root: root.to_path_buf(),
+        aside,
+        moved,
+        backup: None,
+    }
+    .restore()?;
+    Ok(count)
 }
 
 /// A name under `root` that is not taken, based on `name`.

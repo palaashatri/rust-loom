@@ -316,6 +316,65 @@ fn recovery_replacement_quarantines_direction_only_blank_and_drops_pristine_blan
     std::fs::remove_dir_all(root).expect("remove isolated test state");
 }
 
+#[test]
+fn a_failed_startup_never_lets_a_write_reopen_the_live_slot() {
+    const TEST_NAME: &str = "recovery_draft::m3_persistence_tests::a_failed_startup_never_lets_a_write_reopen_the_live_slot";
+    match std::env::var(CHILD_MODE).ok().as_deref() {
+        Some("seed") => {
+            // Stores an unsaved draft of a document with no file, in the live slot.
+            let startup = crate::recovery::initialize_editing_session(None).expect("initialize");
+            assert!(startup.draft.is_none());
+            let mut document = WriterDocument::new("seeded", "Untitled");
+            document.push(RichBlock::new(1, "paragraph", ""));
+            crate::paragraph_alignment::set_selection_direction(
+                &mut document,
+                TextSelection::caret(0),
+                ParagraphDirection::RightToLeft,
+            );
+            crate::recovery::record_document(&document, None).expect("record the draft");
+            std::process::exit(0);
+        }
+        Some("failed-startup") => {
+            // The quarantine is a file, so the startup cannot keep the displaced draft.
+            let open_path = PathBuf::from(
+                std::env::var_os(OPEN_PATH).expect("the replacement file path is set"),
+            );
+            let quarantine = recovery_draft::quarantine_root().expect("quarantine root");
+            std::fs::write(&quarantine, b"not a directory").expect("block the quarantine");
+            let startup = crate::recovery::initialize_editing_session(Some(&open_path));
+            assert!(startup.is_err(), "the startup cannot preserve the draft");
+            let mut other = WriterDocument::new("other", "Other document");
+            other.push(RichBlock::new(1, "paragraph", "a new edit"));
+            assert!(
+                crate::recovery::record_document(&other, None).is_err(),
+                "a write after the failed startup must not reopen and overwrite the draft"
+            );
+            std::process::exit(0);
+        }
+        Some("restore") => {
+            // The seeded draft must still be the one stored, unchanged.
+            let startup = crate::recovery::initialize_editing_session(None).expect("initialize");
+            let draft = startup.draft.expect("the seeded draft is restored");
+            assert_eq!(
+                draft.document.blocks[0].style.direction,
+                ParagraphDirection::RightToLeft
+            );
+            std::process::exit(0);
+        }
+        Some(mode) => panic!("unknown failed-startup child mode: {mode}"),
+        None => {}
+    }
+
+    let root = isolated_root();
+    std::fs::create_dir_all(&root).expect("create isolated state root");
+    let open_path = root.join("other.loomdoc");
+    for mode in ["seed", "failed-startup", "restore"] {
+        let status = run_named_child(TEST_NAME, mode, &root, &open_path);
+        assert!(status.success(), "{mode} child failed");
+    }
+    std::fs::remove_dir_all(root).expect("remove isolated test state");
+}
+
 fn isolated_root() -> PathBuf {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let sequence = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -327,9 +386,13 @@ fn isolated_root() -> PathBuf {
 
 fn run_child(mode: &str, root: &Path, open_path: &Path) -> ExitStatus {
     const TEST_NAME: &str = "recovery_draft::m3_persistence_tests::recovery_replacement_quarantines_direction_only_blank_and_drops_pristine_blank";
+    run_named_child(TEST_NAME, mode, root, open_path)
+}
+
+fn run_named_child(test_name: &str, mode: &str, root: &Path, open_path: &Path) -> ExitStatus {
     let state_home = root.join("state");
     Command::new(std::env::current_exe().expect("test executable"))
-        .args(["--exact", TEST_NAME])
+        .args(["--exact", test_name])
         .env(CHILD_MODE, mode)
         .env(STATE_HOME_ENV, state_home)
         .env(OPEN_PATH, open_path)

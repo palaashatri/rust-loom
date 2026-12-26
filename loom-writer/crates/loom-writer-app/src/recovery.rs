@@ -29,6 +29,7 @@ pub(super) fn initialize_editing_session(open: Option<&Path>) -> Result<StartupR
         // The live slot must stop recording now: a new edit appended to it would
         // become the newest record and displace the draft still stored there.
         let _ = LOOM_SNAPSHOT_RECOVERY.with(|slot| slot.borrow_mut().take());
+        LIVE_SLOT_WITHHELD.with(|withheld| withheld.set(true));
     }
     startup
 }
@@ -36,6 +37,7 @@ pub(super) fn initialize_editing_session(open: Option<&Path>) -> Result<StartupR
 fn start(open: Option<&Path>) -> Result<StartupRecovery, String> {
     RECOVERY_STARTED.with(|started| started.set(true));
     let kept_root = recovery_draft::quarantine_root()?;
+    recovery_draft::recover_interrupted(&kept_root)?;
     let live = initialize_snapshot_recovery()?;
     let mut draft = None;
     let mut notice = None;
@@ -514,6 +516,9 @@ pub(super) fn begin_retirement_in(
     source: Option<&Path>,
     backup: Option<Vec<u8>>,
 ) -> Result<Retirement, String> {
+    // An earlier retirement that stopped midway must hand its drafts back first,
+    // or they would stay outside the quarantine after this change succeeds.
+    recovery_draft::recover_interrupted(root)?;
     let mut set_aside = match source {
         Some(path) => recovery_draft::set_aside_kept_of(root, path)?,
         None => recovery_draft::SetAside::new(root),
@@ -563,6 +568,11 @@ std::thread_local! {
     /// Set once a session has started recovery. Only then does a missing live
     /// slot get reopened: a headless or test run never opens the store.
     static RECOVERY_STARTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Set when a startup failed after the live slot was dropped on purpose. The
+    /// slot then holds a draft this launch has not preserved, so no write may
+    /// reopen it for the rest of the session: a reopened slot would record over
+    /// that draft.
+    static LIVE_SLOT_WITHHELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Writes to the live slot. A slot that failed to reopen earlier is reopened
@@ -583,6 +593,13 @@ pub(super) fn ensure_live_slot_with(
 ) -> Result<(), String> {
     let started = RECOVERY_STARTED.with(std::cell::Cell::get);
     let open_now = LOOM_SNAPSHOT_RECOVERY.with(|slot| slot.borrow().is_some());
+    if LIVE_SLOT_WITHHELD.with(std::cell::Cell::get) && !open_now {
+        return Err(
+            "recovery is off for this session: a stored draft could not be preserved. \
+             Restart Writer to resume recovery"
+                .into(),
+        );
+    }
     if !started || open_now {
         return Ok(());
     }

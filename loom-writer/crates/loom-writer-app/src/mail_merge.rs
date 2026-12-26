@@ -2,7 +2,7 @@
 //! record beside it. The merge itself lives in `loom_writer_core`.
 
 use std::fs::File;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -45,16 +45,25 @@ fn merge_to_files(doc: &WriterDocument, csv: &Path, base: &Path) -> Result<Merge
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let mut staging = Staging::create(parent)?;
+    let mut leftovers = reclaim_stale_staging(parent);
+    let mut staging = Staging::create(parent).map_err(|error| with_leftovers(error, &leftovers))?;
     let outcome = stage_and_commit(&mut staging, &merged, &targets);
-    let leftovers = staging.finish();
+    leftovers.extend(staging.finish());
     match outcome {
         Ok(written) => Ok(Merged { written, leftovers }),
-        Err(error) if leftovers.is_empty() => Err(error),
-        Err(error) => Err(format!(
+        Err(error) => Err(with_leftovers(error, &leftovers)),
+    }
+}
+
+/// Adds the staging files that could not be removed to an error message.
+fn with_leftovers(error: String, leftovers: &[String]) -> String {
+    if leftovers.is_empty() {
+        error
+    } else {
+        format!(
             "{error}; could not remove staging files that hold merged copies: {}",
             leftovers.join(", ")
-        )),
+        )
     }
 }
 
@@ -74,13 +83,24 @@ fn stage_and_commit(
     commit_all(&pairs)
 }
 
+/// Name prefix of a staging folder. Only this program creates folders with it.
+const STAGING_PREFIX: &str = ".loom-merge-";
+/// The lock file in each staging folder. A merge holds an exclusive lock on it
+/// while it uses the folder, so a folder whose lock can be taken is stale.
+const STAGING_LOCK: &str = "lock";
+/// The contents of a lock file: what marks its folder as this program's.
+const STAGING_MARK: &[u8] = b"loom-writer mail-merge staging/1\n";
+
 /// A private directory, created beside the outputs, that holds each serialized
 /// document until every export has succeeded. The directory and its files are
 /// created exclusively, and the directory is owner-only where the platform allows,
-/// so nothing already in the folder is followed or reused.
+/// so nothing already in the folder is followed or reused. The lock file is taken
+/// before anything is staged; a merge that stops leaves its folder unlocked, and
+/// the next merge reclaims it.
 struct Staging {
     dir: PathBuf,
     files: Vec<PathBuf>,
+    lock: File,
 }
 
 impl Staging {
@@ -89,19 +109,44 @@ impl Staging {
         let process = std::process::id();
         for _ in 0..1000 {
             let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
-            let dir = parent.join(format!(".loom-merge-{process}-{sequence}"));
+            let dir = parent.join(format!("{STAGING_PREFIX}{process}-{sequence}"));
             match create_private_dir(&dir) {
-                Ok(()) => {
-                    return Ok(Self {
-                        dir,
-                        files: Vec::new(),
-                    })
-                }
+                Ok(()) => return Self::claim(dir),
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
                 Err(error) => return Err(format!("create {}: {error}", dir.display())),
             }
         }
         Err("could not create a staging folder for the merge".into())
+    }
+
+    /// Creates the lock file of a new folder, locks it, and only then writes the
+    /// mark. A reclaiming merge takes the lock of a folder only once it sees the
+    /// mark, so it never takes the lock of a folder that is being claimed.
+    fn claim(dir: PathBuf) -> Result<Self, String> {
+        let lock_path = dir.join(STAGING_LOCK);
+        let claimed = (|| {
+            let mut lock = create_private_file(&lock_path)
+                .map_err(|error| format!("create {}: {error}", lock_path.display()))?;
+            lock.try_lock()
+                .map_err(|error| format!("lock {}: {error}", lock_path.display()))?;
+            lock.write_all(STAGING_MARK)
+                .and_then(|()| lock.sync_all())
+                .map_err(|error| format!("write {}: {error}", lock_path.display()))?;
+            Ok(lock)
+        })();
+        match claimed {
+            Ok(lock) => Ok(Self {
+                dir,
+                files: Vec::new(),
+                lock,
+            }),
+            Err(error) => {
+                // The folder was created exclusively for this merge and holds
+                // nothing but the lock file, which is removed with it.
+                let _ = std::fs::remove_dir_all(&dir);
+                Err(error)
+            }
+        }
     }
 
     /// Writes `bytes` to a new file named for its position, and returns its path.
@@ -121,21 +166,128 @@ impl Staging {
     /// Removes the staged files and their folder. Returns each entry that could
     /// not be removed; an empty list means nothing was left behind.
     fn finish(self) -> Vec<String> {
+        let Self { dir, files, lock } = self;
         let mut leftovers = Vec::new();
-        for file in &self.files {
+        for file in &files {
             if let Err(error) = std::fs::remove_file(file) {
                 if file.exists() {
                     leftovers.push(format!("{} ({error})", file.display()));
                 }
             }
         }
+        // The lock is released before the lock file is removed, which Windows
+        // requires for a file that is open.
+        drop(lock);
         if leftovers.is_empty() {
-            if let Err(error) = std::fs::remove_dir(&self.dir) {
-                leftovers.push(format!("{} ({error})", self.dir.display()));
-            }
+            leftovers.extend(remove_lock_and_folder(&dir));
         }
         leftovers
     }
+}
+
+/// Removes the lock file and then the folder, which holds nothing else. Returns
+/// what could not be removed.
+fn remove_lock_and_folder(dir: &Path) -> Vec<String> {
+    let lock = dir.join(STAGING_LOCK);
+    if let Err(error) = std::fs::remove_file(&lock) {
+        return vec![format!("{} ({error})", lock.display())];
+    }
+    if let Err(error) = std::fs::remove_dir(dir) {
+        return vec![format!("{} ({error})", dir.display())];
+    }
+    Vec::new()
+}
+
+/// Reclaims the staging folders that interrupted merges left in `parent`. A folder
+/// qualifies only when its name, its lock file's mark and its contents are all
+/// this program's, and no merge holds its lock. Anything else is left alone.
+/// Returns the entries that could not be removed.
+fn reclaim_stale_staging(parent: &Path) -> Vec<String> {
+    let Ok(listing) = std::fs::read_dir(parent) else {
+        return Vec::new();
+    };
+    let mut leftovers = Vec::new();
+    for entry in listing.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        let dir = entry.path();
+        let is_folder = std::fs::symlink_metadata(&dir).is_ok_and(|metadata| metadata.is_dir());
+        if is_staging_folder_name(name) && is_folder {
+            leftovers.extend(reclaim_folder(&dir));
+        }
+    }
+    leftovers
+}
+
+/// Removes one staging folder if it is stale and holds only staged documents.
+fn reclaim_folder(dir: &Path) -> Vec<String> {
+    let lock_path = dir.join(STAGING_LOCK);
+    let Ok(mut lock) = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&lock_path)
+    else {
+        return Vec::new();
+    };
+    // Only a lock file that carries the mark is this program's. A merge that
+    // is still claiming the folder has not written the mark, so it is skipped.
+    let mut mark = Vec::new();
+    if lock.read_to_end(&mut mark).is_err() || mark != STAGING_MARK {
+        return Vec::new();
+    }
+    // A held lock belongs to a merge that is running right now.
+    if lock.try_lock().is_err() {
+        return Vec::new();
+    }
+    let Ok(listing) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut staged = Vec::new();
+    for entry in listing {
+        let Ok(entry) = entry else {
+            return Vec::new();
+        };
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name == STAGING_LOCK {
+            continue;
+        }
+        if !is_staged_file_name(&name) {
+            return Vec::new();
+        }
+        staged.push(entry.path());
+    }
+    let mut leftovers = Vec::new();
+    for file in &staged {
+        if let Err(error) = std::fs::remove_file(file) {
+            if file.exists() {
+                leftovers.push(format!("{} ({error})", file.display()));
+            }
+        }
+    }
+    if !leftovers.is_empty() {
+        return leftovers;
+    }
+    drop(lock);
+    remove_lock_and_folder(dir)
+}
+
+/// Whether `name` is a staging folder name this program creates.
+fn is_staging_folder_name(name: &str) -> bool {
+    name.strip_prefix(STAGING_PREFIX)
+        .and_then(|rest| rest.split_once('-'))
+        .is_some_and(|(process, sequence)| is_digits(process) && is_digits(sequence))
+}
+
+/// Whether `name` is a staged document file this program writes: `<index>.tmp`.
+fn is_staged_file_name(name: &str) -> bool {
+    name.strip_suffix(".tmp").is_some_and(is_digits)
+}
+
+fn is_digits(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 #[cfg(unix)]
@@ -256,13 +408,41 @@ fn publish(
                 staged: staged.to_path_buf(),
                 complete: true,
             });
-            Ok(())
+            // The inode is the owner-only staged file, so the output takes the mode
+            // of an ordinary new file here. A failure rolls this output back.
+            set_ordinary_mode(staged, target)
         }
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
             Err(format!("{} already exists", target.display()))
         }
         Err(_) => copy_new(staged, target, created),
     }
+}
+
+/// Gives a published hard link the mode of an ordinary new file. The mode is read
+/// from a file created with default options in the staging folder, so the umask
+/// applies exactly as it does to every other new file.
+#[cfg(unix)]
+fn set_ordinary_mode(staged: &Path, target: &Path) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = staged.parent().unwrap_or(Path::new("."));
+    let probe = folder.join("mode-probe");
+    let probed = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe)
+        .and_then(|file| file.metadata())
+        .map(|metadata| metadata.permissions().mode() & 0o777);
+    let removed = std::fs::remove_file(&probe);
+    let mode = probed.map_err(|error| format!("write {}: {error}", probe.display()))?;
+    removed.map_err(|error| format!("write {}: {error}", probe.display()))?;
+    std::fs::set_permissions(target, std::fs::Permissions::from_mode(mode))
+        .map_err(|error| format!("write {}: {error}", target.display()))
+}
+
+#[cfg(not(unix))]
+fn set_ordinary_mode(_staged: &Path, _target: &Path) -> Result<(), String> {
+    Ok(())
 }
 
 /// Creates `target` exclusively and copies `staged` into it. The target is recorded
@@ -601,6 +781,111 @@ mod tests {
         assert!(message.contains("letter-1.docx"), "{message}");
         assert!(message.contains("left in place"), "{message}");
         drop(original);
+        assert!(staging.finish().is_empty());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_stale_staging_folder_from_an_interrupted_merge_is_reclaimed() {
+        let dir = scratch("loom-merge-reclaim");
+        // A merge that stopped after staging a plaintext document. Dropping its
+        // handles releases the lock, as the end of a process does.
+        let mut interrupted = Staging::create(&dir).expect("staging folder");
+        interrupted
+            .stage(0, b"plaintext of an interrupted merge")
+            .expect("stage");
+        drop(interrupted);
+        let csv = dir.join("people.csv");
+        std::fs::write(&csv, "name\nAnn\n").expect("csv");
+
+        let merged =
+            merge_to_files(&letter("Hi {{name}}"), &csv, &dir.join("letter.docx")).expect("merge");
+        assert!(merged.leftovers.is_empty(), "{:?}", merged.leftovers);
+        let names: Vec<String> = std::fs::read_dir(&dir)
+            .expect("list")
+            .map(|entry| {
+                entry
+                    .expect("entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        assert!(
+            names.iter().all(|name| !name.starts_with(".loom-merge")),
+            "the stale folder is reclaimed: {names:?}"
+        );
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_running_merge_keeps_its_staging_folder() {
+        let dir = scratch("loom-merge-live");
+        let mut live = Staging::create(&dir).expect("staging folder");
+        let staged = live.stage(0, b"in use").expect("stage");
+        assert!(reclaim_stale_staging(&dir).is_empty());
+        assert!(staged.exists(), "a locked folder is never reclaimed");
+        assert!(live.finish().is_empty());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_folder_that_is_not_this_programs_is_never_touched() {
+        let dir = scratch("loom-merge-foreign");
+        // The right name shape, but no lock file.
+        let unlocked = dir.join(".loom-merge-1-1");
+        std::fs::create_dir(&unlocked).expect("folder");
+        std::fs::write(unlocked.join("0.tmp"), b"someone's file").expect("file");
+        // A lock file without this program's mark.
+        let unmarked = dir.join(".loom-merge-2-2");
+        std::fs::create_dir(&unmarked).expect("folder");
+        std::fs::write(unmarked.join(STAGING_LOCK), b"not ours").expect("lock");
+        std::fs::write(unmarked.join("0.tmp"), b"someone's file").expect("file");
+        // A marked, unlocked folder that also holds a file this program never writes.
+        let foreign_file = dir.join(".loom-merge-3-3");
+        std::fs::create_dir(&foreign_file).expect("folder");
+        std::fs::write(foreign_file.join(STAGING_LOCK), STAGING_MARK).expect("lock");
+        std::fs::write(foreign_file.join("0.tmp"), b"staged").expect("file");
+        std::fs::write(foreign_file.join("notes.txt"), b"not ours").expect("file");
+
+        assert!(reclaim_stale_staging(&dir).is_empty());
+        assert!(unlocked.join("0.tmp").exists());
+        assert!(unmarked.join("0.tmp").exists());
+        assert!(foreign_file.join("0.tmp").exists());
+        assert!(foreign_file.join("notes.txt").exists());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_published_output_takes_the_mode_of_an_ordinary_new_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch("loom-merge-mode");
+        let mut staging = Staging::create(&dir).expect("staging folder");
+        let staged = staging.stage(0, b"merged").expect("stage");
+        let reference = dir.join("reference.docx");
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&reference)
+            .expect("reference file");
+        let target = dir.join("letter-1.docx");
+        let mut created = Vec::new();
+        publish(&staged, &target, &mut created, hard_link_at).expect("publish");
+
+        let mode = |path: &Path| {
+            std::fs::metadata(path)
+                .expect("metadata")
+                .permissions()
+                .mode()
+                & 0o777
+        };
+        assert_eq!(
+            mode(&target),
+            mode(&reference),
+            "the output takes the mode of an ordinary new file"
+        );
+        assert_eq!(std::fs::read(&target).expect("read output"), b"merged");
         assert!(staging.finish().is_empty());
         std::fs::remove_dir_all(dir).ok();
     }

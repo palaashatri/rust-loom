@@ -85,13 +85,14 @@ pub fn merge_records(doc: &WriterDocument, csv: &str) -> Result<Vec<WriterDocume
         .collect())
 }
 
-/// The first duplicated name in a CSV header, if any.
+/// The first duplicated name in a CSV header, if any. One pass with a set, so a
+/// wide header costs time linear in its length.
 fn first_duplicate(header: &[String]) -> Option<&str> {
+    let mut seen = std::collections::HashSet::with_capacity(header.len());
     header
         .iter()
-        .enumerate()
-        .find(|(index, name)| header[..*index].contains(name))
-        .map(|(_, name)| name.as_str())
+        .find(|name| !seen.insert(name.as_str()))
+        .map(String::as_str)
 }
 
 /// Two distinct private-use characters that appear in neither the template text
@@ -185,6 +186,16 @@ mod tests {
         for refused in ["unrelated\n1\n", "name\nAnn\n", "name,city\n\"Ann,x\n"] {
             assert!(merge_records(&doc, refused).is_err(), "{refused:?}");
         }
+    }
+
+    #[test]
+    fn first_duplicate_finds_the_first_repeated_name_in_a_wide_header() {
+        let names: Vec<String> = (0..4096).map(|index| format!("column{index}")).collect();
+        assert_eq!(first_duplicate(&names), None);
+        let mut repeated = names.clone();
+        repeated.push("column7".into());
+        repeated.push("column9".into());
+        assert_eq!(first_duplicate(&repeated), Some("column7"));
     }
 
     #[test]
