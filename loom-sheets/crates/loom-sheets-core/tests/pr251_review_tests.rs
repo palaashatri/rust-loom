@@ -95,3 +95,27 @@ fn exact_match_wildcard_counts_the_original_characters() {
     sheet.set_str("B1", "=MATCH(\"?\",A1:A1,0)");
     assert_eq!(get(&sheet, "B1"), Some(Value::Number(1.0)));
 }
+
+#[test]
+fn a_volatile_binding_is_drawn_once_when_indirect_reads_it() {
+    // The INDIRECT target and the subtraction must see the same draw.
+    let mut data = Sheet::new("D");
+    data.set_str("A1", "1");
+    data.set_str("A2", "2");
+    for formula in [
+        "=LET(row,RANDBETWEEN(1,2),INDIRECT(LET(alias,row,\"D!A\"&alias))-row)",
+        "=LET(row,RANDBETWEEN(1,2),INDIRECT(\"D!A\"&row)-row)",
+        "=LET(row,RANDBETWEEN(1,2),addr,\"D!A\"&row,INDIRECT(addr)-row)",
+    ] {
+        for _ in 0..60 {
+            let mut main = Sheet::new("Main");
+            main.set_str("A1", formula);
+            let results = evaluate_workbook(&[main, data.clone()]);
+            assert_eq!(
+                results[0].get(&at("A1")),
+                Some(&Value::Number(0.0)),
+                "{formula}"
+            );
+        }
+    }
+}

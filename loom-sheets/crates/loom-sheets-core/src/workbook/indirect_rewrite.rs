@@ -473,9 +473,34 @@ fn rewrite_let_indirect(
     };
     let mut changed = 0usize;
     let mut new_args: Vec<Expr> = Vec::with_capacity(args.len());
+    // Resolving INDIRECT evaluates bindings ahead of the LET, so a random one
+    // is drawn here once and kept for both.
+    let resolves_indirect = args.iter().any(contains_indirect);
     for pair in pairs.chunks(2) {
-        let scoped = scope_indirect_args(&pair[1], &new_args);
-        let (rewritten, count) = rw(&scoped);
+        let mut value = scope_indirect_args(&pair[1], &new_args);
+        if resolves_indirect && is_random(&pair[1]) && !contains_indirect(&pair[1]) {
+            // A LET needs at least one binding, so the first one stands alone.
+            let bound = if new_args.is_empty() {
+                pair[1].clone()
+            } else {
+                with_bindings(&pair[1], &new_args)
+            };
+            let (drawn, seen) =
+                super::eval_workbook_node(sheets, names, results, node.0, &bound, true);
+            if !has_active_pending_indirect(&bound, node.0, sheets, names, results)
+                && !reads_depend_on_pending_indirect(
+                    seen.as_ref(),
+                    sheets,
+                    names,
+                    results,
+                    parsed,
+                    rewritten_this_pass,
+                )
+            {
+                value = Expr::Constant(drawn);
+            }
+        }
+        let (rewritten, count) = rw(&value);
         changed += count;
         new_args.push(pair[0].clone());
         new_args.push(rewritten);
@@ -565,6 +590,19 @@ fn scope_indirect_args(expr: &Expr, bound: &[Expr]) -> Expr {
                 .collect(),
         },
         other => other.clone(),
+    }
+}
+
+/// Whether `expr` draws a new random value each time it is evaluated.
+fn is_random(expr: &Expr) -> bool {
+    match expr {
+        Expr::Unary(inner) => is_random(inner),
+        Expr::Binary { lhs, rhs, .. } => is_random(lhs) || is_random(rhs),
+        Expr::Func { name, args } => {
+            matches!(name.as_str(), "RAND" | "RANDBETWEEN" | "RANDARRAY")
+                || args.iter().any(is_random)
+        }
+        _ => false,
     }
 }
 
