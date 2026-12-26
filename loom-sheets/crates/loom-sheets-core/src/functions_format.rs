@@ -294,6 +294,10 @@ fn format_section(section: &str, n: f64, negative: bool) -> Result<String, CalcE
 pub(crate) fn round_decimals(value: f64, decimals: usize) -> f64 {
     let scale = 10f64.powi(decimals as i32);
     let scaled = value * scale;
+    if !scaled.is_finite() {
+        // Too large or too precise to scale: there is nothing to round away.
+        return value;
+    }
     let cleaned: f64 = format!("{scaled:.14e}").parse().unwrap_or(scaled);
     cleaned.round() / scale
 }
@@ -450,7 +454,7 @@ fn layout_integer(tokens: &[Tok], digits: &str, grouping: bool) -> String {
         }
         let mut grouped = String::new();
         for (index, digit) in digits.iter().enumerate() {
-            if index > 0 && (digits.len() - index) % 3 == 0 {
+            if index > 0 && (digits.len() - index).is_multiple_of(3) {
                 grouped.push(',');
             }
             grouped.push(*digit);

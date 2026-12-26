@@ -5,6 +5,9 @@
 use crate::functions_util::{arg_number, flatten, opt_number, to_number};
 use crate::{eval_expr, CalcError, CellRef, Expr, Value};
 
+/// Most periods the declining-balance loops walk.
+const MAX_PERIODS: f64 = 100_000.0;
+
 type Lookup<'a> = &'a dyn Fn(CellRef) -> Value;
 type Calc = Result<f64, CalcError>;
 
@@ -232,7 +235,7 @@ fn db(args: &[Expr], lookup: Lookup) -> Calc {
         return Err(CalcError::Num);
     }
     let last = if month < 12.0 { life + 1.0 } else { life };
-    if period < 1.0 || period > last {
+    if period < 1.0 || period > last || period > MAX_PERIODS {
         return Err(CalcError::Num);
     }
     if cost == 0.0 {
@@ -269,7 +272,7 @@ fn ddb(args: &[Expr], lookup: Lookup) -> Calc {
     if cost < 0.0 || salvage < 0.0 || life <= 0.0 || factor <= 0.0 {
         return Err(CalcError::Num);
     }
-    if period < 1.0 || period > life {
+    if period < 1.0 || period > life || period > MAX_PERIODS {
         return Err(CalcError::Num);
     }
     let mut book = cost;

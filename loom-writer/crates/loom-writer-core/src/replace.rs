@@ -262,6 +262,7 @@ fn replace_all_with_edits(
             .collect();
         let block_id = document.blocks[index].id;
         rebase_block_comments(document, block_id, &before, &changes);
+        rebase_block_links(document, block_id, &changes);
         // One replacement at a time, last first, so earlier offsets stay valid.
         // The style runs are remapped around each change, so text between two
         // matches keeps its style.
@@ -348,6 +349,22 @@ fn rebase_block_comments(
         thread.start = start;
         thread.end = end;
     }
+}
+
+/// Moves hyperlinks with their words; a link whose words are all gone is dropped.
+fn rebase_block_links(
+    document: &mut WriterDocument,
+    block_id: u64,
+    changes: &[(usize, usize, usize)],
+) {
+    document.hyperlinks.spans.retain_mut(|link| {
+        if link.block_id != block_id {
+            return true;
+        }
+        link.start = map_offset(link.start, changes, true);
+        link.end = map_offset(link.end, changes, false).max(link.start);
+        link.start < link.end
+    });
 }
 
 /// The new offset of an old one. An offset before a change stays put, one after

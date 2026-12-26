@@ -212,22 +212,28 @@ pub(super) fn import_document(
             .map_err(|_| format!("DOCX footnote has invalid w:id {raw_id:?}"))?;
         let note_type = note.attribute((W_NS, "type")).unwrap_or("normal");
         match (note_type, id) {
-            ("separator", -1) => {
+            // Producers number the separators as they like (LibreOffice
+            // writes 0 and 1), and the continuation notice is boilerplate.
+            ("separator", _) => {
                 require_special_marker(note, "separator", &mut special_ids)?;
                 continue;
             }
-            ("continuationSeparator", 0) => {
+            ("continuationSeparator", _) => {
                 require_special_marker(note, "continuationSeparator", &mut special_ids)?;
                 continue;
             }
-            ("separator" | "continuationSeparator", _) => {
-                return Err(format!("DOCX {note_type} footnote has invalid w:id {id}"));
+            ("continuationNotice", _) => {
+                special_ids.insert(id);
+                continue;
             }
             ("normal", id) if id > 0 => {}
             ("normal", _) => {
                 return Err(format!("DOCX normal footnote has invalid w:id {id}"));
             }
             (other, _) => return Err(format!("unsupported DOCX footnote type {other:?}")),
+        }
+        if special_ids.contains(&id) {
+            return Err(format!("DOCX footnote ID {id} is duplicated"));
         }
         if definitions.contains_key(&id) {
             return Err(format!("DOCX footnote ID {id} is duplicated"));

@@ -6,13 +6,13 @@
 //! compared with the recovery copy and restored when necessary. A failed
 //! restoration leaves the recovery copy in place and reports its path.
 
-use std::ffi::c_void;
+use std::ffi::{c_void, OsString};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Read, Write};
-use std::os::windows::ffi::OsStrExt;
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -298,6 +298,8 @@ fn call_replace_file(target: &Path, replacement: &Path, backup: Option<&Path>) -
             target_wide.as_ptr(),
             replacement_wide.as_ptr(),
             backup_ptr,
+            // ReplaceFileW documents no write-through flag, so none is passed.
+            // Durability comes from the staged file's sync_all before replacement.
             0,
             std::ptr::null_mut(),
             std::ptr::null_mut(),
@@ -310,7 +312,7 @@ fn call_replace_file(target: &Path, replacement: &Path, backup: Option<&Path>) -
     }
 }
 
-fn move_file_without_replacing(source: &Path, destination: &Path) -> io::Result<()> {
+pub(super) fn move_file_without_replacing(source: &Path, destination: &Path) -> io::Result<()> {
     let source_wide = nul_terminated_wide(source)?;
     let destination_wide = nul_terminated_wide(destination)?;
 
@@ -332,7 +334,7 @@ fn move_file_without_replacing(source: &Path, destination: &Path) -> io::Result<
 }
 
 fn nul_terminated_wide(path: &Path) -> io::Result<Vec<u16>> {
-    let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+    let mut wide: Vec<u16> = verbatim(path)?.as_os_str().encode_wide().collect();
     if wide.contains(&0) {
         return Err(io::Error::new(
             ErrorKind::InvalidInput,
@@ -341,6 +343,26 @@ fn nul_terminated_wide(path: &Path) -> io::Result<Vec<u16>> {
     }
     wide.push(0);
     Ok(wide)
+}
+
+/// The `\\?\` form of `path`, so the raw Win32 calls are not limited to MAX_PATH.
+fn verbatim(path: &Path) -> io::Result<PathBuf> {
+    let text = path.as_os_str().to_string_lossy();
+    if text.starts_with(r"\\?\") || text.starts_with(r"\\.\") {
+        return Ok(path.to_path_buf());
+    }
+    let absolute = std::path::absolute(path)?;
+    let mut out = OsString::from(r"\\?\");
+    match absolute.components().next() {
+        Some(Component::Prefix(prefix)) if matches!(prefix.kind(), Prefix::UNC(..)) => {
+            out.push("UNC");
+            // Skip one of the two leading separators of `\\server\share`.
+            let wide: Vec<u16> = absolute.as_os_str().encode_wide().skip(1).collect();
+            out.push(OsString::from_wide(&wide));
+        }
+        _ => out.push(absolute.as_os_str()),
+    }
+    Ok(PathBuf::from(out))
 }
 
 fn copy_to_unique_backup(target: &Path) -> io::Result<PathBuf> {
@@ -399,14 +421,26 @@ fn unique_backup_path(target: &Path) -> io::Result<PathBuf> {
     ))
 }
 
+/// Read until `buffer` is full or the file ends: a single `read` may be short.
+fn fill(source: &mut File, buffer: &mut [u8]) -> io::Result<usize> {
+    let mut filled = 0;
+    while filled < buffer.len() {
+        match source.read(&mut buffer[filled..])? {
+            0 => break,
+            read => filled += read,
+        }
+    }
+    Ok(filled)
+}
+
 fn files_equal(left: &Path, right: &Path) -> io::Result<bool> {
     let mut left = File::open(left)?;
     let mut right = File::open(right)?;
     let mut left_buffer = [0_u8; 8192];
     let mut right_buffer = [0_u8; 8192];
     loop {
-        let left_len = left.read(&mut left_buffer)?;
-        let right_len = right.read(&mut right_buffer)?;
+        let left_len = fill(&mut left, &mut left_buffer)?;
+        let right_len = fill(&mut right, &mut right_buffer)?;
         if left_len != right_len || left_buffer[..left_len] != right_buffer[..right_len] {
             return Ok(false);
         }

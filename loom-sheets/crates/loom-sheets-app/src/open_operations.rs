@@ -279,6 +279,8 @@ pub(crate) struct OpenOperations {
     coordinator: OpenOperationCoordinator,
     completions: OpenCompletionQueue,
     pending_candidate: Option<OpenFileCompletion>,
+    /// Loaded while Form View was open; delivered once it closes.
+    deferred: Vec<OpenFileCompletion>,
     native_write_epoch: u64,
 }
 
@@ -353,6 +355,12 @@ impl OpenOperations {
             return Err(error);
         }
         Ok(operation)
+    }
+
+    /// Finished loads Form View is holding back; the tests wait on this.
+    #[cfg(test)]
+    pub(crate) fn deferred_count(&self) -> usize {
+        self.deferred.len()
     }
 
     pub(crate) fn document_generation(&self) -> u64 {
@@ -430,8 +438,10 @@ impl OpenOperations {
         self.pending_candidate = None;
     }
 
-    fn drain(&self) -> Vec<OpenFileCompletion> {
-        std::iter::from_fn(|| self.completions.try_receive()).collect()
+    fn drain(&mut self) -> Vec<OpenFileCompletion> {
+        let mut completions = std::mem::take(&mut self.deferred);
+        completions.extend(std::iter::from_fn(|| self.completions.try_receive()));
+        completions
     }
 
     fn hold_candidate(&mut self, completion: OpenFileCompletion) {
@@ -447,6 +457,8 @@ impl OpenOperations {
 pub(super) enum PendingReplacement {
     NewWorkbook,
     OpenWorkbook,
+    /// A workbook picked from Recents; its path is in `pending_recent_path`.
+    OpenRecentWorkbook,
     OpenCandidate,
 }
 
@@ -479,6 +491,7 @@ pub(super) fn replace_opened_workbook(
     crate::object_actions::cancel_active_gesture(app, state);
     state.advance_object_context();
     state.open_operations.borrow_mut().document_replaced();
+    app.global::<crate::FormViewState>().set_open(false);
     let active = active.min(sheets.len().saturating_sub(1));
     *state.current.borrow_mut() = sheets[active].clone();
     *state.sheets.borrow_mut() = sheets;
@@ -514,6 +527,7 @@ pub(super) fn begin_new_workbook(
     crate::object_actions::cancel_active_gesture(app, state);
     state.advance_object_context();
     state.open_operations.borrow_mut().document_replaced();
+    app.global::<crate::FormViewState>().set_open(false);
     let sheet = blank_sheet();
     *state.current.borrow_mut() = sheet.clone();
     *state.sheets.borrow_mut() = vec![sheet];
@@ -714,7 +728,17 @@ pub(super) fn process_completions(
     if state.save_operations.borrow().is_active() {
         return 0;
     }
-    let completions = state.open_operations.borrow().drain();
+    let mut completions = state.open_operations.borrow_mut().drain();
+    // A loaded workbook waits for Form View to close: Done then makes the
+    // form's record part of this one, so the Save/Discard question covers it.
+    // A failure replaces nothing and is reported at once.
+    if app.global::<crate::FormViewState>().get_open() {
+        let (waiting, failed) = completions
+            .into_iter()
+            .partition(|completion| completion.result.is_ok());
+        state.open_operations.borrow_mut().deferred = waiting;
+        completions = failed;
+    }
     let count = completions.len();
     for completion in completions {
         handle_completion(app, state, menu_service, completion);
@@ -903,6 +927,11 @@ fn continue_pending_replacement(
         Some(PendingReplacement::NewWorkbook) => begin_new_workbook(app, state, menu_service),
         Some(PendingReplacement::OpenWorkbook) => {
             open_workbook_from_picker(app, state, menu_service, authorized_dirty_revision)
+        }
+        Some(PendingReplacement::OpenRecentWorkbook) => {
+            if let Some(path) = state.pending_recent_path.take() {
+                open_workbook_at_path(app, state, path, authorized_dirty_revision)
+            }
         }
         Some(PendingReplacement::OpenCandidate) => {
             resume_open_candidate(app, state, menu_service, authorized_dirty_revision)

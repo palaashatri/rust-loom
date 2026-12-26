@@ -9,7 +9,7 @@
 
 use crate::dates::ymd_to_serial;
 use crate::number_text::parse_finite_number;
-use crate::style::NumberFormat;
+use crate::style::{CellStyle, NumberFormat};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedUserInput {
@@ -156,31 +156,51 @@ fn try_currency(s: &str) -> Option<ParsedUserInput> {
     } else {
         (false, inner)
     };
-    let rest = rest
-        .strip_prefix('$')
-        .or_else(|| rest.strip_prefix('€'))
-        .or_else(|| rest.strip_prefix('£'))?
-        .trim();
+    let (format, rest) = [
+        ('$', NumberFormat::Currency),
+        ('€', NumberFormat::CurrencyEuro),
+        ('£', NumberFormat::CurrencyPound),
+    ]
+    .into_iter()
+    .find_map(|(symbol, format)| Some((format, rest.strip_prefix(symbol)?.trim())))?;
     let (rest, post_neg) = if let Some(r) = rest.strip_prefix('-') {
         (r.trim(), true)
     } else {
         (rest, false)
     };
+    // One negative marker only, and grouping only in threes.
+    let markers = usize::from(neg) + usize::from(sign_neg) + usize::from(post_neg);
+    if markers > 1 || rest.starts_with(['-', '+']) {
+        return None;
+    }
     let cleaned = rest.replace(',', "");
-    let val = parse_finite_number(&cleaned)?;
-    let final_val = if neg ^ sign_neg ^ post_neg { -val } else { val };
-    let dec = decimal_count(&cleaned);
+    let val = if rest.contains(',') {
+        parse_grouped_number(rest)?
+    } else {
+        parse_finite_number(&cleaned)?
+    };
+    let final_val = if markers == 1 { -val } else { val };
+    let dec = decimal_count(cleaned.split(['e', 'E']).next().unwrap_or_default());
     Some(ParsedUserInput {
         raw: final_val.to_string(),
         text: false,
-        number_format: Some(NumberFormat::Currency),
+        number_format: Some(format),
         decimal_places: Some(dec),
     })
 }
 
+/// Unsigned ASCII digits; Rust's integer parsing also takes a leading `+`.
+fn digits(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
+}
+
 fn try_date(s: &str) -> Option<ParsedUserInput> {
     fn as_date(y: i64, m: i64, d: i64) -> Option<ParsedUserInput> {
-        if (1..=12).contains(&m) && (1..=31).contains(&d) {
+        // 1900-02-29 is Excel's phantom leap day; it has a serial.
+        if (1..=12).contains(&m)
+            && d >= 1
+            && (d <= crate::dates::days_in_month(y, m) || (y, m, d) == (1900, 2, 29))
+        {
             if let Some(serial) = ymd_to_serial(y, m, d) {
                 return Some(ParsedUserInput {
                     raw: serial.to_string(),
@@ -194,7 +214,7 @@ fn try_date(s: &str) -> Option<ParsedUserInput> {
     }
     // ISO: YYYY-MM-DD
     let parts: Vec<&str> = s.split('-').collect();
-    if parts.len() == 3 && parts[0].len() == 4 {
+    if parts.len() == 3 && parts[0].len() == 4 && parts.iter().all(|p| digits(p)) {
         if let (Ok(y), Ok(m), Ok(d)) = (
             parts[0].parse::<i64>(),
             parts[1].parse::<i64>(),
@@ -209,7 +229,7 @@ fn try_date(s: &str) -> Option<ParsedUserInput> {
     // 4-digit year so plain fractions (`1/2`) stay fractions, and a valid
     // month/day so invalid dates stay text.
     let parts: Vec<&str> = s.split('/').collect();
-    if parts.len() == 3 && parts[2].len() == 4 {
+    if parts.len() == 3 && parts[2].len() == 4 && parts.iter().all(|p| digits(p)) {
         if let (Ok(m), Ok(d), Ok(y)) = (
             parts[0].parse::<i64>(),
             parts[1].parse::<i64>(),
@@ -233,7 +253,7 @@ fn try_time(s: &str) -> Option<ParsedUserInput> {
         (false, false, upper.as_str())
     };
     let parts: Vec<&str> = body.split(':').collect();
-    if parts.len() != 2 && parts.len() != 3 {
+    if (parts.len() != 2 && parts.len() != 3) || !parts.iter().all(|p| digits(p)) {
         return None;
     }
     let mut h: u32 = parts[0].parse().ok()?;
@@ -268,21 +288,26 @@ fn try_time(s: &str) -> Option<ParsedUserInput> {
 }
 
 fn try_fraction(s: &str) -> Option<ParsedUserInput> {
-    let (whole, frac_part) = match s.split_once(' ') {
-        Some((w, f)) => (parse_finite_number(w.trim())?, f.trim()),
-        None => (0.0, s),
+    // One leading sign covers the whole value: `-0 1/2` is -0.5.
+    let (sign, body) = match s.strip_prefix('-') {
+        Some(body) => (-1.0, body),
+        None => (1.0, s.strip_prefix('+').unwrap_or(s)),
     };
-    if whole.fract() != 0.0 {
-        return None;
-    }
+    let (whole, frac_part) = match body.split_once(' ') {
+        Some((w, f)) => (w.trim(), f.trim()),
+        None => ("0", body),
+    };
     let (num_s, den_s) = frac_part.split_once('/')?;
-    let num: i64 = num_s.trim().parse().ok()?;
-    let den: i64 = den_s.trim().parse().ok()?;
-    if den <= 0 {
+    let (num_s, den_s) = (num_s.trim(), den_s.trim());
+    if !(digits(whole) && digits(num_s) && digits(den_s)) {
         return None;
     }
-    let sign = if whole < 0.0 { -1.0 } else { 1.0 };
-    let val = whole + sign * (num as f64 / den as f64);
+    let num: i64 = num_s.parse().ok()?;
+    let den: i64 = den_s.parse().ok()?;
+    if den == 0 {
+        return None;
+    }
+    let val = sign * (parse_finite_number(whole)? + num as f64 / den as f64);
     Some(ParsedUserInput::plain(val.to_string()))
 }
 
@@ -367,5 +392,101 @@ mod wave_c3_input_parse_tests {
         assert_eq!(pct.raw, "-0.0125");
         assert_eq!(pct.number_format, Some(crate::NumberFormat::Percentage));
         assert_eq!(pct.decimal_places, Some(2));
+    }
+}
+
+/// The style a typed number format gives a cell, or `None` when the cell keeps
+/// its style.
+///
+/// A typed format applies to a General cell, taking the typed decimal places.
+/// A typed currency symbol also replaces the symbol of a cell that already has
+/// a currency format, keeping that cell's decimal places. Every other format
+/// (percentage, date, time, number, ...) is left alone.
+///
+/// The file does not record whether a currency format was typed or chosen from
+/// the menu, so a menu-chosen currency is replaced by a typed symbol too.
+pub fn style_for_typed_format(
+    current: &CellStyle,
+    format: NumberFormat,
+    decimals: Option<u8>,
+) -> Option<CellStyle> {
+    let mut style = current.clone();
+    if current.number_format == NumberFormat::General {
+        style.number_format = format;
+        if let Some(decimals) = decimals {
+            style.decimal_places = Some(decimals);
+        }
+    } else if current.number_format.is_currency() && format.is_currency() {
+        style.number_format = format;
+    } else {
+        return None;
+    }
+    (style != *current).then_some(style)
+}
+
+#[cfg(test)]
+mod currency_symbol_tests {
+    use super::*;
+    use crate::{format_cell_display, NumberFormat};
+
+    #[test]
+    fn a_typed_currency_keeps_its_symbol() {
+        for (input, format, shown) in [
+            ("$5", NumberFormat::Currency, "$5.00"),
+            ("€10", NumberFormat::CurrencyEuro, "€10.00"),
+            ("-£2,500", NumberFormat::CurrencyPound, "-£2,500.00"),
+        ] {
+            let parsed = parse_user_input(input);
+            assert_eq!(parsed.number_format, Some(format), "{input}");
+            assert_eq!(format_cell_display(&parsed.raw, format), shown);
+        }
+    }
+
+    #[test]
+    fn a_typed_symbol_replaces_an_earlier_inferred_symbol_and_keeps_decimals() {
+        let mut sheet = crate::Sheet::new("Sheet1");
+        let cell = crate::CellRef::parse("A1").unwrap();
+        sheet.set_user_input(cell, "€10.50");
+        assert_eq!(
+            sheet.cell_style(cell).number_format,
+            NumberFormat::CurrencyEuro
+        );
+        sheet.set_user_input(cell, "$25");
+        let style = sheet.cell_style(cell);
+        assert_eq!(style.number_format, NumberFormat::Currency);
+        assert_eq!(sheet.raw(cell), Some("25"));
+        assert_eq!(style.format_value("25"), "$25.00");
+
+        // A decimal place count the user already chose survives the swap.
+        sheet.set_cell_style(
+            cell,
+            crate::style::CellStyle {
+                number_format: NumberFormat::CurrencyEuro,
+                decimal_places: Some(0),
+                ..Default::default()
+            },
+        );
+        sheet.set_user_input(cell, "$25.50");
+        let style = sheet.cell_style(cell);
+        assert_eq!(style.number_format, NumberFormat::Currency);
+        assert_eq!(style.decimal_places, Some(0));
+    }
+
+    #[test]
+    fn a_typed_symbol_leaves_a_non_currency_format_alone() {
+        let mut sheet = crate::Sheet::new("Sheet1");
+        let cell = crate::CellRef::parse("A1").unwrap();
+        sheet.set_cell_style(
+            cell,
+            crate::style::CellStyle {
+                number_format: NumberFormat::Percentage,
+                ..Default::default()
+            },
+        );
+        sheet.set_user_input(cell, "$25");
+        assert_eq!(
+            sheet.cell_style(cell).number_format,
+            NumberFormat::Percentage
+        );
     }
 }

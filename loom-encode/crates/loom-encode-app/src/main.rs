@@ -24,10 +24,10 @@ use loom_test_support::journey::{record_keyboard_palette_journey, PaletteProbe};
 use slint::private_unstable_api::re_exports::DataTransfer;
 use slint::{ComponentHandle, Model, ModelRc, PhysicalSize, SharedString, VecModel};
 
-mod window_chrome;
 mod history;
 mod media_setup;
 mod menus;
+mod window_chrome;
 
 use history::QueueHistory;
 
@@ -468,7 +468,8 @@ fn refresh(app: &EncodeApp, queue: &EncodeQueue, backend: Option<&EncoderBackend
         .and_then(|index| queue.jobs.get(index));
     let readiness = next_job.and_then(|job| {
         if backend.is_none() {
-            return Some("Choose an FFmpeg executable or use Check again".to_string());
+            // The notice above the workspace already carries the recovery actions.
+            return Some("Queue can be edited and saved".to_string());
         }
         if let Err(error) = job.validate() {
             return Some(format!("Fix selected job: {error}"));
@@ -552,7 +553,7 @@ fn refresh(app: &EncodeApp, queue: &EncodeQueue, backend: Option<&EncoderBackend
     } else if backend.is_some() {
         "Queue ready · select Start Queue when a job is configured".into()
     } else {
-        "Encoder unavailable · choose an executable or check again".into()
+        "Queue can be edited and saved".into()
     });
     app.set_status_right(
         if backend.is_some() {
@@ -595,7 +596,7 @@ fn set_selected_source_path(app: &EncodeApp, state: &Arc<AppState>, path: impl I
         state.backend().as_ref(),
         state.running.load(Ordering::Relaxed),
     );
-    update_history_controls(app, state);
+    update_history_controls(app, state, &queue);
     app.set_status_left("Source selected · queue ready".into());
 }
 
@@ -627,7 +628,7 @@ fn set_selected_output_path(app: &EncodeApp, state: &Arc<AppState>, path: impl I
         state.backend().as_ref(),
         state.running.load(Ordering::Relaxed),
     );
-    update_history_controls(app, state);
+    update_history_controls(app, state, &queue);
     app.set_status_left("Destination selected · collision-safe output".into());
 }
 
@@ -661,7 +662,7 @@ fn set_selected_subtitle_path(app: &EncodeApp, state: &Arc<AppState>, path: impl
         state.backend().as_ref(),
         state.running.load(Ordering::Relaxed),
     );
-    update_history_controls(app, state);
+    update_history_controls(app, state, &queue);
     app.set_status_left("Subtitles selected · passthrough enabled".into());
 }
 
@@ -685,6 +686,7 @@ fn responsive_toolbar_state(app: &EncodeApp, width: u32) -> ResponsiveToolbarSta
     let width = width as f32;
     ResponsiveToolbarState {
         icon_only: width < policy.get_priority_1_icon_only_below(),
+        // P2 commands move to the overflow menu below their own contract breakpoint.
         overflow: width < policy.get_priority_2_overflow_below(),
         labeled: width >= policy.get_priority_2_overflow_below(),
     }
@@ -743,7 +745,7 @@ fn refresh_journey(app: &EncodeApp, state: &Arc<AppState>) {
         backend.as_ref(),
         state.running.load(Ordering::Relaxed),
     );
-    update_history_controls(app, state);
+    update_history_controls(app, state, &queue);
 }
 
 fn capture_encode_workflow_step(
@@ -1342,7 +1344,7 @@ fn snapshot(state: &AppState) -> EncodeQueue {
         .clone()
 }
 
-fn update_history_controls(app: &EncodeApp, state: &AppState) {
+fn update_history_controls(app: &EncodeApp, state: &AppState, queue: &EncodeQueue) {
     let history = state
         .history
         .lock()
@@ -1350,6 +1352,19 @@ fn update_history_controls(app: &EncodeApp, state: &AppState) {
     let editable = !state.running.load(Ordering::Relaxed);
     app.set_can_undo(editable && history.can_undo());
     app.set_can_redo(editable && history.can_redo());
+    app.set_unsaved(state.differs_from_saved(queue));
+}
+
+/// Projects a worker progress snapshot, including the unsaved indicator that
+/// depends on the progress-bearing queue.
+fn refresh_running_progress(
+    app: &EncodeApp,
+    state: &AppState,
+    queue: &EncodeQueue,
+    backend: Option<&EncoderBackend>,
+) {
+    refresh(app, queue, backend, true);
+    update_history_controls(app, state, queue);
 }
 
 fn checkpoint_queue(state: &AppState, before: &EncodeQueue, after: &EncodeQueue) {
@@ -1367,7 +1382,7 @@ fn post_refresh(weak: &slint::Weak<EncodeApp>, state: &Arc<AppState>, message: S
     let state = state.clone();
     let _ = weak.upgrade_in_event_loop(move |app| {
         refresh(&app, &queue, backend.as_ref(), running);
-        update_history_controls(&app, &state);
+        update_history_controls(&app, &state, &queue);
         app.set_status_left(message.into());
     });
 }
@@ -1376,6 +1391,12 @@ fn wire_application(app: &EncodeApp, state: Arc<AppState>) {
     {
         let state = state.clone();
         let app_ref = app.as_weak();
+        let download_app = app.as_weak();
+        app.on_open_download_page(move || {
+            if let Some(app) = download_app.upgrade() {
+                media_setup::open_download_page_with(&app, loom_desktop::open_url_reporting);
+            }
+        });
         app.on_choose_backend(move || {
             if let Some(app) = app_ref.upgrade() {
                 if state.running.load(Ordering::Acquire) {
@@ -1472,7 +1493,7 @@ fn wire_application(app: &EncodeApp, state: Arc<AppState>) {
                         state.backend().as_ref(),
                         state.running.load(Ordering::Relaxed),
                     );
-                    update_history_controls(&app, &state);
+                    update_history_controls(&app, &state, &queue);
                 }
             });
         }};
@@ -1504,7 +1525,7 @@ fn wire_application(app: &EncodeApp, state: Arc<AppState>) {
                     .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
                 let queue = snapshot(&state);
                 refresh(&app, &queue, state.backend().as_ref(), false);
-                update_history_controls(&app, &state);
+                update_history_controls(&app, &state, &queue);
                 app.set_status_left("Created a new untitled batch queue".into());
             }
         });
@@ -1551,7 +1572,7 @@ fn wire_application(app: &EncodeApp, state: Arc<AppState>) {
                                 state.mark_saved();
                                 let queue = snapshot(&state);
                                 refresh(&app, &queue, state.backend().as_ref(), false);
-                                update_history_controls(&app, &state);
+                                update_history_controls(&app, &state, &queue);
                                 app.set_status_left(
                                     format!(
                                         "Opened {}",
@@ -1624,7 +1645,7 @@ fn wire_application(app: &EncodeApp, state: Arc<AppState>) {
                                 state.backend().as_ref(),
                                 state.running.load(Ordering::Relaxed),
                             );
-                            update_history_controls(&app, &state);
+                            update_history_controls(&app, &state, &queue);
                             app.set_status_left(
                                 format!("Saved {}", path.file_name().unwrap().to_string_lossy())
                                     .into(),
@@ -1671,7 +1692,7 @@ fn wire_application(app: &EncodeApp, state: Arc<AppState>) {
                                     state.backend().as_ref(),
                                     state.running.load(Ordering::Relaxed),
                                 );
-                                update_history_controls(&app, &state);
+                                update_history_controls(&app, &state, &queue);
                                 app.set_status_left(
                                     format!(
                                         "Saved As {}",
@@ -1741,7 +1762,7 @@ fn wire_application(app: &EncodeApp, state: Arc<AppState>) {
                         state.backend().as_ref(),
                         state.running.load(Ordering::Relaxed),
                     );
-                    update_history_controls(&app, &state);
+                    update_history_controls(&app, &state, &queue);
                 }
             }
         });
@@ -1758,12 +1779,15 @@ fn wire_application(app: &EncodeApp, state: Arc<AppState>) {
                         .lock()
                         .unwrap_or_else(|poisoned| poisoned.into_inner());
                     queue.select_job(index as usize);
+                    let snapshot = queue.clone();
+                    drop(queue);
                     refresh(
                         &app,
-                        &queue,
+                        &snapshot,
                         state.backend().as_ref(),
                         state.running.load(Ordering::Relaxed),
                     );
+                    update_history_controls(&app, &state, &snapshot);
                 }
             }
         });
@@ -1798,7 +1822,7 @@ fn wire_application(app: &EncodeApp, state: Arc<AppState>) {
                         state.backend().as_ref(),
                         state.running.load(Ordering::Relaxed),
                     );
-                    update_history_controls(&app, &state);
+                    update_history_controls(&app, &state, &queue);
                 }
             }),
             "output" => app.on_output_changed(move |value| {
@@ -1827,7 +1851,7 @@ fn wire_application(app: &EncodeApp, state: Arc<AppState>) {
                         state.backend().as_ref(),
                         state.running.load(Ordering::Relaxed),
                     );
-                    update_history_controls(&app, &state);
+                    update_history_controls(&app, &state, &queue);
                 }
             }),
             _ => app.on_preset_changed(move |value| {
@@ -1870,7 +1894,7 @@ fn wire_application(app: &EncodeApp, state: Arc<AppState>) {
                         state.backend().as_ref(),
                         state.running.load(Ordering::Relaxed),
                     );
-                    update_history_controls(&app, &state);
+                    update_history_controls(&app, &state, &queue);
                 }
             }),
         }
@@ -2007,7 +2031,7 @@ fn wire_application(app: &EncodeApp, state: Arc<AppState>) {
                     checkpoint_queue(&state, &before, &queue);
                 }
                 refresh(&app, &queue, state.backend().as_ref(), false);
-                update_history_controls(&app, &state);
+                update_history_controls(&app, &state, &queue);
                 app.set_status_left(format!("Audio codec set to {codec}").into());
             }
         });
@@ -2047,7 +2071,7 @@ fn wire_application(app: &EncodeApp, state: Arc<AppState>) {
                     checkpoint_queue(&state, &before, &queue);
                 }
                 refresh(&app, &queue, state.backend().as_ref(), false);
-                update_history_controls(&app, &state);
+                update_history_controls(&app, &state, &queue);
                 app.set_status_left("Subtitle mode updated · queue ready".into());
             }
         });
@@ -2077,7 +2101,7 @@ fn wire_application(app: &EncodeApp, state: Arc<AppState>) {
                     checkpoint_queue(&state, &before, &queue);
                 }
                 refresh(&app, &queue, state.backend().as_ref(), false);
-                update_history_controls(&app, &state);
+                update_history_controls(&app, &state, &queue);
                 app.set_status_left(
                     if copy {
                         "Source metadata will be copied"
@@ -2123,7 +2147,7 @@ fn wire_application(app: &EncodeApp, state: Arc<AppState>) {
                     checkpoint_queue(&state, &before, &queue);
                 }
                 refresh(&app, &queue, state.backend().as_ref(), false);
-                update_history_controls(&app, &state);
+                update_history_controls(&app, &state, &queue);
                 app.set_status_left("Destination collision policy updated".into());
             }
         });
@@ -2151,7 +2175,7 @@ fn wire_application(app: &EncodeApp, state: Arc<AppState>) {
                 if changed {
                     let queue = snapshot(&state);
                     refresh(&app, &queue, state.backend().as_ref(), false);
-                    update_history_controls(&app, &state);
+                    update_history_controls(&app, &state, &queue);
                 }
             }
         });
@@ -2178,7 +2202,7 @@ fn wire_application(app: &EncodeApp, state: Arc<AppState>) {
                 if changed {
                     let queue = snapshot(&state);
                     refresh(&app, &queue, state.backend().as_ref(), false);
-                    update_history_controls(&app, &state);
+                    update_history_controls(&app, &state, &queue);
                 }
             }
         });
@@ -2289,8 +2313,14 @@ fn wire_application(app: &EncodeApp, state: Arc<AppState>) {
                                 queue.clone()
                             };
                             let backend = progress_state.backend().clone();
+                            let event_state = progress_state.clone();
                             let _ = progress_weak.upgrade_in_event_loop(move |app| {
-                                refresh(&app, &snapshot, backend.as_ref(), true);
+                                refresh_running_progress(
+                                    &app,
+                                    &event_state,
+                                    &snapshot,
+                                    backend.as_ref(),
+                                );
                                 app.set_status_left(
                                     format!(
                                         "Encoding job {} · {:.0}%",
@@ -2400,7 +2430,7 @@ fn main() -> Result<(), String> {
     wire_palette(&app);
     let queue = snapshot(&state);
     refresh(&app, &queue, state.backend().as_ref(), false);
-    update_history_controls(&app, &state);
+    update_history_controls(&app, &state, &queue);
     app.set_status_left("Queue ready · double click a source to edit".into());
     app.show().map_err(|error| error.to_string())?;
     slint::run_event_loop().map_err(|error| error.to_string())

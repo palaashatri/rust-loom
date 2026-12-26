@@ -892,3 +892,60 @@ fn an_untouched_starter_left_in_the_recovery_store_is_not_a_draft() {
         "an untouched example stored by an earlier session is not a draft"
     );
 }
+
+#[test]
+fn a_finished_open_waits_for_form_view_and_keeps_its_record() {
+    set_platform();
+    let app = SheetsApp::new().expect("create SheetsApp");
+    crate::template_navigation::wire_template_navigation(&app);
+    let state = cross_sheet_state();
+    state.mark_saved();
+    let menu_service = std::sync::Arc::new(NativeMenuBar::new());
+    let path = std::env::temp_dir().join(format!("loom-form-open-{}.csv", std::process::id()));
+    std::fs::write(&path, "loaded\n").expect("write csv");
+    let operation = state
+        .open_operations
+        .borrow_mut()
+        .start_picker_load(path.clone(), state.worker_revision.get())
+        .expect("queue background open");
+    let form = app.global::<crate::FormViewState>();
+    form.set_open(true);
+
+    // Poll until the background load has finished and Form View has taken
+    // its completion into the deferred queue. Nothing may be installed yet.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while state.open_operations.borrow().deferred_count() == 0 {
+        assert_eq!(
+            crate::open_operations::process_completions(&app, &state, &menu_service),
+            0
+        );
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the open should finish"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(form.get_open() && state.open_operations.borrow().is_current(operation));
+    assert_eq!(
+        state.current.borrow().raw(CellRef { row: 0, col: 0 }),
+        Some("10"),
+        "the original workbook stays installed while Form View is open"
+    );
+
+    form.set_open(false);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while crate::open_operations::process_completions(&app, &state, &menu_service) == 0 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the open should finish"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    // An error completion drains too, so check that the file arrived.
+    assert!(!state.open_operations.borrow().is_current(operation));
+    assert_eq!(
+        state.current.borrow().raw(CellRef { row: 0, col: 0 }),
+        Some("loaded")
+    );
+    std::fs::remove_file(&path).ok();
+}

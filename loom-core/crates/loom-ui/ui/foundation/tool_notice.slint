@@ -1,0 +1,35 @@
+import { Theme } from "../theme.slint";
+import { LoomButton } from "controls.slint";
+
+/// Compact notice for a local tool the app needs but cannot find.
+export component LoomToolNotice inherits Rectangle {
+    in property <string> message;
+    in property <string> choose-label: "Choose…";
+    in property <string> link-label;
+    callback choose;
+    callback check-again;
+    callback open-link;
+
+    background: Theme.palette().surface-sunken;
+    border-width: 1px;
+    border-color: Theme.palette().border;
+    vertical-stretch: 0;
+    HorizontalLayout {
+        padding: Theme.tokens.space.sm;
+        spacing: Theme.tokens.space.sm;
+        cross-axis-alignment: center;
+        Text {
+            text: root.message;
+            color: Theme.palette().ink;
+            font-size: Theme.type.body;
+            wrap: word-wrap;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+            accessible-role: AccessibleRole.text;
+            accessible-label: root.message;
+        }
+        LoomButton { label: root.choose-label; variant: "primary"; clicked => { root.choose(); } }
+        LoomButton { label: "Check again"; clicked => { root.check-again(); } }
+        LoomButton { label: root.link-label; variant: "ghost"; clicked => { root.open-link(); } }
+    }
+}

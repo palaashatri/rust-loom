@@ -19,7 +19,8 @@ use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 slint::include_modules!();
-mod window_chrome;
+mod selection_actions;
+use selection_actions::*;
 mod canvas_tools;
 mod desktop_polish;
 mod effects;
@@ -31,6 +32,7 @@ mod macos_chrome;
 mod menus;
 mod palette;
 mod photo_features;
+mod window_chrome;
 use photo_features::photo_tool_state;
 mod pixelmator_callbacks;
 mod pro_callbacks;
@@ -245,6 +247,7 @@ fn refresh_photo_with_cache(
                     session.canvas.layer_image(&layer.id),
                     document.width,
                     document.height,
+                    Theme::get(app).get_is_dark(),
                 );
                 PhotoLayerItem {
                     id: layer.id.as_str().into(),
@@ -512,13 +515,21 @@ struct ResponsiveToolbarState {
     labeled: bool,
     inspector_action_labeled: bool,
 }
+/// The width the responsive transitions compare against: the window width
+/// divided by the text scale, floored at 1.0. This is the Rust half of
+/// `toolbar-base-width` in app.slint; both follow desktop-ui.toml [responsive].
+fn toolbar_base_width(width: u32, text_scale: f32) -> f32 {
+    width as f32 / text_scale.max(1.0)
+}
 fn responsive_toolbar_state(app: &PhotoApp, width: u32) -> ResponsiveToolbarState {
     let policy = ResponsivePolicy::get(app);
-    let width = width as f32;
+    let width = toolbar_base_width(width, Theme::get(app).get_text_scale());
     ResponsiveToolbarState {
         icon_only: width < policy.get_priority_1_icon_only_below(),
+        // Priority-2 commands move to More Actions below the contract breakpoint,
+        // the same threshold that keeps the overflow menu open (app.slint).
         overflow: width < policy.get_priority_2_overflow_below(),
-        labeled: width >= policy.get_priority_2_overflow_below(),
+        labeled: width >= policy.get_priority_1_icon_only_below(),
         inspector_action_labeled: width < policy.get_priority_1_icon_only_below(),
     }
 }
@@ -579,6 +590,13 @@ struct PaletteCommand {
     label: &'static str,
     shortcut: &'static str,
 }
+/// The breakpoints divide by the text scale, so it has to be set first.
+fn configure_scaled_layout(app: &PhotoApp, text_scale: Option<f32>, size: (u32, u32)) {
+    if let Some(scale) = text_scale {
+        Theme::get(app).set_text_scale(scale.clamp(0.8, 2.0));
+    }
+    configure_responsive_layout(app, size);
+}
 fn render_headless(args: &Args, output: &str) -> Result<(), String> {
     set_platform();
     let app = PhotoApp::new().map_err(|error| error.to_string())?;
@@ -586,8 +604,8 @@ fn render_headless(args: &Args, output: &str) -> Result<(), String> {
     configure_direction(&app, args.rtl);
     macos_chrome::apply_ui_font(&app, true);
     apply_theme(&app, &args.theme);
-    configure_responsive_layout(&app, args.size);
-    let session = PhotoSession::new(initial_canvas(args)?);
+    configure_scaled_layout(&app, args.text_scale, args.size);
+    let session = PhotoSession::new(initial_canvas(args)?.0);
     if let Some(tab) = args.tab.as_deref() {
         let idx = match tab.trim().to_ascii_lowercase().as_str() {
             "layers" => 1,
@@ -610,9 +628,6 @@ fn render_headless(args: &Args, output: &str) -> Result<(), String> {
     }
     if args.perf_hud {
         desktop_polish::enable_perf_hud(&app, true);
-    }
-    if let Some(scale) = args.text_scale {
-        Theme::get(&app).set_text_scale(scale.clamp(0.8, 2.0));
     }
     refresh_photo(&app, &session)?;
     if args.palette {
@@ -675,6 +690,7 @@ pub(crate) fn refresh_photo_mode(
         let session = state.session.borrow();
         refresh_photo_with_cache(app, &session, Some(&state.cached_histogram_bins), mode)?;
     }
+    app.set_document_modified(photo_is_dirty(state));
     if mode == RefreshMode::Full {
         macos_chrome::sync_macos_window(
             app,
@@ -824,6 +840,8 @@ fn save_current_project(
         .map_err(|error| format!("failed to atomic write '{}': {error}", path.display()))?;
     *state.save_path.borrow_mut() = Some(path.clone());
     mark_clean(state);
+    // The title and the macOS edited dot still show the unsaved state.
+    let _ = refresh_photo_with_state(app, state);
     match desktop_polish::checkpoint_recovery_bytes(bytes) {
         Ok(()) => set_status(app, format!("Saved {}", path.display())),
         Err(error) => set_status(
@@ -918,12 +936,8 @@ fn add_adjustment_layer(state: &Rc<GuiState>, app: &PhotoApp) -> Result<(), Stri
     {
         let mut session = state.session.borrow_mut();
         let count = session.canvas.document.layers.len() + 1;
-        session.add_adjustment(
-            format!("adjustment-{count}"),
-            format!("Brightness {count}"),
-            "brightness",
-            0.0,
-        );
+        let id = layer_ops::next_unique_layer_id(&session.canvas.document, "adjustment");
+        session.add_adjustment(id, format!("Brightness {count}"), "brightness", 0.0);
     }
     mark_mutated(state);
     refresh_photo_with_state(app, state)
@@ -1096,120 +1110,6 @@ fn apply_layer_transform(
     }
     Ok(changed)
 }
-fn clamp_rect_to_canvas(rect: Rect, width: u32, height: u32) -> Option<Rect> {
-    let x0 = rect.x.max(0.0);
-    let y0 = rect.y.max(0.0);
-    let x1 = rect.right().min(width as f32);
-    let y1 = rect.bottom().min(height as f32);
-    (x1 > x0 && y1 > y0).then(|| Rect::new(x0, y0, x1 - x0, y1 - y0))
-}
-fn select_active_layer_bounds(state: &Rc<GuiState>, app: &PhotoApp) -> Result<bool, String> {
-    let selection = {
-        let session = state.session.borrow();
-        let bounds = session.canvas.active_layer_bounds();
-        bounds.and_then(|bounds| {
-            clamp_rect_to_canvas(
-                bounds,
-                session.canvas.document.width,
-                session.canvas.document.height,
-            )
-        })
-    };
-    let Some(selection) = selection else {
-        return Err("selected layer has no visible bounds".into());
-    };
-    let changed = state.session.borrow_mut().set_selection(Some(selection))?;
-    if changed {
-        mark_mutated(state);
-        refresh_photo_with_state(app, state)?;
-    }
-    Ok(changed)
-}
-fn crop_to_selection(state: &Rc<GuiState>, app: &PhotoApp) -> Result<bool, String> {
-    let selection = state.session.borrow().canvas.document.selection;
-    let Some(selection) = selection else {
-        return Err("select a layer region before cropping".into());
-    };
-    let changed = state.session.borrow_mut().set_crop(Some(selection))?;
-    if changed {
-        mark_mutated(state);
-        refresh_photo_with_state(app, state)?;
-    }
-    Ok(changed)
-}
-fn layer_crop_for_document_selection(
-    session: &PhotoSession,
-    index: usize,
-    selection: Rect,
-) -> Result<Rect, String> {
-    let document = &session.canvas.document;
-    let selection = selection.within(document.width, document.height)?;
-    let layer = document
-        .layers
-        .get(index)
-        .ok_or_else(|| format!("unknown layer index {index}"))?;
-    if layer.kind != loom_photo_core::LayerKind::Pixel {
-        return Err(format!("layer {index} does not support crops"));
-    }
-    let image = session
-        .canvas
-        .layer_image(&layer.id)
-        .ok_or_else(|| format!("layer '{}' has no pixel payload", layer.id))?;
-    let transform = document.canvas_transform.compose(layer.transform);
-    let inverse = transform
-        .inverse()
-        .ok_or_else(|| format!("layer '{}' transform has no finite inverse", layer.id))?;
-    let local_selection = selection
-        .transformed_bounds(inverse)
-        .ok_or_else(|| "selection does not map to finite layer coordinates".to_string())?;
-    clamp_rect_to_canvas(local_selection, image.width, image.height)
-        .ok_or_else(|| "selection does not intersect the active layer pixels".to_string())
-}
-fn crop_active_layer_to_selection(state: &Rc<GuiState>, app: &PhotoApp) -> Result<bool, String> {
-    let (index, crop) = {
-        let session = state.session.borrow();
-        let Some(selection) = session.canvas.document.selection else {
-            return Err("select a layer region before cropping the active layer".into());
-        };
-        let index = session.canvas.document.active_layer_index;
-        let crop = layer_crop_for_document_selection(&session, index, selection)?;
-        (index, crop)
-    };
-    let changed = state
-        .session
-        .borrow_mut()
-        .set_layer_crop(index, Some(crop))?;
-    if changed {
-        mark_mutated(state);
-        refresh_photo_with_state(app, state)?;
-    }
-    Ok(changed)
-}
-fn clear_active_layer_crop(state: &Rc<GuiState>, app: &PhotoApp) -> Result<bool, String> {
-    let index = state.session.borrow().canvas.document.active_layer_index;
-    let changed = state.session.borrow_mut().set_layer_crop(index, None)?;
-    if changed {
-        mark_mutated(state);
-        refresh_photo_with_state(app, state)?;
-    }
-    Ok(changed)
-}
-fn clear_selection(state: &Rc<GuiState>, app: &PhotoApp) -> Result<bool, String> {
-    let changed = state.session.borrow_mut().set_selection(None)?;
-    if changed {
-        mark_mutated(state);
-        refresh_photo_with_state(app, state)?;
-    }
-    Ok(changed)
-}
-fn clear_crop(state: &Rc<GuiState>, app: &PhotoApp) -> Result<bool, String> {
-    let changed = state.session.borrow_mut().set_crop(None)?;
-    if changed {
-        mark_mutated(state);
-        refresh_photo_with_state(app, state)?;
-    }
-    Ok(changed)
-}
 fn wire_transform_callback(app: &PhotoApp, state: &Rc<GuiState>) {
     let state = state.clone();
     let app_ref = app.as_weak();
@@ -1369,7 +1269,10 @@ fn main() -> Result<(), String> {
     let mut open_error: Option<String> = None;
     let initial = if args.open.is_some() {
         match initial_canvas(&args) {
-            Ok(canvas) => canvas,
+            Ok((canvas, notice)) => {
+                open_error = notice;
+                canvas
+            }
             Err(error) => {
                 // Keep the window open with an actionable message instead of
                 // exiting before any window appears (issue #106).

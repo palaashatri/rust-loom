@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 use crate::list_text::{format_list_paragraphs, ListParagraph, ListStyle};
 use crate::pictures::ImageAsset;
+use crate::pptx_deck::{order_by_presentation, slide_background};
 use crate::pptx_layout::{
     inherited_alignment, layout_box_for, layout_placeholder_alignments,
     layout_placeholder_geometry, normalize_package_path, normalize_pptx_prefixes, placeholder_box,
@@ -74,11 +75,12 @@ pub fn import_pptx(pptx_bytes: &[u8]) -> Result<PresentationDocument, String> {
         );
     }
     slide_parts.sort_unstable_by_key(|(number, _)| *number);
+    order_by_presentation(&archive, &mut slide_parts);
 
     let title = archive
         .get("docProps/core.xml")
         .and_then(|bytes| std::str::from_utf8(bytes).ok())
-        .and_then(extract_core_title)
+        .and_then(|xml| extract_core_title(&normalize_pptx_prefixes(xml)))
         .unwrap_or_else(|| "Imported Presentation".to_string());
 
     let mut doc = PresentationDocument::new("imported-deck", title);
@@ -130,7 +132,7 @@ pub fn import_pptx(pptx_bytes: &[u8]) -> Result<PresentationDocument, String> {
         // Parse slide relationship part for images, layout and notes.
         let rels_path = format!("ppt/slides/_rels/slide{slide_num}.xml.rels");
         let typed_rels = if let Some(rels_data) = archive.get(&rels_path) {
-            parse_rels_typed(&String::from_utf8_lossy(rels_data))
+            parse_rels_typed(&String::from_utf8_lossy(rels_data), "ppt/slides")
         } else {
             BTreeMap::new()
         };
@@ -148,6 +150,10 @@ pub fn import_pptx(pptx_bytes: &[u8]) -> Result<PresentationDocument, String> {
         let layout_alignments =
             layout_placeholder_alignments(&archive, &typed_rels, &mut layout_alignment_cache);
 
+        if let Some(color) = slide_background(&slide_xml) {
+            slide.bg_color = color;
+        }
+
         // Extract shapes (title, subtitle, body text, rect, circle, stat card)
         let (shapes, emu_derived) =
             parse_slide_shapes(&slide_xml, &layout_geometry, &layout_alignments);
@@ -158,17 +164,15 @@ pub fn import_pptx(pptx_bytes: &[u8]) -> Result<PresentationDocument, String> {
         }
         slide.elements.extend(shapes);
 
-        // Extract tables (<p:graphicFrame> enclosing <a:tbl>)
         let tables = crate::tables::extract_pptx_slide_tables(&slide_xml);
         slide.elements.extend(tables);
 
-        // Extract charts (<p:graphicFrame> enclosing <c:chart>)
         let charts =
             crate::charts::extract_pptx_slide_charts_with_rels(&slide_xml, &rids, &archive);
         slide.elements.extend(charts);
 
         // Extract pictures (<p:pic>)
-        let pictures = parse_slide_pictures(&slide_xml, &rids, &archive, &mut doc.assets);
+        let pictures = parse_slide_pictures(&slide_xml, &rids, &archive, &mut doc);
         slide.elements.extend(pictures);
 
         doc.slides.push(slide);
@@ -216,20 +220,15 @@ pub fn inspect_pptx_unsupported(pptx_bytes: &[u8]) -> Result<Vec<String>, String
             && !chart_embeddings.contains(*path)
     });
 
+    if crate::pptx_media::has_unimported_media(&archive) {
+        warnings.push("Some embedded audio or video clips cannot be imported.".to_string());
+    }
+
     for path in archive.paths() {
         if (path.starts_with("ppt/diagrams/") || path.contains("diagram"))
             && !warnings.iter().any(|w: &String| w.contains("SmartArt"))
         {
             warnings.push("SmartArt diagrams are not supported and will be omitted.".to_string());
-        }
-        if path.starts_with("ppt/media/") {
-            let ext = path.rsplit('.').next().unwrap_or("").to_lowercase();
-            if ["mp4", "mov", "avi", "wmv", "mp3", "wav", "m4a", "wma"].contains(&ext.as_str())
-                && !warnings.iter().any(|w: &String| w.contains("media"))
-            {
-                warnings
-                    .push("Embedded audio and video media clips are not supported.".to_string());
-            }
         }
         if has_ole_object
             && !warnings.iter().any(|w: &String| w.contains("OLE"))
@@ -262,11 +261,12 @@ pub fn inspect_pptx_unsupported(pptx_bytes: &[u8]) -> Result<Vec<String>, String
 }
 
 pub(crate) fn extract_attr(tag_snippet: &str, attr_name: &str) -> Option<String> {
-    let needle = format!("{attr_name}=\"");
+    // The space stops `x` matching inside `cx`.
+    let needle = format!(" {attr_name}=\"");
     let pos = tag_snippet.find(&needle)?;
     let start = pos + needle.len();
     let end = tag_snippet[start..].find('"')?;
-    Some(tag_snippet[start..start + end].to_string())
+    Some(xml_unescape(&tag_snippet[start..start + end]))
 }
 
 fn emu_to_units(emu: i64) -> f32 {
@@ -327,7 +327,9 @@ fn chart_embedding_paths(archive: &PackageArchive) -> std::collections::BTreeSet
     for path in archive.paths() {
         if path.starts_with("ppt/charts/") && path.ends_with(".rels") {
             if let Some(bytes) = archive.get(path) {
-                for (target, _) in parse_rels_typed(&String::from_utf8_lossy(bytes)).into_values() {
+                for (target, _) in
+                    parse_rels_typed(&String::from_utf8_lossy(bytes), "ppt/charts").into_values()
+                {
                     if target.starts_with("ppt/embeddings/") {
                         paths.insert(target);
                     }
@@ -657,12 +659,15 @@ fn type_defaults(
         ElementType::StatCard => (22.86, true, true, Some("0071E3"), &["FFFFFF"]),
         ElementType::ShapeRectangle => (16.0, false, false, Some("E6F0FC"), &["1D1D1F"]),
         ElementType::ShapeCircle => (16.0, false, false, Some("E3F6EF"), &["1D1D1F"]),
+        ElementType::ShapeRoundedRect
+        | ElementType::ShapeArrowRight
+        | ElementType::ShapeCallout => (16.0, false, true, Some("E6F0FC"), &["1D1D1F"]),
         _ => (16.0, false, false, None, &["1D1D1F", "F5F5F7"]),
     }
 }
 
 /// The first `<a:srgbClr val=...>` inside `xml`, as `#RRGGBB`.
-fn first_srgb(xml: &str) -> Option<String> {
+pub(crate) fn first_srgb(xml: &str) -> Option<String> {
     let pos = xml.find("<a:srgbClr")?;
     let tag = &xml[pos..pos + xml[pos..].find('>')?];
     let value = extract_attr(tag, "val")?;
@@ -909,9 +914,9 @@ fn parse_shape_runs(sp_xml: &str) -> Vec<crate::StyledTextRun> {
         return Vec::new();
     }
     if normalized.len() <= 1
-        && normalized.first().map_or(true, |r| {
-            !r.underline.unwrap_or(false) && !r.strikethrough.unwrap_or(false)
-        })
+        && normalized
+            .first()
+            .is_none_or(|r| !r.underline.unwrap_or(false) && !r.strikethrough.unwrap_or(false))
     {
         return Vec::new();
     }
@@ -926,14 +931,16 @@ pub(crate) fn parse_shape_style_for_tests(sp_xml: &str, kind: &ElementType) -> E
 /// Parses `.rels` XML mapping Relationship ID (`rId...`) to target archive path.
 #[allow(dead_code)]
 fn parse_rels(rels_xml: &str) -> BTreeMap<String, String> {
-    parse_rels_typed(rels_xml)
+    parse_rels_typed(rels_xml, "ppt/slides")
         .into_iter()
         .map(|(id, (target, _))| (id, target))
         .collect()
 }
 
 /// Parses `.rels` XML mapping Relationship ID to (target archive path, type).
-pub(crate) fn parse_rels_typed(rels_xml: &str) -> BTreeMap<String, (String, String)> {
+/// `base` is the folder of the part that owns the relationships.
+pub(crate) fn parse_rels_typed(rels_xml: &str, base: &str) -> BTreeMap<String, (String, String)> {
+    let rels_xml = normalize_pptx_prefixes(rels_xml);
     let mut map = BTreeMap::new();
     let mut cursor = 0usize;
     while let Some(rel_pos) = rels_xml[cursor..].find("<Relationship") {
@@ -946,12 +953,10 @@ pub(crate) fn parse_rels_typed(rels_xml: &str) -> BTreeMap<String, (String, Stri
 
         if let (Some(id), Some(target)) = (extract_attr(tag, "Id"), extract_attr(tag, "Target")) {
             // Target is typically "../media/image1.png" -> normalize to "ppt/media/image1.png"
-            let normalized = normalize_package_path(&if target.starts_with("../") {
-                format!("ppt/{}", target.trim_start_matches("../"))
-            } else if target.starts_with('/') {
+            let normalized = normalize_package_path(&if target.starts_with('/') {
                 target.trim_start_matches('/').to_string()
             } else {
-                format!("ppt/slides/{target}")
+                format!("{base}/{target}")
             });
             let kind = extract_attr(tag, "Type").unwrap_or_default();
             map.insert(id, (normalized, kind));
@@ -965,7 +970,7 @@ fn parse_slide_pictures(
     slide_xml: &str,
     rids: &BTreeMap<String, String>,
     archive: &PackageArchive,
-    assets: &mut BTreeMap<String, ImageAsset>,
+    doc: &mut PresentationDocument,
 ) -> Vec<SlideElement> {
     let mut elements = Vec::new();
     let mut pic_cursor = 0usize;
@@ -982,7 +987,9 @@ fn parse_slide_pictures(
         let (x, y, width, height, rotation_deg) = parse_xfrm(pic_xml);
 
         // Find r:embed="rId..."
-        let Some(rid) = extract_attr(pic_xml, "r:embed") else {
+        // From the blip on: a clip's `p14:media` also has an `r:embed`.
+        let blip = &pic_xml[pic_xml.find("<a:blip").unwrap_or(0)..];
+        let Some(rid) = extract_attr(blip, "r:embed") else {
             continue;
         };
         let Some(target_path) = rids.get(&rid) else {
@@ -1001,7 +1008,15 @@ fn parse_slide_pictures(
 
         if let Ok(asset) = ImageAsset::from_bytes(&name, img_bytes.to_vec()) {
             let asset_id = asset.id.clone();
-            assets.insert(asset_id.clone(), asset);
+            doc.assets.insert(asset_id.clone(), asset);
+            let effects = crate::pptx_media::clip_in(pic_xml, rids, archive).map(|clip| {
+                let effects = crate::ElementEffects {
+                    media: Some(clip.id.clone()),
+                    ..Default::default()
+                };
+                doc.media.insert(clip.id.clone(), clip);
+                effects
+            });
 
             let id =
                 extract_attr(pic_xml, "name").unwrap_or_else(|| format!("picture-{pic_counter}"));
@@ -1020,7 +1035,7 @@ fn parse_slide_pictures(
 
                 style: Default::default(),
                 runs: Vec::new(),
-                effects: None,
+                effects,
                 group_id: None,
                 locked: false,
                 flip_h: false,
@@ -1049,561 +1064,4 @@ fn extract_core_title(xml: &str) -> Option<String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::export_pptx;
-    use loom_objects::chart::{Chart, ChartSeries, ChartType};
-    use loom_objects::Table;
-
-    #[test]
-    fn numeric_character_references_and_paragraph_defaults_name_fonts() {
-        assert_eq!(xml_unescape("&#71;eorgia"), "Georgia");
-        assert_eq!(xml_unescape("&#x47;eorgia"), "Georgia");
-        assert_eq!(xml_unescape("&amp;#71;"), "&#71;", "decode once only");
-        assert_eq!(
-            xml_unescape("&unknown;"),
-            "&unknown;",
-            "unknown stays literal"
-        );
-
-        let ending = r#"<p:sp><p:txBody><a:p><a:endParaRPr lang="en-US"><a:latin typeface="Georgia"/></a:endParaRPr></a:p></p:txBody></p:sp>"#;
-        assert_eq!(
-            first_run_family(ending).as_deref(),
-            Some("Georgia"),
-            "an empty object's end-paragraph properties name its family"
-        );
-        let default = r#"<p:sp><p:txBody><a:p><a:pPr algn="ctr"><a:defRPr sz="2400"><a:latin typeface="Aptos"/></a:defRPr></a:pPr></a:p></p:txBody></p:sp>"#;
-        assert_eq!(
-            first_run_family(default).as_deref(),
-            Some("Aptos"),
-            "a paragraph default run property names the element's family"
-        );
-        let numeric = r#"<a:r><a:rPr><a:latin typeface="&#71;eorgia"/></a:rPr></a:r>"#;
-        assert_eq!(
-            first_run_family(numeric).as_deref(),
-            Some("Georgia"),
-            "a numeric reference names the same font"
-        );
-    }
-
-    #[test]
-    fn morph_transition_is_reported_as_omitted() {
-        let mut archive = PackageArchive::new();
-        archive
-            .add(
-                "ppt/slides/slide1.xml",
-                br#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main"><p:transition><p14:morph/></p:transition></p:sld>"#.to_vec(),
-            )
-            .expect("slide part");
-
-        let warnings =
-            inspect_pptx_unsupported(&archive.to_bytes().expect("pptx archive")).expect("inspect");
-        assert_eq!(
-            warnings,
-            vec!["PowerPoint slide transitions are not supported and will be omitted."]
-        );
-    }
-
-    #[test]
-    fn test_import_pptx_deck_with_tables_and_charts() {
-        let mut doc = PresentationDocument::new("deck-test", "Comprehensive Deck");
-        doc.slides.clear();
-
-        // Slide 1: Title and body text
-        let mut s1 = Slide::new("slide-1", "Executive Summary", "cover");
-        s1.add_element(SlideElement {
-            id: "title-1".to_string(),
-            element_type: ElementType::Title,
-            content: "Executive Summary".to_string(),
-            x: 40.0,
-            y: 20.0,
-            width: 920.0,
-            height: 60.0,
-            rotation_deg: 0.0,
-            action: None,
-
-            style: Default::default(),
-            runs: Vec::new(),
-            effects: None,
-            group_id: None,
-            locked: false,
-            flip_h: false,
-            flip_v: false,
-            paragraphs: Vec::new(),
-        });
-        s1.add_element(SlideElement {
-            id: "body-1".to_string(),
-            element_type: ElementType::BodyText,
-            content: "Strong revenue growth in Q3".to_string(),
-            x: 40.0,
-            y: 120.0,
-            width: 800.0,
-            height: 200.0,
-            rotation_deg: 0.0,
-            action: None,
-
-            style: Default::default(),
-            runs: Vec::new(),
-            effects: None,
-            group_id: None,
-            locked: false,
-            flip_h: false,
-            flip_v: false,
-            paragraphs: Vec::new(),
-        });
-        doc.slides.push(s1);
-
-        // Slide 2: Table
-        let mut s2 = Slide::new("slide-2", "Financial Breakdown", "content");
-        let mut table = Table::new(3, 2);
-        table.set_cell_text(0, 0, "Quarter");
-        table.set_cell_text(0, 1, "Revenue");
-        table.set_cell_text(1, 0, "Q1");
-        table.set_cell_text(1, 1, "$1.2M");
-        table.set_cell_text(2, 0, "Q2");
-        table.set_cell_text(2, 1, "$1.5M");
-        let table_elem = SlideElement::new_table("tbl-1", 50.0, 80.0, 600.0, 300.0, table);
-        s2.add_element(table_elem);
-        doc.slides.push(s2);
-
-        // Slide 3: Chart
-        let mut s3 = Slide::new("slide-3", "Performance Chart", "content");
-        let chart = Chart::from_data(
-            "chart-perf",
-            Some("Q3 Growth".to_string()),
-            ChartType::Bar,
-            vec!["Product A".to_string(), "Product B".to_string()],
-            vec![ChartSeries {
-                name: "Units".to_string(),
-                values: vec![450.0, 600.0],
-                color: None,
-            }],
-        );
-        let chart_elem = SlideElement::new_chart("chart-1", 60.0, 90.0, 500.0, 320.0, chart);
-        s3.add_element(chart_elem);
-        doc.slides.push(s3);
-
-        // Export to PPTX
-        let session = crate::PresentationSession::new(doc);
-        let pptx_bytes = export_pptx(&session).expect("export pptx");
-
-        // Import back
-        let imported = import_pptx(&pptx_bytes).expect("import pptx");
-        assert_eq!(imported.slides.len(), 3);
-        assert_eq!(imported.slides[0].title, "Executive Summary");
-        assert_eq!(imported.slides[1].title, "Financial Breakdown");
-        assert_eq!(imported.slides[2].title, "Performance Chart");
-
-        // Verify table in slide 2
-        let imp_tbl_elem = imported.slides[1]
-            .elements
-            .iter()
-            .find(|e| e.element_type == ElementType::Table)
-            .expect("table element must be present in slide 2");
-        let imp_tbl = imp_tbl_elem.table().expect("table must deserialize");
-        assert_eq!(imp_tbl.cell_text(0, 0).as_deref(), Some("Quarter"));
-        assert_eq!(imp_tbl.cell_text(1, 1).as_deref(), Some("$1.2M"));
-
-        // Verify chart in slide 3
-        let imp_chart_elem = imported.slides[2]
-            .elements
-            .iter()
-            .find(|e| e.element_type == ElementType::Chart)
-            .expect("chart element must be present in slide 3");
-        let imp_chart = imp_chart_elem.chart().expect("chart must deserialize");
-        assert_eq!(imp_chart.title.as_deref(), Some("Q3 Growth"));
-        assert_eq!(imp_chart.chart_type, ChartType::Bar);
-        assert_eq!(imp_chart.series[0].values, vec![450.0, 600.0]);
-    }
-
-    #[test]
-    fn test_import_pptx_with_picture() {
-        let mut image = image::RgbaImage::new(10, 10);
-        for pixel in image.pixels_mut() {
-            *pixel = image::Rgba([100, 150, 200, 255]);
-        }
-        let mut png_bytes = Vec::new();
-        image::DynamicImage::ImageRgba8(image)
-            .write_to(
-                &mut std::io::Cursor::new(&mut png_bytes),
-                image::ImageFormat::Png,
-            )
-            .expect("encode png");
-
-        let mut doc = PresentationDocument::new("deck-pic", "Picture Deck");
-        doc.slides.clear();
-
-        let asset = ImageAsset::from_bytes("test_thumb.png", png_bytes).expect("asset");
-        let asset_id = asset.id.clone();
-        doc.assets.insert(asset_id.clone(), asset);
-
-        let mut s = Slide::new("slide-pic", "Visual Slide", "content");
-        s.add_element(SlideElement {
-            id: "pic-1".to_string(),
-            element_type: ElementType::Picture,
-            content: asset_id.clone(),
-            x: 100.0,
-            y: 100.0,
-            width: 300.0,
-            height: 200.0,
-            rotation_deg: 0.0,
-            action: None,
-
-            style: Default::default(),
-            runs: Vec::new(),
-            effects: None,
-            group_id: None,
-            locked: false,
-            flip_h: false,
-            flip_v: false,
-            paragraphs: Vec::new(),
-        });
-        doc.slides.push(s);
-
-        let session = crate::PresentationSession::new(doc);
-        let pptx_bytes = export_pptx(&session).expect("export pptx");
-        let imported = import_pptx(&pptx_bytes).expect("import pptx");
-
-        assert_eq!(imported.slides.len(), 1);
-        let pic_elem = imported.slides[0]
-            .elements
-            .iter()
-            .find(|e| e.element_type == ElementType::Picture)
-            .expect("picture element must be present");
-        assert!(imported.assets.contains_key(&pic_elem.content));
-    }
-
-    #[test]
-    fn placeholders_without_geometry_do_not_collapse_into_one_box() {
-        let slide = concat!(
-            "<p:sld><p:cSld><p:spTree>",
-            "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Title 1\"/><p:cNvSpPr/><p:nvPr><p:ph type=\"ctrTitle\"/></p:nvPr></p:nvSpPr>",
-            "<p:spPr/><p:txBody><a:p><a:r><a:t>Quarterly review</a:t></a:r></a:p></p:txBody></p:sp>",
-            "<p:sp><p:nvSpPr><p:cNvPr id=\"3\" name=\"Subtitle 2\"/><p:cNvSpPr/><p:nvPr><p:ph type=\"subTitle\" idx=\"1\"/></p:nvPr></p:nvSpPr>",
-            "<p:spPr/><p:txBody><a:p><a:r><a:t>Prepared by the team</a:t></a:r></a:p></p:txBody></p:sp>",
-            "</p:spTree></p:cSld></p:sld>"
-        );
-        let (elements, emu_derived) = parse_slide_shapes(slide, &BTreeMap::new(), &BTreeMap::new());
-        assert_eq!(emu_derived, vec![false, false]);
-        assert_eq!(elements.len(), 2);
-        let (title, subtitle) = (&elements[0], &elements[1]);
-        assert!(title.width > 600.0 && title.height > 60.0, "{title:?}");
-        assert!(
-            subtitle.y >= title.y + title.height,
-            "the subtitle sits below the title, not on it"
-        );
-    }
-
-    #[test]
-    fn roundtrip_line_decorations_fld_and_aspect_ratio() {
-        let mut doc = PresentationDocument::new("d", "Deck");
-        doc.aspect_ratio_wide = false;
-        doc.slides[0].elements.push(SlideElement {
-            id: "line-1".to_string(),
-            element_type: ElementType::ShapeLine,
-            content: String::new(),
-            x: 50.0,
-            y: 50.0,
-            width: 200.0,
-            height: 4.0,
-            rotation_deg: 0.0,
-            action: None,
-            style: ElementStyle::default(),
-            runs: Vec::new(),
-            effects: None,
-            group_id: None,
-            locked: false,
-            flip_h: false,
-            flip_v: false,
-            paragraphs: Vec::new(),
-        });
-        doc.slides[0].elements.push(SlideElement {
-            id: "deco-1".to_string(),
-            element_type: ElementType::BodyText,
-            content: "Decorated".to_string(),
-            x: 50.0,
-            y: 100.0,
-            width: 200.0,
-            height: 40.0,
-            rotation_deg: 0.0,
-            action: None,
-            style: ElementStyle {
-                underline: true,
-                strikethrough: true,
-                ..Default::default()
-            },
-            runs: Vec::new(),
-            effects: None,
-            group_id: None,
-            locked: false,
-            flip_h: false,
-            flip_v: false,
-            paragraphs: Vec::new(),
-        });
-        let session = crate::PresentationSession::new(doc);
-        let bytes = crate::pptx_export::export_pptx(&session).expect("export");
-        let imported = import_pptx(&bytes).expect("import");
-        assert!(!imported.aspect_ratio_wide);
-        assert!(imported.slides[0]
-            .elements
-            .iter()
-            .any(|e| e.element_type == ElementType::ShapeLine));
-        let deco = imported.slides[0]
-            .elements
-            .iter()
-            .find(|e| e.content == "Decorated")
-            .expect("deco");
-        assert!(deco.style.underline && deco.style.strikethrough);
-
-        // <a:fld> in document order between two styled <a:r> runs
-        let sp = "<p:sp><p:txBody><a:p><a:r><a:rPr b=\"1\"/><a:t>A </a:t></a:r><a:fld><a:t>1</a:t></a:fld><a:r><a:rPr i=\"1\"/><a:t> B</a:t></a:r></a:p></p:txBody></p:sp>";
-        let runs = parse_shape_runs(sp);
-        let joined: String = runs.iter().map(|r| r.text.as_str()).collect();
-        assert_eq!(joined, "A 1 B");
-
-        // Malformed <a:fld> with inverted tags reaches parse_shape_runs and does not panic
-        let malformed_fld =
-            "<p:sp><p:txBody><a:p><a:fld></a:t><a:t>X</a:fld></a:p></p:txBody></p:sp>";
-        assert!(parse_shape_runs(malformed_fld).is_empty());
-
-        // Line stroke color survives export/import
-        let mut doc2 = PresentationDocument::new("d2", "LineColor");
-        doc2.slides[0].elements.push(SlideElement {
-            id: "l-red".to_string(),
-            element_type: ElementType::ShapeLine,
-            content: String::new(),
-            x: 100.0,
-            y: 100.0,
-            width: 300.0,
-            height: 4.0,
-            rotation_deg: 0.0,
-            action: None,
-            style: ElementStyle {
-                fill: Some("#FF0000".to_string()),
-                ..Default::default()
-            },
-            runs: Vec::new(),
-            effects: None,
-            group_id: None,
-            locked: false,
-            flip_h: false,
-            flip_v: false,
-            paragraphs: Vec::new(),
-        });
-        let s2 = crate::PresentationSession::new(doc2);
-        let b2 = crate::pptx_export::export_pptx(&s2).expect("export2");
-        let imp2 = import_pptx(&b2).expect("import2");
-        let line = imp2.slides[0]
-            .elements
-            .iter()
-            .find(|e| e.element_type == ElementType::ShapeLine)
-            .expect("line");
-        assert_eq!(line.style.fill.as_deref(), Some("#FF0000"));
-    }
-
-    fn pptx_archive(parts: &[(&str, &str)]) -> Vec<u8> {
-        let mut archive = PackageArchive::new();
-        for (path, xml) in parts {
-            archive.add(path, xml.as_bytes().to_vec()).expect("part");
-        }
-        archive.to_bytes().expect("archive bytes")
-    }
-
-    const PRESENTATION_4X3: &str =
-        "<p:presentation><p:sldSz cx=\"9144000\" cy=\"6858000\"/></p:presentation>";
-    const PRESENTATION_16X9: &str =
-        "<p:presentation><p:sldSz cx=\"12192000\" cy=\"6858000\"/></p:presentation>";
-
-    /// A title+body slide whose placeholders carry no geometry of their own.
-    const PLACEHOLDER_SLIDE: &str = concat!(
-        "<p:sld><p:cSld><p:spTree>",
-        "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Title 1\"/><p:nvPr><p:ph type=\"ctrTitle\"/></p:nvPr></p:nvSpPr>",
-        "<p:spPr/><p:txBody><a:p><a:r><a:t>Hello</a:t></a:r></a:p></p:txBody></p:sp>",
-        "<p:sp><p:nvSpPr><p:cNvPr id=\"3\" name=\"Body 2\"/><p:nvPr><p:ph type=\"body\" idx=\"1\"/></p:nvPr></p:nvSpPr>",
-        "<p:spPr/><p:txBody>",
-        "<a:p><a:pPr lvl=\"0\"><a:buChar char=\"\\u{2022}\"/></a:pPr><a:r><a:t>one</a:t></a:r></a:p>",
-        "<a:p><a:pPr lvl=\"1\"><a:buChar char=\"\\u{2022}\"/></a:pPr><a:r><a:t>two</a:t></a:r></a:p>",
-        "<a:p><a:pPr lvl=\"0\"><a:buChar char=\"\\u{2022}\"/></a:pPr><a:r><a:t>three</a:t></a:r></a:p>",
-        "</p:txBody></p:sp>",
-        "</p:spTree></p:cSld></p:sld>"
-    );
-
-    const SLIDE_RELS: &str = "<Relationships>\
-        <Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout\" Target=\"../slideLayouts/slideLayout1.xml\"/>\
-        <Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide\" Target=\"../notesSlides/./notesSlide1.xml\"/>\
-        </Relationships>";
-
-    /// Layout describes only the title; the master describes the body.
-    /// 4:3 title (457200 EMU = 37.5 units, scaled by 1000/750) lands at x=50,
-    /// w=900; the master body lands at x=75, w=850.
-    const LAYOUT_4X3: &str = concat!(
-        "<p:sldLayout><p:cSld><p:spTree>",
-        "<p:sp><p:nvSpPr><p:nvPr><p:ph type=\"ctrTitle\"/></p:nvPr></p:nvSpPr>",
-        "<p:spPr><a:xfrm><a:off x=\"457200\" y=\"274320\"/><a:ext cx=\"8229600\" cy=\"1143000\"/></a:xfrm></p:spPr></p:sp>",
-        "</p:spTree></p:cSld></p:sldLayout>"
-    );
-    const MASTER_4X3: &str = concat!(
-        "<p:sldMaster><p:cSld><p:spTree>",
-        "<p:sp><p:nvSpPr><p:nvPr><p:ph type=\"body\" idx=\"1\"/></p:nvPr></p:nvSpPr>",
-        "<p:spPr><a:xfrm><a:off x=\"685800\" y=\"1828800\"/><a:ext cx=\"7772400\" cy=\"3657600\"/></a:xfrm></p:spPr></p:sp>",
-        "</p:spTree></p:cSld></p:sldMaster>"
-    );
-    const LAYOUT_RELS: &str = "<Relationships><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster\" Target=\"../slideMasters/slideMaster1.xml\"/></Relationships>";
-
-    const NOTES_SLIDE: &str = concat!(
-        "<p:notes><p:cSld><p:spTree>",
-        "<p:sp><p:nvSpPr><p:nvPr><p:ph type=\"sldImg\"/></p:nvPr></p:nvSpPr><p:spPr/></p:sp>",
-        "<p:sp><p:nvSpPr><p:nvPr><p:ph type=\"body\" idx=\"1\"/></p:nvPr></p:nvSpPr>",
-        "<p:spPr/><p:txBody><a:p><a:r><a:t>Speaker notes here</a:t></a:r></a:p></p:txBody></p:sp>",
-        "</p:spTree></p:cSld></p:notes>"
-    );
-
-    fn approx(actual: f32, expected: f32) -> bool {
-        (actual - expected).abs() < 1.0
-    }
-
-    #[test]
-    fn four_by_three_placeholders_take_layout_and_master_geometry_once_scaled() {
-        let bytes = pptx_archive(&[
-            ("ppt/presentation.xml", PRESENTATION_4X3),
-            ("ppt/slides/slide1.xml", PLACEHOLDER_SLIDE),
-            ("ppt/slides/_rels/slide1.xml.rels", SLIDE_RELS),
-            ("ppt/slideLayouts/slideLayout1.xml", LAYOUT_4X3),
-            ("ppt/slideLayouts/_rels/slideLayout1.xml.rels", LAYOUT_RELS),
-            ("ppt/slideMasters/slideMaster1.xml", MASTER_4X3),
-            ("ppt/notesSlides/notesSlide1.xml", NOTES_SLIDE),
-        ]);
-        let doc = import_pptx(&bytes).expect("import 4:3 deck");
-        assert!(!doc.aspect_ratio_wide);
-        let slide = &doc.slides[0];
-        let title = slide
-            .elements
-            .iter()
-            .find(|element| element.element_type == ElementType::Title)
-            .expect("title element");
-        assert!(
-            approx(title.x, 50.0) && approx(title.width, 900.0),
-            "4:3 layout title must land near x=50 w=900, not the double-scaled fallback x=80 w=1173; got x={} w={}",
-            title.x,
-            title.width
-        );
-        let body = slide
-            .elements
-            .iter()
-            .find(|element| element.element_type == ElementType::BodyText)
-            .expect("body element");
-        assert!(
-            approx(body.x, 75.0) && approx(body.width, 850.0),
-            "body must take the master box scaled once (x=75 w=850); got x={} w={}",
-            body.x,
-            body.width
-        );
-        assert_eq!(slide.speaker_notes, "Speaker notes here");
-        let levels: Vec<(u8, ListStyle)> = body
-            .paragraphs
-            .iter()
-            .map(|paragraph| (paragraph.indent_level, paragraph.style))
-            .collect();
-        assert_eq!(
-            levels,
-            vec![
-                (0, ListStyle::Bullet),
-                (1, ListStyle::Bullet),
-                (0, ListStyle::Bullet)
-            ]
-        );
-        assert_eq!(body.content, "\u{2022} one\n  \u{2022} two\n\u{2022} three");
-    }
-
-    #[test]
-    fn sixteen_by_nine_title_takes_layout_geometry() {
-        // 16:9 layout title at 609600 EMU by 10972800 EMU is 50 by 900 units.
-        let layout = concat!(
-            "<p:sldLayout><p:cSld><p:spTree>",
-            "<p:sp><p:nvSpPr><p:nvPr><p:ph type=\"title\"/></p:nvPr></p:nvSpPr>",
-            "<p:spPr><a:xfrm><a:off x=\"609600\" y=\"274320\"/><a:ext cx=\"10972800\" cy=\"1143000\"/></a:xfrm></p:spPr></p:sp>",
-            "</p:spTree></p:cSld></p:sldLayout>"
-        );
-        let slide = concat!(
-            "<p:sld><p:cSld><p:spTree>",
-            "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Title 1\"/><p:nvPr><p:ph type=\"ctrTitle\"/></p:nvPr></p:nvSpPr>",
-            "<p:spPr/><p:txBody><a:p><a:r><a:t>Hello</a:t></a:r></a:p></p:txBody></p:sp>",
-            "</p:spTree></p:cSld></p:sld>"
-        );
-        let bytes = pptx_archive(&[
-            ("ppt/presentation.xml", PRESENTATION_16X9),
-            ("ppt/slides/slide1.xml", slide),
-            ("ppt/slides/_rels/slide1.xml.rels", SLIDE_RELS),
-            ("ppt/slideLayouts/slideLayout1.xml", layout),
-        ]);
-        let doc = import_pptx(&bytes).expect("import 16:9 deck");
-        assert!(doc.aspect_ratio_wide);
-        let title = doc.slides[0]
-            .elements
-            .iter()
-            .find(|element| element.element_type == ElementType::Title)
-            .expect("title element");
-        assert!(
-            approx(title.x, 50.0) && approx(title.width, 900.0),
-            "16:9 title must follow the layout (x=50 w=900), got x={} w={}",
-            title.x,
-            title.width
-        );
-    }
-
-    #[test]
-    fn four_by_three_fallback_placeholder_is_not_scaled_twice() {
-        let bytes = pptx_archive(&[
-            ("ppt/presentation.xml", PRESENTATION_4X3),
-            ("ppt/slides/slide1.xml", PLACEHOLDER_SLIDE),
-        ]);
-        let doc = import_pptx(&bytes).expect("import 4:3 fallback deck");
-        let title = doc.slides[0]
-            .elements
-            .iter()
-            .find(|element| element.element_type == ElementType::Title)
-            .expect("title element");
-        assert_eq!(
-            (title.x, title.y, title.width, title.height),
-            (60.0, 40.0, 880.0, 110.0),
-            "the Loom-unit fallback must stay exactly as placed, never x=80 w=1173"
-        );
-    }
-
-    #[test]
-    fn chart_workbook_embedding_is_not_an_ole_object_but_a_real_one_is() {
-        let chart_bytes = pptx_archive(&[
-            ("ppt/presentation.xml", PRESENTATION_16X9),
-            (
-                "ppt/charts/chart1.xml",
-                "<c:chart><c:externalData r:id=\"rId1\"/></c:chart>",
-            ),
-            (
-                "ppt/charts/_rels/chart1.xml.rels",
-                "<Relationships><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/package\" Target=\"../embeddings/Microsoft_Excel_Worksheet1.xlsx\"/></Relationships>",
-            ),
-            ("ppt/embeddings/Microsoft_Excel_Worksheet1.xlsx", "PK dummy"),
-        ]);
-        let warnings = inspect_pptx_unsupported(&chart_bytes).expect("inspect chart deck");
-        assert!(
-            !warnings.iter().any(|warning| warning.contains("OLE")),
-            "chart-data embeddings must not warn about OLE: {warnings:?}"
-        );
-
-        let ole_bytes = pptx_archive(&[
-            ("ppt/presentation.xml", PRESENTATION_16X9),
-            (
-                "ppt/slides/slide1.xml",
-                "<p:sld><p:cSld><p:spTree><p:oleObj name=\"Object 1\"/></p:spTree></p:cSld></p:sld>",
-            ),
-            ("ppt/embeddings/oleObject1.bin", "OLE2 dummy"),
-        ]);
-        let warnings = inspect_pptx_unsupported(&ole_bytes).expect("inspect OLE deck");
-        assert!(
-            warnings
-                .iter()
-                .any(|warning| warning.contains("Embedded OLE objects")),
-            "a real OLE object must still warn: {warnings:?}"
-        );
-    }
-}
+mod tests;

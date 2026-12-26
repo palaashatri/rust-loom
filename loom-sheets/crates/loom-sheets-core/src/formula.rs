@@ -62,16 +62,24 @@ enum Token {
     Error(CalcError),
 }
 
-/// The error an Excel error literal (`#N/A`, `#REF!`, ...) names.
-fn error_literal(text: &str) -> Option<CalcError> {
-    Some(match text.to_ascii_uppercase().as_str() {
-        "#DIV/0!" => CalcError::DivZero,
-        "#N/A" => CalcError::NA,
-        "#VALUE!" => CalcError::Value,
-        "#NAME?" => CalcError::Name,
-        "#REF!" => CalcError::Ref,
-        "#NUM!" => CalcError::Num,
-        _ => return None,
+/// The error literal at the start of `text` (`#N/A`, `#REF!`, ...), with its
+/// length. Only the complete spelling of a known literal is taken, so a
+/// following operator such as the `/` in `#REF!/2` is left for the lexer.
+fn error_literal_prefix(text: &str) -> Option<(CalcError, usize)> {
+    const LITERALS: [(&str, CalcError); 8] = [
+        ("#DIV/0!", CalcError::DivZero),
+        ("#N/A", CalcError::NA),
+        ("#VALUE!", CalcError::Value),
+        ("#NAME?", CalcError::Name),
+        ("#REF!", CalcError::Ref),
+        ("#NUM!", CalcError::Num),
+        ("#NULL!", CalcError::Null),
+        ("#SPILL!", CalcError::Spill),
+    ];
+    LITERALS.iter().find_map(|(spelling, error)| {
+        text.get(..spelling.len())
+            .filter(|head| head.eq_ignore_ascii_case(spelling))
+            .map(|_| (*error, spelling.len()))
     })
 }
 
@@ -177,23 +185,27 @@ fn lex(input: &str) -> Result<Vec<Token>, CalcError> {
             // carries no evaluation semantics, so only a `$` directly
             // attached to a cell coordinate is accepted here.
             '$' => {
-                if i + 1 < bytes.len()
-                    && ((bytes[i + 1] as char).is_ascii_alphabetic()
-                        || (bytes[i + 1] as char).is_ascii_digit())
-                {
+                let run = bytes[i + 1..]
+                    .iter()
+                    .take_while(|b| b.is_ascii_alphanumeric())
+                    .count();
+                // Spaces may separate the reference from its range colon.
+                let after = bytes[i + 1 + run..].iter().find(|b| **b != b' ');
+                // `$SUM(` is a call, and a bare `$2` only pins a row range.
+                let row_only = bytes[i + 1..i + 1 + run].iter().all(u8::is_ascii_digit);
+                let in_range = after == Some(&b':') || matches!(tokens.last(), Some(Token::Colon));
+                if run > 0 && after != Some(&b'(') && (!row_only || in_range) {
                     i += 1;
                 } else {
                     return Err(CalcError::Parse);
                 }
             }
             '=' => {
-                if i + 1 < bytes.len() && bytes[i + 1] == b'=' {
-                    tokens.push(Token::Eq);
-                    i += 2;
-                } else {
-                    tokens.push(Token::Eq);
-                    i += 1;
+                if bytes.get(i + 1) == Some(&b'=') {
+                    return Err(CalcError::Parse);
                 }
+                tokens.push(Token::Eq);
+                i += 1;
             }
             '<' => {
                 if i + 1 < bytes.len() && bytes[i + 1] == b'=' {
@@ -217,13 +229,10 @@ fn lex(input: &str) -> Result<Vec<Token>, CalcError> {
                 }
             }
             '#' => {
-                let end = bytes[i + 1..]
-                    .iter()
-                    .position(|b| !(b.is_ascii_alphanumeric() || matches!(b, b'/' | b'!' | b'?')))
-                    .map_or(bytes.len(), |p| i + 1 + p);
-                let literal = error_literal(&input[i..end]).ok_or(CalcError::Parse)?;
+                let (literal, length) =
+                    error_literal_prefix(&input[i..]).ok_or(CalcError::Parse)?;
                 tokens.push(Token::Error(literal));
-                i = end;
+                i += length;
             }
             '"' => {
                 i += 1;
@@ -659,6 +668,10 @@ impl Parser {
     }
 
     fn parse_negated(&mut self) -> Result<Expr, CalcError> {
+        // Unary plus changes nothing, not even a text operand's type.
+        while let Some(Token::Plus) = self.peek() {
+            self.pos += 1;
+        }
         if let Some(Token::Minus) = self.peek() {
             self.pos += 1;
             self.enter_depth()?;
@@ -1009,4 +1022,42 @@ pub fn parse_formula(body: &str) -> Result<Formula, CalcError> {
         return Err(CalcError::Parse);
     }
     Ok(Formula { root })
+}
+
+#[cfg(test)]
+mod error_literal_boundary_tests {
+    use super::*;
+    use crate::Sheet;
+
+    #[test]
+    fn a_ref_error_literal_ends_before_a_following_operator() {
+        let tokens = lex("#REF!/2").expect("lex");
+        assert_eq!(
+            tokens,
+            vec![
+                Token::Error(CalcError::Ref),
+                Token::Slash,
+                Token::Number(2.0)
+            ]
+        );
+    }
+
+    #[test]
+    fn iferror_falls_back_when_a_reference_error_is_divided() {
+        let mut sheet = Sheet::new("Data");
+        sheet.set_str("A1", "=IFERROR(#REF!/2,0)");
+        assert_eq!(
+            crate::eval::evaluate(&sheet).get(&CellRef::parse("A1").unwrap()),
+            Some(&Value::Number(0.0))
+        );
+    }
+
+    #[test]
+    fn the_slash_literal_errors_keep_their_full_spelling() {
+        assert_eq!(lex("#N/A").expect("lex"), vec![Token::Error(CalcError::NA)]);
+        assert_eq!(
+            lex("#DIV/0!").expect("lex"),
+            vec![Token::Error(CalcError::DivZero)]
+        );
+    }
 }

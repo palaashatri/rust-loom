@@ -51,12 +51,12 @@ pub(crate) fn render_histogram_from_bins(
     let bg = if dark_theme {
         [20u8, 22, 26, 255]
     } else {
-        [28u8, 31, 38, 255]
+        [233u8, 233, 238, 255]
     };
     let grid = if dark_theme {
         [44u8, 48, 56, 255]
     } else {
-        [50u8, 54, 64, 255]
+        [208u8, 208, 216, 255]
     };
 
     for y in 0..HIST_HEIGHT {
@@ -99,14 +99,19 @@ pub(crate) fn render_histogram_from_bins(
                 cur[1] = ((cur[1] as f32 * 0.55) + luma_fill * 0.45) as u8;
                 cur[2] = ((cur[2] as f32 * 0.55) + luma_fill * 0.45) as u8;
             }
-            if from_bottom <= r_h {
-                cur[0] = cur[0].saturating_add(95);
-            }
-            if from_bottom <= g_h {
-                cur[1] = cur[1].saturating_add(85);
-            }
-            if from_bottom <= b_h {
-                cur[2] = cur[2].saturating_add(105);
+            // A channel adds its light on the dark well and, on the light one,
+            // takes the other two away.
+            for (channel, (height, lift)) in [(r_h, 95), (g_h, 85), (b_h, 105)].iter().enumerate() {
+                if from_bottom > *height {
+                    continue;
+                }
+                for (other, value) in cur.iter_mut().enumerate() {
+                    if dark_theme && other == channel {
+                        *value = value.saturating_add(*lift);
+                    } else if !dark_theme && other != channel {
+                        *value = value.saturating_sub(40);
+                    }
+                }
             }
             pixels[idx] = Rgba8Pixel::new(cur[0], cur[1], cur[2], 255);
         }
@@ -121,7 +126,11 @@ pub(crate) fn render_histogram_from_bins(
                 let py = cy + dy;
                 if py >= 0 && py < HIST_HEIGHT as i32 {
                     let idx = (py as u32 * HIST_WIDTH + x) as usize;
-                    pixels[idx] = Rgba8Pixel::new(248, 224, 160, 255);
+                    pixels[idx] = if dark_theme {
+                        Rgba8Pixel::new(248, 224, 160, 255)
+                    } else {
+                        Rgba8Pixel::new(138, 90, 0, 255)
+                    };
                 }
             }
         }

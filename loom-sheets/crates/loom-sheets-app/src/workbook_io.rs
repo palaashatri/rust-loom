@@ -462,26 +462,34 @@ pub(crate) fn load_workbook(
 pub(crate) fn load_workbook_with_report(path: &Path) -> Result<LoadedWorkbook, String> {
     use loom_sheets_core::persistence::WorkbookFile;
     let bytes = std::fs::read(path).map_err(|error| format!("read {}: {error}", path.display()))?;
-    if path
+    let extension = path
         .extension()
         .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("csv"))
-    {
-        let csv = std::str::from_utf8(&bytes).map_err(|e| format!("csv utf8: {e}"))?;
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if extension == "csv" || extension == "tsv" {
+        let text = std::str::from_utf8(&bytes).map_err(|e| format!("{extension} utf8: {e}"))?;
+        // A .tsv names its delimiter; sniffing could pick a comma from the text.
+        let sheet = if extension == "tsv" {
+            let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+            loom_sheets_core::interop::from_csv_with_dialect("Sheet 1", text, '\t')
+        } else {
+            from_csv_sniffed("Sheet 1", text)
+        };
         return Ok(LoadedWorkbook {
             workbook: WorkbookFile {
-                sheets: vec![from_csv_sniffed("Sheet 1", csv)],
+                sheets: vec![sheet],
                 active: 0,
             },
             warnings: Vec::new(),
         });
     }
-    if path
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("xlsx"))
-    {
-        let imported = import_xlsx_sheets(&bytes)?;
+    if extension == "xlsx" || extension == "xlsm" || extension == "xls" {
+        let imported = if extension == "xls" {
+            loom_sheets_core::import_xls_sheets(&bytes)?
+        } else {
+            import_xlsx_sheets(&bytes)?
+        };
         if imported.sheets.is_empty() {
             return Err("xlsx workbook has no worksheets".to_string());
         }
@@ -786,3 +794,7 @@ mod extension_tests {
         assert_eq!(cell("D3").as_deref(), Some("=D2"));
     }
 }
+
+#[cfg(test)]
+#[path = "workbook_io_format_tests.rs"]
+mod format_tests;

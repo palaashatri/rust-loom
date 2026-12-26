@@ -9,7 +9,13 @@ use loom_desktop::{MenuBar, MenuItem};
 const GROUPS: [&[&str]; 3] = [
     &["file.new", "file.new_sample", "file.start_hub", "file.open"],
     &["file.save", "file.save_as"],
-    &["file.print_preview", "file.export_pdf", "file.export_pptx"],
+    &[
+        "file.print_preview",
+        "file.export_pdf",
+        "file.export_pptx",
+        "file.export_movie",
+        "file.export_gif",
+    ],
 ];
 
 /// Regroups the File menu in place. Commands that are not in `GROUPS` (Exit)

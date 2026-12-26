@@ -113,7 +113,7 @@ fn replace(args: &[Expr], lookup: Lookup) -> Text {
         return Err(CalcError::Value);
     }
     let start = (start as usize - 1).min(text.len());
-    let end = (start + count as usize).min(text.len());
+    let end = start.saturating_add(count as usize).min(text.len());
     let mut out: String = text[..start].iter().collect();
     out.push_str(&new);
     out.extend(&text[end..]);
@@ -171,18 +171,70 @@ fn same_char(a: char, b: char, ignore_case: bool) -> bool {
 
 /// Whether `pattern` matches the start of `text` (not necessarily all of it).
 fn matches_prefix(pattern: &[Piece], text: &[char], ignore_case: bool) -> bool {
-    match pattern.split_first() {
-        None => true,
-        Some((Piece::AnyRun, rest)) => {
-            (0..=text.len()).any(|skip| matches_prefix(rest, &text[skip..], ignore_case))
+    glob(pattern, text, ignore_case, true)
+}
+
+/// Wildcard match in O(pattern * text): only the latest `*` is ever retried.
+fn glob(pattern: &[Piece], text: &[char], ignore_case: bool, prefix: bool) -> bool {
+    let (mut p, mut t) = (0, 0);
+    let mut run: Option<(usize, usize)> = None;
+    loop {
+        match pattern.get(p) {
+            None if prefix || t == text.len() => return true,
+            Some(Piece::AnyRun) => {
+                p += 1;
+                run = Some((p, t));
+                continue;
+            }
+            Some(piece) if t < text.len() => {
+                let hit = match piece {
+                    Piece::Literal(c) => same_char(*c, text[t], ignore_case),
+                    _ => true,
+                };
+                if hit {
+                    p += 1;
+                    t += 1;
+                    continue;
+                }
+            }
+            _ => {}
         }
-        Some((Piece::AnyOne, rest)) => {
-            !text.is_empty() && matches_prefix(rest, &text[1..], ignore_case)
+        match run {
+            Some((after, from)) if from < text.len() => {
+                run = Some((after, from + 1));
+                p = after;
+                t = from + 1;
+            }
+            _ => return false,
         }
-        Some((Piece::Literal(c), rest)) => {
-            text.first().is_some_and(|t| same_char(*c, *t, ignore_case))
-                && matches_prefix(rest, &text[1..], ignore_case)
+    }
+}
+
+/// Case-insensitive whole-text wildcard match: `*`, `?`, and `~` escapes.
+pub(crate) fn wildcard_match(pattern: &str, text: &str) -> bool {
+    // Each source character folds on its own, so `*` and `?` keep counting the
+    // characters the cell holds. Folding the whole text would split `İ` into
+    // two characters and let the word-final sigma rule change a literal.
+    // `~` escapes only a following character; a trailing one is literal.
+    let mut pieces = pattern_of(pattern);
+    for piece in &mut pieces {
+        if let Piece::Literal(c) = piece {
+            *c = fold_char(*c);
         }
+    }
+    let text: Vec<char> = text.chars().map(fold_char).collect();
+    glob(&pieces, &text, false, false)
+}
+
+/// The caseless form of one source character: its lowercase when that is a
+/// single character, with final sigma folded into sigma. Characters whose
+/// lowercase is several characters keep their own form.
+fn fold_char(c: char) -> char {
+    let mut lower = c.to_lowercase();
+    match (lower.next(), lower.next()) {
+        (Some('ς'), None) => 'σ',
+        (Some(folded), None) => folded,
+        _ => c,
     }
 }
 

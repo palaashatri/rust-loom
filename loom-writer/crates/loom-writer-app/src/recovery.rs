@@ -144,6 +144,9 @@ pub(super) fn record_document(
         return Err("injected recovery failure".into());
     }
     DEFERRED.with(DeferredWrite::settled);
+    if crate::protection::suppresses_recovery() {
+        return Ok(());
+    }
     #[cfg(test)]
     WRITES.with(|writes| writes.set(writes.get() + 1));
     let package = loom_writer_core::save_document(document)
@@ -160,6 +163,9 @@ pub(super) fn record_document_deferred(
     document: &WriterDocument,
     source: Option<PathBuf>,
 ) -> Result<DeferredDispatch, String> {
+    if crate::protection::suppresses_recovery() {
+        return Ok(DeferredDispatch::Queued);
+    }
     #[cfg(test)]
     WRITES.with(|writes| writes.set(writes.get() + 1));
     let snapshot = deferred_snapshot(app, document, source);
@@ -445,6 +451,9 @@ pub(super) fn checkpoint_document(
         return Err("injected recovery failure".into());
     }
     DEFERRED.with(DeferredWrite::settled);
+    if crate::protection::suppresses_recovery() {
+        return Ok(());
+    }
     let package = loom_writer_core::save_document(document)
         .map_err(|error| format!("could not prepare recovery checkpoint: {error}"))?;
     checkpoint_snapshot_recovery(recovery_draft::encode(source, &package))
@@ -468,6 +477,7 @@ pub(super) fn discard_document_recovery() -> Result<(), String> {
 /// document is recorded normally. With no live slot there is nothing stored to forget.
 pub(super) fn end_replaced_session(app: &crate::WriterApp) {
     DEFERRED.with(DeferredWrite::settled);
+    crate::protection::forget();
     let Some(live) = LOOM_SNAPSHOT_RECOVERY.with(|slot| slot.borrow_mut().take()) else {
         return;
     };

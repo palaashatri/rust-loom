@@ -251,6 +251,7 @@ pub(super) fn build(
                 block,
                 revision,
                 &hyperlink_export,
+                &bookmark_elements(doc, block.id),
             ));
             previous_numbered_marker = None;
             continue;
@@ -759,9 +760,8 @@ impl RunProps {
         };
         props.color = Some(match style.color.as_deref() {
             None => RunColor::Automatic,
-            Some(color) => RunColor::Rgb(
-                docx_rgb(color).expect("inline colors are validated before DOCX body export"),
-            ),
+            // `validate_inline_colors` rejects anything else before we get here.
+            Some(color) => docx_rgb(color).map_or(RunColor::Automatic, RunColor::Rgb),
         });
         // A size set explicitly wins; the default size keeps the block kind's.
         let size = style.font_size;
@@ -892,10 +892,11 @@ fn revision_attributes(revision: &RevisionRecord) -> String {
     )
 }
 
-fn revision_style_at(revision: &RevisionRecord, offset: usize) -> Option<&CharacterStyle> {
-    revision
-        .before
-        .as_ref()?
+/// The style stored at `offset` of a revision's payload. Formatting changes
+/// keep the previous style in `before`; insertions keep the inserted text's
+/// style in `after`.
+fn revision_style_at(payload: Option<&RevisionPayload>, offset: usize) -> Option<&CharacterStyle> {
+    payload?
         .runs
         .iter()
         .find(|run| run.start <= offset && offset < run.end)
@@ -904,16 +905,14 @@ fn revision_style_at(revision: &RevisionRecord, offset: usize) -> Option<&Charac
 
 fn revision_style_xml(style: Option<&CharacterStyle>, kind_size: f32) -> String {
     let mut properties = RunProps::of(style, false, kind_size).xml();
-    if style.map_or(true, |style| {
-        style.font_family.is_empty() && style.cs_font_family.is_none()
-    }) {
+    if style.is_none_or(|style| style.font_family.is_empty() && style.cs_font_family.is_none()) {
         remove_run_property(&mut properties, "w:rFonts");
     }
-    if style.map_or(true, |style| !style.has_own_size()) {
+    if style.is_none_or(|style| !style.has_own_size()) {
         remove_run_property(&mut properties, "w:sz");
         // A modeled complex-script size stands on its own; only the size
         // mirrored from the Latin axis is inherited with it.
-        if style.map_or(true, |style| style.cs_font_size.is_none()) {
+        if style.is_none_or(|style| style.cs_font_size.is_none()) {
             remove_run_property(&mut properties, "w:szCs");
         }
     }
@@ -1050,6 +1049,7 @@ fn deleted_paragraph_mark_xml(
     block: &RichBlock,
     revision: &RevisionRecord,
     hyperlinks: &HyperlinkExport,
+    bookmarks: &str,
 ) -> String {
     let split = revision.anchor.start;
     let text = block.text.as_str();
@@ -1070,6 +1070,7 @@ fn deleted_paragraph_mark_xml(
 
     xml.push_str("<w:p>");
     xml.push_str(&paragraph_properties(&first, None, &[revision], None));
+    xml.push_str(bookmarks);
     xml.push_str(&paragraph_content(
         &first,
         0,
@@ -1128,7 +1129,10 @@ fn push_revision_run(
         props.xml()
     };
     if let Some((revision, offset)) = formatting {
-        let previous = revision_style_xml(revision_style_at(revision, offset), kind_size);
+        let previous = revision_style_xml(
+            revision_style_at(revision.before.as_ref(), offset),
+            kind_size,
+        );
         let previous = previous
             .strip_prefix("<w:rPr>")
             .and_then(|value| value.strip_suffix("</w:rPr>"))
@@ -1346,7 +1350,7 @@ fn paragraph_content(
         let style = if let Some((revision, start, _, payload_offset)) = insertion {
             // A tracked insertion draws the style stored with its payload; an
             // empty payload means the range has no explicit character style.
-            revision_style_at(revision, payload_offset + at - start)
+            revision_style_at(revision.after.as_ref(), payload_offset + at - start)
         } else {
             block
                 .runs

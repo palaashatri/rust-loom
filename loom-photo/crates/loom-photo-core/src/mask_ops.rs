@@ -42,13 +42,14 @@ impl PhotoCanvas {
         if min_x > max_x || min_y > max_y {
             return Ok(());
         }
-        let src = img.pixels.clone();
         let dx = p1.0 - p0.0;
         let dy = p1.1 - p0.1;
         let seg_len_sq = dx * dx + dy * dy;
         let mut sum_rgb = [0.0f64; 3];
         let mut sum_a = 0.0f64;
         let mut sum_w = 0.0f64;
+        // Sampling finishes before any pixel is written, so no copy is needed.
+        let src = &img.pixels;
         let s_min_x = (min_x - ring_r).max(0);
         let s_max_x = (max_x + ring_r).min(w - 1);
         let s_min_y = (min_y - ring_r).max(0);
@@ -129,21 +130,11 @@ impl PhotoCanvas {
         }
         let r = (radius as usize).max(1);
         let mut tmp = vec![0u8; w * h];
-        for y in 0..h {
-            for x in 0..w {
-                let x0 = x.saturating_sub(r);
-                let x1 = (x + r).min(w - 1);
-                let sum: u32 = (x0..=x1).map(|sx| mask[y * w + sx] as u32).sum();
-                tmp[y * w + x] = (sum / (x1 - x0 + 1) as u32) as u8;
-            }
+        for (src, dst) in mask.chunks_exact(w).zip(tmp.chunks_exact_mut(w)) {
+            box_blur(w, r, |x| src[x], |x, v| dst[x] = v);
         }
-        for y in 0..h {
-            for x in 0..w {
-                let y0 = y.saturating_sub(r);
-                let y1 = (y + r).min(h - 1);
-                let sum: u32 = (y0..=y1).map(|sy| tmp[sy * w + x] as u32).sum();
-                mask[y * w + x] = (sum / (y1 - y0 + 1) as u32) as u8;
-            }
+        for x in 0..w {
+            box_blur(h, r, |y| tmp[y * w + x], |y, v| mask[y * w + x] = v);
         }
         Ok(())
     }
@@ -170,8 +161,7 @@ impl PhotoCanvas {
         let src = self
             .layer_images
             .get(&active.id)
-            .ok_or_else(|| "active layer has no pixels".to_string())?
-            .clone();
+            .ok_or_else(|| "active layer has no pixels".to_string())?;
         let composed = self.document.canvas_transform.compose(active.transform);
         let inv = composed
             .inverse()
@@ -188,7 +178,7 @@ impl PhotoCanvas {
                 let idx = (y * w + x) as usize;
                 let selected = wand_mask
                     .and_then(|m| m.get(idx).copied())
-                    .map_or(true, |v| v > 0);
+                    .is_none_or(|v| v > 0);
                 if selected {
                     let dx = x as f32 + 0.5;
                     let dy = y as f32 + 0.5;
@@ -280,6 +270,25 @@ impl PhotoCanvas {
     }
 }
 
+/// One box-blur pass over `len` samples with a running sum, so the cost does
+/// not grow with the radius. The window is cut off at both ends.
+fn box_blur(len: usize, r: usize, get: impl Fn(usize) -> u8, mut set: impl FnMut(usize, u8)) {
+    let mut sum: u64 = (0..len.min(r.saturating_add(1)))
+        .map(|i| u64::from(get(i)))
+        .sum();
+    for i in 0..len {
+        let first = i.saturating_sub(r);
+        let last = i.saturating_add(r).min(len - 1);
+        set(i, (sum / (last - first + 1) as u64) as u8);
+        if i + r + 1 < len {
+            sum += u64::from(get(i + r + 1));
+        }
+        if i >= r {
+            sum -= u64::from(get(i - r));
+        }
+    }
+}
+
 /// Produces an inverted full-canvas selection mask from the current rect or wand mask.
 pub fn invert_selection_mask(
     doc_w: u32,
@@ -289,8 +298,8 @@ pub fn invert_selection_mask(
 ) -> (Rect, Vec<u8>) {
     let w = doc_w.max(1);
     let h = doc_h.max(1);
-    let mut mask = vec![255u8; (w * h) as usize];
-    if let Some(wm) = wand_mask.filter(|m| m.len() == (w * h) as usize) {
+    let mut mask = vec![255u8; (w as usize).saturating_mul(h as usize)];
+    if let Some(wm) = wand_mask.filter(|m| m.len() == (w as usize).saturating_mul(h as usize)) {
         for (dst, &src) in mask.iter_mut().zip(wm.iter()) {
             *dst = if src > 0 { 0 } else { 255 };
         }

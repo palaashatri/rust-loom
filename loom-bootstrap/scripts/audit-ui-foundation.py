@@ -590,6 +590,21 @@ for app in APPS:
         if "foundation.slint" in text or "/foundation/" in text:
             errors.append(f"locked app imports unaccepted foundation: {path.relative_to(ROOT)}")
 
+# Chrome text takes a type token so it scales. Document art (previews,
+# illustrations, slide masters, dialogs that multiply by the text scale) may not.
+ART = ("preview", "illustration", "probe", "master_editor")
+for source in sorted(ROOT.glob("loom-*/crates/loom-*/ui/**/*.slint")):
+    # Writer's start hub draws miniature documents.
+    art = any(word in source.name for word in ART)
+    if art or source.parts[-1] == "start_hub.slint" and "loom-writer" in source.as_posix():
+        continue
+    # Comments and strings are masked first; masking keeps newlines, so the
+    # line number reported for a declaration split across lines is exact.
+    code = slint_code_without_comments_or_strings(source.read_text(encoding="utf-8"))
+    for match in re.finditer(r"font-size\s*:\s*[0-9.]+\s*(px|pt)\s*;", code):
+        number = code.count("\n", 0, match.start()) + 1
+        errors.append(f"{source.relative_to(ROOT)}:{number}: literal font size, use a type token")
+
 if errors:
     print("Loom UI foundation audit: FAIL", file=sys.stderr)
     for error in errors:

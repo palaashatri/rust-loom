@@ -9,11 +9,13 @@
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use crate::cycles::cycle_members;
 use crate::{
     collect_dep_targets, eval_context, eval_expr, parse_formula, parse_literal, CalcError, CellRef,
     Expr, Sheet, Value,
 };
 
+mod foreign_offset;
 pub(crate) mod indirect_rewrite;
 
 /// A node in the combined workbook dependency graph.
@@ -30,9 +32,7 @@ pub fn evaluate_workbook(sheets: &[Sheet]) -> Vec<HashMap<CellRef, Value>> {
     // First-wins sheet index by lowercased name.
     let mut names: HashMap<String, usize> = HashMap::new();
     for (index, sheet) in sheets.iter().enumerate() {
-        names
-            .entry(sheet.name.to_ascii_lowercase())
-            .or_insert(index);
+        names.entry(sheet.name.to_lowercase()).or_insert(index);
     }
 
     // First pass: literal cells (non-formula) on every sheet.
@@ -70,6 +70,7 @@ pub fn evaluate_workbook(sheets: &[Sheet]) -> Vec<HashMap<CellRef, Value>> {
                 // dependency edges and foreign overlay understand (#127).
                 formula.root =
                     indirect_rewrite::rewrite_literal_indirect(&formula.root, &names, index);
+                formula.root = foreign_offset::fold(&formula.root);
                 let edges =
                     workbook_dep_edges(sheets, &names, index, &formula.root, &mut range_cache);
                 deps.insert((index, cell), edges);
@@ -152,6 +153,12 @@ pub fn evaluate_workbook(sheets: &[Sheet]) -> Vec<HashMap<CellRef, Value>> {
         // earlier reads, so evaluation runs in phases until no formula read a
         // changed cell (cap = formula count + 2; leftovers become #REF!).
         let mut reads: HashMap<Node, HashMap<Node, Value>> = HashMap::new();
+        // Formulas whose foreign OFFSET target is only known at runtime.
+        let dynamic_offsets: HashSet<Node> = parsed
+            .iter()
+            .filter(|(_, formula)| foreign_offset::is_used(&formula.root))
+            .map(|(node, _)| *node)
+            .collect();
         let mut placed: HashSet<Node> = HashSet::new();
         let mut claims: HashMap<Node, Node> = HashMap::new();
         let mut pending: Vec<Node> = parsed.keys().cloned().collect();
@@ -182,6 +189,15 @@ pub fn evaluate_workbook(sheets: &[Sheet]) -> Vec<HashMap<CellRef, Value>> {
             let mut evaluated: HashSet<Node> = HashSet::new();
             let mut visiting: HashSet<Node> = HashSet::new();
             let mut stack: Vec<Frame> = pending.iter().rev().cloned().map(Frame::Expand).collect();
+            let graph = cycle_graph(&deps, &reads, &dynamic_offsets);
+            // Every formula of a cycle is circular, IFERROR inside it included.
+            for node in cycle_members(&graph) {
+                if rerun.contains(&node) {
+                    results[node.0].insert(node.1, Value::Error(CalcError::Circular));
+                    reads.remove(&node);
+                    evaluated.insert(node);
+                }
+            }
             while let Some(frame) = stack.pop() {
                 match frame {
                     Frame::Expand(node) => {
@@ -193,11 +209,12 @@ pub fn evaluate_workbook(sheets: &[Sheet]) -> Vec<HashMap<CellRef, Value>> {
                             // to a dependency cycle. Its dependents will propagate
                             // the same error through normal evaluation.
                             results[node.0].insert(node.1, Value::Error(CalcError::Circular));
+                            reads.remove(&node);
                             evaluated.insert(node);
                             continue;
                         }
                         stack.push(Frame::Eval(node));
-                        if let Some(depset) = deps.get(&node) {
+                        if let Some(depset) = graph.get(&node) {
                             let mut ordered: Vec<Node> = depset.iter().cloned().collect();
                             ordered.sort();
                             for dep in ordered.iter().rev() {
@@ -213,7 +230,7 @@ pub fn evaluate_workbook(sheets: &[Sheet]) -> Vec<HashMap<CellRef, Value>> {
                         evaluated.insert(node);
                         if let Some(formula) = parsed.get(&node) {
                             eval_context::set_active_cell(node.0, Some(node.1));
-                            let (mut value, seen) = eval_workbook_node(
+                            let (mut value, seen) = eval_formula_root(
                                 sheets,
                                 &names,
                                 &results,
@@ -330,6 +347,27 @@ pub fn evaluate_workbook(sheets: &[Sheet]) -> Vec<HashMap<CellRef, Value>> {
     results
 }
 
+/// Dependency edges for cycle detection. Static edges cannot name the target
+/// of a foreign `OFFSET` whose arguments are computed, so for those formulas
+/// the cells their last evaluation read join the graph; a loop through the
+/// runtime target is then found like any other cycle.
+fn cycle_graph<'a>(
+    deps: &'a HashMap<Node, HashSet<Node>>,
+    reads: &HashMap<Node, HashMap<Node, Value>>,
+    dynamic_offsets: &HashSet<Node>,
+) -> std::borrow::Cow<'a, HashMap<Node, HashSet<Node>>> {
+    if dynamic_offsets.is_empty() {
+        return std::borrow::Cow::Borrowed(deps);
+    }
+    let mut graph = deps.clone();
+    for node in dynamic_offsets {
+        if let Some(seen) = reads.get(node) {
+            graph.entry(*node).or_default().extend(seen.keys().copied());
+        }
+    }
+    std::borrow::Cow::Owned(graph)
+}
+
 /// Memoized formula cells inside one rectangle: a column of `COUNTIF`s
 /// over the same range (#131) otherwise re-walks every band of the
 /// range for every formula while building the graph.
@@ -397,7 +435,7 @@ pub(crate) fn workbook_dep_edges(
     let mut foreign_singles: Vec<(String, CellRef)> = Vec::new();
     collect_foreign_nodes(root, &mut foreign_ranges, &mut foreign_singles);
     for (name, dep) in foreign_singles {
-        if let Some(&target) = names.get(&name.to_ascii_lowercase()) {
+        if let Some(&target) = names.get(&name.to_lowercase()) {
             if sheets[target]
                 .cells
                 .get(&dep)
@@ -409,7 +447,7 @@ pub(crate) fn workbook_dep_edges(
         }
     }
     for (name, start, end) in foreign_ranges {
-        if let Some(&target) = names.get(&name.to_ascii_lowercase()) {
+        if let Some(&target) = names.get(&name.to_lowercase()) {
             for node in range_formula_nodes(sheets, cache, target, start, end) {
                 edges.insert(node);
             }
@@ -430,7 +468,45 @@ pub(crate) fn eval_workbook_node(
     root: &Expr,
     track_reads: bool,
 ) -> (Value, Option<HashMap<Node, Value>>) {
+    eval_node(sheets, names, results, index, root, track_reads, false)
+}
+
+/// Evaluate a formula's own root, where a top-level foreign `OFFSET` area
+/// must spill as an array.
+fn eval_formula_root(
+    sheets: &[Sheet],
+    names: &HashMap<String, usize>,
+    results: &[HashMap<CellRef, Value>],
+    index: usize,
+    root: &Expr,
+    track_reads: bool,
+) -> (Value, Option<HashMap<Node, Value>>) {
+    eval_node(sheets, names, results, index, root, track_reads, true)
+}
+
+fn eval_node(
+    sheets: &[Sheet],
+    names: &HashMap<String, usize>,
+    results: &[HashMap<CellRef, Value>],
+    index: usize,
+    root: &Expr,
+    track_reads: bool,
+    top: bool,
+) -> (Value, Option<HashMap<Node, Value>>) {
     let seen = track_reads.then(|| RefCell::new(HashMap::<Node, Value>::new()));
+    // An `OFFSET` over another sheet with computed arguments names its range
+    // only now; the reads made finding it trigger a rerun like any other.
+    let resolved = foreign_offset::is_used(root).then(|| {
+        foreign_offset::resolve(root, top, &|arg| {
+            let (value, reads) =
+                eval_workbook_node(sheets, names, results, index, arg, track_reads);
+            if let (Some(seen), Some(reads)) = (&seen, reads) {
+                seen.borrow_mut().extend(reads);
+            }
+            value
+        })
+    });
+    let root = resolved.as_ref().unwrap_or(root);
     let mut range_blocks: Vec<(String, CellRef, CellRef)> = Vec::new();
     let mut single_cells: Vec<(String, CellRef)> = Vec::new();
     collect_foreign_nodes(root, &mut range_blocks, &mut single_cells);
@@ -450,28 +526,42 @@ pub(crate) fn eval_workbook_node(
     let mut taken: BTreeSet<(u32, u32)> =
         sheets[index].cells.keys().map(|c| (c.row, c.col)).collect();
     let mut rewritten = root.clone();
+    // One substitution covers every repeat of a range, and all full-shape
+    // ranges share a total, so many large ones cannot multiply the memory.
+    let mut seen_blocks = BTreeSet::new();
+    let mut dense_left = 4 * eval_context::MAX_DENSE_RANGE_CELLS;
     for (name, start, end) in range_blocks {
-        let Some(&target) = names.get(&name.to_ascii_lowercase()) else {
-            return (Value::Error(CalcError::Ref), seen.map(RefCell::into_inner));
+        // Substitution matches the sheet name as written, so this does too.
+        let key = (name.clone(), start.row, start.col, end.row, end.col);
+        if !seen_blocks.insert(key) {
+            continue;
+        }
+        let Some(&target) = names.get(&name.to_lowercase()) else {
+            // Only this reference is #REF!, so IF and IFERROR still work.
+            rewritten =
+                substitute_range_with(&rewritten, &name, &start, &end, Expr::Error(CalcError::Ref));
+            continue;
         };
+        // A range within the dense budget keeps its full shape, so positions
+        // (INDEX, MATCH) and blanks (COUNTBLANK) match the sheet. Only a
+        // larger one is trimmed, from the far corner, to the occupied cells.
+        let top = start.row.min(end.row);
+        let left = start.col.min(end.col);
+        let bottom = start.row.max(end.row);
+        let right = start.col.max(end.col);
+        let requested = ((bottom - top) as usize + 1).saturating_mul((right - left) as usize + 1);
+        let limit = dense_left.min(eval_context::MAX_DENSE_RANGE_CELLS);
+        let dense = requested <= limit;
         // Occupied means stored cells plus evaluated results (formula
         // values and spill placements) inside the requested rectangle.
         // A disjoint rectangle is genuinely empty: it must never fall
         // back to reading A1 through a (0, 0, 0, 0) intersection.
-        let occupied = foreign_range_occupied(&sheets[target], &results[target], start, end);
-        if occupied.is_empty() {
-            if let Some(seen) = &seen {
-                let area = (start.row.max(end.row) - start.row.min(end.row) + 1) as usize;
-                let cols = (start.col.max(end.col) - start.col.min(end.col) + 1) as usize;
-                if area.saturating_mul(cols) <= eval_context::MAX_DENSE_RANGE_CELLS {
-                    for row in start.row.min(end.row)..=start.row.max(end.row) {
-                        for col in start.col.min(end.col)..=start.col.max(end.col) {
-                            seen.borrow_mut()
-                                .insert((target, CellRef { row, col }), Value::Empty);
-                        }
-                    }
-                }
-            }
+        let occupied = if dense {
+            BTreeSet::new()
+        } else {
+            foreign_range_occupied(&sheets[target], &results[target], start, end)
+        };
+        if !dense && occupied.is_empty() {
             rewritten = substitute_range_with(
                 &rewritten,
                 &name,
@@ -481,13 +571,12 @@ pub(crate) fn eval_workbook_node(
             );
             continue;
         }
-        let min_row = occupied.iter().map(|c| c.row).min().unwrap_or(0);
-        let max_row = occupied.iter().map(|c| c.row).max().unwrap_or(0);
-        let min_col = occupied.iter().map(|c| c.col).min().unwrap_or(0);
-        let max_col = occupied.iter().map(|c| c.col).max().unwrap_or(0);
+        let (min_row, min_col) = (top, left);
+        let max_row = occupied.iter().map(|c| c.row).max().unwrap_or(bottom);
+        let max_col = occupied.iter().map(|c| c.col).max().unwrap_or(right);
         let height = (max_row - min_row + 1) as usize;
         let width = (max_col - min_col + 1) as usize;
-        if height.saturating_mul(width) > eval_context::MAX_DENSE_RANGE_CELLS {
+        if height.saturating_mul(width) > limit {
             // Sparse far-apart occupied cells: flatten-based aggregates
             // (SUM and kin) iterate occupied cells only; shape-needing
             // consumers keep the dense #NUM! budget error.
@@ -517,14 +606,14 @@ pub(crate) fn eval_workbook_node(
                 None => return (Value::Error(CalcError::Num), seen.map(RefCell::into_inner)),
             }
         }
+        dense_left = dense_left.saturating_sub(height * width);
         let (block_row, block_col) = claim_block(&mut taken, width, height);
         for dr in 0..height {
             for dc in 0..width {
                 let row = min_row + dr as u32;
                 let col = min_col + dc as u32;
                 let value = resolve_foreign(names, results, &name, CellRef { row, col });
-                if let (Some(seen), Some(&target)) = (&seen, names.get(&name.to_ascii_lowercase()))
-                {
+                if let (Some(seen), Some(&target)) = (&seen, names.get(&name.to_lowercase())) {
                     seen.borrow_mut()
                         .insert((target, CellRef { row, col }), value.clone());
                 }
@@ -551,7 +640,7 @@ pub(crate) fn eval_workbook_node(
         // Substitution replaces every matching node at once, so a repeated
         // cell simply finds nothing left to replace on later passes.
         let value = resolve_foreign(names, results, &name, cell);
-        if let (Some(seen), Some(&target)) = (&seen, names.get(&name.to_ascii_lowercase())) {
+        if let (Some(seen), Some(&target)) = (&seen, names.get(&name.to_lowercase())) {
             seen.borrow_mut().insert((target, cell), value.clone());
         }
         let fresh = claim_cell(&mut taken);
@@ -604,9 +693,10 @@ pub(crate) fn formula_result(value: Value) -> Value {
 /// tracking for array functions nested inside scalar functions.
 fn expression_may_spill(expr: &Expr) -> bool {
     match expr {
-        Expr::IndirectRange { .. } => true,
-        Expr::Unary(inner) => expression_may_spill(inner),
-        Expr::Binary { lhs, rhs, .. } => expression_may_spill(lhs) || expression_may_spill(rhs),
+        Expr::IndirectRange { .. } | Expr::ArrayConst { .. } => true,
+        // An operator applied to a range broadcasts over it.
+        Expr::Unary(inner) => operand_may_spill(inner),
+        Expr::Binary { lhs, rhs, .. } => operand_may_spill(lhs) || operand_may_spill(rhs),
         Expr::Func { name, args } => {
             name.eq_ignore_ascii_case("OFFSET")
                 || crate::functions::ARRAY_RESULT_FUNCTIONS
@@ -618,6 +708,10 @@ fn expression_may_spill(expr: &Expr) -> bool {
     }
 }
 
+fn operand_may_spill(expr: &Expr) -> bool {
+    matches!(expr, Expr::Range { .. } | Expr::SheetRange { .. }) || expression_may_spill(expr)
+}
+
 /// Read a foreign cell: evaluated value when available, empty for blank
 /// cells, `#REF!` for unknown sheets.
 fn resolve_foreign(
@@ -626,7 +720,7 @@ fn resolve_foreign(
     name: &str,
     cell: CellRef,
 ) -> Value {
-    match names.get(&name.to_ascii_lowercase()) {
+    match names.get(&name.to_lowercase()) {
         Some(&target) => results[target].get(&cell).cloned().unwrap_or(Value::Empty),
         None => Value::Error(CalcError::Ref),
     }
@@ -670,11 +764,15 @@ fn place_spill(
                 blocked = true;
                 break;
             };
+            if row >= crate::MAX_ROWS || col >= crate::MAX_COLUMNS {
+                blocked = true;
+                break;
+            }
             let cell = CellRef { row, col };
             let target = (owner.0, cell);
             let occupied = sheets[owner.0]
                 .raw(cell)
-                .map(|raw| !raw.trim().is_empty())
+                .map(|raw| !raw.is_empty())
                 .unwrap_or(false);
             let claimed = claims.get(&target).map(|o| *o != owner).unwrap_or(false);
             if occupied || claimed {
@@ -941,9 +1039,9 @@ fn substitute_range_with(
 
 /// Functions whose result depends only on the flattened values of a range
 /// argument, never on its shape or blank positions.
-const SPARSE_AGGREGATES: [&str; 19] = [
+const SPARSE_AGGREGATES: [&str; 20] = [
     "SUM", "AVERAGE", "COUNT", "COUNTA", "MAX", "MIN", "PRODUCT", "SUMSQ", "GCD", "LCM", "STDEV.P",
-    "STDEV.S", "STDEVP", "STDEVS", "VAR.P", "VAR.S", "VARP", "VARS", "SUBTOTAL",
+    "STDEV.S", "STDEVP", "STDEV", "VAR.P", "VAR.S", "VARP", "VAR", "SUBTOTAL", "MEDIAN",
 ];
 
 /// Sparse replacement only as a direct aggregate argument (or verbatim in a
@@ -1129,6 +1227,48 @@ mod tests {
         let via_workbook = evaluate_workbook(std::slice::from_ref(&sheet));
         assert_eq!(via_workbook.len(), 1);
         assert_eq!(via_workbook[0], direct);
+    }
+
+    #[test]
+    fn offset_over_another_sheet_takes_computed_arguments() {
+        let mut main = Sheet::new("Main");
+        let mut data = Sheet::new("Data");
+        for (cell, raw) in [("A1", "=OFFSET(Data!A1,B1,0)"), ("B1", "=1+1")] {
+            main.set_raw(CellRef::parse(cell).unwrap(), raw);
+        }
+        main.set_raw(
+            CellRef::parse("A2").unwrap(),
+            "=SUM(OFFSET(Data!A1,0,0,Data!B1,1))",
+        );
+        // The target and the height are formulas evaluated later.
+        for (cell, raw) in [("A1", "1"), ("A2", "2"), ("A3", "=A2*10"), ("B1", "=1+2")] {
+            data.set_raw(CellRef::parse(cell).unwrap(), raw);
+        }
+        let results = evaluate_workbook(&[main, data]);
+        let at = |cell| results[0][&CellRef::parse(cell).unwrap()].clone();
+        assert_eq!(at("A1"), Value::Number(20.0));
+        assert_eq!(at("A2"), Value::Number(23.0));
+    }
+
+    #[test]
+    fn computed_offset_target_joins_cycle_detection() {
+        // The computed base argument `1+0` names Data!A2 only at runtime, so
+        // the static dependency edges miss the loop Main!A1 -> Data!A2 ->
+        // Main!A1. Both formulas must still report a circular reference.
+        let mut main = Sheet::new("Main");
+        let mut data = Sheet::new("Data");
+        main.set_raw(CellRef::parse("A1").unwrap(), "=OFFSET(Data!A1,1+0,0)");
+        data.set_raw(CellRef::parse("A1").unwrap(), "0");
+        data.set_raw(CellRef::parse("A2").unwrap(), "=Main!A1");
+        let results = evaluate_workbook(&[main, data]);
+        assert_eq!(
+            results[0][&CellRef::parse("A1").unwrap()],
+            Value::Error(CalcError::Circular)
+        );
+        assert_eq!(
+            results[1][&CellRef::parse("A2").unwrap()],
+            Value::Error(CalcError::Circular)
+        );
     }
 
     #[test]

@@ -735,7 +735,7 @@ fn pdf_image(image: &crate::InlineImage) -> Result<loom_pdf::PdfImage, String> {
     let pixels = width as usize * height as usize;
     let mut rgb = Vec::with_capacity(pixels * 3);
     let mut alpha = Vec::with_capacity(pixels);
-    for pixel in rgba.chunks_exact(4) {
+    for pixel in rgba.as_chunks::<4>().0.iter() {
         rgb.extend_from_slice(&pixel[..3]);
         alpha.push(pixel[3]);
     }
@@ -892,8 +892,8 @@ fn draw_chart_card(
                     let norm = s_norm.get(c_idx).copied().unwrap_or(0.0) as f32;
                     // Scatter categories are numeric X values. Map them through
                     // the same validated range and padding as the on-page SVG.
-                    let x = scatter_axis.as_ref().map_or_else(
-                        || plot_left + (c_idx as f32 + 0.5) * cat_w,
+                    let x = scatter_axis.as_ref().map_or(
+                        plot_left + (c_idx as f32 + 0.5) * cat_w,
                         |axis| {
                             let value = axis.values[c_idx];
                             let fraction = (value - axis.min) / (axis.max - axis.min);

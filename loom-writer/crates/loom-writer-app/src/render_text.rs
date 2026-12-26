@@ -773,10 +773,15 @@ fn blend_straight_over(destination: &mut [u8], source: [u8; 4]) {
 }
 
 fn composite_premultiplied(destination: &mut [u8], source: &[u8]) -> Result<(), RasterError> {
-    if destination.len() != source.len() || destination.len() % 4 != 0 {
+    if destination.len() != source.len() || !destination.len().is_multiple_of(4) {
         return Err(RasterError::TileAllocationFailed);
     }
-    for (target, glyph) in destination.chunks_exact_mut(4).zip(source.chunks_exact(4)) {
+    for (target, glyph) in destination
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(source.as_chunks::<4>().0.iter())
+    {
         let inverse = 255 - u16::from(glyph[3]);
         for channel in 0..3 {
             target[channel] = (u16::from(glyph[channel])

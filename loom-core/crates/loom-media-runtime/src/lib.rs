@@ -102,11 +102,25 @@ pub struct MediaCapabilities {
     pub encoders: BTreeSet<String>,
 }
 
+/// A process that never opens a console window when a GUI program starts it
+/// (Windows). Every FFmpeg-family launch goes through here.
+pub fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    #[allow(unused_mut)]
+    let mut command = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+}
+
 impl MediaCapabilities {
     /// Probe one FFmpeg executable without a command shell.
     pub fn probe(ffmpeg: impl AsRef<Path>) -> Result<Self, MediaRuntimeError> {
         let ffmpeg = canonical_executable(ffmpeg.as_ref())?;
-        let version_output = Command::new(&ffmpeg)
+        let version_output = command(&ffmpeg)
             .arg("-version")
             .stdin(Stdio::null())
             .output()?;
@@ -181,7 +195,7 @@ fn command_names(
     arguments: &[&str],
     table: bool,
 ) -> Result<BTreeSet<String>, MediaRuntimeError> {
-    let output = Command::new(program)
+    let output = command(program)
         .args(arguments)
         .stdin(Stdio::null())
         .output()?;
@@ -882,7 +896,7 @@ impl CompiledRender {
             insertion..insertion,
             ["-progress".into(), "pipe:2".into(), "-nostats".into()],
         );
-        let mut child = Command::new(&self.program)
+        let mut child = command(&self.program)
             .args(&arguments)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -1407,7 +1421,9 @@ impl PreviewSession {
         }
         bytes.truncate(complete_frames * channels * 4);
         let samples = bytes
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|chunk| f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
             .collect();
         let presentation_time = Duration::from_secs_f64(
@@ -1507,7 +1523,7 @@ fn spawn_video_decoder(
         "rgba".into(),
         "pipe:1".into(),
     ]);
-    let mut child = Command::new(ffmpeg)
+    let mut child = command(ffmpeg)
         .args(&arguments)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -1544,7 +1560,7 @@ fn spawn_audio_decoder(
         "pcm_f32le".into(),
         "pipe:1".into(),
     ]);
-    let mut child = Command::new(ffmpeg)
+    let mut child = command(ffmpeg)
         .args(&arguments)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -1603,127 +1619,4 @@ fn read_some(reader: &mut impl Read, buffer: &mut [u8]) -> Result<usize, MediaRu
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn fake_capabilities(filters: &[&str], accelerators: &[&str]) -> MediaCapabilities {
-        MediaCapabilities {
-            ffmpeg: PathBuf::from("/usr/bin/ffmpeg"),
-            version: "ffmpeg test".into(),
-            hardware_accelerators: accelerators.iter().map(|value| (*value).into()).collect(),
-            filters: filters.iter().map(|value| (*value).into()).collect(),
-            encoders: BTreeSet::new(),
-        }
-    }
-
-    #[test]
-    fn backend_selection_requires_real_filter_support() {
-        let capabilities = fake_capabilities(&["overlay_vulkan"], &["vulkan"]);
-        assert_eq!(
-            capabilities
-                .select_backend(&[GpuBackend::Cuda, GpuBackend::Vulkan], true)
-                .expect("backend"),
-            GpuBackend::Vulkan
-        );
-        assert_eq!(
-            capabilities
-                .select_backend(&[GpuBackend::Cuda], true)
-                .expect("fallback"),
-            GpuBackend::Cpu
-        );
-    }
-
-    #[test]
-    fn render_graph_compiles_gpu_overlay_and_reports_cpu_effects() {
-        let temporary = tempfile::tempdir().expect("tempdir");
-        let source = temporary.path().join("source.png");
-        fs::write(&source, b"not decoded during planning").expect("source");
-        let graph = RenderGraph {
-            background_rgba: 0x101010ff,
-            layers: vec![RenderLayer {
-                id: "foreground".into(),
-                source,
-                source_start_seconds: 0.0,
-                source_duration_seconds: None,
-                transform: Transform2D::default(),
-                effects: vec![Effect::Contrast(1.2), Effect::Opacity(0.8)],
-                visible: true,
-            }],
-            output: RenderOutput {
-                width: 1920,
-                height: 1080,
-                frames_per_second: 30.0,
-                duration_seconds: Some(1.0),
-                path: temporary.path().join("out.mp4"),
-                codec: "h264_nvenc".into(),
-                pixel_format: "yuv420p".into(),
-                bitrate: Some("12M".into()),
-            },
-        };
-        let capabilities = fake_capabilities(&["overlay_cuda", "scale_cuda"], &["cuda"]);
-        let compiled = graph
-            .compile(&capabilities, GpuBackend::Cuda)
-            .expect("compile");
-        assert!(compiled.gpu_stages.contains(&"overlay_cuda".into()));
-        assert!(compiled.gpu_stages.contains(&"scale_cuda".into()));
-        assert!(compiled.cpu_stages.contains(&"contrast".into()));
-        assert!(compiled
-            .arguments
-            .iter()
-            .any(|argument| argument == "-filter_complex"));
-    }
-
-    #[test]
-    fn bounded_queue_drops_oldest_and_reports_count() {
-        let queue = BoundedQueue::new(2).expect("queue");
-        queue.push(1).expect("push");
-        queue.push(2).expect("push");
-        queue.push(3).expect("push");
-        assert_eq!(queue.dropped().expect("dropped"), 1);
-        assert_eq!(queue.pop().expect("pop"), Some(2));
-        assert_eq!(queue.pop().expect("pop"), Some(3));
-    }
-
-    #[test]
-    fn audio_master_clock_advances_from_rendered_frames() {
-        let mut clock = PlaybackClock::new(48_000, Duration::from_secs(2)).expect("clock");
-        clock.start();
-        clock.audio_frames_rendered(24_000);
-        let position = clock.position();
-        assert!(position >= Duration::from_millis(2499));
-        assert!(position <= Duration::from_millis(2501));
-    }
-
-    #[test]
-    fn sync_controller_drops_late_and_holds_early_video() {
-        let controller = AvSyncController::default();
-        assert_eq!(
-            controller.video_action(Duration::from_millis(900), Duration::from_secs(1)),
-            SyncAction::DropVideo
-        );
-        assert!(matches!(
-            controller.video_action(Duration::from_millis(1100), Duration::from_secs(1)),
-            SyncAction::HoldVideo(_)
-        ));
-        assert_eq!(
-            controller.video_action(Duration::from_secs(2), Duration::from_secs(1)),
-            SyncAction::Discontinuity
-        );
-    }
-
-    #[test]
-    fn preview_frame_size_is_checked() {
-        let configuration = PreviewConfiguration {
-            source: PathBuf::from("missing"),
-            width: 1920,
-            height: 1080,
-            frames_per_second: 30.0,
-            sample_rate: 48_000,
-            channels: 2,
-            start_seconds: 0.0,
-            video_queue_frames: 3,
-            audio_queue_frames: 8,
-        };
-        assert_eq!(configuration.video_frame_bytes().expect("bytes"), 8_294_400);
-    }
-}
+mod tests;

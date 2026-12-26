@@ -1,12 +1,12 @@
-import { DocumentChrome, DirectionalLayout, ContextToolbar, LabeledToolbar } from "toolkit.slint";
-import { PrimaryButton, CommandPalette, CommandPaletteItem } from "../../../../loom-core/crates/loom-ui/ui/components.slint";
+import { DirectionalLayout, ContextToolbar, LabeledToolbar } from "toolkit.slint";
+import { CommandPalette, CommandPaletteItem } from "../../../../loom-core/crates/loom-ui/ui/components.slint";
 import {
     VideoToolbarBody, VideoMediaBin, VideoPreviewStage, VideoTransport,
     VideoInspector, VideoStatusBar
 } from "components.slint";
 import { VideoTimeline } from "video_timeline.slint";
 import { Theme, ResponsivePolicy } from "theme.slint";
-import { LoomTitleBar, LoomWindowResizeEdges, LocalMenuLabels, LoomButton, LocalMenu, LocalMenuBar, LocalMenuEntry, LocalMenuPopup } from "foundation.slint";
+import { LoomTitleBar, LoomWindowResizeEdges, LocalMenuLabels, LoomButton, LocalMenu, LocalMenuBar, LocalMenuEntry, LocalMenuPopup, LoomToolNotice } from "foundation.slint";
 
 export component VideoApp inherits Window {
 
@@ -17,7 +17,7 @@ export component VideoApp inherits Window {
     callback window-close;
     callback window-resize(int);
 
-    title: "Loom Video";
+    title: root.project-name + " \u{2014} Loom Video";
     min-width: 920px;
     min-height: 700px;
     preferred-width: 1280px;
@@ -61,6 +61,7 @@ export component VideoApp inherits Window {
     in property <bool> has-preview: false;
     in property <bool> preview-synthetic: false;
     callback choose-backend;
+    callback open-download-page;
     callback check-backend;
     in property <string> setup-error: "";
     in property <bool> backend-available: false;
@@ -193,45 +194,14 @@ export component VideoApp inherits Window {
         }
         if root.local-menu-visible && !root.custom-chrome : LocalMenuBar { labels: root.local-menu-labels; open-index <=> root.local-menu-open-index; }
 
-        DocumentChrome {
-            title: root.project-name;
-            trailing-text: root.project-format;
-        }
 
-        if !root.backend-available || root.setup-error != "" : Rectangle {
-            min-height: 122px;
-            background: Theme.palette().surface-sunken;
-            border-width: 1px;
-            border-color: Theme.palette().border;
-            VerticalLayout {
-                padding: Theme.tokens.space.md;
-                spacing: Theme.tokens.space.xs;
-                Text {
-                    text: "Media import and export need FFmpeg";
-                    color: Theme.palette().ink;
-                    font-size: Theme.tokens.typography.body;
-                    font-weight: 650;
-                    wrap: word-wrap;
-                }
-                Text {
-                    text: "Choose your FFmpeg executable. Video also needs ffprobe in the same folder. Import and export stay unavailable until a valid tool is found; project editing remains available.";
-                    color: Theme.palette().ink;
-                    font-size: Theme.tokens.typography.body;
-                    wrap: word-wrap;
-                }
-                if root.setup-error != "" : Text {
-                    text: root.setup-error;
-                    color: Theme.palette().ink;
-                    font-size: Theme.tokens.typography.body;
-                    wrap: word-wrap;
-                }
-                HorizontalLayout {
-                    spacing: Theme.tokens.space.sm;
-                    PrimaryButton { min-width: 180px; text: "Choose executable…"; clicked => { root.choose-backend(); } }
-                    PrimaryButton { min-width: 120px; text: "Check again"; clicked => { root.check-backend(); } }
-                    Text { text: "Get FFmpeg: ffmpeg.org/download.html"; color: Theme.palette().ink-secondary; wrap: word-wrap; }
-                }
-            }
+        if !root.backend-available || root.setup-error != "" : LoomToolNotice {
+            message: root.setup-error != "" ? root.setup-error : "Import and export need FFmpeg and FFprobe. Editing still works.";
+            choose-label: "Choose FFmpeg…";
+            link-label: "Get FFmpeg";
+            choose => { root.choose-backend(); }
+            check-again => { root.check-backend(); }
+            open-link => { root.open-download-page(); }
         }
 
         if root.labeled-toolbar : LabeledToolbar {
@@ -331,6 +301,8 @@ export component VideoApp inherits Window {
             VerticalLayout {
                 spacing: 0px;
                 horizontal-stretch: 1;
+                // The side panels keep their width; the centre gives way.
+                min-width: 0px;
 
                 VideoPreviewStage {
                     compact-layout: root.compact-layout;
@@ -429,7 +401,7 @@ export component VideoApp inherits Window {
 
         VideoStatusBar {
             leading: root.status-left;
-            trailing: root.status-right;
+            trailing: root.project-format + " \u{b7} " + root.status-right;
         }
         }
     }
@@ -494,6 +466,11 @@ export component VideoApp inherits Window {
     }
 
     LocalMenuPopup {
+        // Below the 36px menu or title bar, so the titles stay reachable.
+        x: 0px;
+        y: 36px;
+        width: root.width;
+        height: root.height - 36px;
         menu-enabled: root.local-menu-visible;
         labels: root.local-menu-labels;
         items: root.local-menu-popup-items;

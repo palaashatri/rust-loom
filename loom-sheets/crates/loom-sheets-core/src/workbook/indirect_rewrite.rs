@@ -37,7 +37,9 @@ pub(crate) fn rewrite_literal_indirect(
                     .collect(),
             }
         }
-        Expr::Func { name, args } if matches!(name.as_str(), "IF" | "IFS" | "IFERROR") => {
+        // Lazy branches stay dynamic: rewriting them would add dependencies
+        // (and false cycles) for calls that may never run.
+        Expr::Func { name, args } if matches!(name.as_str(), "IF" | "IFS" | "IFERROR" | "IFNA") => {
             let mut new_args = args.clone();
             if let Some(first) = new_args.first_mut() {
                 *first = rewrite_literal_indirect(first, names, active);
@@ -106,7 +108,7 @@ fn literal_indirect(call: &Expr, names: &HashMap<String, usize>, active: usize) 
                 start: *start,
                 end: *end,
             }),
-            Expr::SheetCell { sheet, cell } => match names.get(&sheet.to_ascii_lowercase()) {
+            Expr::SheetCell { sheet, cell } => match names.get(&sheet.to_lowercase()) {
                 Some(&target) if target != active => Some(Expr::SheetCell {
                     sheet: sheet.clone(),
                     cell: *cell,
@@ -114,20 +116,18 @@ fn literal_indirect(call: &Expr, names: &HashMap<String, usize>, active: usize) 
                 Some(_) => Some(Expr::Cell(*cell)),
                 None => Some(Expr::Error(CalcError::Ref)),
             },
-            Expr::SheetRange { sheet, start, end } => {
-                match names.get(&sheet.to_ascii_lowercase()) {
-                    Some(&target) if target != active => Some(Expr::SheetRange {
-                        sheet: sheet.clone(),
-                        start: *start,
-                        end: *end,
-                    }),
-                    Some(_) => Some(Expr::IndirectRange {
-                        start: *start,
-                        end: *end,
-                    }),
-                    None => Some(Expr::Error(CalcError::Ref)),
-                }
-            }
+            Expr::SheetRange { sheet, start, end } => match names.get(&sheet.to_lowercase()) {
+                Some(&target) if target != active => Some(Expr::SheetRange {
+                    sheet: sheet.clone(),
+                    start: *start,
+                    end: *end,
+                }),
+                Some(_) => Some(Expr::IndirectRange {
+                    start: *start,
+                    end: *end,
+                }),
+                None => Some(Expr::Error(CalcError::Ref)),
+            },
             _ => Some(Expr::Error(CalcError::Ref)),
         },
         Err(_) => Some(Expr::Error(CalcError::Ref)),
@@ -341,7 +341,9 @@ fn rewrite_dynamic_indirect_expr(
                 changed,
             )
         }
-        Expr::Func { name, args } if name == "IFERROR" && args.len() == 2 => {
+        Expr::Func { name, args }
+            if matches!(name.as_str(), "IFERROR" | "IFNA") && args.len() == 2 =>
+        {
             let (head, head_changed) = rw(&args[0]);
             let (value, seen) =
                 super::eval_workbook_node(sheets, names, results, node.0, &head, true);
@@ -356,7 +358,7 @@ fn rewrite_dynamic_indirect_expr(
                     rewritten_this_pass,
                 );
             let mut changed = head_changed;
-            let tail = if matches!(value, Value::Error(_)) && !defer {
+            let tail = if takes_fallback(name, &value) && !defer {
                 let (rewritten, count) = rw(&args[1]);
                 changed += count;
                 rewritten
@@ -469,21 +471,42 @@ fn rewrite_let_indirect(
             0,
         );
     };
-    let mut bindings: Vec<(String, Expr)> = Vec::new();
     let mut changed = 0usize;
     let mut new_args: Vec<Expr> = Vec::with_capacity(args.len());
+    // Resolving INDIRECT evaluates bindings ahead of the LET, so a random one
+    // is drawn here once and kept for both.
+    let resolves_indirect = args.iter().any(contains_indirect);
     for pair in pairs.chunks(2) {
-        let substituted = substitute_let_names(&pair[1], &bindings);
-        let (rewritten, count) = rw(&substituted);
-        changed += count;
-        if let Expr::Name(bound) = &pair[0] {
-            bindings.push((bound.clone(), rewritten.clone()));
+        let mut value = scope_indirect_args(&pair[1], &new_args);
+        if resolves_indirect && is_random(&pair[1]) && !contains_indirect(&pair[1]) {
+            // A LET needs at least one binding, so the first one stands alone.
+            let bound = if new_args.is_empty() {
+                pair[1].clone()
+            } else {
+                with_bindings(&pair[1], &new_args)
+            };
+            let (drawn, seen) =
+                super::eval_workbook_node(sheets, names, results, node.0, &bound, true);
+            if !has_active_pending_indirect(&bound, node.0, sheets, names, results)
+                && !reads_depend_on_pending_indirect(
+                    seen.as_ref(),
+                    sheets,
+                    names,
+                    results,
+                    parsed,
+                    rewritten_this_pass,
+                )
+            {
+                value = Expr::Constant(drawn);
+            }
         }
+        let (rewritten, count) = rw(&value);
+        changed += count;
         new_args.push(pair[0].clone());
         new_args.push(rewritten);
     }
-    let substituted = substitute_let_names(calculation, &bindings);
-    let (rewritten, count) = rw(&substituted);
+    let scoped = scope_indirect_args(calculation, &new_args);
+    let (rewritten, count) = rw(&scoped);
     changed += count;
     new_args.push(rewritten);
     (
@@ -495,61 +518,218 @@ fn rewrite_let_indirect(
     )
 }
 
-fn substitute_let_names(expr: &Expr, bindings: &[(String, Expr)]) -> Expr {
+/// `INDIRECT` is resolved before the LET runs, so an argument naming a
+/// binding gets the bindings so far as its own LET. Every other use keeps the
+/// name: substituting it would evaluate `RAND()` twice and grow chains
+/// exponentially.
+fn scope_indirect_args(expr: &Expr, bound: &[Expr]) -> Expr {
+    let walk = |e: &Expr| scope_indirect_args(e, bound);
     match expr {
-        Expr::Name(name) => bindings
-            .iter()
-            .rev()
-            .find(|(bound, _)| bound == name)
-            .map_or_else(|| expr.clone(), |(_, replacement)| replacement.clone()),
-        Expr::Unary(inner) => Expr::Unary(Box::new(substitute_let_names(inner, bindings))),
+        Expr::Unary(inner) => Expr::Unary(Box::new(walk(inner))),
         Expr::Binary { lhs, op, rhs } => Expr::Binary {
-            lhs: Box::new(substitute_let_names(lhs, bindings)),
+            lhs: Box::new(walk(lhs)),
             op: *op,
-            rhs: Box::new(substitute_let_names(rhs, bindings)),
+            rhs: Box::new(walk(rhs)),
         },
-        Expr::Func { name, args } if name == "LET" => Expr::Func {
-            name: name.clone(),
-            args: substitute_nested_let_names(args, bindings),
-        },
-        Expr::Func { name, args } => Expr::Func {
+        Expr::Func { name, args } if name == "INDIRECT" => Expr::Func {
             name: name.clone(),
             args: args
                 .iter()
-                .map(|arg| substitute_let_names(arg, bindings))
+                .map(|arg| {
+                    if !uses_binding(arg, bound) {
+                        return walk(arg);
+                    }
+                    with_bindings(arg, bound)
+                })
                 .collect(),
         },
+        // A nested LET hides an outer name from the point it rebinds it.
+        Expr::Func { name, args } if name == "LET" && args.len() >= 3 => {
+            let mut visible = bound.to_vec();
+            let mut out = Vec::with_capacity(args.len());
+            for pair in args.chunks(2) {
+                if let [key, value] = pair {
+                    out.push(key.clone());
+                    out.push(scope_indirect_args(value, &visible));
+                    visible = hide_name(&visible, key);
+                } else {
+                    out.push(scope_indirect_args(&pair[0], &visible));
+                }
+            }
+            Expr::Func {
+                name: name.clone(),
+                args: out,
+            }
+        }
+        Expr::Func { name, args } => {
+            // A lazy function's test is evaluated on its own to pick the
+            // branch, so it needs the bindings too.
+            let lazy = matches!(name.as_str(), "IF" | "IFS" | "IFERROR" | "IFNA")
+                && args.iter().any(contains_indirect);
+            let args = args
+                .iter()
+                .enumerate()
+                .map(|(at, arg)| {
+                    let test = lazy && if name == "IFS" { at % 2 == 0 } else { at == 0 };
+                    if test && !contains_indirect(arg) && uses_binding(arg, bound) {
+                        with_bindings(arg, bound)
+                    } else {
+                        walk(arg)
+                    }
+                })
+                .collect();
+            Expr::Func {
+                name: name.clone(),
+                args,
+            }
+        }
         Expr::ArrayConst { rows } => Expr::ArrayConst {
             rows: rows
                 .iter()
-                .map(|row| {
-                    row.iter()
-                        .map(|e| substitute_let_names(e, bindings))
-                        .collect()
-                })
+                .map(|row| row.iter().map(walk).collect())
                 .collect(),
         },
         other => other.clone(),
     }
 }
 
-fn substitute_nested_let_names(args: &[Expr], bindings: &[(String, Expr)]) -> Vec<Expr> {
-    let Some((calculation, pairs)) = args.split_last() else {
-        return Vec::new();
-    };
-    let mut scope: Vec<(String, Expr)> = bindings.to_vec();
-    let mut out = Vec::with_capacity(args.len());
-    for pair in pairs.chunks(2) {
-        out.push(pair[0].clone());
-        if let [_, value] = pair {
-            out.push(substitute_let_names(value, &scope));
+/// Whether `expr` draws a new random value each time it is evaluated.
+fn is_random(expr: &Expr) -> bool {
+    match expr {
+        Expr::Unary(inner) => is_random(inner),
+        Expr::Binary { lhs, rhs, .. } => is_random(lhs) || is_random(rhs),
+        Expr::Func { name, args } => {
+            matches!(name.as_str(), "RAND" | "RANDBETWEEN" | "RANDARRAY")
+                || args.iter().any(is_random)
         }
-        if let Expr::Name(bound) = &pair[0] {
-            scope.retain(|(earlier, _)| earlier != bound);
+        _ => false,
+    }
+}
+
+/// `expr` as the calculation of a LET over `bound`.
+fn with_bindings(expr: &Expr, bound: &[Expr]) -> Expr {
+    let mut args = bound.to_vec();
+    args.push(expr.clone());
+    Expr::Func {
+        name: "LET".to_string(),
+        args,
+    }
+}
+
+/// `bound` as seen by a LET that rebinds `key`. An outer binding that reads
+/// `key` takes the value `key` had here, so the rebinding cannot change it: a
+/// lexical alias keeps the value it was bound with.
+fn hide_name(bound: &[Expr], key: &Expr) -> Vec<Expr> {
+    let Expr::Name(hidden) = key else {
+        return bound.to_vec();
+    };
+    let is_hidden = |pair: &[Expr]| matches!(pair.first(), Some(Expr::Name(n)) if n == hidden);
+    let Some(value) = bound
+        .chunks(2)
+        .rev()
+        .find(|pair| is_hidden(pair))
+        .and_then(|pair| pair.get(1))
+    else {
+        return bound.to_vec();
+    };
+    bound
+        .chunks(2)
+        .filter(|pair| !is_hidden(pair))
+        .flat_map(|pair| match pair {
+            [key, value_expr] => vec![key.clone(), replace_name(value_expr, hidden, value)],
+            _ => pair.to_vec(),
+        })
+        .collect()
+}
+
+/// `expr` with each read of `name` replaced by `with`. A nested LET that
+/// rebinds `name` hides it from the parts after that binding.
+fn replace_name(expr: &Expr, name: &str, with: &Expr) -> Expr {
+    let walk = |e: &Expr| replace_name(e, name, with);
+    match expr {
+        Expr::Name(n) if n == name => with.clone(),
+        Expr::Unary(inner) => Expr::Unary(Box::new(walk(inner))),
+        Expr::Binary { lhs, op, rhs } => Expr::Binary {
+            lhs: Box::new(walk(lhs)),
+            op: *op,
+            rhs: Box::new(walk(rhs)),
+        },
+        Expr::Func { name: func, args } if func == "LET" => {
+            let mut hidden = false;
+            let mut key_hides = false;
+            let mut out = Vec::with_capacity(args.len());
+            for (at, arg) in args.iter().enumerate() {
+                let is_key = at % 2 == 0 && at + 1 < args.len();
+                if is_key {
+                    key_hides = matches!(arg, Expr::Name(n) if n == name);
+                    out.push(arg.clone());
+                    continue;
+                }
+                out.push(if hidden { arg.clone() } else { walk(arg) });
+                if at % 2 == 1 && at + 1 < args.len() {
+                    hidden |= key_hides;
+                }
+            }
+            Expr::Func {
+                name: func.clone(),
+                args: out,
+            }
+        }
+        Expr::Func { name: func, args } => Expr::Func {
+            name: func.clone(),
+            args: args.iter().map(walk).collect(),
+        },
+        Expr::ArrayConst { rows } => Expr::ArrayConst {
+            rows: rows
+                .iter()
+                .map(|row| row.iter().map(walk).collect())
+                .collect(),
+        },
+        other => other.clone(),
+    }
+}
+
+fn contains_indirect(expr: &Expr) -> bool {
+    match expr {
+        Expr::Unary(inner) => contains_indirect(inner),
+        Expr::Binary { lhs, rhs, .. } => contains_indirect(lhs) || contains_indirect(rhs),
+        Expr::Func { name, args } => name == "INDIRECT" || args.iter().any(contains_indirect),
+        _ => false,
+    }
+}
+
+/// Whether `expr` reads any name in `bound` (LET's name/value pairs). A nested
+/// LET reads outer names in its values and calculation, except where an
+/// earlier name of that LET has rebound them.
+fn uses_binding(expr: &Expr, bound: &[Expr]) -> bool {
+    match expr {
+        Expr::Name(name) => bound
+            .chunks(2)
+            .any(|pair| matches!(pair.first(), Some(Expr::Name(n)) if n == name)),
+        Expr::Unary(inner) => uses_binding(inner, bound),
+        Expr::Binary { lhs, rhs, .. } => uses_binding(lhs, bound) || uses_binding(rhs, bound),
+        Expr::Func { name, args } if name == "LET" => let_reads_binding(args, bound),
+        Expr::Func { args, .. } => args.iter().any(|arg| uses_binding(arg, bound)),
+        _ => false,
+    }
+}
+
+/// Whether a LET's `args` read a name of `bound`, honouring its own rebinding.
+fn let_reads_binding(args: &[Expr], bound: &[Expr]) -> bool {
+    let mut visible = bound.to_vec();
+    for pair in args.chunks(2) {
+        match pair {
+            [key, value] => {
+                if uses_binding(value, &visible) {
+                    return true;
+                }
+                visible = hide_name(&visible, key);
+            }
+            [calculation] => return uses_binding(calculation, &visible),
+            _ => {}
         }
     }
-    out.push(substitute_let_names(calculation, &scope));
-    out
+    false
 }
 
 /// Branch-aware check for whether `expr` can still evaluate an unrewritten
@@ -609,13 +789,15 @@ fn has_active_pending_indirect(
             }
             false
         }
-        Expr::Func { name, args } if name == "IFERROR" && args.len() == 2 => {
+        Expr::Func { name, args }
+            if matches!(name.as_str(), "IFERROR" | "IFNA") && args.len() == 2 =>
+        {
             if has_active_pending_indirect(&args[0], sheet_idx, sheets, names, results) {
                 return true;
             }
             let (value, _) =
                 super::eval_workbook_node(sheets, names, results, sheet_idx, &args[0], false);
-            matches!(value, Value::Error(_))
+            takes_fallback(name, &value)
                 && has_active_pending_indirect(&args[1], sheet_idx, sheets, names, results)
         }
         Expr::Func { args, .. } => args
@@ -630,6 +812,14 @@ fn has_active_pending_indirect(
             row.iter()
                 .any(|elem| has_active_pending_indirect(elem, sheet_idx, sheets, names, results))
         }),
+        _ => false,
+    }
+}
+
+/// Whether IFERROR / IFNA goes on to evaluate its second argument.
+fn takes_fallback(name: &str, value: &Value) -> bool {
+    match value {
+        Value::Error(error) => name == "IFERROR" || *error == CalcError::NA,
         _ => false,
     }
 }
@@ -728,7 +918,7 @@ fn dynamic_indirect_replacement(
                 start: *start,
                 end: *end,
             }),
-            Expr::SheetCell { sheet, cell } => match names.get(&sheet.to_ascii_lowercase()) {
+            Expr::SheetCell { sheet, cell } => match names.get(&sheet.to_lowercase()) {
                 Some(&target) if target != node.0 => Some(Expr::SheetCell {
                     sheet: sheet.clone(),
                     cell: *cell,
@@ -736,20 +926,18 @@ fn dynamic_indirect_replacement(
                 Some(_) => Some(Expr::Cell(*cell)),
                 None => Some(Expr::Error(CalcError::Ref)),
             },
-            Expr::SheetRange { sheet, start, end } => {
-                match names.get(&sheet.to_ascii_lowercase()) {
-                    Some(&target) if target != node.0 => Some(Expr::SheetRange {
-                        sheet: sheet.clone(),
-                        start: *start,
-                        end: *end,
-                    }),
-                    Some(_) => Some(Expr::IndirectRange {
-                        start: *start,
-                        end: *end,
-                    }),
-                    None => Some(Expr::Error(CalcError::Ref)),
-                }
-            }
+            Expr::SheetRange { sheet, start, end } => match names.get(&sheet.to_lowercase()) {
+                Some(&target) if target != node.0 => Some(Expr::SheetRange {
+                    sheet: sheet.clone(),
+                    start: *start,
+                    end: *end,
+                }),
+                Some(_) => Some(Expr::IndirectRange {
+                    start: *start,
+                    end: *end,
+                }),
+                None => Some(Expr::Error(CalcError::Ref)),
+            },
             _ => Some(Expr::Error(CalcError::Ref)),
         },
         Err(_) => Some(Expr::Error(CalcError::Ref)),

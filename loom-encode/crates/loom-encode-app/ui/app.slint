@@ -1,9 +1,9 @@
 import {
-    DocumentChrome, ContextToolbar, LabeledToolbar, ToolbarGroup, ToolbarSpacer, DirectionalLayout,
+    ContextToolbar, LabeledToolbar, ToolbarGroup, ToolbarSpacer, DirectionalLayout,
     IconOnlyToolbarItem, IconOverLabelToolbarItem, Overflow, ToolkitStatusBar, CanvasSurface
 } from "toolkit.slint";
 import {
-    PrimaryButton, SidebarSurface, InspectorSurface, WorkspaceRow, PaneTabs, Field,
+    SidebarSurface, InspectorSurface, WorkspaceRow, PaneTabs, Field,
     MetricChip, Slider, SegmentedControl, StatusPill, CommandPalette, CommandPaletteItem
 } from "components.slint";
 import { Icon } from "icons.slint";
@@ -11,7 +11,7 @@ import { Theme, ResponsivePolicy } from "theme.slint";
 import { EncodeQueue } from "encode_queue.slint";
 import { EncodeProgress } from "encode_progress.slint";
 import { EncodeInspector } from "encode_inspector.slint";
-import { LoomTitleBar, LoomWindowResizeEdges, LocalMenuLabels, LoomButton, LocalMenu, LocalMenuBar, LocalMenuEntry, LocalMenuPopup } from "foundation.slint";
+import { LoomTitleBar, LoomWindowResizeEdges, LocalMenuLabels, LoomButton, LocalMenu, LocalMenuBar, LocalMenuEntry, LocalMenuPopup, LoomToolNotice } from "foundation.slint";
 export { Theme, ResponsivePolicy } from "theme.slint";
 export { LocalMenu, LocalMenuEntry } from "foundation.slint";
 
@@ -56,7 +56,8 @@ component EncodeToolbarBody inherits DirectionalLayout {
         }
     }
 
-    if !root.labeled && !root.overflow : ToolbarGroup { labeled-slot: false;
+    // The primary action stays on the toolbar at every width.
+    if !root.labeled : ToolbarGroup { labeled-slot: false;
         IconOnlyToolbarItem {
             icon: root.running ? "stop" : "play";
             label: root.running ? "Cancel Queue" : "Start Queue";
@@ -78,7 +79,8 @@ export component EncodeApp inherits Window {
     callback window-close;
     callback window-resize(int);
 
-    title: "Loom Encode";
+    in property <bool> unsaved: false;
+    title: (root.unsaved ? "\u{2022} " : "") + root.queue-name + " \u{2014} Loom Encode";
     min-width: 900px;
     min-height: 680px;
     preferred-width: 1280px;
@@ -123,6 +125,7 @@ export component EncodeApp inherits Window {
     in property <string> selected-status: "";
     in property <string> report-summary: "Conformance pending";
     callback choose-backend;
+    callback open-download-page;
     callback check-backend;
     in property <string> setup-error: "";
     in property <bool> backend-available: false;
@@ -227,43 +230,13 @@ export component EncodeApp inherits Window {
             if root.local-menu-visible : LocalMenuLabels { labels: root.local-menu-labels; open-index <=> root.local-menu-open-index; }
         }
         if root.local-menu-visible && !root.custom-chrome : LocalMenuBar { labels: root.local-menu-labels; open-index <=> root.local-menu-open-index; }
-        DocumentChrome {
-            title: root.queue-name;
-            trailing-text: root.job-labels.length == 1 ? "1 job" : root.job-labels.length + " jobs";
-        }
-        if !root.backend-available || root.setup-error != "" : Rectangle {
-            background: Theme.palette().surface-sunken;
-            border-width: 1px;
-            border-color: Theme.palette().border;
-            VerticalLayout {
-                padding: Theme.tokens.space.md;
-                spacing: Theme.tokens.space.xs;
-                Text {
-                    text: "Encoding needs FFmpeg";
-                    color: Theme.palette().ink;
-                    font-size: Theme.tokens.typography.body;
-                    font-weight: 650;
-                    wrap: word-wrap;
-                }
-                Text {
-                    text: "Choose your FFmpeg executable to enable encoding. You can keep editing and saving your queue while the encoder is unavailable.";
-                    color: Theme.palette().ink;
-                    font-size: Theme.tokens.typography.body;
-                    wrap: word-wrap;
-                }
-                if root.setup-error != "" : Text {
-                    text: root.setup-error;
-                    color: Theme.palette().ink;
-                    font-size: Theme.tokens.typography.body;
-                    wrap: word-wrap;
-                }
-                HorizontalLayout {
-                    spacing: Theme.tokens.space.sm;
-                    PrimaryButton { min-width: 180px; text: "Choose executable…"; clicked => { root.choose-backend(); } }
-                    PrimaryButton { min-width: 120px; text: "Check again"; clicked => { root.check-backend(); } }
-                    Text { text: "Get FFmpeg: ffmpeg.org/download.html"; color: Theme.palette().ink-secondary; wrap: word-wrap; }
-                }
-            }
+        if !root.backend-available || root.setup-error != "" : LoomToolNotice {
+            message: root.setup-error != "" ? root.setup-error : "Encoding needs FFmpeg. You can still edit and save the queue.";
+            choose-label: "Choose FFmpeg…";
+            link-label: "Get FFmpeg";
+            choose => { root.choose-backend(); }
+            check-again => { root.check-backend(); }
+            open-link => { root.open-download-page(); }
         }
 
         if root.labeled-toolbar : LabeledToolbar {
@@ -514,6 +487,11 @@ export component EncodeApp inherits Window {
     }
 
     LocalMenuPopup {
+        // Below the 36px menu or title bar, so the titles stay reachable.
+        x: 0px;
+        y: 36px;
+        width: root.width;
+        height: root.height - 36px;
         menu-enabled: root.local-menu-visible;
         labels: root.local-menu-labels;
         items: root.local-menu-popup-items;

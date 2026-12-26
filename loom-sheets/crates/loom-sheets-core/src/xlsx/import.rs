@@ -31,16 +31,13 @@ const MAX_COLUMNS_PER_SIZE_RANGE: u32 = 256;
 /// Cross-checking formula results costs one extra evaluation of the
 /// workbook, so very large formula sets are not compared.
 const MAX_FORMULAS_TO_COMPARE: usize = 500_000;
-/// Functions Loom spills over neighbouring cells, like Excel's dynamic arrays.
-const SPILL_FUNCTIONS: &[&str] = &["SEQUENCE", "TRANSPOSE", "SORT", "UNIQUE", "FILTER"];
-
 fn is_spill_formula(body: &str) -> bool {
     let upper = body.trim().to_ascii_uppercase();
     let name = upper
         .strip_prefix("_XLFN._XLWS.")
         .or_else(|| upper.strip_prefix("_XLFN."))
         .unwrap_or(&upper);
-    SPILL_FUNCTIONS
+    crate::functions::ARRAY_RESULT_FUNCTIONS
         .iter()
         .any(|function| name.starts_with(&format!("{function}(")))
 }
@@ -137,7 +134,12 @@ fn fill_sheet(
     // A dynamic-array formula (`=SEQUENCE(2,2)`) is stored with the values it
     // spilled. Loom spills such formulas itself, and stored values in the
     // spill range would block it, so the spilled cells are not imported.
+    let mut claimed = 0u64;
     let mut spilled = std::collections::HashSet::new();
+    // Claims past the budget are not materialised, but their children are
+    // still suppressed by range membership.
+    const MAX_UNBUDGETED_CLAIMS: usize = 64;
+    let mut unbudgeted: Vec<(CellRef, CellRef)> = Vec::new();
     for cell in &parsed.cells {
         let Some(formula) = cell
             .formula
@@ -154,6 +156,21 @@ fn fill_sheet(
         };
         let spills = is_spill_formula(body);
         if let (true, Some(a), Some(b)) = (spills, parse_cell_ref(first), parse_cell_ref(last)) {
+            // A tiny file can claim the whole grid, so the cells a sheet's
+            // array formulas cover are budgeted like a dense range.
+            let area = u64::from(b.row.saturating_sub(a.row) + 1)
+                * u64::from(b.col.saturating_sub(a.col) + 1);
+            if area + claimed > crate::eval_context::MAX_DENSE_RANGE_CELLS as u64 {
+                warnings.insert(XlsxImportWarning::ArrayFormulas);
+                // Bounded, so a crafted file cannot make the membership
+                // check below grow with its number of claims.
+                if unbudgeted.len() < MAX_UNBUDGETED_CLAIMS {
+                    unbudgeted.push((a, b));
+                }
+                continue;
+            }
+            // Charged per claim: overlapping claims cost the same work.
+            claimed += area;
             for row in a.row..=b.row {
                 for col in a.col..=b.col {
                     spilled.insert(CellRef { row, col });
@@ -192,7 +209,17 @@ fn fill_sheet(
                 calculated.push((cell.at, cell.value.clone()));
                 Some(format!("={}", text.trim()))
             }
-            None if cell.formula.is_none() && spilled.contains(&cell.at) => None,
+            None if cell.formula.is_none()
+                && (spilled.contains(&cell.at)
+                    || unbudgeted.iter().any(|(a, b)| {
+                        let (top, bottom) = (a.row.min(b.row), a.row.max(b.row));
+                        let (left, right) = (a.col.min(b.col), a.col.max(b.col));
+                        (top..=bottom).contains(&cell.at.row)
+                            && (left..=right).contains(&cell.at.col)
+                    })) =>
+            {
+                None
+            }
             None => cached_text(&cell.value),
         };
         if let Some(raw) = raw {
@@ -244,7 +271,7 @@ fn fill_sheet(
     for column in &parsed.columns {
         if column.hidden {
             warnings.insert(XlsxImportWarning::HiddenContent);
-            let hidden_last = column.last.min(16_384);
+            let hidden_last = column.last.min(16_383);
             for col in column.first..=hidden_last {
                 sheet.hidden_cols.insert(col);
             }
@@ -485,7 +512,9 @@ fn import_drawings(
                     if let Some(chart_bytes) = archive.get(&chart_path) {
                         if let Ok(chart_xml) = std::str::from_utf8(chart_bytes) {
                             if let Some(chart) = parse_chart(&chart_path, chart_xml)? {
-                                sheet.chart = Some(chart);
+                                // The model holds one chart; the rest are
+                                // reported as `MultipleChartsOnSheet`.
+                                sheet.chart.get_or_insert(chart);
                             }
                         }
                     }
@@ -521,10 +550,17 @@ fn import_drawings(
             continue;
         }
         if let Some(shape) = elements(anchor_tag.body, "sp").next() {
-            let label = elements(shape.body, "t")
-                .next()
-                .map(|tag| xml_unescape(tag.body.trim()))
-                .unwrap_or_default();
+            // Runs join within a paragraph; paragraphs become lines.
+            let label = elements(shape.body, "p")
+                .map(|paragraph| {
+                    elements(paragraph.body, "t")
+                        .map(|run| xml_unescape(run.body))
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+                .trim()
+                .to_string();
             let fill = elements(shape.body, "srgbClr")
                 .next()
                 .and_then(|tag| attr(tag.attrs, "val"))

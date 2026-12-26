@@ -13,13 +13,15 @@ pub(super) fn decode_sample_bytes(
 ) -> Result<(), String> {
     if bits == 8 {
         let slice = data
-            .get(offset..offset + count)
+            .get(offset..)
+            .and_then(|rest| rest.get(..count))
             .ok_or_else(|| format!("truncated raw sample data ({ctx})"))?;
         out.extend(slice.iter().map(|&b| b as u32));
     } else {
         let need = count.checked_mul(2).ok_or("sample count overflow")?;
         let slice = data
-            .get(offset..offset + need)
+            .get(offset..)
+            .and_then(|rest| rest.get(..need))
             .ok_or_else(|| format!("truncated raw sample data ({ctx})"))?;
         for i in 0..count {
             let v = if little {
@@ -54,7 +56,7 @@ pub(super) fn decode_chunk(
 ) -> Result<Vec<u32>, String> {
     match compression {
         1 => {
-            if count * 8 < want * bits as usize {
+            if count.saturating_mul(8) < want.saturating_mul(bits as usize) {
                 return Err(format!(
                     "{ctx} declares {count} bytes but {want} samples are needed"
                 ));
@@ -65,7 +67,8 @@ pub(super) fn decode_chunk(
         }
         8 | 32946 => {
             let slice = data
-                .get(offset..offset + count)
+                .get(offset..)
+            .and_then(|rest| rest.get(..count))
                 .ok_or_else(|| format!("truncated compressed sample data ({ctx})"))?;
             let want_bytes = want
                 .checked_mul((bits / 8) as usize)
@@ -75,7 +78,7 @@ pub(super) fn decode_chunk(
             if bits == 8 {
                 out.extend(raw.iter().map(|&b| b as u32));
             } else {
-                for pair in raw.chunks_exact(2) {
+                for pair in raw.as_chunks::<2>().0.iter() {
                     out.push(if little {
                         u16::from_le_bytes([pair[0], pair[1]]) as u32
                     } else {
@@ -95,7 +98,8 @@ pub(super) fn decode_chunk(
         }
         7 => {
             let slice = data
-                .get(offset..offset + count)
+                .get(offset..)
+            .and_then(|rest| rest.get(..count))
                 .ok_or_else(|| format!("truncated compressed sample data ({ctx})"))?;
             ljpeg::decode_lossless_jpeg(slice, want, bits, ctx, legacy_cat16)
         }

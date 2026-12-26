@@ -1,5 +1,5 @@
 import {
-    DocumentChrome, ContextToolbar, LabeledToolbar, ToolbarGroup, ToolbarSpacer, DirectionalLayout,
+    ContextToolbar, LabeledToolbar, ToolbarGroup, ToolbarSpacer, DirectionalLayout,
     IconOnlyToolbarItem, IconOverLabelToolbarItem, Overflow, ToolkitStatusBar, CanvasSurface
 } from "toolkit.slint";
 import {
@@ -80,7 +80,7 @@ component StudioToolbarBody inherits DirectionalLayout {
     ToolbarSpacer { }
 
     if root.labeled : ToolbarGroup { labeled-slot: true;
-        IconOverLabelToolbarItem { icon: "link"; label: "Loop"; checked: root.is-looping; clicked => { root.is-looping = !root.is-looping; root.toggle-loop(); } }
+        IconOverLabelToolbarItem { icon: "link"; label: "Loop"; checked: root.is-looping; clicked => { root.toggle-loop(); } }
         IconOverLabelToolbarItem { icon: "clock"; label: "Metronome"; checked: root.metronome-on; clicked => { root.toggle-metronome(); } }
         IconOverLabelToolbarItem { icon: "plus"; label: "Add Track"; clicked => { root.add-track(); } }
         IconOverLabelToolbarItem {
@@ -92,9 +92,13 @@ component StudioToolbarBody inherits DirectionalLayout {
     }
 
     if !root.labeled && !root.overflow : ToolbarGroup { labeled-slot: false;
-        IconOnlyToolbarItem { icon: "link"; label: "Loop"; checked: root.is-looping; clicked => { root.is-looping = !root.is-looping; root.toggle-loop(); } }
+        IconOnlyToolbarItem { icon: "link"; label: "Loop"; checked: root.is-looping; clicked => { root.toggle-loop(); } }
         IconOnlyToolbarItem { icon: "clock"; label: "Metronome"; checked: root.metronome-on; clicked => { root.metronome-on = !root.metronome-on; root.toggle-metronome(); } }
         IconOnlyToolbarItem { icon: "plus"; label: "Add Track"; clicked => { root.add-track(); } }
+    }
+
+    // The primary action stays out of overflow: it fits at the minimum width.
+    if !root.labeled : ToolbarGroup { labeled-slot: false;
         IconOnlyToolbarItem {
             icon: "export";
             label: "Bounce WAV";
@@ -113,9 +117,9 @@ export component StudioApp inherits Window {
     callback window-close;
     callback window-resize(int);
 
-    title: "Loom Studio";
+    title: root.song-title + " \u{2014} Loom Studio";
     min-width: 920px;
-    min-height: 720px;
+    min-height: 680px;
     preferred-width: 1280px;
     preferred-height: 800px;
     background: Theme.palette().canvas;
@@ -281,10 +285,6 @@ export component StudioApp inherits Window {
         }
         if root.local-menu-visible && !root.custom-chrome : LocalMenuBar { labels: root.local-menu-labels; open-index <=> root.local-menu-open-index; }
 
-        DocumentChrome {
-            title: root.song-title;
-            trailing-text: root.tempo-text + " · " + root.workspace-mode;
-        }
 
         if root.labeled-toolbar : LabeledToolbar {
             StudioToolbarBody {
@@ -420,6 +420,7 @@ export component StudioApp inherits Window {
                     workspace-mode-index: root.workspace-mode-index;
                     compact-layout: root.compact-layout;
                     input-available: root.input-available;
+                    add-track => { root.add-track(); }
                     select-track(index) => { root.select-track(index); }
                     mute-toggled(index) => { root.toggle-mute(index); }
                     solo-toggled(index) => { root.toggle-solo(index); }
@@ -567,6 +568,11 @@ export component StudioApp inherits Window {
     }
 
     LocalMenuPopup {
+        // Below the 36px menu or title bar, so the titles stay reachable.
+        x: 0px;
+        y: 36px;
+        width: root.width;
+        height: root.height - 36px;
         menu-enabled: root.local-menu-visible;
         labels: root.local-menu-labels;
         items: root.local-menu-popup-items;

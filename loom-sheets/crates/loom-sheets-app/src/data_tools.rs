@@ -24,6 +24,7 @@ use crate::{
     update_selection_range, DataToolsState, FilterValueItem, GuiState, SheetTransaction, SheetsApp,
 };
 
+pub(crate) mod form_view;
 mod named_ranges;
 mod validation;
 
@@ -305,7 +306,18 @@ fn replace_current_match(app: &SheetsApp, state: &Rc<GuiState>, menu_service: &A
             let mut current = state.current.borrow_mut();
             let mut undo = state.undo_stack.borrow_mut();
             let mut redo = state.redo_stack.borrow_mut();
-            commit_formula_edit(&mut current, &mut undo, &mut redo, selected, &new_raw)
+            if current.cells.get(&selected).is_some_and(|cell| cell.text) {
+                let next = current.replaced_cell(selected, new_raw);
+                let edit = RangeEdit::replace_cell(&current, selected, Some(next));
+                commit_transaction(
+                    &mut current,
+                    &mut undo,
+                    &mut redo,
+                    SheetTransaction::Range(edit),
+                )
+            } else {
+                commit_formula_edit(&mut current, &mut undo, &mut redo, selected, &new_raw)
+            }
         };
         if committed {
             state.mark_content_dirty();
@@ -348,7 +360,10 @@ fn replace_all_matches(app: &SheetsApp, state: &Rc<GuiState>, menu_service: &Arc
             let mut current = state.current.borrow_mut();
             let edits: Vec<RangeEdit> = changes
                 .into_iter()
-                .map(|(cell, _, new_raw)| RangeEdit::replace(&current, cell, Some(new_raw)))
+                .map(|(cell, _, new_raw)| {
+                    let next = current.replaced_cell(cell, new_raw);
+                    RangeEdit::replace_cell(&current, cell, Some(next))
+                })
                 .collect();
             let mut undo = state.undo_stack.borrow_mut();
             let mut redo = state.redo_stack.borrow_mut();
@@ -380,7 +395,8 @@ fn replace_all_matches(app: &SheetsApp, state: &Rc<GuiState>, menu_service: &Arc
             );
             count += changes.len();
             for (cell, _, new_raw) in changes {
-                sheet.set_raw(cell, new_raw);
+                let next = sheet.replaced_cell(cell, new_raw);
+                sheet.cells.insert(cell, next);
             }
         }
         if count == 0 {
@@ -620,6 +636,7 @@ pub(crate) fn register_data_tools_actions(
             }
         });
     }
+    form_view::wire(app, state, menu_service);
 }
 
 #[cfg(test)]

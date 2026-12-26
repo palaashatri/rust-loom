@@ -140,6 +140,7 @@ export component WriterToolbarMenu inherits Rectangle {
             { id: "file.export_pdf", label: "PDF", shortcut: root.primary-mod + "+E", checked: false, checkable: false, enabled: true },
             { id: "file.export_docx", label: "Word (.docx)", shortcut: root.primary-mod + "+Shift+D", checked: false, checkable: false, enabled: true },
             { id: "file.export_md", label: "Markdown", shortcut: "", checked: false, checkable: false, enabled: true },
+            { id: "file.export_epub", label: "EPUB", shortcut: "", checked: false, checkable: false, enabled: true },
         ]
         : root.kind == 8 ? [
             { id: "edit.undo", label: "Undo", shortcut: root.primary-mod + "+Z", checked: false, checkable: false, enabled: root.can-undo },
@@ -149,6 +150,7 @@ export component WriterToolbarMenu inherits Rectangle {
             { id: "file.open", label: "Open", shortcut: root.primary-mod + "+O", checked: false, checkable: false, enabled: true },
             { id: "file.save", label: "Save", shortcut: root.primary-mod + "+S", checked: false, checkable: false, enabled: true },
             { id: "file.save_as", label: "Save As", shortcut: root.primary-mod + "+Shift+S", checked: false, checkable: false, enabled: true },
+            { id: "file.password", label: "Document Password\u{2026}", shortcut: "", checked: false, checkable: false, enabled: true },
             { id: "file.print_preview", label: "Print Preview\u{2026}", shortcut: root.primary-mod + "+P", checked: false, checkable: false, enabled: true },
             { id: "edit.find", label: "Find", shortcut: root.primary-mod + "+F", checked: false, checkable: false, enabled: true },
             { id: "edit.replace", label: "Find & Replace", shortcut: root.primary-mod + "+H", checked: false, checkable: false, enabled: true },

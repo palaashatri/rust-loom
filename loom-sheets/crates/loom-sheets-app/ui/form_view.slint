@@ -1,0 +1,122 @@
+import { LoomButton, LoomPanel, LoomTextField } from "foundation.slint";
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+
+export struct FormField {
+    label: string,
+    value: string,
+    // What the field read, so saving writes only what was typed in the form.
+    shown: string,
+}
+
+// One table record shown as a form. The model holds the drafts; `record` is the
+// zero-based row below the header.
+export global FormViewState {
+    in-out property <bool> open: false;
+    in-out property <int> record: 0;
+    in-out property <int> total: 0;
+    in-out property <string> message: "";
+    // A save was refused because recovery is paused; offer the retry here.
+    in-out property <bool> recovery-paused: false;
+    in-out property <[FormField]> fields: [];
+
+    callback show();
+    callback edit(int, string);
+    callback previous();
+    callback next();
+    callback add();
+    callback done();
+    callback retry-recovery();
+    // Ctrl+S and Ctrl+Shift+S: save the workbook, drafts included.
+    callback save(bool);
+}
+
+export component FormViewModal inherits Rectangle {
+    background: #00000066;
+
+    TouchArea { }
+
+    FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                FormViewState.open = false;
+                return accept;
+            }
+            if ((event.modifiers.control || event.modifiers.meta) && (event.text == "s" || event.text == "S")) {
+                FormViewState.save(event.modifiers.shift);
+                return accept;
+            }
+            return reject;
+        }
+
+        LoomPanel {
+            width: min(480px, root.width - 32px);
+            height: min(560px, root.height - 32px);
+            border-radius: Theme.tokens.metrics.radius-large;
+            accessible-role: groupbox;
+            accessible-label: "Form view";
+
+            VerticalLayout {
+                padding: Theme.tokens.space.lg;
+                spacing: Theme.tokens.space.md;
+
+                Text {
+                    text: FormViewState.record < FormViewState.total
+                        ? "Record " + (FormViewState.record + 1) + " of " + FormViewState.total
+                        : "New record";
+                    font-size: Theme.type.heading;
+                    font-weight: 700;
+                    color: Theme.palette().ink;
+                }
+                ScrollView {
+                    VerticalLayout {
+                        alignment: start;
+                        spacing: Theme.tokens.space.sm;
+                        for field[index] in FormViewState.fields : LoomTextField {
+                            title: field.label;
+                            label: field.label;
+                            value: field.value;
+                            edited(text) => { FormViewState.edit(index, text); }
+                            accepted => { FormViewState.next(); }
+                            // The field takes Escape itself.
+                            cancelled => { FormViewState.open = false; }
+                            init => { if (index == 0) { self.focus-input(); } }
+                        }
+                    }
+                }
+                if FormViewState.message != "" : Text {
+                    text: FormViewState.message;
+                    color: Theme.palette().danger;
+                    wrap: word-wrap;
+                }
+                if FormViewState.recovery-paused : LoomButton {
+                    label: "Retry recovery";
+                    clicked => { FormViewState.retry-recovery(); }
+                }
+                HorizontalLayout {
+                    spacing: Theme.tokens.space.sm;
+                    LoomButton {
+                        label: "Previous";
+                        enabled: FormViewState.record > 0;
+                        clicked => { FormViewState.previous(); }
+                    }
+                    LoomButton {
+                        label: "Next";
+                        enabled: FormViewState.record < FormViewState.total;
+                        clicked => { FormViewState.next(); }
+                    }
+                    LoomButton {
+                        label: "New record";
+                        clicked => { FormViewState.add(); }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    LoomButton {
+                        label: "Done";
+                        variant: "primary";
+                        clicked => { FormViewState.done(); }
+                    }
+                }
+            }
+        }
+    }
+}

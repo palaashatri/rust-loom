@@ -38,10 +38,10 @@ use slint::{
     SharedString, VecModel,
 };
 
-mod window_chrome;
 mod media_setup;
 mod menus;
 mod timeline_viewport;
+mod window_chrome;
 
 slint::include_modules!();
 
@@ -122,6 +122,7 @@ fn responsive_toolbar_state(app: &VideoApp, width: u32) -> ResponsiveToolbarStat
     let width = width as f32;
     ResponsiveToolbarState {
         icon_only: width < policy.get_priority_1_icon_only_below(),
+        // P2 commands move to the overflow menu below their own contract breakpoint.
         overflow: width < policy.get_priority_2_overflow_below(),
         labeled: width >= policy.get_priority_2_overflow_below(),
     }
@@ -1187,7 +1188,7 @@ fn refresh(app: &VideoApp, state: &AppState) {
                 "Local FFmpeg media"
             }
         } else {
-            "Media backend unavailable"
+            "Editing only"
         }
         .into(),
     );
@@ -1268,7 +1269,7 @@ fn refresh_preview_surface(app: &VideoApp, state: &AppState) {
                 "Local FFmpeg media"
             }
         } else {
-            "Media backend unavailable"
+            "Editing only"
         }
         .into(),
     );
@@ -1927,7 +1928,7 @@ fn show_synthetic_preview(state: &AppState, weak: &slint::Weak<VideoApp>) {
             if state.media_tools().is_some() {
                 "Local FFmpeg · synthetic preview"
             } else {
-                "Media backend unavailable"
+                "Editing only"
             }
             .into(),
         );
@@ -2123,6 +2124,11 @@ fn wire_application(app: &VideoApp, state: Arc<AppState>) {
     {
         let state = state.clone();
         let app_ref = app.as_weak();
+        app.on_open_download_page(|| {
+            if let Err(error) = loom_desktop::open_url("https://ffmpeg.org/download.html") {
+                eprintln!("Could not open the download page: {error}");
+            }
+        });
         app.on_choose_backend(move || {
             if let Some(app) = app_ref.upgrade() {
                 if state.exporting.load(Ordering::Acquire) {

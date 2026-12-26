@@ -6,7 +6,7 @@
 
 use std::cmp::Ordering;
 
-use crate::functions::wildcard_match;
+use crate::functions_text::wildcard_match;
 use crate::functions_util::{clean, grid, to_bool, to_number};
 use crate::{eval_expr, CalcError, CellRef, Expr, Value};
 
@@ -48,7 +48,7 @@ fn exact_equal(needle: &Value, candidate: &Value) -> bool {
     match (needle, candidate) {
         (Value::Text(pattern), Value::Text(text)) => {
             if pattern.contains(['*', '?', '~']) {
-                wildcard_match(&pattern.to_lowercase(), &text.to_lowercase())
+                wildcard_match(pattern, text)
             } else {
                 pattern.to_lowercase() == text.to_lowercase()
             }
