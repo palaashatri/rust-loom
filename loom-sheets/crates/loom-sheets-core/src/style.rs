@@ -63,7 +63,7 @@ fn group_thousands(digits: &str) -> String {
     let len = digits.len();
     let mut grouped = String::with_capacity(len + len / 3);
     for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (len - i) % 3 == 0 {
+        if i > 0 && (len - i).is_multiple_of(3) {
             grouped.push(',');
         }
         grouped.push(c);

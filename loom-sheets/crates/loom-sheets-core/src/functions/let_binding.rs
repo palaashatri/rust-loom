@@ -65,7 +65,7 @@ pub(crate) fn eval_let_function(name: &str, args: &[Expr], lookup: Lookup) -> Op
 
 fn let_function(args: &[Expr], lookup: Lookup) -> Value {
     // Name/value pairs followed by one calculation: an odd count of at least three.
-    if args.len() < 3 || args.len() % 2 == 0 {
+    if args.len() < 3 || args.len().is_multiple_of(2) {
         return Value::Error(CalcError::Value);
     }
     let Some((calculation, pairs)) = args.split_last() else {

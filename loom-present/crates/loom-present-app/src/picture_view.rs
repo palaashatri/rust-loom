@@ -468,7 +468,7 @@ pub(crate) fn sync_thumbnails(app: &PresentApp, document: &PresentationDocument)
                 let key = fingerprint(document, slide, index);
                 let stale = model
                     .row_data(index)
-                    .map_or(true, |row| row.key.as_str() != key);
+                    .is_none_or(|row| row.key.as_str() != key);
                 if stale {
                     model.set_row_data(index, rows_for_index(document, Some(slide), Some(index)));
                 }

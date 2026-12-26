@@ -762,7 +762,7 @@ fn drawing_has_unpreserved_absolute_anchor(path: &str, xml: &str) -> Result<bool
                 Some(selected_index) if selected_index == *choice_index => {}
                 Some(_) => return false,
                 None => {
-                    return anchor.identity.as_ref().map_or(true, |identity| {
+                    return anchor.identity.as_ref().is_none_or(|identity| {
                         !alternate_content.fallback_objects.contains(identity)
                     });
                 }

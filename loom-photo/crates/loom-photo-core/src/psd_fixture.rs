@@ -158,7 +158,7 @@ pub(crate) fn build_psd_ex(
             extra.extend_from_slice(name_bytes);
             let field = 1 + name_bytes.len();
             let pad = (4 - field % 4) % 4;
-            extra.extend(std::iter::repeat(0u8).take(pad));
+            extra.extend(std::iter::repeat_n(0u8, pad));
             if extra.len() % 2 == 1 {
                 extra.push(0);
             }

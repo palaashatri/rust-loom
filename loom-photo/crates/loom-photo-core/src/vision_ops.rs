@@ -124,7 +124,9 @@ mod tests {
     fn channel_mean_std(image: &RgbaImage, channel: usize) -> (f64, f64) {
         let values: Vec<f64> = image
             .pixels
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|pixel| f64::from(pixel[channel]))
             .collect();
         let mean = values.iter().sum::<f64>() / values.len() as f64;
@@ -140,7 +142,7 @@ mod tests {
     fn denoise_reduces_noise_and_preserves_alpha() {
         let mut rng = XorShift(0x9E37_79B9_7F4A_7C15);
         let mut image = RgbaImage::transparent(24, 24).expect("image");
-        for pixel in image.pixels.chunks_exact_mut(4) {
+        for pixel in image.pixels.as_chunks_mut::<4>().0.iter_mut() {
             let value = (128 + rng.noise(40)).clamp(0, 255) as u8;
             pixel.copy_from_slice(&[value, value, value, 255]);
         }
@@ -149,7 +151,12 @@ mod tests {
         let (mean_after, std_after) = channel_mean_std(&out, 0);
         assert!(std_after < std_before * 0.75, "{std_before} -> {std_after}");
         assert!((mean_after - 128.0).abs() < 5.0);
-        assert!(out.pixels.chunks_exact(4).all(|pixel| pixel[3] == 255));
+        assert!(out
+            .pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|pixel| pixel[3] == 255));
     }
 
     #[test]
@@ -164,13 +171,17 @@ mod tests {
         let out = auto_enhance(&image).expect("auto enhance");
         let min = out
             .pixels
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|pixel| pixel[0])
             .min()
             .unwrap();
         let max = out
             .pixels
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|pixel| pixel[0])
             .max()
             .unwrap();

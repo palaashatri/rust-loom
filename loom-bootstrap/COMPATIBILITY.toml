@@ -6,9 +6,9 @@ schema_version = 1
 
 [rust]
 # Minimum supported Rust version, verified by scripts/env-check.sh.
-msrv = "1.80"
+msrv = "1.92"
 edition = "2021"
-note = "All workspace packages declare rust-version = 1.80; upgrade requires an RFC and a full re-run of the suite gates."
+note = "All workspace packages declare rust-version = 1.92 (raised from 1.80 because Slint 1.17.1 requires Rust 1.92); upgrade requires an RFC and a full re-run of the suite gates."
 
 [slint]
 version = "1.17.1"
