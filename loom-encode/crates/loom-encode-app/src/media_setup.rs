@@ -118,18 +118,24 @@ mod tests {
 
 pub(crate) const FFMPEG_DOWNLOAD_PAGE: &str = "https://ffmpeg.org/download.html";
 
+const DOWNLOAD_PAGE_ERROR: &str = "Could not open the FFmpeg download page";
+
 /// Opens the FFmpeg download page; a launch failure is shown in the setup
 /// notice together with the address for manual use and how to retry.
 pub(crate) fn open_download_page_with(
     app: &crate::EncodeApp,
     open: impl FnOnce(&'static str) -> std::io::Result<()>,
 ) {
-    if let Err(error) = open(FFMPEG_DOWNLOAD_PAGE) {
-        app.set_setup_error(
+    match open(FFMPEG_DOWNLOAD_PAGE) {
+        Ok(()) if app.get_setup_error().starts_with(DOWNLOAD_PAGE_ERROR) => {
+            app.set_setup_error("".into());
+        }
+        Ok(()) => {}
+        Err(error) => app.set_setup_error(
             format!(
-                "Could not open the FFmpeg download page ({error}). Visit {FFMPEG_DOWNLOAD_PAGE} in a browser to download FFmpeg, then choose the FFmpeg executable to retry."
+                "{DOWNLOAD_PAGE_ERROR} ({error}). Visit {FFMPEG_DOWNLOAD_PAGE} in a browser to download FFmpeg, then choose the FFmpeg executable to retry."
             )
             .into(),
-        );
+        ),
     }
 }

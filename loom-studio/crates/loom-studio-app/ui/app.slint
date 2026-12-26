@@ -80,7 +80,7 @@ component StudioToolbarBody inherits DirectionalLayout {
     ToolbarSpacer { }
 
     if root.labeled : ToolbarGroup { labeled-slot: true;
-        IconOverLabelToolbarItem { icon: "link"; label: "Loop"; checked: root.is-looping; clicked => { root.is-looping = !root.is-looping; root.toggle-loop(); } }
+        IconOverLabelToolbarItem { icon: "link"; label: "Loop"; checked: root.is-looping; clicked => { root.toggle-loop(); } }
         IconOverLabelToolbarItem { icon: "clock"; label: "Metronome"; checked: root.metronome-on; clicked => { root.toggle-metronome(); } }
         IconOverLabelToolbarItem { icon: "plus"; label: "Add Track"; clicked => { root.add-track(); } }
         IconOverLabelToolbarItem {
@@ -92,7 +92,7 @@ component StudioToolbarBody inherits DirectionalLayout {
     }
 
     if !root.labeled && !root.overflow : ToolbarGroup { labeled-slot: false;
-        IconOnlyToolbarItem { icon: "link"; label: "Loop"; checked: root.is-looping; clicked => { root.is-looping = !root.is-looping; root.toggle-loop(); } }
+        IconOnlyToolbarItem { icon: "link"; label: "Loop"; checked: root.is-looping; clicked => { root.toggle-loop(); } }
         IconOnlyToolbarItem { icon: "clock"; label: "Metronome"; checked: root.metronome-on; clicked => { root.metronome-on = !root.metronome-on; root.toggle-metronome(); } }
         IconOnlyToolbarItem { icon: "plus"; label: "Add Track"; clicked => { root.add-track(); } }
     }

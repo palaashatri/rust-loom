@@ -2253,6 +2253,7 @@ fn wire_application(app: &StudioApp, state: Rc<GuiState>) {
         let weak = app.as_weak();
         app.on_toggle_loop(move || {
             if let Some(app) = weak.upgrade() {
+                app.set_is_looping(!app.get_is_looping());
                 if let Some(audio) = state.audio.borrow().as_ref() {
                     audio.set_looping(app.get_is_looping());
                 }

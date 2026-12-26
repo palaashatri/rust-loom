@@ -42,6 +42,17 @@ fn toggle_metronome_updates_state_and_ui() {
 }
 
 #[test]
+fn toggle_loop_command_flips_the_loop_state() {
+    // The palette and overflow menu invoke the callback without a toolbar button.
+    let (app, _state) = test_app_and_state(ScriptedFileDialogs::default());
+    let before = app.get_is_looping();
+    app.invoke_toggle_loop();
+    assert_eq!(app.get_is_looping(), !before);
+    app.invoke_toggle_loop();
+    assert_eq!(app.get_is_looping(), before);
+}
+
+#[test]
 fn new_song_creates_untitled_clean_state() {
     let scripted = ScriptedFileDialogs::default();
     let (app, state) = test_app_and_state(scripted);
