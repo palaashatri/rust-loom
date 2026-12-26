@@ -12,6 +12,8 @@ export component MotionInspector inherits LoomPanel {
     in property <bool> compact-layout: false;
     in-out property <int> inspector-tab: 0;
     in property <string> layer-detail: "";
+    // Unique layer identity (index and document id), so same-named layers never share a draft.
+    in property <string> layer-context: "";
     in property <float> composition-width: 1920.0;
     in property <float> composition-height: 1080.0;
     in-out property <float> pos-x: 960.0;
@@ -149,7 +151,7 @@ export component MotionInspector inherits LoomPanel {
                 value <=> root.pos-x;
                 minimum: -root.composition-width;
                 maximum: 2 * root.composition-width;
-                context: root.layer-detail;
+                context: root.layer-context;
                 changed(val) => { root.transform-changed("pos-x", val); }
             }
 
@@ -159,7 +161,7 @@ export component MotionInspector inherits LoomPanel {
                 value <=> root.pos-y;
                 minimum: -root.composition-height;
                 maximum: 2 * root.composition-height;
-                context: root.layer-detail;
+                context: root.layer-context;
                 changed(val) => { root.transform-changed("pos-y", val); }
             }
 
@@ -171,7 +173,7 @@ export component MotionInspector inherits LoomPanel {
                 value <=> root.scale-val;
                 minimum: 10.0;
                 maximum: 200.0;
-                context: root.layer-detail;
+                context: root.layer-context;
                 changed(val) => { root.transform-changed("scale", val); }
             }
 
@@ -181,7 +183,7 @@ export component MotionInspector inherits LoomPanel {
                 value <=> root.rotation-val;
                 minimum: -180.0;
                 maximum: 180.0;
-                context: root.layer-detail;
+                context: root.layer-context;
                 changed(val) => { root.transform-changed("rotation", val); }
             }
 
@@ -191,7 +193,7 @@ export component MotionInspector inherits LoomPanel {
                 value <=> root.opacity-val;
                 minimum: 0.0;
                 maximum: 100.0;
-                context: root.layer-detail;
+                context: root.layer-context;
                 changed(val) => { root.transform-changed("opacity", val); }
             }
 
@@ -225,7 +227,7 @@ export component MotionInspector inherits LoomPanel {
                 minimum: 0.0;
                 maximum: 10.0;
                 enabled: root.wiggle-enabled;
-                context: root.layer-detail;
+                context: root.layer-context;
                 changed(val) => { root.wiggle-changed("wiggle-frequency", val); }
             }
 
@@ -237,7 +239,7 @@ export component MotionInspector inherits LoomPanel {
                 minimum: 0.0;
                 maximum: 200.0;
                 enabled: root.wiggle-enabled;
-                context: root.layer-detail;
+                context: root.layer-context;
                 changed(val) => { root.wiggle-changed("wiggle-amplitude", val); }
             }
 
@@ -248,15 +250,15 @@ export component MotionInspector inherits LoomPanel {
                     title: "Seed";
                     enabled: root.wiggle-enabled;
                     value <=> root.wiggle-seed-draft;
-                    edited(t) => { root.wiggle-seed-draft-layer = root.layer-detail; }
+                    edited(t) => { root.wiggle-seed-draft-layer = root.layer-context; }
                     accepted(t) => {
-                        if (root.wiggle-seed-draft-layer == "" || root.wiggle-seed-draft-layer == root.layer-detail) {
+                        if (root.wiggle-seed-draft-layer == "" || root.wiggle-seed-draft-layer == root.layer-context) {
                             root.wiggle-seed-changed(t);
                         }
-                        root.wiggle-seed-draft-layer = root.layer-detail;
+                        root.wiggle-seed-draft-layer = root.layer-context;
                         root.wiggle-seed-draft = root.wiggle-seed-text;
                     }
-                    cancelled => { root.wiggle-seed-draft-layer = root.layer-detail; root.wiggle-seed-draft = root.wiggle-seed-text; }
+                    cancelled => { root.wiggle-seed-draft-layer = root.layer-context; root.wiggle-seed-draft = root.wiggle-seed-text; }
                 }
                 property <bool> seed-field-focused: wiggle-seed-field.focused;
                 changed seed-field-focused => { root.wiggle-seed-focused = seed-field-focused; if (!seed-field-focused) { root.wiggle-seed-draft = root.wiggle-seed-text; } }
@@ -284,7 +286,7 @@ export component MotionInspector inherits LoomPanel {
                 minimum: 0.0;
                 maximum: 600.0;
                 enabled: root.emitter-enabled;
-                context: root.layer-detail;
+                context: root.layer-context;
                 changed(val) => { root.emitter-changed("emitter-birth-rate", val); }
             }
 
@@ -296,7 +298,7 @@ export component MotionInspector inherits LoomPanel {
                 minimum: 0.0;
                 maximum: 5.0;
                 enabled: root.emitter-enabled;
-                context: root.layer-detail;
+                context: root.layer-context;
                 changed(val) => { root.emitter-changed("emitter-lifetime", val); }
             }
 
@@ -308,7 +310,7 @@ export component MotionInspector inherits LoomPanel {
                 minimum: 0.0;
                 maximum: 600.0;
                 enabled: root.emitter-enabled;
-                context: root.layer-detail;
+                context: root.layer-context;
                 changed(val) => { root.emitter-changed("emitter-gravity", val); }
             }
 
@@ -320,7 +322,7 @@ export component MotionInspector inherits LoomPanel {
                 minimum: 0.0;
                 maximum: 40.0;
                 enabled: root.emitter-enabled;
-                context: root.layer-detail;
+                context: root.layer-context;
                 changed(val) => { root.emitter-changed("emitter-size", val); }
             }
 
@@ -331,7 +333,7 @@ export component MotionInspector inherits LoomPanel {
                 minimum: 0.0;
                 maximum: 180.0;
                 enabled: root.emitter-enabled;
-                context: root.layer-detail;
+                context: root.layer-context;
                 changed(val) => { root.emitter-changed("emitter-spread", val); }
             }
 
@@ -342,7 +344,7 @@ export component MotionInspector inherits LoomPanel {
                 minimum: 0.0;
                 maximum: 600.0;
                 enabled: root.emitter-enabled;
-                context: root.layer-detail;
+                context: root.layer-context;
                 changed(val) => { root.emitter-changed("emitter-speed", val); }
             }
 
@@ -353,7 +355,7 @@ export component MotionInspector inherits LoomPanel {
                 minimum: -180.0;
                 maximum: 180.0;
                 enabled: root.emitter-enabled;
-                context: root.layer-detail;
+                context: root.layer-context;
                 changed(val) => { root.emitter-changed("emitter-direction", val); }
             }
 
@@ -363,7 +365,7 @@ export component MotionInspector inherits LoomPanel {
                 minimum: 0.0;
                 maximum: 2000.0;
                 enabled: root.emitter-enabled;
-                context: root.layer-detail;
+                context: root.layer-context;
                 changed(val) => { root.emitter-changed("emitter-max-particles", val); }
             }
 
@@ -375,15 +377,15 @@ export component MotionInspector inherits LoomPanel {
                     placeholder: "#RRGGBB";
                     enabled: root.emitter-enabled;
                     value <=> root.emitter-color-draft;
-                    edited(t) => { root.emitter-color-draft-layer = root.layer-detail; }
+                    edited(t) => { root.emitter-color-draft-layer = root.layer-context; }
                     accepted(t) => {
-                        if (root.emitter-color-draft-layer == "" || root.emitter-color-draft-layer == root.layer-detail) {
+                        if (root.emitter-color-draft-layer == "" || root.emitter-color-draft-layer == root.layer-context) {
                             root.emitter-color-changed(t);
                         }
-                        root.emitter-color-draft-layer = root.layer-detail;
+                        root.emitter-color-draft-layer = root.layer-context;
                         root.emitter-color-draft = root.emitter-color-text;
                     }
-                    cancelled => { root.emitter-color-draft-layer = root.layer-detail; root.emitter-color-draft = root.emitter-color-text; }
+                    cancelled => { root.emitter-color-draft-layer = root.layer-context; root.emitter-color-draft = root.emitter-color-text; }
                 }
                 property <bool> color-field-focused: emitter-color-field.focused;
                 changed color-field-focused => { root.emitter-color-focused = color-field-focused; if (!color-field-focused) { root.emitter-color-draft = root.emitter-color-text; } }
@@ -439,7 +441,7 @@ export component MotionInspector inherits LoomPanel {
                 minimum: 0.1;
                 maximum: 4.0;
                 enabled: root.time-remap-enabled;
-                context: root.layer-detail;
+                context: root.layer-context;
                 changed(val) => { root.time-remap-changed("time-remap-speed", val); }
             }
 
@@ -451,7 +453,7 @@ export component MotionInspector inherits LoomPanel {
                 minimum: -2.0;
                 maximum: 10.0;
                 enabled: root.time-remap-enabled;
-                context: root.layer-detail;
+                context: root.layer-context;
                 changed(val) => { root.time-remap-changed("time-remap-offset", val); }
             }
 
@@ -526,7 +528,7 @@ export component MotionInspector inherits LoomPanel {
                     value <=> root.selected-keyframe-time;
                     minimum: 0.0;
                     maximum: Math.max(0.001, root.duration-secs);
-                    context: root.layer-detail + "/" + root.selected-keyframe-property;
+                    context: root.layer-context + "/" + root.selected-keyframe-property;
                     changed(val) => { root.edit-keyframe-time(root.selected-keyframe-property, val); }
                 }
                 Text {

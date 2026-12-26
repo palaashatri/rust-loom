@@ -136,6 +136,10 @@ fn fill_sheet(
     // spill range would block it, so the spilled cells are not imported.
     let mut claimed = 0u64;
     let mut spilled = std::collections::HashSet::new();
+    // Claims past the budget are not materialised, but their children are
+    // still suppressed by range membership.
+    const MAX_UNBUDGETED_CLAIMS: usize = 64;
+    let mut unbudgeted: Vec<(CellRef, CellRef)> = Vec::new();
     for cell in &parsed.cells {
         let Some(formula) = cell
             .formula
@@ -158,6 +162,11 @@ fn fill_sheet(
                 * u64::from(b.col.saturating_sub(a.col) + 1);
             if area + claimed > crate::eval_context::MAX_DENSE_RANGE_CELLS as u64 {
                 warnings.insert(XlsxImportWarning::ArrayFormulas);
+                // Bounded, so a crafted file cannot make the membership
+                // check below grow with its number of claims.
+                if unbudgeted.len() < MAX_UNBUDGETED_CLAIMS {
+                    unbudgeted.push((a, b));
+                }
                 continue;
             }
             // Charged per claim: overlapping claims cost the same work.
@@ -200,7 +209,17 @@ fn fill_sheet(
                 calculated.push((cell.at, cell.value.clone()));
                 Some(format!("={}", text.trim()))
             }
-            None if cell.formula.is_none() && spilled.contains(&cell.at) => None,
+            None if cell.formula.is_none()
+                && (spilled.contains(&cell.at)
+                    || unbudgeted.iter().any(|(a, b)| {
+                        let (top, bottom) = (a.row.min(b.row), a.row.max(b.row));
+                        let (left, right) = (a.col.min(b.col), a.col.max(b.col));
+                        (top..=bottom).contains(&cell.at.row)
+                            && (left..=right).contains(&cell.at.col)
+                    })) =>
+            {
+                None
+            }
             None => cached_text(&cell.value),
         };
         if let Some(raw) = raw {

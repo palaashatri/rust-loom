@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::cycles::cycle_members;
 use crate::{
     eval_context, functions, functions_util, parse_formula, parse_literal, workbook, BinOp,
     CalcError, CellRange, CellRef, Expr, Sheet, Value,
@@ -58,6 +59,12 @@ pub(crate) fn collect_dep_targets(
                     return;
                 }
             }
+            if let Some(live) = statically_live_args(name, args) {
+                for a in live {
+                    collect_dep_targets(a, cells, ranges);
+                }
+                return;
+            }
             for a in args {
                 collect_dep_targets(a, cells, ranges);
             }
@@ -68,6 +75,46 @@ pub(crate) fn collect_dep_targets(
             }
         }
         _ => {}
+    }
+}
+
+/// The arguments of a lazy function that evaluation can reach when literal
+/// arguments decide the branch. `None` when any argument may run.
+fn statically_live_args<'a>(name: &str, args: &'a [Expr]) -> Option<Vec<&'a Expr>> {
+    let is_literal = |e: &Expr| matches!(e, Expr::Number(_) | Expr::Text(_) | Expr::Bool(_));
+    match name {
+        "IF" if args.len() == 2 || args.len() == 3 => {
+            let taken = workbook::indirect_rewrite::literal_bool(&args[0])?;
+            let mut live = vec![&args[0]];
+            if taken {
+                live.push(&args[1]);
+            } else if let Some(otherwise) = args.get(2) {
+                live.push(otherwise);
+            }
+            Some(live)
+        }
+        // A literal value is never an error, so the fallback never runs.
+        "IFERROR" | "IFNA" if args.len() == 2 && is_literal(&args[0]) => Some(vec![&args[0]]),
+        "IFS" if args.len() % 2 == 0 => {
+            let mut live = Vec::new();
+            for pair in args.as_chunks::<2>().0 {
+                match workbook::indirect_rewrite::literal_bool(&pair[0]) {
+                    // A false condition never runs its value.
+                    Some(false) => {}
+                    // A true condition ends the chain: later pairs never run.
+                    Some(true) => {
+                        live.push(&pair[1]);
+                        return Some(live);
+                    }
+                    None => {
+                        live.push(&pair[0]);
+                        live.push(&pair[1]);
+                    }
+                }
+            }
+            Some(live)
+        }
+        _ => None,
     }
 }
 
@@ -848,6 +895,13 @@ impl CalculationCache {
         let mut stack: Vec<Frame> = roots.into_iter().rev().map(Frame::Expand).collect();
         let mut visiting = HashSet::new();
         let mut evaluated = HashSet::new();
+        // Every cell of a cycle is circular, IFERROR inside it included.
+        for cell in cycle_members(&self.dependencies) {
+            if remaining.contains(&cell) {
+                self.values.insert(cell, Value::Error(CalcError::Circular));
+                evaluated.insert(cell);
+            }
+        }
         while let Some(frame) = stack.pop() {
             match frame {
                 Frame::Expand(cell) => {

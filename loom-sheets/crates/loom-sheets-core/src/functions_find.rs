@@ -48,7 +48,7 @@ fn exact_equal(needle: &Value, candidate: &Value) -> bool {
     match (needle, candidate) {
         (Value::Text(pattern), Value::Text(text)) => {
             if pattern.contains(['*', '?', '~']) {
-                wildcard_match(&pattern.to_lowercase(), &text.to_lowercase())
+                wildcard_match(pattern, text)
             } else {
                 pattern.to_lowercase() == text.to_lowercase()
             }

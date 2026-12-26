@@ -165,6 +165,10 @@ pub enum XlsxImportWarning {
     UnsupportedChart(XlsxChartType),
     DroppedChartPlot(XlsxChartType),
     DroppedChartSeries(XlsxChartType),
+    /// What an `.xls` import never reads.
+    XlsUnreadContent,
+    /// `.xls` formulas Loom computes differently, kept as their saved values.
+    XlsFormulasAsValues,
 }
 
 impl XlsxImportWarning {
@@ -201,6 +205,12 @@ impl XlsxImportWarning {
             Self::AbsoluteDrawingAnchors => "objects positioned with absolute anchors",
             Self::PivotTables => "Excel PivotTables (only their cached cell values are imported)",
             Self::Macros => "VBA macros (they are not imported or saved)",
+            Self::XlsUnreadContent => {
+                "formatting other than dates, column widths, merged cells, charts, images, comments, defined names and macros"
+            }
+            Self::XlsFormulasAsValues => {
+                "some formulas Loom cannot reproduce (their saved results are imported as values)"
+            }
             Self::UnsupportedChart(chart_type) => chart_type.unsupported_label(),
             Self::DroppedChartPlot(chart_type) => chart_type.dropped_plot_label(),
             Self::DroppedChartSeries(chart_type) => chart_type.dropped_series_label(),
@@ -262,7 +272,13 @@ pub(super) fn detect_import_warnings(
         warnings.insert(XlsxImportWarning::ExternalLinks);
     }
     let paths = archive.paths();
-    if paths.iter().any(|path| path.ends_with("vbaProject.bin")) {
+    // The workbook's vbaProject relationship marks macros under any part name;
+    // the file name is only a fallback for packages without that relationship.
+    if workbook_relationships
+        .iter()
+        .any(|relationship| relationship.kind.ends_with("/vbaProject"))
+        || paths.iter().any(|path| path.ends_with("vbaProject.bin"))
+    {
         warnings.insert(XlsxImportWarning::Macros);
     }
     if paths
@@ -746,7 +762,7 @@ fn drawing_has_unpreserved_absolute_anchor(path: &str, xml: &str) -> Result<bool
                 Some(selected_index) if selected_index == *choice_index => {}
                 Some(_) => return false,
                 None => {
-                    return anchor.identity.as_ref().map_or(true, |identity| {
+                    return anchor.identity.as_ref().is_none_or(|identity| {
                         !alternate_content.fallback_objects.contains(identity)
                     });
                 }

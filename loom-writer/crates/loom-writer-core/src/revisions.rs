@@ -483,14 +483,14 @@ impl TrackedChanges {
                 || revision
                     .after
                     .as_ref()
-                    .map_or(true, |payload| payload.text != block.text.as_str())
+                    .is_none_or(|payload| payload.text != block.text.as_str())
             {
                 return Err(INVALID_REVISION.into());
             }
             if revision
                 .before
                 .as_ref()
-                .map_or(true, |payload| payload.text != block.text.as_str())
+                .is_none_or(|payload| payload.text != block.text.as_str())
             {
                 return Err(INVALID_REVISION.into());
             }
@@ -517,9 +517,10 @@ impl TrackedChanges {
                 .iter()
                 .find(|block| block.id == block_id)
                 .ok_or_else(|| INVALID_REVISION.to_string())?;
-            if chain.last().map_or(true, |(_, change)| {
-                change.after != RevisionBlockFormat::from_block(block)
-            }) {
+            if chain
+                .last()
+                .is_none_or(|(_, change)| change.after != RevisionBlockFormat::from_block(block))
+            {
                 return Err(INVALID_REVISION.into());
             }
         }

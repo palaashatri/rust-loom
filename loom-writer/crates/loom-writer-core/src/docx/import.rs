@@ -1109,7 +1109,7 @@ fn parse_paragraph_runs(
         if run_xml.contains("<w:delText")
             && context
                 .as_ref()
-                .map_or(true, |markup| markup.kind != RevisionKind::Deletion)
+                .is_none_or(|markup| markup.kind != RevisionKind::Deletion)
         {
             return Err("DOCX delText appears outside a deletion revision".into());
         }

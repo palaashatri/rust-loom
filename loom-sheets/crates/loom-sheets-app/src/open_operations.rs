@@ -357,6 +357,12 @@ impl OpenOperations {
         Ok(operation)
     }
 
+    /// Finished loads Form View is holding back; the tests wait on this.
+    #[cfg(test)]
+    pub(crate) fn deferred_count(&self) -> usize {
+        self.deferred.len()
+    }
+
     pub(crate) fn document_generation(&self) -> u64 {
         self.coordinator.document_generation
     }

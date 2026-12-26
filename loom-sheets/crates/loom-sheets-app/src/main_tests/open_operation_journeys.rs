@@ -911,12 +911,26 @@ fn a_finished_open_waits_for_form_view_and_keeps_its_record() {
     let form = app.global::<crate::FormViewState>();
     form.set_open(true);
 
-    std::thread::sleep(std::time::Duration::from_millis(500));
-    assert_eq!(
-        crate::open_operations::process_completions(&app, &state, &menu_service),
-        0
-    );
+    // Poll until the background load has finished and Form View has taken
+    // its completion into the deferred queue. Nothing may be installed yet.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while state.open_operations.borrow().deferred_count() == 0 {
+        assert_eq!(
+            crate::open_operations::process_completions(&app, &state, &menu_service),
+            0
+        );
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the open should finish"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
     assert!(form.get_open() && state.open_operations.borrow().is_current(operation));
+    assert_eq!(
+        state.current.borrow().raw(CellRef { row: 0, col: 0 }),
+        Some("10"),
+        "the original workbook stays installed while Form View is open"
+    );
 
     form.set_open(false);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);

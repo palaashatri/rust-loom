@@ -203,7 +203,7 @@ impl<V: StoredValue> Row<V> {
     }
 
     fn with_row_index(&self, row: u32) -> Self {
-        if self.coords.first().map_or(true, |c| c.row == row) {
+        if self.coords.first().is_none_or(|c| c.row == row) {
             return self.clone();
         }
         Self {
@@ -759,8 +759,8 @@ impl<V: StoredValue> BandedMap<V> {
                     let dest_existing = row_at(dest_row);
                     let src_existing = row_at(src_row);
                     let whole_row = dest_existing
-                        .map_or(true, |r| r.all_cols_within(first_col, last_col))
-                        && src_existing.map_or(true, |r| r.all_cols_within(first_col, last_col));
+                        .is_none_or(|r| r.all_cols_within(first_col, last_col))
+                        && src_existing.is_none_or(|r| r.all_cols_within(first_col, last_col));
                     if whole_row {
                         src_existing.map(|r| r.with_row_index(dest_row))
                     } else {

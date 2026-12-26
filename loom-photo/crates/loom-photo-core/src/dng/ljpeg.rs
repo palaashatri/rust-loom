@@ -499,7 +499,7 @@ fn decode_scan(
             topleft[slot] = v;
         }
         for x in 0..frame_w {
-            if restart_interval > 0 && mcu > 0 && mcu % restart_interval == 0 {
+            if restart_interval > 0 && mcu > 0 && mcu.is_multiple_of(restart_interval) {
                 reader.align_restart(expected_rst)?;
                 expected_rst = (expected_rst + 1) % 8;
                 resync_x = x;
@@ -757,7 +757,8 @@ pub(super) mod test_encoder {
             top = v;
             topleft = v;
             for x in 0..width {
-                if restart_interval > 0 && mcu > 0 && mcu % restart_interval as usize == 0 {
+                if restart_interval > 0 && mcu > 0 && mcu.is_multiple_of(restart_interval as usize)
+                {
                     writer.pad_to_byte();
                     out.extend_from_slice(&writer.bytes);
                     writer.bytes.clear();

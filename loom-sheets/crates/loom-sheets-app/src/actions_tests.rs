@@ -291,6 +291,119 @@ fn test_cell_format_and_undo() {
 }
 
 #[test]
+fn test_typed_currency_symbol_replaces_the_inferred_symbol() {
+    use loom_sheets_core::NumberFormat;
+    let state = make_test_state();
+    let cell = CellRef::parse("B3").unwrap();
+    commit_formula_edit(
+        &mut state.current.borrow_mut(),
+        &mut state.undo_stack.borrow_mut(),
+        &mut state.redo_stack.borrow_mut(),
+        cell,
+        "€20",
+    );
+    assert_eq!(
+        state.current.borrow().cell_style(cell).number_format,
+        NumberFormat::CurrencyEuro
+    );
+    // A later typed currency symbol replaces the inferred one, keeping the
+    // value and the cell's decimal places.
+    commit_formula_edit(
+        &mut state.current.borrow_mut(),
+        &mut state.undo_stack.borrow_mut(),
+        &mut state.redo_stack.borrow_mut(),
+        cell,
+        "$25",
+    );
+    assert_eq!(
+        state.current.borrow().cell_style(cell).number_format,
+        NumberFormat::Currency
+    );
+    assert_eq!(state.current.borrow().raw(cell), Some("25"));
+    assert_eq!(state.undo_stack.borrow().len(), 2, "one undo step per edit");
+}
+
+#[test]
+fn test_typed_currency_undo_restores_the_format_over_an_existing_value() {
+    use loom_sheets_core::NumberFormat;
+    let state = make_test_state();
+    let cell = CellRef::parse("B4").unwrap();
+    let before_value = state.current.borrow().raw(cell).map(str::to_string);
+    let before_format = state.current.borrow().cell_style(cell).number_format;
+    commit_formula_edit(
+        &mut state.current.borrow_mut(),
+        &mut state.undo_stack.borrow_mut(),
+        &mut state.redo_stack.borrow_mut(),
+        cell,
+        "$1200.00",
+    );
+    assert_eq!(
+        state.current.borrow().cell_style(cell).number_format,
+        NumberFormat::Currency
+    );
+    let tx = state.undo_stack.borrow_mut().pop().unwrap();
+    tx.revert(&mut state.current.borrow_mut());
+    assert_eq!(
+        state.current.borrow().raw(cell).map(str::to_string),
+        before_value
+    );
+    assert_eq!(
+        state.current.borrow().cell_style(cell).number_format,
+        before_format
+    );
+}
+
+#[test]
+fn test_typed_currency_replacement_undoes_and_redoes_value_and_format() {
+    use loom_sheets_core::NumberFormat;
+    let state = make_test_state();
+    let cell = CellRef::parse("B4").unwrap();
+    let before_value = state.current.borrow().raw(cell).map(str::to_string);
+    let before_format = state.current.borrow().cell_style(cell).number_format;
+    for draft in ["€20", "$25"] {
+        commit_formula_edit(
+            &mut state.current.borrow_mut(),
+            &mut state.undo_stack.borrow_mut(),
+            &mut state.redo_stack.borrow_mut(),
+            cell,
+            draft,
+        );
+    }
+    assert_eq!(state.undo_stack.borrow().len(), 2);
+
+    // Undoing the replacement restores the euro amount and its format.
+    let tx = state.undo_stack.borrow_mut().pop().unwrap();
+    tx.revert(&mut state.current.borrow_mut());
+    assert_eq!(state.current.borrow().raw(cell), Some("20"));
+    assert_eq!(
+        state.current.borrow().cell_style(cell).number_format,
+        NumberFormat::CurrencyEuro
+    );
+
+    // Redoing it brings back the dollar amount and its format.
+    tx.apply(&mut state.current.borrow_mut());
+    assert_eq!(state.current.borrow().raw(cell), Some("25"));
+    assert_eq!(
+        state.current.borrow().cell_style(cell).number_format,
+        NumberFormat::Currency
+    );
+    state.undo_stack.borrow_mut().push(tx);
+
+    // Undoing both edits restores the cell's original value and format.
+    while let Some(tx) = state.undo_stack.borrow_mut().pop() {
+        tx.revert(&mut state.current.borrow_mut());
+    }
+    assert_eq!(
+        state.current.borrow().raw(cell).map(str::to_string),
+        before_value
+    );
+    assert_eq!(
+        state.current.borrow().cell_style(cell).number_format,
+        before_format
+    );
+}
+
+#[test]
 fn test_chart_spec_normalization_pipeline() {
     let spec = ChartSpec {
         kind: ChartKind::Bar,
