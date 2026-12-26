@@ -120,6 +120,8 @@ pub enum FailPoint {
     JournalPartialWriteRollbackTruncate,
     /// Write half a journal record, truncate it, then fail to sync the rollback.
     JournalPartialWriteRollbackSync,
+    /// Fail when an in-place write tries to restore the destination from its recovery copy.
+    RestoreFromBackup,
 }
 
 thread_local! {
@@ -144,6 +146,7 @@ fn check_fail_point(fp: FailPoint) -> Result<()> {
             FailPoint::JournalBeforeSync => "JournalBeforeSync",
             FailPoint::JournalPartialWriteRollbackTruncate => "JournalRollbackTruncate",
             FailPoint::JournalPartialWriteRollbackSync => "JournalRollbackSync",
+            FailPoint::RestoreFromBackup => "RestoreFromBackup",
         }));
     }
     Ok(())
@@ -198,37 +201,23 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {
         }
     }
 
-    let count = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let pid = std::process::id();
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let tmp_name = format!(".loom-tmp-{pid}-{count}-{now}");
-    let tmp_path = parent.join(tmp_name);
     let existing_mode = existing.as_ref().and_then(|dest| dest.mode);
-    // The mode the finished file must have: a replaced file keeps its mode,
-    // a new file gets the ordinary create default. Applied only after the
-    // payload is written, so the stage is 0600 while content is in it.
-    #[cfg(unix)]
-    let final_mode = Some(match existing_mode {
-        Some(mode) => mode,
-        None => default_create_mode(parent)?,
-    });
-    #[cfg(not(unix))]
-    let final_mode = existing_mode;
+    let stage = create_stage(parent)?;
 
-    // Write and sync the temporary file first. On any failure (including a
-    // full volume mid-write) remove the temporary sibling so no orphan is
-    // left behind; the destination has not been touched yet.
+    // Write and sync the payload first. On any failure (including a full
+    // volume mid-write) remove the staging entry so no orphan is left
+    // behind; the destination has not been touched yet.
     let write_outcome = (|| -> Result<()> {
-        let mut file = create_staging_file(&tmp_path)?;
+        let mut file = create_payload(&stage.payload)?;
         check_fail_point(FailPoint::DuringWrite)?;
         file.write_all(data)?;
         file.flush()?;
-        // Carry the final mode onto the stage after writing (so a write
-        // cannot clear setuid bits) and before sync/rename.
-        if let Some(mode) = final_mode {
+        // A replaced file keeps its mode. It is applied after the write, so
+        // a write cannot clear setuid bits, and before sync/rename. A new
+        // file keeps the mode it was created with: the ordinary create mode
+        // in `parent`, so the umask and default ACLs apply to the inode that
+        // is published.
+        if let Some(mode) = existing_mode {
             apply_mode(&file, mode)?;
         }
         check_fail_point(FailPoint::BeforeSync)?;
@@ -236,12 +225,12 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {
         Ok(())
     })();
     if let Err(error) = write_outcome {
-        let _ = fs::remove_file(&tmp_path);
+        stage.discard();
         return Err(error);
     }
 
     if let Err(error) = check_fail_point(FailPoint::BeforeRename) {
-        let _ = fs::remove_file(&tmp_path);
+        stage.discard();
         return Err(error);
     }
 
@@ -250,7 +239,7 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {
     // that entry instead of the file we resolved. Abort rather than do so.
     if let Ok(meta) = fs::symlink_metadata(&final_path) {
         if meta.file_type().is_symlink() || !meta.is_file() {
-            let _ = fs::remove_file(&tmp_path);
+            stage.discard();
             return Err(StorageError::UnsafePath(format!(
                 "destination '{}' changed to a non-regular file during write",
                 final_path.display()
@@ -265,21 +254,24 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {
         // Replacement/restore failures retain the recovery files for manual
         // recovery; a backup-preparation failure removes the stage inside
         // `replace_existing` before any replacement was attempted.
-        windows_replace::replace_existing(&final_path, &tmp_path)?;
+        windows_replace::replace_existing(&final_path, &stage.payload)?;
     } else {
         // A newly created target has nothing to preserve. The move fails rather
         // than overwriting if another process creates it after the exists check.
-        if let Err(error) = windows_replace::move_file_without_replacing(&tmp_path, &final_path) {
-            let _ = fs::remove_file(&tmp_path);
+        if let Err(error) =
+            windows_replace::move_file_without_replacing(&stage.payload, &final_path)
+        {
+            stage.discard();
             return Err(error.into());
         }
     }
 
     #[cfg(not(windows))]
-    if let Err(error) = fs::rename(&tmp_path, &final_path) {
-        let _ = fs::remove_file(&tmp_path);
+    if let Err(error) = fs::rename(&stage.payload, &final_path) {
+        stage.discard();
         return Err(error.into());
     }
+    stage.remove_dir();
 
     // Durably sync directory on Unix. An empty parent means the current
     // directory; `File::open("")` would fail and the sync would be skipped.
@@ -415,33 +407,103 @@ fn dest_mode(_meta: &fs::Metadata) -> Option<u32> {
     None
 }
 
-/// Create a staging file exclusively. `create_new` refuses a pre-planted
-/// symlink or file at the name; on Unix the file is 0600 from creation so
-/// its content is never readable under a wider mode.
-fn create_staging_file(path: &Path) -> std::io::Result<File> {
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options.open(path)
+/// Where a write's payload is staged before it is renamed over the destination.
+struct Stage {
+    /// The file that receives the bytes.
+    payload: PathBuf,
+    /// Private directory holding `payload` (Unix only, see [`create_stage`]).
+    dir: Option<PathBuf>,
 }
 
-/// The mode an ordinary create yields in `dir` (`0666 & !umask`). Learned by
-/// creating and removing a probe file, so the process-wide umask is never read
-/// or changed.
+impl Stage {
+    /// Remove the payload and the staging directory after a failed write.
+    fn discard(&self) {
+        let _ = fs::remove_file(&self.payload);
+        self.remove_dir();
+    }
+
+    /// Remove the staging directory once the payload has been renamed out of
+    /// it. A failure only leaves an empty directory, which never blocks a
+    /// later write.
+    fn remove_dir(&self) {
+        if let Some(dir) = &self.dir {
+            let _ = fs::remove_dir(dir);
+        }
+    }
+}
+
+/// How many fresh names [`create_stage`] tries before giving up.
 #[cfg(unix)]
-fn default_create_mode(dir: &Path) -> Result<u32> {
+const STAGE_ATTEMPTS: u32 = 64;
+
+/// Reserve a staging location for a write into `parent`.
+///
+/// On Unix the payload lives in a new directory that is private (0700) from
+/// the moment it exists, so nothing else can reach the payload while it is
+/// written. `mkdir` never follows a symlink, so an entry already at a name
+/// (left by a crash, or planted) fails with `AlreadyExists`. Such an entry is
+/// left alone and the next name is tried.
+fn create_stage(parent: &Path) -> Result<Stage> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        for _ in 0..STAGE_ATTEMPTS {
+            let count = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+            let dir = parent.join(format!(".loom-tmp-{}-{count}", std::process::id()));
+            // The mode is set by `mkdir` itself, so the directory is never
+            // wider than 0700, and it keeps the set-group-ID bit inherited
+            // from `parent` (a later `chmod` to 0700 would clear it).
+            match fs::DirBuilder::new().mode(0o700).create(&dir) {
+                Ok(()) => {
+                    if let Err(error) = ensure_owner_access(&dir) {
+                        let _ = fs::remove_dir(&dir);
+                        return Err(error.into());
+                    }
+                    return Ok(Stage {
+                        payload: dir.join("payload"),
+                        dir: Some(dir),
+                    });
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Err(StorageError::Io(format!(
+            "no free staging name in '{}'",
+            parent.display()
+        )))
+    }
+    #[cfg(not(unix))]
+    {
+        let count = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let pid = std::process::id();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        Ok(Stage {
+            payload: parent.join(format!(".loom-tmp-{pid}-{count}-{now}")),
+            dir: None,
+        })
+    }
+}
+
+/// Give the owner back any access a restrictive umask took from a new staging
+/// directory, leaving every other bit (including set-group-ID) as it is.
+#[cfg(unix)]
+fn ensure_owner_access(dir: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
-    let count = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let probe = dir.join(format!(".loom-mode-probe-{}-{count}", std::process::id()));
-    let file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&probe)?;
-    let mode = file.metadata()?.permissions().mode() & 0o7777;
-    drop(file);
-    let _ = fs::remove_file(&probe);
-    Ok(mode)
+    let mode = fs::metadata(dir)?.permissions().mode() & 0o7777;
+    if mode & 0o700 == 0o700 {
+        return Ok(());
+    }
+    fs::set_permissions(dir, fs::Permissions::from_mode(mode | 0o700))
+}
+
+/// Create the payload exclusively. It gets the ordinary create mode; on Unix
+/// it is inside a private staging directory until it is renamed.
+fn create_payload(path: &Path) -> std::io::Result<File> {
+    OpenOptions::new().write(true).create_new(true).open(path)
 }
 
 /// Copy preserved mode bits onto the staged file (Unix only; on Windows the
@@ -1556,22 +1618,91 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn staging_file_is_private_from_creation() {
+    fn staging_directory_is_private_and_payload_gets_the_create_mode() {
         use std::os::unix::fs::MetadataExt;
-        let dir = temp_dir("staging-private");
-        let staged = dir.join(".loom-tmp-private");
-        // The staging file receives the payload, so it must be 0600 from the
-        // moment it is created, not only after a replaced file's mode is copied.
-        drop(create_staging_file(&staged).unwrap());
-        assert_eq!(fs::metadata(&staged).unwrap().mode() & 0o7777, 0o600);
-        // A pre-planted symlink at the staging name must not be followed.
-        let victim = dir.join("victim");
-        fs::write(&victim, b"keep").unwrap();
-        let planted = dir.join(".loom-tmp-planted");
-        std::os::unix::fs::symlink(&victim, &planted).unwrap();
-        assert!(create_staging_file(&planted).is_err());
-        assert_eq!(fs::read(&victim).unwrap(), b"keep");
+        let dir = temp_dir("stage-private");
+        let stage = create_stage(&dir).unwrap();
+        let stage_dir = stage.dir.clone().unwrap();
+        assert_eq!(fs::metadata(&stage_dir).unwrap().mode() & 0o777, 0o700);
+        drop(create_payload(&stage.payload).unwrap());
+        let reference = dir.join("reference");
+        drop(
+            OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&reference)
+                .unwrap(),
+        );
+        assert_eq!(
+            fs::metadata(&stage.payload).unwrap().mode() & 0o7777,
+            fs::metadata(&reference).unwrap().mode() & 0o7777
+        );
+        stage.discard();
+        assert!(!stage_dir.exists());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn staging_directory_keeps_the_parents_set_group_id_bit() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let dir = temp_dir("stage-setgid");
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o2775)).unwrap();
+        let stage = create_stage(&dir).unwrap();
+        let mode = fs::metadata(stage.dir.as_ref().unwrap()).unwrap().mode();
+        assert_eq!(mode & 0o2000, 0o2000, "set-group-ID lost: {mode:o}");
+        assert_eq!(mode & 0o077, 0, "group/other access: {mode:o}");
+        stage.discard();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn leftover_reserved_names_never_block_a_later_write() {
+        // A crash can leave staging or probe entries behind, and a later
+        // process with the same pid reaches the same names. Those entries
+        // must neither fail the write nor be touched.
+        use std::os::unix::fs::symlink;
+        let dir = temp_dir("leftover-names");
+        let outside = temp_dir("leftover-outside");
+        let pid = std::process::id();
+        let next = TMP_COUNTER.load(Ordering::Relaxed);
+        for count in next..next + 32 {
+            fs::write(
+                dir.join(format!(".loom-mode-probe-{pid}-{count}")),
+                b"stale",
+            )
+            .unwrap();
+            let stage = dir.join(format!(".loom-tmp-{pid}-{count}"));
+            if count % 2 == 0 {
+                fs::create_dir(&stage).unwrap();
+                fs::write(stage.join("left-over"), b"keep").unwrap();
+            } else {
+                symlink(&outside, &stage).unwrap();
+            }
+        }
+        let target = dir.join("new.loomdoc");
+        atomic_write(&target, b"payload").unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"payload");
+        assert!(
+            fs::read_dir(&outside).unwrap().next().is_none(),
+            "a symlink target must stay untouched"
+        );
+        for count in next..next + 32 {
+            let probe = dir.join(format!(".loom-mode-probe-{pid}-{count}"));
+            assert_eq!(fs::read(&probe).unwrap(), b"stale");
+            let stage = dir.join(format!(".loom-tmp-{pid}-{count}"));
+            if count % 2 == 0 {
+                assert_eq!(fs::read(stage.join("left-over")).unwrap(), b"keep");
+            } else {
+                assert!(fs::symlink_metadata(&stage)
+                    .unwrap()
+                    .file_type()
+                    .is_symlink());
+            }
+        }
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&outside);
     }
 
     #[cfg(unix)]
@@ -1579,7 +1710,16 @@ mod tests {
     fn new_target_keeps_the_umask_default_mode() {
         use std::os::unix::fs::MetadataExt;
         let dir = temp_dir("new-umask");
-        let expected = default_create_mode(&dir).unwrap();
+        // An ordinary create in the same directory is the reference mode.
+        let reference = dir.join("reference");
+        drop(
+            OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&reference)
+                .unwrap(),
+        );
+        let expected = fs::metadata(&reference).unwrap().mode() & 0o7777;
         let target = dir.join("new.loomdoc");
         atomic_write(&target, b"payload").unwrap();
         assert_eq!(fs::metadata(&target).unwrap().mode() & 0o7777, expected);
