@@ -9,7 +9,7 @@
 
 use crate::dates::ymd_to_serial;
 use crate::number_text::parse_finite_number;
-use crate::style::NumberFormat;
+use crate::style::{CellStyle, NumberFormat};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedUserInput {
@@ -395,6 +395,35 @@ mod wave_c3_input_parse_tests {
     }
 }
 
+/// The style a typed number format gives a cell, or `None` when the cell keeps
+/// its style.
+///
+/// A typed format applies to a General cell, taking the typed decimal places.
+/// A typed currency symbol also replaces the symbol of a cell that already has
+/// a currency format, keeping that cell's decimal places. Every other format
+/// (percentage, date, time, number, ...) is left alone.
+///
+/// The file does not record whether a currency format was typed or chosen from
+/// the menu, so a menu-chosen currency is replaced by a typed symbol too.
+pub fn style_for_typed_format(
+    current: &CellStyle,
+    format: NumberFormat,
+    decimals: Option<u8>,
+) -> Option<CellStyle> {
+    let mut style = current.clone();
+    if current.number_format == NumberFormat::General {
+        style.number_format = format;
+        if let Some(decimals) = decimals {
+            style.decimal_places = Some(decimals);
+        }
+    } else if current.number_format.is_currency() && format.is_currency() {
+        style.number_format = format;
+    } else {
+        return None;
+    }
+    (style != *current).then_some(style)
+}
+
 #[cfg(test)]
 mod currency_symbol_tests {
     use super::*;
@@ -411,5 +440,53 @@ mod currency_symbol_tests {
             assert_eq!(parsed.number_format, Some(format), "{input}");
             assert_eq!(format_cell_display(&parsed.raw, format), shown);
         }
+    }
+
+    #[test]
+    fn a_typed_symbol_replaces_an_earlier_inferred_symbol_and_keeps_decimals() {
+        let mut sheet = crate::Sheet::new("Sheet1");
+        let cell = crate::CellRef::parse("A1").unwrap();
+        sheet.set_user_input(cell, "€10.50");
+        assert_eq!(
+            sheet.cell_style(cell).number_format,
+            NumberFormat::CurrencyEuro
+        );
+        sheet.set_user_input(cell, "$25");
+        let style = sheet.cell_style(cell);
+        assert_eq!(style.number_format, NumberFormat::Currency);
+        assert_eq!(sheet.raw(cell), Some("25"));
+        assert_eq!(style.format_value("25"), "$25.00");
+
+        // A decimal place count the user already chose survives the swap.
+        sheet.set_cell_style(
+            cell,
+            crate::style::CellStyle {
+                number_format: NumberFormat::CurrencyEuro,
+                decimal_places: Some(0),
+                ..Default::default()
+            },
+        );
+        sheet.set_user_input(cell, "$25.50");
+        let style = sheet.cell_style(cell);
+        assert_eq!(style.number_format, NumberFormat::Currency);
+        assert_eq!(style.decimal_places, Some(0));
+    }
+
+    #[test]
+    fn a_typed_symbol_leaves_a_non_currency_format_alone() {
+        let mut sheet = crate::Sheet::new("Sheet1");
+        let cell = crate::CellRef::parse("A1").unwrap();
+        sheet.set_cell_style(
+            cell,
+            crate::style::CellStyle {
+                number_format: NumberFormat::Percentage,
+                ..Default::default()
+            },
+        );
+        sheet.set_user_input(cell, "$25");
+        assert_eq!(
+            sheet.cell_style(cell).number_format,
+            NumberFormat::Percentage
+        );
     }
 }

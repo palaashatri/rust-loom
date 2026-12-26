@@ -38,6 +38,18 @@ fn transaction_bytes(tx: &SheetTransaction, counted: &mut HashSet<usize>) -> usi
                     * std::mem::size_of::<(CellRef, CellStyle)>()
                 + family_bytes
         }
+        SheetTransaction::ValueAndStyle {
+            edit,
+            before,
+            after,
+            ..
+        } => {
+            let family_bytes: usize = [before, after]
+                .into_iter()
+                .filter_map(|s| s.font_family.as_ref().map(String::capacity))
+                .sum();
+            edit.memory_bytes() + std::mem::size_of_val(tx) + family_bytes
+        }
         SheetTransaction::Snapshot { before, after } => {
             std::mem::size_of_val(tx)
                 + sheet_history_bytes(before, counted)
