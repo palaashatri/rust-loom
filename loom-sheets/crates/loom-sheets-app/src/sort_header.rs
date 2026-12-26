@@ -11,7 +11,7 @@ use loom_sheets_core::{CellRef, Sheet, Value};
 /// True when row 0 reads as column titles. `values` are the sheet's evaluated
 /// results, so a formula that yields text counts as text.
 pub(crate) fn first_row_is_header(sheet: &Sheet, values: &HashMap<CellRef, Value>) -> bool {
-    let cols = sheet.dimensions().cols;
+    let cols = sheet.populated_dimensions().cols;
     let mut filled = 0usize;
     let mut text = 0usize;
     let mut numbers = 0usize;

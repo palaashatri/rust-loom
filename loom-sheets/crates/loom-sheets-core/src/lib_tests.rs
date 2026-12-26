@@ -546,7 +546,8 @@ fn calculation_cache_evaluates_iferror_inside_a_cycle_like_full_evaluation() {
     );
     assert_eq!(
         cache.values.get(&CellRef::parse("B1").unwrap()),
-        Some(&Value::Number(42.0))
+        Some(&Value::Error(CalcError::Circular)),
+        "IFERROR cannot catch a cycle it is part of"
     );
 }
 
@@ -572,7 +573,7 @@ fn calculation_cache_matches_full_evaluation_when_iferror_is_cycle_backedge_targ
         assert_eq!(
             cache.values.get(&reference),
             Some(&Value::Error(CalcError::Circular)),
-            "the full evaluator marks the DFS back-edge target circular"
+            "every member of the cycle is circular"
         );
     }
 }
