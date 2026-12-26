@@ -40,6 +40,9 @@ pub use ui_bindings::{menu_key_index, project_local_menu, LocalMenuLine};
 /// Opens a fixed web address in the default browser.
 ///
 /// Takes a `'static` address so that file or network text can never reach the shell.
+///
+/// An `Err` means no opener was launched. The opener is reaped in the
+/// background, so `Ok` does not mean the page opened.
 pub fn open_url(url: &'static str) -> std::io::Result<()> {
     #[cfg(target_os = "windows")]
     let mut command = {
@@ -51,45 +54,115 @@ pub fn open_url(url: &'static str) -> std::io::Result<()> {
     let mut command = std::process::Command::new("open");
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     let mut command = std::process::Command::new("xdg-open");
-    spawn_reaped(command.arg(url)).map(drop)
+    command.arg(url);
+    spawn_reaped(command).map(drop)
 }
 
-/// Starts `command` and returns its process id. A detached worker waits for
-/// the child, so the caller never blocks on it and no zombie remains.
-fn spawn_reaped(command: &mut std::process::Command) -> std::io::Result<u32> {
-    let mut child = command.spawn()?;
-    let pid = child.id();
-    std::thread::Builder::new()
-        .name("loom-reap-child".into())
-        .spawn(move || {
+/// Starts `command` and returns its process id. A detached worker owns the
+/// child from the moment it exists, waits for it, and so the caller never
+/// blocks on process exit and no zombie remains.
+///
+/// The worker thread is created before the command is launched. If the thread
+/// cannot be created, nothing is launched and the error is returned.
+fn spawn_reaped(command: std::process::Command) -> std::io::Result<u32> {
+    spawn_reaped_with(command, |job| {
+        std::thread::Builder::new()
+            .name("loom-reap-child".into())
+            .spawn(job)
+            .map(drop)
+    })
+}
+
+/// [`spawn_reaped`] with the worker start injectable, so tests can make
+/// thread creation fail.
+fn spawn_reaped_with(
+    mut command: std::process::Command,
+    start_worker: impl FnOnce(Box<dyn FnOnce() + Send>) -> std::io::Result<()>,
+) -> std::io::Result<u32> {
+    let (report, outcome) = std::sync::mpsc::channel();
+    start_worker(Box::new(move || match command.spawn() {
+        Ok(mut child) => {
+            let _ = report.send(Ok(child.id()));
+            // Only the worker waits, so the launch result reaches the caller
+            // before any wait on process exit begins.
             let _ = child.wait();
-        })?;
-    Ok(pid)
+        }
+        Err(error) => {
+            let _ = report.send(Err(error));
+        }
+    }))?;
+    match outcome.recv() {
+        Ok(result) => result,
+        Err(_) => Err(std::io::Error::other(
+            "child worker ended without reporting the launch",
+        )),
+    }
 }
 
 #[cfg(all(test, target_os = "linux"))]
 mod spawn_reaped_tests {
-    use super::spawn_reaped;
+    use super::{spawn_reaped, spawn_reaped_with};
     use std::process::Command;
     use std::time::{Duration, Instant};
+
+    fn wait_until_gone(pid: u32) -> bool {
+        let proc_entry = format!("/proc/{pid}");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while std::path::Path::new(&proc_entry).exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        !std::path::Path::new(&proc_entry).exists()
+    }
 
     #[test]
     fn launched_child_is_reaped_without_blocking_the_caller() {
         let started = Instant::now();
         let mut command = Command::new("sh");
         command.args(["-c", "exit 0"]);
-        let pid = spawn_reaped(&mut command).expect("spawn");
+        let pid = spawn_reaped(command).expect("spawn");
         assert!(started.elapsed() < Duration::from_secs(2));
         // An unreaped child stays visible as a zombie in /proc.
-        let proc_entry = format!("/proc/{pid}");
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while std::path::Path::new(&proc_entry).exists() && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        assert!(wait_until_gone(pid), "child {pid} was not reaped");
+    }
+
+    #[test]
+    fn caller_returns_at_launch_while_the_child_is_still_running() {
+        let started = Instant::now();
+        let mut command = Command::new("sh");
+        command.args(["-c", "sleep 2"]);
+        let pid = spawn_reaped(command).expect("spawn");
         assert!(
-            !std::path::Path::new(&proc_entry).exists(),
-            "child {pid} was not reaped"
+            started.elapsed() < Duration::from_secs(1),
+            "launch must not wait for the child to exit"
         );
+        assert!(wait_until_gone(pid), "child {pid} was not reaped");
+    }
+
+    #[test]
+    fn failed_worker_start_launches_nothing() {
+        let marker = std::env::temp_dir().join(format!(
+            "loom-spawn-reaped-no-launch-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&marker);
+        let mut command = Command::new("sh");
+        command.args(["-c", &format!("touch '{}'", marker.display())]);
+        let result = spawn_reaped_with(command, |_job| {
+            Err(std::io::Error::other("thread creation refused"))
+        });
+        assert!(result.is_err(), "a failed worker start must be an error");
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(
+            !marker.exists(),
+            "the command ran despite the failed worker start"
+        );
+    }
+
+    #[test]
+    fn launch_failure_is_reported_to_the_caller() {
+        let command = Command::new("/nonexistent/loom-missing-opener");
+        let error = spawn_reaped(command).expect_err("a missing program must fail");
+        assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
     }
 }
 
