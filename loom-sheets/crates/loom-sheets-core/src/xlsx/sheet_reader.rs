@@ -429,16 +429,14 @@ pub(super) fn parse_worksheet(
                     let hidden = flag(&attrs, "hidden");
                     let height = find(&attrs, "ht").and_then(|value| value.parse().ok());
                     if custom || hidden || height.is_some() {
-                        if let Some(row) =
-                            find(&attrs, "r").and_then(|value| value.parse::<u32>().ok())
-                        {
-                            sheet.rows.push(RowInfo {
-                                row: row.saturating_sub(1),
-                                height,
-                                custom,
-                                hidden,
-                            });
-                        }
+                        // `next_row` is the explicit `r`, or the inferred row
+                        // when the attribute is absent: cells at that row use it.
+                        sheet.rows.push(RowInfo {
+                            row: next_row.saturating_sub(1),
+                            height,
+                            custom,
+                            hidden,
+                        });
                     }
                 }
                 "col" => {
@@ -658,5 +656,20 @@ mod shape_tests {
         assert_eq!(at, [(0, 0), (0, 1), (4, 1), (4, 2)]);
         assert!(matches!(parsed.cells[1].value, Cached::Number(n) if n == 46024.5));
         assert!(parsed.columns.is_empty() && parsed.frozen_rows == 0);
+    }
+
+    #[test]
+    fn a_row_without_r_keeps_its_metadata_at_the_inferred_row() {
+        let xml = "<worksheet xmlns='http://schemas.openxmlformats.org/spreadsheetml/2006/main'>\
+            <sheetData><row r='2'/><row hidden='1' ht='30' customHeight='1'>\
+            <c><v>1</v></c></row></sheetData></worksheet>";
+        let parsed = parse_worksheet("sheet1.xml", xml, &SharedStrings::default()).unwrap();
+        let rows: Vec<(u32, bool, Option<f64>)> = parsed
+            .rows
+            .iter()
+            .map(|r| (r.row, r.hidden, r.height.map(f64::from)))
+            .collect();
+        assert_eq!(rows, [(2, true, Some(30.0))]);
+        assert_eq!(parsed.cells[0].at.row, 2);
     }
 }

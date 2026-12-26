@@ -24,7 +24,7 @@ use crate::{
     update_selection_range, DataToolsState, FilterValueItem, GuiState, SheetTransaction, SheetsApp,
 };
 
-mod form_view;
+pub(crate) mod form_view;
 mod named_ranges;
 mod validation;
 

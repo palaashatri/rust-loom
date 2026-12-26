@@ -272,7 +272,13 @@ pub(super) fn detect_import_warnings(
         warnings.insert(XlsxImportWarning::ExternalLinks);
     }
     let paths = archive.paths();
-    if paths.iter().any(|path| path.ends_with("vbaProject.bin")) {
+    // The workbook's vbaProject relationship marks macros under any part name;
+    // the file name is only a fallback for packages without that relationship.
+    if workbook_relationships
+        .iter()
+        .any(|relationship| relationship.kind.ends_with("/vbaProject"))
+        || paths.iter().any(|path| path.ends_with("vbaProject.bin"))
+    {
         warnings.insert(XlsxImportWarning::Macros);
     }
     if paths
