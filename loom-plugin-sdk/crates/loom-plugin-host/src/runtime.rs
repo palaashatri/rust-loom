@@ -396,7 +396,14 @@ mod tests {
 
     fn write_script(dir: &std::path::Path, name: &str, body: &str) -> PathBuf {
         let path = dir.join(name);
-        fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        // The script is made executable by copying it in a child process, so this
+        // process never holds a write handle to it. A test on another thread that
+        // forks while such a handle is open makes running the script fail with
+        // "Text file busy".
+        let source = dir.join(format!("{name}.source"));
+        fs::write(&source, format!("#!/bin/sh\n{body}\n")).unwrap();
+        let copied = Command::new("cp").arg(&source).arg(&path).status().unwrap();
+        assert!(copied.success(), "copy {name}");
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
         path
     }
