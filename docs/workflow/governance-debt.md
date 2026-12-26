@@ -78,14 +78,14 @@ A dedicated Sheets CI job is defined in `.github/workflows/ci.yml` for formattin
 **Scope:** `.github/workflows/{ci,cross-platform,release}.yml`, workspace manifests, an optional `rust-toolchain.toml`, and engineering §1 and platform-policy §18.
 
 1. ~~Remove the `macos-15-intel` matrix entries when the runner retires or when the owner decides, and update §1 and the README in the same change.~~ **Done 2026-12-22** by owner decision; the workflows, §1, §18 and the README were updated together.
-2. Pin the release toolchain, and align the declared Slint minimums with the locked version.
+2. Pin the release toolchain. The original observation was that the declared Slint minimums did not match the locked version; that discrepancy is **corrected**: every `slint` requirement is `1.17.1`, the locked version (historical observation kept here as evidence).
 3. Migrate to edition 2024 as its own change, with format, Clippy and focused tests passing.
 
 **Done when:** the release matrix matches the supported targets (macOS x86-64 removed 2026-12-22), the toolchain is pinned, and the edition change passes CI on its own.
 
 ### GOV-08 — Make releases commercially shippable under the CRA
 
-**GOV · OPEN.** Releases are unsigned portable archives without an SBOM, a declared support period or a vulnerability-reporting route. A commercial EU release needs all of these (§18).
+**GOV · OPEN.** Releases are unsigned portable archives without an SBOM or a declared support period. A commercial EU release needs both (§18). The original observation also listed a missing vulnerability-reporting route; that is **historical and resolved** by [SECURITY.md](../../.github/SECURITY.md) (#181).
 
 **Scope:** `.github/workflows/release.yml`, CI dependency auditing, and the declared release reporting contact and support-period statement.
 

@@ -153,3 +153,33 @@ fn a_multi_cell_foreign_offset_spills_its_array() {
     assert_eq!(main.get(&at("D1")), Some(&Value::Number(10.0)));
     assert_eq!(main.get(&at("E1")), Some(&Value::Number(1.0)));
 }
+
+#[test]
+fn a_computed_argument_foreign_offset_spills_its_array() {
+    use loom_sheets_core::workbook::evaluate_workbook;
+    let mut main = Sheet::new("Main");
+    main.set_str("A1", "=OFFSET(Other!A1,0,0,C1,2)");
+    main.set_str("C1", "=1+1");
+    let mut other = Sheet::new("Other");
+    for (a1, raw) in [("A1", "1"), ("B1", "2"), ("A2", "3"), ("B2", "4")] {
+        other.set_str(a1, raw);
+    }
+    let results = evaluate_workbook(&[main, other]);
+    let main = &results[0];
+    // The height is a formula, so the area is named only at evaluation time;
+    // it must still be the array anchor that spills.
+    assert_eq!(
+        main.get(&at("A1")),
+        Some(&Value::Array(
+            vec![
+                Value::Number(1.0),
+                Value::Number(2.0),
+                Value::Number(3.0),
+                Value::Number(4.0)
+            ],
+            2,
+            2
+        ))
+    );
+    assert_eq!(main.get(&at("B1")), Some(&Value::Number(2.0)));
+}

@@ -1233,8 +1233,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn cancelled_export_removes_partial_temp_and_preserves_destination() {
-        use std::os::unix::fs::PermissionsExt;
-
         let dir = std::env::temp_dir().join(format!(
             "loom-video-export-cancel-{}-{}",
             std::process::id(),
@@ -1247,18 +1245,18 @@ mod tests {
             "#!/bin/sh\nmarker=\"$1\"\noutput=\"$2\"\nprintf started > \"$marker\"\nprintf partial > \"$output\"\nwhile :; do sleep 0.01; done\n",
         )
         .expect("write fake ffmpeg");
-        let mut permissions = std::fs::metadata(&script)
-            .expect("stat fake ffmpeg")
-            .permissions();
-        permissions.set_mode(0o755);
-        std::fs::set_permissions(&script, permissions).expect("make fake ffmpeg executable");
 
         let destination = dir.join("render.mp4");
         std::fs::write(&destination, b"existing destination").expect("seed destination");
         let marker = dir.join("started");
         let plan = TimelineExportPlan {
-            executable: script,
-            arguments: vec![marker.to_string_lossy().into_owned()],
+            // Run through the shell: executing a file that was just written can
+            // fail with "text file busy" while another test is spawning.
+            executable: "/bin/sh".into(),
+            arguments: vec![
+                script.to_string_lossy().into_owned(),
+                marker.to_string_lossy().into_owned(),
+            ],
             output: destination.clone(),
             duration: 1.0,
         };
@@ -1290,8 +1288,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn failed_export_removes_partial_temp_and_preserves_destination() {
-        use std::os::unix::fs::PermissionsExt;
-
         let dir = std::env::temp_dir().join(format!(
             "loom-video-export-failure-{}-{}",
             std::process::id(),
@@ -1304,18 +1300,18 @@ mod tests {
             "#!/bin/sh\nmarker=\"$1\"\noutput=\"$2\"\nprintf started > \"$marker\"\nprintf partial > \"$output\"\nprintf failed >&2\nexit 17\n",
         )
         .expect("write fake ffmpeg");
-        let mut permissions = std::fs::metadata(&script)
-            .expect("stat fake ffmpeg")
-            .permissions();
-        permissions.set_mode(0o755);
-        std::fs::set_permissions(&script, permissions).expect("make fake ffmpeg executable");
 
         let destination = dir.join("render.mp4");
         std::fs::write(&destination, b"existing destination").expect("seed destination");
         let marker = dir.join("started");
         let plan = TimelineExportPlan {
-            executable: script,
-            arguments: vec![marker.to_string_lossy().into_owned()],
+            // Run through the shell: executing a file that was just written can
+            // fail with "text file busy" while another test is spawning.
+            executable: "/bin/sh".into(),
+            arguments: vec![
+                script.to_string_lossy().into_owned(),
+                marker.to_string_lossy().into_owned(),
+            ],
             output: destination.clone(),
             duration: 1.0,
         };

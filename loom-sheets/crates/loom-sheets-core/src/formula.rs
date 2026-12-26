@@ -62,16 +62,24 @@ enum Token {
     Error(CalcError),
 }
 
-/// The error an Excel error literal (`#N/A`, `#REF!`, ...) names.
-fn error_literal(text: &str) -> Option<CalcError> {
-    Some(match text.to_ascii_uppercase().as_str() {
-        "#DIV/0!" => CalcError::DivZero,
-        "#N/A" => CalcError::NA,
-        "#VALUE!" => CalcError::Value,
-        "#NAME?" => CalcError::Name,
-        "#REF!" => CalcError::Ref,
-        "#NUM!" => CalcError::Num,
-        _ => return None,
+/// The error literal at the start of `text` (`#N/A`, `#REF!`, ...), with its
+/// length. Only the complete spelling of a known literal is taken, so a
+/// following operator such as the `/` in `#REF!/2` is left for the lexer.
+fn error_literal_prefix(text: &str) -> Option<(CalcError, usize)> {
+    const LITERALS: [(&str, CalcError); 8] = [
+        ("#DIV/0!", CalcError::DivZero),
+        ("#N/A", CalcError::NA),
+        ("#VALUE!", CalcError::Value),
+        ("#NAME?", CalcError::Name),
+        ("#REF!", CalcError::Ref),
+        ("#NUM!", CalcError::Num),
+        ("#NULL!", CalcError::Null),
+        ("#SPILL!", CalcError::Spill),
+    ];
+    LITERALS.iter().find_map(|(spelling, error)| {
+        text.get(..spelling.len())
+            .filter(|head| head.eq_ignore_ascii_case(spelling))
+            .map(|_| (*error, spelling.len()))
     })
 }
 
@@ -221,13 +229,10 @@ fn lex(input: &str) -> Result<Vec<Token>, CalcError> {
                 }
             }
             '#' => {
-                let end = bytes[i + 1..]
-                    .iter()
-                    .position(|b| !(b.is_ascii_alphanumeric() || matches!(b, b'/' | b'!' | b'?')))
-                    .map_or(bytes.len(), |p| i + 1 + p);
-                let literal = error_literal(&input[i..end]).ok_or(CalcError::Parse)?;
+                let (literal, length) =
+                    error_literal_prefix(&input[i..]).ok_or(CalcError::Parse)?;
                 tokens.push(Token::Error(literal));
-                i = end;
+                i += length;
             }
             '"' => {
                 i += 1;
@@ -1017,4 +1022,42 @@ pub fn parse_formula(body: &str) -> Result<Formula, CalcError> {
         return Err(CalcError::Parse);
     }
     Ok(Formula { root })
+}
+
+#[cfg(test)]
+mod error_literal_boundary_tests {
+    use super::*;
+    use crate::Sheet;
+
+    #[test]
+    fn a_ref_error_literal_ends_before_a_following_operator() {
+        let tokens = lex("#REF!/2").expect("lex");
+        assert_eq!(
+            tokens,
+            vec![
+                Token::Error(CalcError::Ref),
+                Token::Slash,
+                Token::Number(2.0)
+            ]
+        );
+    }
+
+    #[test]
+    fn iferror_falls_back_when_a_reference_error_is_divided() {
+        let mut sheet = Sheet::new("Data");
+        sheet.set_str("A1", "=IFERROR(#REF!/2,0)");
+        assert_eq!(
+            crate::eval::evaluate(&sheet).get(&CellRef::parse("A1").unwrap()),
+            Some(&Value::Number(0.0))
+        );
+    }
+
+    #[test]
+    fn the_slash_literal_errors_keep_their_full_spelling() {
+        assert_eq!(lex("#N/A").expect("lex"), vec![Token::Error(CalcError::NA)]);
+        assert_eq!(
+            lex("#DIV/0!").expect("lex"),
+            vec![Token::Error(CalcError::DivZero)]
+        );
+    }
 }

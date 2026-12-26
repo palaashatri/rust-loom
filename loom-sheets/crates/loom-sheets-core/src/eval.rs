@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::cycles::cycle_members;
 use crate::{
     eval_context, functions, functions_util, parse_formula, parse_literal, workbook, BinOp,
     CalcError, CellRange, CellRef, Expr, Sheet, Value,
@@ -894,6 +895,13 @@ impl CalculationCache {
         let mut stack: Vec<Frame> = roots.into_iter().rev().map(Frame::Expand).collect();
         let mut visiting = HashSet::new();
         let mut evaluated = HashSet::new();
+        // Every cell of a cycle is circular, IFERROR inside it included.
+        for cell in cycle_members(&self.dependencies) {
+            if remaining.contains(&cell) {
+                self.values.insert(cell, Value::Error(CalcError::Circular));
+                evaluated.insert(cell);
+            }
+        }
         while let Some(frame) = stack.pop() {
             match frame {
                 Frame::Expand(cell) => {

@@ -9,11 +9,13 @@
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use crate::cycles::cycle_members;
 use crate::{
     collect_dep_targets, eval_context, eval_expr, parse_formula, parse_literal, CalcError, CellRef,
     Expr, Sheet, Value,
 };
 
+mod foreign_offset;
 pub(crate) mod indirect_rewrite;
 
 /// A node in the combined workbook dependency graph.
@@ -68,7 +70,7 @@ pub fn evaluate_workbook(sheets: &[Sheet]) -> Vec<HashMap<CellRef, Value>> {
                 // dependency edges and foreign overlay understand (#127).
                 formula.root =
                     indirect_rewrite::rewrite_literal_indirect(&formula.root, &names, index);
-                formula.root = fold_foreign_offsets(&formula.root);
+                formula.root = foreign_offset::fold(&formula.root);
                 let edges =
                     workbook_dep_edges(sheets, &names, index, &formula.root, &mut range_cache);
                 deps.insert((index, cell), edges);
@@ -151,6 +153,12 @@ pub fn evaluate_workbook(sheets: &[Sheet]) -> Vec<HashMap<CellRef, Value>> {
         // earlier reads, so evaluation runs in phases until no formula read a
         // changed cell (cap = formula count + 2; leftovers become #REF!).
         let mut reads: HashMap<Node, HashMap<Node, Value>> = HashMap::new();
+        // Formulas whose foreign OFFSET target is only known at runtime.
+        let dynamic_offsets: HashSet<Node> = parsed
+            .iter()
+            .filter(|(_, formula)| foreign_offset::is_used(&formula.root))
+            .map(|(node, _)| *node)
+            .collect();
         let mut placed: HashSet<Node> = HashSet::new();
         let mut claims: HashMap<Node, Node> = HashMap::new();
         let mut pending: Vec<Node> = parsed.keys().cloned().collect();
@@ -181,6 +189,15 @@ pub fn evaluate_workbook(sheets: &[Sheet]) -> Vec<HashMap<CellRef, Value>> {
             let mut evaluated: HashSet<Node> = HashSet::new();
             let mut visiting: HashSet<Node> = HashSet::new();
             let mut stack: Vec<Frame> = pending.iter().rev().cloned().map(Frame::Expand).collect();
+            let graph = cycle_graph(&deps, &reads, &dynamic_offsets);
+            // Every formula of a cycle is circular, IFERROR inside it included.
+            for node in cycle_members(&graph) {
+                if rerun.contains(&node) {
+                    results[node.0].insert(node.1, Value::Error(CalcError::Circular));
+                    reads.remove(&node);
+                    evaluated.insert(node);
+                }
+            }
             while let Some(frame) = stack.pop() {
                 match frame {
                     Frame::Expand(node) => {
@@ -192,11 +209,12 @@ pub fn evaluate_workbook(sheets: &[Sheet]) -> Vec<HashMap<CellRef, Value>> {
                             // to a dependency cycle. Its dependents will propagate
                             // the same error through normal evaluation.
                             results[node.0].insert(node.1, Value::Error(CalcError::Circular));
+                            reads.remove(&node);
                             evaluated.insert(node);
                             continue;
                         }
                         stack.push(Frame::Eval(node));
-                        if let Some(depset) = deps.get(&node) {
+                        if let Some(depset) = graph.get(&node) {
                             let mut ordered: Vec<Node> = depset.iter().cloned().collect();
                             ordered.sort();
                             for dep in ordered.iter().rev() {
@@ -212,7 +230,7 @@ pub fn evaluate_workbook(sheets: &[Sheet]) -> Vec<HashMap<CellRef, Value>> {
                         evaluated.insert(node);
                         if let Some(formula) = parsed.get(&node) {
                             eval_context::set_active_cell(node.0, Some(node.1));
-                            let (mut value, seen) = eval_workbook_node(
+                            let (mut value, seen) = eval_formula_root(
                                 sheets,
                                 &names,
                                 &results,
@@ -329,6 +347,27 @@ pub fn evaluate_workbook(sheets: &[Sheet]) -> Vec<HashMap<CellRef, Value>> {
     results
 }
 
+/// Dependency edges for cycle detection. Static edges cannot name the target
+/// of a foreign `OFFSET` whose arguments are computed, so for those formulas
+/// the cells their last evaluation read join the graph; a loop through the
+/// runtime target is then found like any other cycle.
+fn cycle_graph<'a>(
+    deps: &'a HashMap<Node, HashSet<Node>>,
+    reads: &HashMap<Node, HashMap<Node, Value>>,
+    dynamic_offsets: &HashSet<Node>,
+) -> std::borrow::Cow<'a, HashMap<Node, HashSet<Node>>> {
+    if dynamic_offsets.is_empty() {
+        return std::borrow::Cow::Borrowed(deps);
+    }
+    let mut graph = deps.clone();
+    for node in dynamic_offsets {
+        if let Some(seen) = reads.get(node) {
+            graph.entry(*node).or_default().extend(seen.keys().copied());
+        }
+    }
+    std::borrow::Cow::Owned(graph)
+}
+
 /// Memoized formula cells inside one rectangle: a column of `COUNTIF`s
 /// over the same range (#131) otherwise re-walks every band of the
 /// range for every formula while building the graph.
@@ -429,7 +468,45 @@ pub(crate) fn eval_workbook_node(
     root: &Expr,
     track_reads: bool,
 ) -> (Value, Option<HashMap<Node, Value>>) {
+    eval_node(sheets, names, results, index, root, track_reads, false)
+}
+
+/// Evaluate a formula's own root, where a top-level foreign `OFFSET` area
+/// must spill as an array.
+fn eval_formula_root(
+    sheets: &[Sheet],
+    names: &HashMap<String, usize>,
+    results: &[HashMap<CellRef, Value>],
+    index: usize,
+    root: &Expr,
+    track_reads: bool,
+) -> (Value, Option<HashMap<Node, Value>>) {
+    eval_node(sheets, names, results, index, root, track_reads, true)
+}
+
+fn eval_node(
+    sheets: &[Sheet],
+    names: &HashMap<String, usize>,
+    results: &[HashMap<CellRef, Value>],
+    index: usize,
+    root: &Expr,
+    track_reads: bool,
+    top: bool,
+) -> (Value, Option<HashMap<Node, Value>>) {
     let seen = track_reads.then(|| RefCell::new(HashMap::<Node, Value>::new()));
+    // An `OFFSET` over another sheet with computed arguments names its range
+    // only now; the reads made finding it trigger a rerun like any other.
+    let resolved = foreign_offset::is_used(root).then(|| {
+        foreign_offset::resolve(root, top, &|arg| {
+            let (value, reads) =
+                eval_workbook_node(sheets, names, results, index, arg, track_reads);
+            if let (Some(seen), Some(reads)) = (&seen, reads) {
+                seen.borrow_mut().extend(reads);
+            }
+            value
+        })
+    });
+    let root = resolved.as_ref().unwrap_or(root);
     let mut range_blocks: Vec<(String, CellRef, CellRef)> = Vec::new();
     let mut single_cells: Vec<(String, CellRef)> = Vec::new();
     collect_foreign_nodes(root, &mut range_blocks, &mut single_cells);
@@ -880,57 +957,6 @@ fn foreign_range_occupied(
     occupied
 }
 
-/// `OFFSET` over another sheet becomes the range it names, so the foreign
-/// overlay reads the right cells. Offsets that are not literals stay `#REF!`.
-fn fold_foreign_offsets(root: &Expr) -> Expr {
-    // A top-level area is the formula's result, so it must stay an array that
-    // spills. The overlay sits at the top of the address space, where a local
-    // OFFSET would fail its bounds check; TAKE of the whole area keeps the shape.
-    if let Some(area @ Expr::SheetRange { .. }) = fold_foreign_offset(root) {
-        let Expr::SheetRange { start, end, .. } = &area else {
-            unreachable!("matched above");
-        };
-        let rows = start.row.max(end.row) - start.row.min(end.row) + 1;
-        let cols = start.col.max(end.col) - start.col.min(end.col) + 1;
-        return Expr::Func {
-            name: "TAKE".to_string(),
-            args: vec![
-                area.clone(),
-                Expr::Number(f64::from(rows)),
-                Expr::Number(f64::from(cols)),
-            ],
-        };
-    }
-    substitute_foreign(root, &fold_foreign_offset)
-}
-
-/// The foreign cell or range an `OFFSET` with literal arguments names.
-fn fold_foreign_offset(expr: &Expr) -> Option<Expr> {
-    let Expr::Func { name, args } = expr else {
-        return None;
-    };
-    let (sheet, base) = match (name.as_str(), args.first()?) {
-        ("OFFSET", Expr::SheetCell { sheet, cell }) => (sheet, Expr::Cell(*cell)),
-        ("OFFSET", Expr::SheetRange { sheet, start, end }) => (
-            sheet,
-            Expr::Range {
-                start: *start,
-                end: *end,
-            },
-        ),
-        _ => return None,
-    };
-    let mut local = args.clone();
-    local[0] = base;
-    let (start, end) = crate::eval::static_offset_range(&local)?;
-    let sheet = sheet.clone();
-    Some(if start == end {
-        Expr::SheetCell { sheet, cell: start }
-    } else {
-        Expr::SheetRange { sheet, start, end }
-    })
-}
-
 /// Replace one foreign range node with a synthetic local range.
 fn substitute_range(
     root: &Expr,
@@ -1201,6 +1227,48 @@ mod tests {
         let via_workbook = evaluate_workbook(std::slice::from_ref(&sheet));
         assert_eq!(via_workbook.len(), 1);
         assert_eq!(via_workbook[0], direct);
+    }
+
+    #[test]
+    fn offset_over_another_sheet_takes_computed_arguments() {
+        let mut main = Sheet::new("Main");
+        let mut data = Sheet::new("Data");
+        for (cell, raw) in [("A1", "=OFFSET(Data!A1,B1,0)"), ("B1", "=1+1")] {
+            main.set_raw(CellRef::parse(cell).unwrap(), raw);
+        }
+        main.set_raw(
+            CellRef::parse("A2").unwrap(),
+            "=SUM(OFFSET(Data!A1,0,0,Data!B1,1))",
+        );
+        // The target and the height are formulas evaluated later.
+        for (cell, raw) in [("A1", "1"), ("A2", "2"), ("A3", "=A2*10"), ("B1", "=1+2")] {
+            data.set_raw(CellRef::parse(cell).unwrap(), raw);
+        }
+        let results = evaluate_workbook(&[main, data]);
+        let at = |cell| results[0][&CellRef::parse(cell).unwrap()].clone();
+        assert_eq!(at("A1"), Value::Number(20.0));
+        assert_eq!(at("A2"), Value::Number(23.0));
+    }
+
+    #[test]
+    fn computed_offset_target_joins_cycle_detection() {
+        // The computed base argument `1+0` names Data!A2 only at runtime, so
+        // the static dependency edges miss the loop Main!A1 -> Data!A2 ->
+        // Main!A1. Both formulas must still report a circular reference.
+        let mut main = Sheet::new("Main");
+        let mut data = Sheet::new("Data");
+        main.set_raw(CellRef::parse("A1").unwrap(), "=OFFSET(Data!A1,1+0,0)");
+        data.set_raw(CellRef::parse("A1").unwrap(), "0");
+        data.set_raw(CellRef::parse("A2").unwrap(), "=Main!A1");
+        let results = evaluate_workbook(&[main, data]);
+        assert_eq!(
+            results[0][&CellRef::parse("A1").unwrap()],
+            Value::Error(CalcError::Circular)
+        );
+        assert_eq!(
+            results[1][&CellRef::parse("A2").unwrap()],
+            Value::Error(CalcError::Circular)
+        );
     }
 
     #[test]

@@ -108,6 +108,7 @@ fn error_literal(error: CalcError) -> &'static str {
         CalcError::Ref | CalcError::Circular => "#REF!",
         CalcError::Spill => "#SPILL!",
         CalcError::Num => "#NUM!",
+        CalcError::Null => "#NULL!",
         CalcError::Calc => "#CALC!",
     }
 }
