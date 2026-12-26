@@ -57,6 +57,8 @@ fn toggle_loop_chosen_in_the_overflow_palette_flips_the_loop_state() {
     // Narrow windows hide the toolbar button; overflow opens this palette.
     let (app, _state) = test_app_and_state(ScriptedFileDialogs::default());
     wire_palette(&app);
+    configure_responsive_layout(&app, 1280);
+    assert!(app.get_overflow_toolbar());
     let before = app.get_is_looping();
     app.invoke_open_palette();
     app.set_palette_query("Toggle Loop".into());
