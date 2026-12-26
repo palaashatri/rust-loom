@@ -39,15 +39,18 @@ pub fn is_encrypted(bytes: &[u8]) -> bool {
             .is_ok_and(|file| file.exists("/EncryptionInfo"))
 }
 
-/// Whether the file at `path` is an encrypted OOXML container. The container
-/// is parsed through the file handle, so the file is never read whole: only the
-/// sectors the directory and the `EncryptionInfo` lookup need are read. An
-/// error means the file could not be read; it does not mean the file is plain.
-pub fn is_encrypted_file(path: &std::path::Path) -> std::io::Result<bool> {
-    use std::io::{ErrorKind, Read, Seek, SeekFrom};
-    let mut file = std::fs::File::open(path)?;
+/// Whether the container read from `reader` is an encrypted OOXML container.
+/// The container is parsed through the reader, so the whole file is never
+/// loaded. A file without the compound-file signature is plain (`Ok(false)`);
+/// a file with that signature that cannot be parsed, or an I/O error while
+/// parsing it, is an error, never a plain classification, because the caller
+/// may replace the file only when it knows the file is not sealed.
+pub fn is_encrypted_reader<R: std::io::Read + std::io::Seek>(
+    mut reader: R,
+) -> std::io::Result<bool> {
+    use std::io::{ErrorKind, SeekFrom};
     let mut magic = [0_u8; 4];
-    if let Err(error) = file.read_exact(&mut magic) {
+    if let Err(error) = reader.read_exact(&mut magic) {
         return if error.kind() == ErrorKind::UnexpectedEof {
             Ok(false)
         } else {
@@ -57,8 +60,9 @@ pub fn is_encrypted_file(path: &std::path::Path) -> std::io::Result<bool> {
     if magic != [0xD0, 0xCF, 0x11, 0xE0] {
         return Ok(false);
     }
-    file.seek(SeekFrom::Start(0))?;
-    Ok(cfb::CompoundFile::open(file).is_ok_and(|container| container.exists("/EncryptionInfo")))
+    reader.seek(SeekFrom::Start(0))?;
+    let container = cfb::CompoundFile::open(reader)?;
+    Ok(container.exists("/EncryptionInfo"))
 }
 
 /// Real `EncryptionInfo` streams are a few kilobytes; the XML inside is parsed
@@ -125,9 +129,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_file_is_recognised_as_encrypted_from_its_path_without_reading_it_whole() {
+    fn a_container_is_classified_from_a_reader_and_a_damaged_one_is_an_error() {
         let dir = std::env::temp_dir().join(format!(
-            "loom-package-encrypted-file-{}",
+            "loom-package-encrypted-reader-{}",
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&dir);
@@ -135,20 +139,24 @@ mod tests {
         let mut archive = crate::PackageArchive::new();
         archive.add("a.txt", b"plain text".to_vec()).expect("add");
         let package = archive.to_bytes().expect("zip");
-        let sealed_path = dir.join("sealed.xlsx");
-        let plain_path = dir.join("plain.xlsx");
-        std::fs::write(
-            &sealed_path,
-            encrypt(&package, "pässword").expect("encrypt"),
-        )
-        .expect("write sealed");
-        std::fs::write(&plain_path, &package).expect("write plain");
-
-        assert!(is_encrypted_file(&sealed_path).expect("sealed file readable"));
-        assert!(!is_encrypted_file(&plain_path).expect("plain file readable"));
+        let sealed = encrypt(&package, "pässword").expect("encrypt");
+        let open = |name: &str| std::fs::File::open(dir.join(name)).expect("open fixture");
+        std::fs::write(dir.join("sealed.xlsx"), &sealed).expect("write sealed");
+        std::fs::write(dir.join("plain.xlsx"), &package).expect("write plain");
         std::fs::write(dir.join("short.xlsx"), b"abc").expect("write short");
-        assert!(!is_encrypted_file(&dir.join("short.xlsx")).expect("short file readable"));
-        assert!(is_encrypted_file(&dir.join("missing.xlsx")).is_err());
+        // The compound-file signature followed by garbage: the container cannot
+        // be parsed, so the file must not be classified as plain.
+        let mut damaged = vec![0xD0, 0xCF, 0x11, 0xE0];
+        damaged.extend(std::iter::repeat_n(0x5A, 4096));
+        std::fs::write(dir.join("damaged.xlsx"), &damaged).expect("write damaged");
+
+        assert!(is_encrypted_reader(open("sealed.xlsx")).expect("sealed readable"));
+        assert!(!is_encrypted_reader(open("plain.xlsx")).expect("plain readable"));
+        assert!(!is_encrypted_reader(open("short.xlsx")).expect("short readable"));
+        assert!(
+            is_encrypted_reader(open("damaged.xlsx")).is_err(),
+            "a damaged container must be an error, not a plain file"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

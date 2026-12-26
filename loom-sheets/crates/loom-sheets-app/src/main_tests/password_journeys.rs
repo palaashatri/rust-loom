@@ -152,6 +152,20 @@ fn wait_until(app: &SheetsApp, state: &Rc<GuiState>, mut done: impl FnMut() -> b
     }
 }
 
+/// Wait until a queued protection change has been answered by the worker and
+/// applied in the UI. Worker results are left for the caller to process.
+fn settle_protection_change(app: &SheetsApp, state: &Rc<GuiState>) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while password_prompt::protection_pending() {
+        password_prompt::settle_protection(app, state);
+        assert!(
+            Instant::now() < deadline,
+            "the protection change never settled"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// Flush the worker so everything queued so far is on disk.
 fn settle(state: &Rc<GuiState>) {
     record_workbook_snapshot(state).expect("queue workbook snapshot");
@@ -235,6 +249,7 @@ fn setting_a_password_turns_recovery_off_and_removing_it_turns_recovery_back_on(
     dialog.invoke_submit("pass one".into(), "pass two".into());
     assert!(dialog.get_open(), "a mismatch keeps the dialog open");
     dialog.invoke_submit("pass one".into(), "pass one".into());
+    settle_protection_change(&app, &state);
     assert!(!dialog.get_open() && password_prompt::is_protected_now());
     settle(&state);
     assert!(
@@ -251,6 +266,7 @@ fn setting_a_password_turns_recovery_off_and_removing_it_turns_recovery_back_on(
 
     dialog.invoke_begin_set();
     dialog.invoke_remove();
+    settle_protection_change(&app, &state);
     assert!(!password_prompt::is_protected_now());
     settle(&state);
     assert!(
@@ -439,6 +455,7 @@ fn a_protected_workbook_cannot_be_printed_or_exported_as_pdf() {
     let dialog = app.global::<PasswordState>();
     dialog.invoke_begin_set();
     dialog.invoke_submit("pass one".into(), "pass one".into());
+    settle_protection_change(&app, &state);
     assert!(password_prompt::is_protected_now());
 
     let error = crate::print_preview::write_print_temp_pdf(&app, &state)
@@ -472,6 +489,7 @@ fn tab_reaches_remove_password_in_both_directions() {
     let protect = || {
         dialog.invoke_begin_set();
         dialog.invoke_submit("pass one".into(), "pass one".into());
+        settle_protection_change(&app, &state);
         assert!(password_prompt::is_protected_now());
         slint::platform::update_timers_and_animations();
         dialog.invoke_begin_set();
@@ -482,6 +500,7 @@ fn tab_reaches_remove_password_in_both_directions() {
     press(Key::Tab);
     press(Key::Tab);
     press(Key::Return);
+    settle_protection_change(&app, &state);
     assert!(
         !password_prompt::is_protected_now(),
         "Tab did not reach Remove Password"
@@ -493,6 +512,7 @@ fn tab_reaches_remove_password_in_both_directions() {
         press(Key::Backtab);
     }
     press(Key::Return);
+    settle_protection_change(&app, &state);
     assert!(
         !password_prompt::is_protected_now(),
         "Shift+Tab did not reach Remove Password"
@@ -522,7 +542,15 @@ fn new_workbook_during_a_protected_load_leaves_password_entry_usable() {
         !password_prompt::is_busy(),
         "New left the superseded protected load holding the password prompt"
     );
-    // The stale completion arrives and must not disturb the new workbook.
+    // Wait until the stale completion has been delivered, then process it: it
+    // must not disturb the new workbook.
+    assert!(
+        state
+            .open_operations
+            .borrow_mut()
+            .hold_next_completion(Duration::from_secs(10)),
+        "the superseded load never delivered its completion"
+    );
     open_operations::process_completions(&app, &state, &menu);
     dialog.invoke_begin_set();
     assert!(
@@ -574,12 +602,14 @@ fn remove_password_reports_success_only_after_the_worker_confirms_recovery() {
     let dialog = app.global::<PasswordState>();
     dialog.invoke_begin_set();
     dialog.invoke_submit("pass one".into(), "pass one".into());
+    settle_protection_change(&app, &state);
     assert!(password_prompt::is_protected_now());
 
     // Nothing has processed the worker's results yet, so the checkpoint that
     // restores recovery is not confirmed: the success message must not show.
     dialog.invoke_begin_set();
     dialog.invoke_remove();
+    settle_protection_change(&app, &state);
     assert!(!password_prompt::is_protected_now());
     let status = app.get_status_left().to_string();
     assert!(
@@ -598,4 +628,44 @@ fn remove_password_reports_success_only_after_the_worker_confirms_recovery() {
         assert!(Instant::now() < deadline, "the confirmation never arrived");
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+#[test]
+fn a_later_protection_change_invalidates_a_pending_remove_confirmation() {
+    set_platform();
+    let app = SheetsApp::new().expect("create SheetsApp");
+    let state = cross_sheet_state();
+    let journey = Journey::new(&state);
+    let _recovery = journey.recovery(attach_test_worker(&app, &state, "password-invalidate"));
+    password_prompt::wire(&app, &state);
+    let dialog = app.global::<PasswordState>();
+    dialog.invoke_begin_set();
+    dialog.invoke_submit("pass one".into(), "pass one".into());
+    settle_protection_change(&app, &state);
+
+    // Remove queues a checkpoint; before its result is processed the workbook
+    // is protected again.
+    dialog.invoke_begin_set();
+    dialog.invoke_remove();
+    settle_protection_change(&app, &state);
+    dialog.invoke_begin_set();
+    dialog.invoke_submit("pass two".into(), "pass two".into());
+    settle_protection_change(&app, &state);
+    assert!(password_prompt::is_protected_now());
+
+    // Let every queued result be processed. The removal's checkpoint must not
+    // be reported as crash recovery being on for a protected workbook.
+    let menu = Arc::new(NativeMenuBar::new());
+    let until = Instant::now() + Duration::from_millis(500);
+    while Instant::now() < until {
+        close_operations::process_worker_tick(&app, &state, &menu);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(password_prompt::is_protected_now());
+    assert!(
+        !app.get_status_left()
+            .to_string()
+            .contains("Crash recovery is on again"),
+        "a stale removal confirmation reported recovery on for a protected workbook"
+    );
 }

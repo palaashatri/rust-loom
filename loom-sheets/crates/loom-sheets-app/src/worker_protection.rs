@@ -11,9 +11,9 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
-use std::sync::mpsc::{self, SyncSender};
+use std::sync::mpsc::{self, SyncSender, TryRecvError};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use loom_sheets_core::Sheet;
 
@@ -48,6 +48,38 @@ pub(super) struct ProtectionChange {
     /// still pending, so a change the UI gave up on never clears a draft.
     transition: Option<Arc<Mutex<Phase>>>,
     reply: Option<SyncSender<Result<(), String>>>,
+}
+
+/// A protection change the UI queued and has not seen answered. It is polled
+/// from the worker tick, so the UI thread never waits on the worker.
+pub(crate) struct ProtectionTicket {
+    phase: Arc<Mutex<Phase>>,
+    answer: mpsc::Receiver<Result<(), String>>,
+    deadline: Instant,
+}
+
+impl ProtectionTicket {
+    /// The worker's answer once it has given one, `None` while the change is
+    /// queued or being applied. A change the worker has not begun by the
+    /// deadline is abandoned and reported as failed. One it has begun is
+    /// awaited: the caller stays busy until the worker answers.
+    pub(crate) fn poll(&mut self) -> Option<Result<(), String>> {
+        match self.answer.try_recv() {
+            Ok(result) => Some(result),
+            Err(TryRecvError::Disconnected) => Some(Err("workbook worker stopped".to_string())),
+            Err(TryRecvError::Empty) => {
+                if Instant::now() < self.deadline {
+                    return None;
+                }
+                let mut phase = self.phase.lock().unwrap_or_else(PoisonError::into_inner);
+                if *phase == Phase::Pending {
+                    *phase = Phase::Abandoned;
+                    return Some(Err(ABANDONED.to_string()));
+                }
+                None
+            }
+        }
+    }
 }
 
 /// The password of the workbook the worker holds, if it is protected.
@@ -170,18 +202,20 @@ impl WorkbookWorker {
         });
     }
 
-    /// Apply a protection change in the worker and wait for its answer. If the
-    /// wait times out first, the change is abandoned unless the worker has
-    /// already begun it; then its answer is awaited.
-    pub(crate) fn set_protection_confirmed(&self, password: Option<String>) -> Result<(), String> {
-        self.set_protection_confirmed_within(password, CONFIRM_TIMEOUT)
+    /// Queue a protection change and return its ticket. Nothing waits here:
+    /// the UI polls the ticket from the worker tick.
+    pub(crate) fn begin_protection_change(
+        &self,
+        password: Option<String>,
+    ) -> Result<ProtectionTicket, String> {
+        self.begin_protection_change_within(password, CONFIRM_TIMEOUT)
     }
 
-    pub(crate) fn set_protection_confirmed_within(
+    fn begin_protection_change_within(
         &self,
         password: Option<String>,
         timeout: Duration,
-    ) -> Result<(), String> {
+    ) -> Result<ProtectionTicket, String> {
         let phase = Arc::new(Mutex::new(Phase::Pending));
         let (reply, answer) = mpsc::sync_channel(1);
         self.enqueue_protection(ProtectionChange {
@@ -189,20 +223,27 @@ impl WorkbookWorker {
             transition: Some(Arc::clone(&phase)),
             reply: Some(reply),
         })?;
-        match answer.recv_timeout(timeout) {
-            Ok(result) => result,
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                let mut phase = phase.lock().unwrap_or_else(PoisonError::into_inner);
-                if *phase == Phase::Pending {
-                    *phase = Phase::Abandoned;
-                    return Err(ABANDONED.to_string());
-                }
-                drop(phase);
-                answer
-                    .recv()
-                    .map_err(|error| format!("workbook worker stopped: {error}"))?
+        Ok(ProtectionTicket {
+            phase,
+            answer,
+            deadline: Instant::now() + timeout,
+        })
+    }
+
+    /// Test helper: queue a change and wait for its answer, abandoning it if
+    /// the worker has not begun it by `timeout`.
+    #[cfg(test)]
+    pub(crate) fn set_protection_confirmed_within(
+        &self,
+        password: Option<String>,
+        timeout: Duration,
+    ) -> Result<(), String> {
+        let mut ticket = self.begin_protection_change_within(password, timeout)?;
+        loop {
+            if let Some(result) = ticket.poll() {
+                return result;
             }
-            Err(mpsc::RecvTimeoutError::Disconnected) => Err("workbook worker stopped".to_string()),
+            std::thread::sleep(Duration::from_millis(1));
         }
     }
 

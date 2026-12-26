@@ -367,6 +367,19 @@ impl OpenOperations {
         self.coordinator.document_generation
     }
 
+    /// Test helper: take the next completion the open worker delivers, so the
+    /// test knows it arrived and a later drain processes it.
+    #[cfg(test)]
+    pub(crate) fn hold_next_completion(&mut self, timeout: Duration) -> bool {
+        match self.completions.receive_timeout(timeout) {
+            Ok(completion) => {
+                self.deferred.push(completion);
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
     pub(crate) fn has_active_operation(&self) -> bool {
         self.coordinator.active.is_some()
     }
@@ -540,6 +553,10 @@ pub(super) fn begin_new_workbook(
     menu_service: &Arc<loom_desktop::NativeMenuBar>,
 ) {
     if crate::close_operations::reject_admission(app, state) {
+        return;
+    }
+    if crate::password_prompt::protection_pending() {
+        app.set_status_left("Finish the password change first".into());
         return;
     }
     crate::object_actions::cancel_active_gesture(app, state);

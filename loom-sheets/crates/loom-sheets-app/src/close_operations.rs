@@ -102,6 +102,7 @@ pub(crate) fn process_worker_tick(
 ) {
     let completions =
         crate::file_operation_completions::drain_completions(app, state, menu_service);
+    crate::password_prompt::settle_protection(app, state);
     let result = state
         .workbook_worker
         .borrow()

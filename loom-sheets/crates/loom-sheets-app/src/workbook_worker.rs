@@ -6,6 +6,7 @@ mod worker_protection;
 mod worker_recovery;
 use worker_export::export_at_revision;
 use worker_protection::password as protection_password;
+pub(crate) use worker_protection::ProtectionTicket;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -1067,6 +1068,18 @@ fn run_worker(
                     final_input_error = input_error;
                     active_sheet = batch.active_sheet.min(sheets.len().saturating_sub(1));
                     let protected = protection_password(&shared).is_some();
+                    // A failed cleanup of the recovery store stays latched. A
+                    // protected workbook never checkpoints, so the retry runs the
+                    // ordered cleanup itself: it deletes the draft and clears the
+                    // latch on success, and writes no protected contents.
+                    if is_replacement
+                        && protected
+                        && lock_recovery(&shared)
+                            .as_ref()
+                            .is_some_and(|recovery| recovery.failure().is_some())
+                    {
+                        let _ = worker_protection::discard_store(&shared, &startup_error);
+                    }
                     // Retry Recovery arrives as a replacement: reopen a store
                     // that never opened before checkpointing it.
                     if is_replacement && (startup_error.is_some() || !protected) {

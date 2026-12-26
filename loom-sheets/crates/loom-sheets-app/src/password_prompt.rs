@@ -16,7 +16,7 @@ use slint::{ComponentHandle, SharedString};
 
 use crate::open_operations::OpenOperation;
 use crate::workbook_io::LoadedWorkbook;
-use crate::workbook_worker::WorkbookResult;
+use crate::workbook_worker::{ProtectionTicket, WorkbookResult};
 use crate::{GuiState, PasswordState, SheetsApp};
 
 /// How long Remove Password waits for the worker to confirm the recovery
@@ -53,6 +53,22 @@ struct State {
     prompt: Option<Prompt>,
     /// Remove Password is waiting for the worker to confirm a checkpoint.
     recovery_confirmation: Option<PendingConfirmation>,
+    /// A protection change the worker has not answered yet.
+    protection: Option<PendingProtection>,
+}
+
+/// What a settled protection change is for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ProtectionAction {
+    Set,
+    Remove,
+}
+
+struct PendingProtection {
+    ticket: ProtectionTicket,
+    /// The password the change installs; `None` for a removal.
+    password: Option<String>,
+    action: ProtectionAction,
 }
 
 #[derive(Clone, Copy)]
@@ -68,13 +84,25 @@ thread_local! {
 
 /// Whether the workbook on screen is password protected.
 pub(crate) fn is_protected_now() -> bool {
-    STATE.with_borrow(|state| state.current.is_some())
+    STATE.with_borrow(|state| {
+        state.current.is_some()
+            || state
+                .protection
+                .as_ref()
+                .is_some_and(|pending| pending.password.is_some())
+    })
 }
 
 /// Whether the password dialog is open or a protected file is loading. Other
 /// file commands wait until it is settled.
 pub(crate) fn is_busy() -> bool {
-    STATE.with_borrow(|state| state.prompt.is_some())
+    STATE.with_borrow(|state| state.prompt.is_some() || state.protection.is_some())
+}
+
+/// Whether a protection change is still queued in the worker. A workbook
+/// replacement waits for it, so the change cannot land on the new workbook.
+pub(crate) fn protection_pending() -> bool {
+    STATE.with_borrow(|state| state.protection.is_some())
 }
 
 /// The loader for an open from the picker or Recents. It runs on the open
@@ -107,16 +135,95 @@ pub(crate) fn load_protected(path: &Path, password: &str) -> Result<LoadedWorkbo
     })
 }
 
-/// Change the protection of the workbook on screen, in place. The worker
-/// applies it in its mailbox order and clears the recovery draft first when
-/// protection starts (see `set_protection_confirmed`). A failed change leaves
-/// both the worker and the prompt as they were.
-fn apply_in_place(state: &GuiState, password: Option<String>) -> Result<(), String> {
-    if let Some(worker) = state.workbook_worker.borrow().as_ref() {
-        worker.set_protection_confirmed(password.clone())?;
+/// Start a protection change of the workbook on screen. With a worker the
+/// change is queued and `settle_protection` applies its answer from the worker
+/// tick; without one it applies at once.
+fn start_protection(
+    app: &SheetsApp,
+    state: &GuiState,
+    password: Option<String>,
+    action: ProtectionAction,
+) -> Result<(), String> {
+    let ticket = match state.workbook_worker.borrow().as_ref() {
+        Some(worker) => Some(worker.begin_protection_change(password.clone())?),
+        None => None,
+    };
+    match ticket {
+        Some(ticket) => {
+            STATE.with_borrow_mut(|state_| {
+                state_.protection = Some(PendingProtection {
+                    ticket,
+                    password,
+                    action,
+                });
+            });
+            app.set_status_left(
+                match action {
+                    ProtectionAction::Set => "Setting the password…",
+                    ProtectionAction::Remove => "Removing the password…",
+                }
+                .into(),
+            );
+            Ok(())
+        }
+        None => {
+            applied(app, state, password, action);
+            Ok(())
+        }
     }
-    STATE.with_borrow_mut(|state_| state_.current = password);
-    Ok(())
+}
+
+/// Poll the pending protection change, from the worker tick. The change takes
+/// effect in the UI only once the worker has applied it.
+pub(crate) fn settle_protection(app: &SheetsApp, state: &GuiState) {
+    let Some(mut pending) = STATE.with_borrow_mut(|state_| state_.protection.take()) else {
+        return;
+    };
+    match pending.ticket.poll() {
+        None => STATE.with_borrow_mut(|state_| state_.protection = Some(pending)),
+        Some(Ok(())) => applied(app, state, pending.password, pending.action),
+        Some(Err(error)) => failed(app, state, error, pending.action),
+    }
+}
+
+fn applied(app: &SheetsApp, state: &GuiState, password: Option<String>, action: ProtectionAction) {
+    STATE.with_borrow_mut(|state_| {
+        state_.current = password;
+        state_.recovery_confirmation = None;
+    });
+    match action {
+        ProtectionAction::Set => {
+            close(app);
+            app.set_status_left(
+                "Password set. Crash recovery is off for this workbook; XLSX exports are encrypted."
+                    .into(),
+            );
+        }
+        ProtectionAction::Remove => match begin_recovery_confirmation(state) {
+            Ok(()) => app.set_status_left("Password removed. Confirming crash recovery…".into()),
+            Err(error) => app.set_status_left(
+                format!(
+                    "Password removed, but crash recovery could not restart: {error}. Save As to keep your work."
+                )
+                .into(),
+            ),
+        },
+    }
+}
+
+fn failed(app: &SheetsApp, state: &GuiState, error: String, action: ProtectionAction) {
+    match action {
+        ProtectionAction::Set => {
+            app.global::<PasswordState>()
+                .set_error(SharedString::from(error));
+            // The worker may have cleared the recovery draft before refusing
+            // the change. A fresh unprotected checkpoint keeps the work recoverable.
+            let _ = crate::record_workbook_snapshot(state);
+        }
+        ProtectionAction::Remove => {
+            app.set_status_left(format!("Password not removed: {error}").into());
+        }
+    }
 }
 
 /// The workbook is replaced by one that is not the protected file just
@@ -127,6 +234,7 @@ pub(crate) fn unprotect() -> bool {
     let was_protected = is_protected_now();
     STATE.with_borrow_mut(|state_| {
         state_.current = None;
+        state_.recovery_confirmation = None;
         // A protected load still running was for the workbook being replaced.
         // Its completion is now stale and would never clear the prompt.
         if state_.prompt.as_ref().is_some_and(|prompt| prompt.loading) {
@@ -157,7 +265,10 @@ pub(crate) fn prepare_replacement(path: &Path, operation: Option<OpenOperation>)
             // The replacement carries the protection to the worker when it is
             // submitted; nothing is sent here, so the old workbook is never
             // left unprotected in the worker's mailbox.
-            STATE.with_borrow_mut(|state_| state_.current = Some(password));
+            STATE.with_borrow_mut(|state_| {
+                state_.current = Some(password);
+                state_.recovery_confirmation = None;
+            });
             true
         }
         None => unprotect(),
@@ -293,15 +404,18 @@ fn submit(app: &SheetsApp, state: &Rc<GuiState>, password: &str, confirm: &str) 
             dialog.set_error("The two passwords do not match".into());
             return;
         }
-        if let Err(error) = apply_in_place(state, Some(password.to_string())) {
-            dialog.set_error(error.into());
+        if protection_pending() {
+            dialog.set_error("Finish the password change first".into());
             return;
         }
-        close(app);
-        app.set_status_left(
-            "Password set. Crash recovery is off for this workbook; XLSX exports are encrypted."
-                .into(),
-        );
+        if let Err(error) = start_protection(
+            app,
+            state,
+            Some(password.to_string()),
+            ProtectionAction::Set,
+        ) {
+            dialog.set_error(error.into());
+        }
         return;
     };
     let typed = password.to_string();
@@ -398,21 +512,13 @@ pub(crate) fn wire(app: &SheetsApp, state: &Rc<GuiState>) {
         if crate::mutation_guard::refused(&app, &gui) {
             return;
         }
-        if let Err(error) = apply_in_place(&gui, None) {
-            app.set_status_left(error.into());
+        if protection_pending() {
+            app.set_status_left("Finish the password change first".into());
             return;
         }
         close(&app);
-        // Recovery is back on only once the worker has committed a checkpoint
-        // of the unprotected workbook: the worker timer reports that.
-        match begin_recovery_confirmation(&gui) {
-            Ok(()) => app.set_status_left("Password removed. Confirming crash recovery…".into()),
-            Err(error) => app.set_status_left(
-                format!(
-                    "Password removed, but crash recovery could not restart: {error}. Save As to keep your work."
-                )
-                .into(),
-            ),
+        if let Err(error) = start_protection(&app, &gui, None, ProtectionAction::Remove) {
+            app.set_status_left(format!("Password not removed: {error}").into());
         }
     });
     let weak = app.as_weak();

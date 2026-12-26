@@ -516,7 +516,8 @@ fn a_partly_failed_discard_latches_the_recovery_pause() {
     assert!(worker.recovery_pause().is_none(), "control: no pause yet");
 
     break_legacy_store(&scratch);
-    let outcome = worker.set_protection_confirmed(Some(PASSWORD.to_string()));
+    let outcome =
+        worker.set_protection_confirmed_within(Some(PASSWORD.to_string()), Duration::from_secs(5));
     assert!(outcome.is_err(), "a failed discard is reported to the UI");
     assert!(
         worker.recovery_pause().is_some(),
@@ -602,4 +603,100 @@ fn a_plain_export_follows_a_symlink_to_a_plain_file_but_never_replaces_a_sealed_
         "a plain export through a symlink must never replace a sealed file"
     );
     assert_eq!(fs::read(&sealed_target).expect("sealed target"), sealed);
+}
+
+#[test]
+fn a_retry_after_the_store_is_repaired_clears_the_pause_without_writing_the_protected_workbook() {
+    let scratch = Scratch::new();
+    let (worker, _saves, _exports) = start(&scratch);
+    worker
+        .initialize_workbook(1, 0, vec![Sheet::new("Earlier")])
+        .expect("initialize");
+    worker.wait_for_result(1).expect("initial result");
+    worker
+        .submit_cell(edit(2, "A1", EARLIER))
+        .expect("earlier edit");
+    worker.wait_for_result(2).expect("earlier result");
+
+    break_legacy_store(&scratch);
+    worker
+        .submit_replacement_protected(
+            3,
+            0,
+            vec![Sheet::new("Secret")],
+            None,
+            Some(PASSWORD.to_string()),
+        )
+        .expect("submit protected replacement");
+    worker.wait_for_result(3).expect("replacement result");
+    assert!(
+        worker.recovery_pause().is_some(),
+        "control: the pause is latched"
+    );
+
+    // The fault is repaired. Retry Recovery is a protected replacement: it must
+    // redo the cleanup in order and clear the pause, writing no contents.
+    repair_legacy_store(&scratch);
+    let mut retry = Sheet::new("Secret");
+    retry.set_raw(cell("A1"), SECRET);
+    worker
+        .submit_replacement_protected(4, 0, vec![retry], None, Some(PASSWORD.to_string()))
+        .expect("submit retry");
+    worker.wait_for_result(4).expect("retry result");
+    assert!(
+        worker.recovery_pause().is_none(),
+        "Retry Recovery left the recovery pause latched after the cleanup succeeded"
+    );
+    assert!(
+        !recovery_holds(&scratch, SECRET),
+        "the retry wrote protected contents to recovery"
+    );
+}
+
+/// Undo `break_legacy_store`: the legacy store is an empty directory again.
+fn repair_legacy_store(scratch: &Scratch) {
+    fs::remove_file(&scratch.0).expect("remove the stand-in file");
+    fs::create_dir_all(&scratch.0).expect("recreate the legacy store");
+}
+
+#[test]
+fn a_protection_change_is_queued_without_waiting_for_the_worker() {
+    let scratch = Scratch::new();
+    let (worker, _saves, _exports) = start(&scratch);
+    worker
+        .initialize_workbook(1, 0, vec![Sheet::new("Plain")])
+        .expect("initialize");
+    worker.wait_for_result(1).expect("initial result");
+
+    let (entered, release) = worker.enqueue_test_gate();
+    entered
+        .recv_timeout(Duration::from_secs(5))
+        .expect("worker reached the gate");
+    let started = std::time::Instant::now();
+    let mut ticket = worker
+        .begin_protection_change(Some(PASSWORD.to_string()))
+        .expect("queue the change");
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "queuing a protection change waited for the worker"
+    );
+    assert!(
+        ticket.poll().is_none(),
+        "the change is not answered while the worker is held"
+    );
+    release.send(()).expect("release the worker");
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let answer = loop {
+        if let Some(answer) = ticket.poll() {
+            break answer;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the change was never answered"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    };
+    assert!(answer.is_ok(), "{answer:?}");
+    assert!(worker.recovery_pause().is_none());
 }

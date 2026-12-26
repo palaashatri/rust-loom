@@ -176,42 +176,47 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {
     write_atomic(path, data, None)
 }
 
-/// Like `atomic_write`, but `guard` sees the path of the file the replacement
-/// would replace (`None` when there is none), immediately before the
-/// replacement and after the new contents are on disk. The guard reads only
-/// what it needs from that file: the storage layer never loads it. A refusal
-/// leaves the destination untouched. A destination that is not a regular file
-/// is refused before the guard runs.
+/// Like `atomic_write`, but `guard` sees an open handle to the file the
+/// replacement would replace (`None` when there is none), immediately before
+/// the replacement and after the new contents are on disk. The handle is opened
+/// without blocking and checked to be a regular file. The guard reads only what
+/// it needs from it: the storage layer never loads the file. A refusal leaves
+/// the destination untouched.
 ///
 /// The guard and the rename are two steps. Another process can still replace
 /// the file between them; the guard narrows that window to its own step but
 /// does not close it, because POSIX has no compare-and-swap on a path.
-pub fn atomic_write_guarded_path(
+pub fn atomic_write_guarded_file(
     path: &Path,
     data: &[u8],
-    mut guard: impl FnMut(Option<&Path>) -> std::result::Result<(), String>,
+    mut guard: impl FnMut(Option<&mut File>) -> std::result::Result<(), String>,
 ) -> Result<()> {
     write_atomic(path, data, Some(&mut guard))
 }
 
-/// `atomic_write_guarded_path` for tests: the guard sees the destination's bytes.
+/// `atomic_write_guarded_file` for tests: the guard sees the destination's bytes.
 #[cfg(test)]
 pub fn atomic_write_guarded(
     path: &Path,
     data: &[u8],
     mut guard: impl FnMut(Option<&[u8]>) -> std::result::Result<(), String>,
 ) -> Result<()> {
-    atomic_write_guarded_path(path, data, |current| {
-        let bytes = current
-            .map(fs::read)
-            .transpose()
-            .map_err(|error| error.to_string())?;
+    atomic_write_guarded_file(path, data, |current| {
+        let bytes = match current {
+            Some(file) => {
+                let mut bytes = Vec::new();
+                file.read_to_end(&mut bytes)
+                    .map_err(|error| error.to_string())?;
+                Some(bytes)
+            }
+            None => None,
+        };
         guard(bytes.as_deref())
     })
 }
 
 /// The guard type `write_atomic` accepts.
-type DestinationGuard<'a> = &'a mut dyn FnMut(Option<&Path>) -> std::result::Result<(), String>;
+type DestinationGuard<'a> = &'a mut dyn FnMut(Option<&mut File>) -> std::result::Result<(), String>;
 
 fn write_atomic(path: &Path, data: &[u8], mut guard: Option<DestinationGuard<'_>>) -> Result<()> {
     // The destination must name a file, but the staging name stays short
@@ -346,25 +351,55 @@ const MAX_SYMLINK_HOPS: usize = 40;
 /// for the caller (and the OS) to handle. Symlinked *parent* components are
 /// not resolved — the OS collapses those identically for the staged sibling
 /// and the rename, which is all correctness here needs.
-/// Give `guard` the path of the destination when it exists, without opening it.
+/// Open the destination without waiting for a writer, check that the opened
+/// handle is a regular file, and give `guard` that same handle, so the file the
+/// guard parses is the file that was checked. A named pipe or device is refused
+/// here without blocking the caller.
 fn check_destination(final_path: &Path, guard: &mut Option<DestinationGuard<'_>>) -> Result<()> {
     let Some(guard) = guard.as_mut() else {
         return Ok(());
     };
-    // Only a regular file is handed to the guard; a named pipe or device is
-    // never opened here, so it cannot stall the caller.
-    let current = match fs::symlink_metadata(final_path) {
-        Ok(meta) if meta.is_file() => Some(final_path),
-        Ok(_) => {
+    let mut current = match open_nonblocking(final_path) {
+        Ok(file) => {
+            if !file.metadata()?.is_file() {
+                return Err(StorageError::UnsafePath(format!(
+                    "destination '{}' is not a regular file",
+                    final_path.display()
+                )));
+            }
+            Some(file)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => {
             return Err(StorageError::UnsafePath(format!(
-                "destination '{}' is not a regular file",
+                "destination '{}' cannot be opened for reading, so it cannot be checked before replacement: {error}",
                 final_path.display()
             )))
         }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => return Err(error.into()),
     };
-    guard(current).map_err(StorageError::UnsafePath)
+    guard(current.as_mut()).map_err(StorageError::UnsafePath)
+}
+
+#[cfg(target_os = "linux")]
+const O_NONBLOCK: i32 = 0o4000;
+#[cfg(all(unix, not(target_os = "linux")))]
+const O_NONBLOCK: i32 = 0x0004;
+
+/// Open for reading without waiting for a writer, so a named pipe at the
+/// destination cannot stall the caller.
+fn open_nonblocking(path: &Path) -> std::io::Result<File> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        OpenOptions::new()
+            .read(true)
+            .custom_flags(O_NONBLOCK)
+            .open(path)
+    }
+    #[cfg(not(unix))]
+    {
+        File::open(path)
+    }
 }
 
 fn resolve_final_path(path: &Path) -> Result<PathBuf> {

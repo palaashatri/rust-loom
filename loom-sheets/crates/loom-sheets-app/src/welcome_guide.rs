@@ -133,6 +133,10 @@ fn load_practice_sheet(app: &SheetsApp, state: &GuiState, menu_service: &Arc<Nat
         app.invoke_focus_grid();
         return;
     }
+    if crate::password_prompt::protection_pending() {
+        app.set_status_left("Finish the password change first".into());
+        return;
+    }
     crate::object_actions::cancel_active_gesture(app, state);
     state.open_operations.borrow_mut().document_replaced();
     let sheet = crate::starter_workbook();

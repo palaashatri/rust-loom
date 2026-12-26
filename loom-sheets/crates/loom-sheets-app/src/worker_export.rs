@@ -97,18 +97,18 @@ fn inspect_plain_target(path: &std::path::Path) -> Result<(), String> {
 /// that cannot be read is refused too: without reading it, Sheets cannot tell
 /// that it is not sealed, and a plain export must never replace a sealed file.
 fn write_plain(path: &std::path::Path, bytes: &[u8], label: &str) -> Result<(), String> {
-    loom_storage::atomic_write_guarded_path(path, bytes, |current| {
+    loom_storage::atomic_write_guarded_file(path, bytes, |current| {
         let Some(existing) = current else {
             return Ok(());
         };
-        match loom_package::protect::is_encrypted_file(existing) {
+        match loom_package::protect::is_encrypted_reader(existing) {
             Ok(false) => Ok(()),
             Ok(true) => Err(format!(
                 "{} is password-protected; choose another name, or open it with its password first",
                 path.display()
             )),
             Err(error) => Err(format!(
-                "{} cannot be read, so Sheets cannot confirm it is not password-protected; choose another name ({error})",
+                "{} cannot be checked for password protection, so it is not replaced; choose another name ({error})",
                 path.display()
             )),
         }
