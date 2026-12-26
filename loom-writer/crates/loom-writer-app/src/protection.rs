@@ -14,7 +14,7 @@ use loom_desktop::NativeMenuBar;
 use loom_package::protect;
 use slint::{ComponentHandle, SharedString};
 
-use crate::{docx_actions, recovery, GuiState, PasswordState, WriterApp};
+use crate::{docx_actions, recovery, recovery_draft, GuiState, PasswordState, WriterApp};
 
 #[derive(Default)]
 struct State {
@@ -122,7 +122,16 @@ pub(crate) fn adopt(app: &WriterApp, password: String) {
 fn change(state: &GuiState, password: Option<String>) -> Result<(), String> {
     let file_protected = STATE.with_borrow(|state| state.file_protected);
     let source = state.save_path.borrow().clone();
-    recovery::retire_document_drafts(source.as_deref())?;
+    // An unprotected document's newest state may exist only in the recovery
+    // store. A backup of it is set aside with the drafts, so a refusal keeps it.
+    let backup = if suppresses_recovery() {
+        None
+    } else {
+        let package = loom_writer_core::save_document(&state.current.borrow())
+            .map_err(|error| format!("could not prepare recovery data: {error}"))?;
+        Some(recovery_draft::encode(source.as_deref(), &package))
+    };
+    recovery::begin_retirement(source.as_deref(), backup)?.commit()?;
     STATE.with_borrow_mut(|current| {
         current.password = password;
         current.file_protected = file_protected;

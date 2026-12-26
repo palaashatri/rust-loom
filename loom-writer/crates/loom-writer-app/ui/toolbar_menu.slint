@@ -36,6 +36,10 @@ export component WriterToolbarMenu inherits Rectangle {
     public function focus-menu() { menu-focus.focus(); }
 
     property <int> selected: 0;
+    /// Direction of the last keyboard move (1 down, -1 up), and how many disabled
+    /// rows the current move has stepped over. Disabled rows are skipped.
+    property <int> step: 1;
+    property <int> skips: 0;
     // Physical-size qualification of the zoom scale (#111): percent of actual
     // size at 96 CSS px/in (the 75 factor is 72pt/in over 96px/in), and the
     // rendered page size in inches to one decimal, by integer tenths.
@@ -166,6 +170,13 @@ export component WriterToolbarMenu inherits Rectangle {
     }
 
     changed selected => {
+        // Keyboard movement never rests on a disabled row: step over it in the
+        // direction of the move. The skip count bounds the walk when no row is
+        // enabled, so the menu cannot loop.
+        if (root.rows.length > 0 && !root.rows[root.selected].enabled && root.skips < root.rows.length) {
+            root.skips += 1;
+            root.selected = Math.mod(root.selected + root.step + root.rows.length, root.rows.length);
+        }
         if (root.rows.length > 0 && items.preferred-height > menu-scroll.height) {
             let step = items.preferred-height / root.rows.length;
             let row-top = root.selected * step;
@@ -187,8 +198,8 @@ export component WriterToolbarMenu inherits Rectangle {
         enabled: root.kind != 0;
         key-pressed(event) => {
             if (event.text == Key.Escape) { root.close-requested(); return accept; }
-            if (event.text == Key.DownArrow) { root.selected = Math.mod(root.selected + 1, root.rows.length); return accept; }
-            if (event.text == Key.UpArrow) { root.selected = Math.mod(root.selected + root.rows.length - 1, root.rows.length); return accept; }
+            if (event.text == Key.DownArrow) { root.step = 1; root.skips = 0; root.selected = Math.mod(root.selected + 1, root.rows.length); return accept; }
+            if (event.text == Key.UpArrow) { root.step = -1; root.skips = 0; root.selected = Math.mod(root.selected + root.rows.length - 1, root.rows.length); return accept; }
             if (event.text == Key.Return || event.text == " ") {
                 if (root.selected < root.rows.length && root.rows[root.selected].enabled) { root.command(root.rows[root.selected].id); }
                 return accept;
@@ -240,7 +251,7 @@ export component WriterToolbarMenu inherits Rectangle {
                         checkable: row.checkable;
                         enabled: row.enabled;
                         selected: idx == root.selected;
-                        pointer-hovered => { root.selected = idx; }
+                        pointer-hovered => { root.skips = 0; root.selected = idx; }
                         activated => { root.command(row.id); }
                     }
                     // Informational only (#111): how large the page is

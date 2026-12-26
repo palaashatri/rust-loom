@@ -93,13 +93,22 @@ pub(crate) const SUPPORTED_COMMANDS: &[&str] = &[
 loom_desktop::local_menu_bindings!(WriterApp, SUPPORTED_COMMANDS, set_status_right);
 
 /// State changes that can alter the installed menu's command availability.
-pub(crate) fn enablement_key(app: &WriterApp) -> (bool, bool, bool) {
+pub(crate) fn enablement_key(app: &WriterApp) -> (bool, bool, bool, bool) {
     (
         app.get_is_table_selected(),
         app.get_can_undo(),
         app.get_can_redo(),
+        app.get_has_export_content(),
     )
 }
+
+/// The export commands, enabled exactly when the toolbar's export rows are.
+const EXPORT_COMMANDS: &[&str] = &[
+    "file.export_pdf",
+    "file.export_docx",
+    "file.export_md",
+    "file.export_epub",
+];
 
 const TABLE_STRUCTURAL_COMMANDS: &[&str] = &[
     "table.insert_row_above",
@@ -149,6 +158,14 @@ pub(crate) fn menu_projection(
     for command_id in TABLE_STRUCTURAL_COMMANDS {
         if let Some(mut command) = projection.get(command_id).cloned() {
             command.enabled = table_selected;
+            projection.insert(command);
+        }
+    }
+
+    let has_export_content = app.get_has_export_content();
+    for command_id in EXPORT_COMMANDS {
+        if let Some(mut command) = projection.get(command_id).cloned() {
+            command.enabled = has_export_content;
             projection.insert(command);
         }
     }

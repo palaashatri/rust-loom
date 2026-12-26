@@ -185,21 +185,206 @@ pub(crate) fn keep(root: &Path, payload: &[u8]) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
-/// Remove every kept entry whose draft was edited from `file`. Drafts of other
-/// files stay. Returns how many entries were removed.
-pub(crate) fn remove_kept_of(root: &Path, file: &Path) -> Result<usize, String> {
-    let mut removed = 0;
-    for entry in kept_entries(root) {
-        let Ok(Some(payload)) = read_kept(&entry) else {
-            continue;
-        };
-        let source = decode(&payload).and_then(|(source, _)| source);
-        if source.is_some_and(|source| same_file(&source, file)) {
-            remove_kept(&entry)?;
-            removed += 1;
+/// Entries of the kept root, newest first. A missing root holds none. Any other
+/// failure to list it, or to inspect an entry, is an error: a caller must never
+/// mistake an unreadable quarantine for an empty one.
+pub(crate) fn try_kept_entries(root: &Path) -> Result<Vec<PathBuf>, String> {
+    let listing = match std::fs::read_dir(root) {
+        Ok(listing) => listing,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => {
+            return Err(format!(
+                "could not list kept drafts in {}: {error}",
+                root.display()
+            ))
+        }
+    };
+    let mut entries = Vec::new();
+    for entry in listing {
+        let path = entry
+            .map_err(|error| format!("could not list kept drafts in {}: {error}", root.display()))?
+            .path();
+        let metadata = std::fs::metadata(&path)
+            .map_err(|error| format!("could not inspect {}: {error}", path.display()))?;
+        if metadata.is_dir() {
+            entries.push(path);
         }
     }
-    Ok(removed)
+    entries.sort_by(|left, right| right.file_name().cmp(&left.file_name()));
+    Ok(entries)
+}
+
+/// The directory that retirements move kept drafts into while a protection change
+/// is decided. A sibling of the quarantine, so nothing in it is offered on launch.
+fn aside_root(root: &Path) -> PathBuf {
+    let name = root.file_name().map_or_else(
+        || "quarantine".into(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    root.with_file_name(format!("{name}-retiring"))
+}
+
+/// Kept drafts moved out of the quarantine while a protection change is decided.
+/// `restore` returns them to the quarantine; `discard` deletes them once the
+/// change has succeeded. Either way nothing is lost on a failure in between.
+pub(crate) struct SetAside {
+    root: PathBuf,
+    aside: PathBuf,
+    /// Names of the kept entries now in `aside`.
+    moved: Vec<String>,
+    /// A copy of the open document, kept so a refused change still has its
+    /// newest state in the quarantine. It is discarded last.
+    backup: Option<String>,
+}
+
+impl SetAside {
+    /// Nothing set aside yet, for a document that has no source file to match.
+    pub(crate) fn new(root: &Path) -> Self {
+        Self {
+            root: root.to_path_buf(),
+            aside: aside_root(root),
+            moved: Vec::new(),
+            backup: None,
+        }
+    }
+
+    /// Store `payload` beside the set-aside drafts as a backup of the open document.
+    pub(crate) fn add_backup(&mut self, payload: &[u8]) -> Result<(), String> {
+        std::fs::create_dir_all(&self.aside)
+            .map_err(|error| format!("create {}: {error}", self.aside.display()))?;
+        let entry = new_entry(&self.aside)?;
+        let stored = SnapshotRecovery::open_at(&entry)
+            .map_err(|error| error.to_string())
+            .and_then(|mut store| {
+                store
+                    .checkpoint(PACKAGE_SCHEMA, payload.to_vec())
+                    .map_err(|error| error.to_string())
+            });
+        if let Err(error) = stored {
+            let _ = std::fs::remove_dir_all(&entry);
+            return Err(error);
+        }
+        self.backup = entry
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned());
+        Ok(())
+    }
+
+    /// Return every set-aside entry to the quarantine, under a free name.
+    pub(crate) fn restore(self) -> Result<(), String> {
+        let mut failures = Vec::new();
+        for name in self.moved.iter().chain(self.backup.iter()) {
+            let from = self.aside.join(name);
+            let to = free_name(&self.root, name);
+            if let Err(error) = std::fs::rename(&from, &to) {
+                failures.push(format!("{}: {error}", from.display()));
+            }
+        }
+        if failures.is_empty() {
+            Ok(())
+        } else {
+            Err(format!(
+                "could not return kept drafts to {}: {}",
+                self.root.display(),
+                failures.join("; ")
+            ))
+        }
+    }
+
+    /// Delete the set-aside drafts. Any that cannot be deleted go back to the
+    /// quarantine, and the backup is deleted only when nothing else failed.
+    pub(crate) fn discard(mut self) -> Result<usize, String> {
+        let names = std::mem::take(&mut self.moved);
+        let count = names.len();
+        let mut failures = Vec::new();
+        let mut remaining = SetAside {
+            root: self.root.clone(),
+            aside: self.aside.clone(),
+            moved: Vec::new(),
+            backup: None,
+        };
+        for name in names {
+            if let Err(error) = remove_kept(&self.aside.join(&name)) {
+                failures.push(error);
+                remaining.moved.push(name);
+            }
+        }
+        if let Some(backup) = self.backup.take() {
+            if failures.is_empty() {
+                if let Err(error) = remove_kept(&self.aside.join(&backup)) {
+                    failures.push(error);
+                    remaining.backup = Some(backup);
+                }
+            } else {
+                remaining.backup = Some(backup);
+            }
+        }
+        if failures.is_empty() {
+            return Ok(count);
+        }
+        let message = failures.join("; ");
+        match remaining.restore() {
+            Ok(()) => Err(message),
+            Err(restore) => Err(format!("{message}; {restore}")),
+        }
+    }
+}
+
+/// Move every kept entry whose draft was edited from `file` out of the quarantine.
+/// Drafts of other files stay. A listing or inspection failure is an error, and
+/// nothing is moved when one occurs.
+pub(crate) fn set_aside_kept_of(root: &Path, file: &Path) -> Result<SetAside, String> {
+    let mut matching = Vec::new();
+    for entry in try_kept_entries(root)? {
+        let Some(payload) = read_kept(&entry)? else {
+            continue;
+        };
+        let (source, _) = decode(&payload).ok_or_else(|| {
+            format!(
+                "kept draft {} cannot be read; its file is unknown",
+                entry.display()
+            )
+        })?;
+        if source.is_some_and(|source| same_file(&source, file)) {
+            matching.push(entry);
+        }
+    }
+    let mut set_aside = SetAside::new(root);
+    if matching.is_empty() {
+        return Ok(set_aside);
+    }
+    std::fs::create_dir_all(&set_aside.aside)
+        .map_err(|error| format!("create {}: {error}", set_aside.aside.display()))?;
+    for entry in matching {
+        let Some(name) = entry
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+        else {
+            continue;
+        };
+        let to = set_aside.aside.join(&name);
+        if let Err(error) = std::fs::rename(&entry, &to) {
+            let message = format!("could not retire {}: {error}", entry.display());
+            return Err(match set_aside.restore() {
+                Ok(()) => message,
+                Err(restore) => format!("{message}; {restore}"),
+            });
+        }
+        set_aside.moved.push(name);
+    }
+    Ok(set_aside)
+}
+
+/// A name under `root` that is not taken, based on `name`.
+fn free_name(root: &Path, name: &str) -> PathBuf {
+    let first = root.join(name);
+    if !first.exists() {
+        return first;
+    }
+    (1..)
+        .map(|index| root.join(format!("{name}-{index}")))
+        .find(|candidate| !candidate.exists())
+        .unwrap_or(first)
 }
 
 /// Remove one kept entry: its draft is live again, or the user discarded it.

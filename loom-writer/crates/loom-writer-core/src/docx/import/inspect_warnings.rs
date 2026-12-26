@@ -12,6 +12,7 @@ use super::{parse_rels, W_NS};
 pub(super) fn degradation_warnings(
     archive: &PackageArchive,
     document: Option<&roxmltree::Document<'_>>,
+    header_footer_parts: &[String],
     warnings: &mut Vec<String>,
 ) {
     // Constructs the importer now degrades instead of rejecting (issue
@@ -74,8 +75,12 @@ pub(super) fn degradation_warnings(
                         | "highlight"
                 ) || (node.is_element()
                     && node.tag_name().namespace() == Some(W_NS)
+                    && !is_comment_marker_style(node)
+                    // `ancestors()` starts at the node itself, so skip it: the
+                    // property element `rPr` is not a property inside itself.
                     && node
                         .ancestors()
+                        .skip(1)
                         .any(|ancestor| ancestor.has_tag_name((W_NS, "rPr"))))
             })
         });
@@ -86,19 +91,17 @@ pub(super) fn degradation_warnings(
             warnings,
         );
     }
-    let deleted_header_text = archive.paths().into_iter().any(|path| {
-        (path.starts_with("word/header") || path.starts_with("word/footer"))
-            && path.ends_with(".xml")
-            && archive
-                .get(path)
-                .and_then(|bytes| std::str::from_utf8(bytes).ok())
-                .and_then(|xml| roxmltree::Document::parse(xml).ok())
-                .is_some_and(|part| {
-                    part.descendants().any(|node| {
-                        node.has_tag_name((W_NS, "delText"))
-                            || node.has_tag_name((W_NS, "delInstrText"))
-                    })
+    let deleted_header_text = header_footer_parts.iter().any(|path| {
+        archive
+            .get(path)
+            .and_then(|bytes| std::str::from_utf8(bytes).ok())
+            .and_then(|xml| roxmltree::Document::parse(xml).ok())
+            .is_some_and(|part| {
+                part.descendants().any(|node| {
+                    node.has_tag_name((W_NS, "delText"))
+                        || node.has_tag_name((W_NS, "delInstrText"))
                 })
+            })
     });
     if deleted_header_text {
         warn_once(
@@ -223,4 +226,10 @@ pub(super) fn degradation_warnings(
             );
         }
     }
+}
+
+/// The run style Writer's export gives every comment's annotation marker. It
+/// is generated, not formatting the user applied to the comment text.
+fn is_comment_marker_style(node: roxmltree::Node<'_, '_>) -> bool {
+    node.has_tag_name((W_NS, "rStyle")) && node.attribute((W_NS, "val")) == Some("CommentReference")
 }

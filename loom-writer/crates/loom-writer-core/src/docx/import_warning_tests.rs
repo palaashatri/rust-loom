@@ -51,29 +51,83 @@ fn formatting_in_an_alternative_comments_part_is_disclosed() {
 }
 
 #[test]
+fn the_generated_comment_marker_style_is_not_formatting_loss() {
+    // Writer's own export marks each comment with this style; the text is plain.
+    let bytes = document_with_comment(
+        "comments.xml",
+        comment(r#"<w:rStyle w:val="CommentReference"/>"#),
+    );
+    let warnings = inspect_docx_unsupported(&bytes).expect("inspect");
+    assert!(!warned_about_comments(&warnings), "{warnings:?}");
+}
+
+#[test]
+fn other_run_styles_in_a_comment_are_disclosed() {
+    let bytes = document_with_comment("comments.xml", comment(r#"<w:rStyle w:val="Emphasis"/>"#));
+    let warnings = inspect_docx_unsupported(&bytes).expect("inspect");
+    assert!(warned_about_comments(&warnings), "{warnings:?}");
+}
+
+#[test]
 fn highlight_in_a_comment_is_disclosed() {
     let bytes = document_with_comment("comments.xml", comment(r#"<w:highlight w:val="yellow"/>"#));
     let warnings = inspect_docx_unsupported(&bytes).expect("inspect");
     assert!(warned_about_comments(&warnings), "{warnings:?}");
 }
 
+/// A package whose final section references `target` as its default header.
+fn document_with_header(target: &str) -> Vec<(&'static str, String)> {
+    let document = format!(
+        r#"<w:document xmlns:w="{W}" xmlns:r="{KIND}"><w:body><w:p/><w:sectPr><w:headerReference w:type="default" r:id="rId2"/></w:sectPr></w:body></w:document>"#
+    );
+    let rels = format!(
+        r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId2" Type="{KIND}/header" Target="{target}"/></Relationships>"#
+    );
+    vec![
+        ("word/document.xml", document),
+        ("word/_rels/document.xml.rels", rels),
+    ]
+}
+
+fn header_with_deletion() -> String {
+    format!(
+        r#"<w:hdr xmlns:w="{W}"><w:p><w:r><w:t>kept</w:t></w:r><w:del w:id="1" w:author="a"><w:r><w:delText>gone</w:delText></w:r></w:del></w:p></w:hdr>"#
+    )
+}
+
+fn warned_about_header_deletions(warnings: &[String]) -> bool {
+    warnings
+        .iter()
+        .any(|warning| warning.contains("Tracked deletions in headers and footers"))
+}
+
 #[test]
 fn deleted_header_text_is_disclosed() {
-    let header = format!(
-        r#"<w:hdr xmlns:w="{W}"><w:p><w:r><w:t>kept</w:t></w:r><w:del w:id="1" w:author="a"><w:r><w:delText>gone</w:delText></w:r></w:del></w:p></w:hdr>"#
-    );
+    let mut parts = document_with_header("header1.xml");
+    parts.push(("word/header1.xml", header_with_deletion()));
+    let warnings = inspect_docx_unsupported(&package(&parts)).expect("inspect");
+    assert!(warned_about_header_deletions(&warnings), "{warnings:?}");
+}
+
+#[test]
+fn deletions_in_a_header_part_the_importer_never_selects_are_not_disclosed() {
+    // The part exists under a header name, but no section references it.
     let document = format!(r#"<w:document xmlns:w="{W}"><w:body><w:p/></w:body></w:document>"#);
     let bytes = package(&[
         ("word/document.xml", document),
-        ("word/header1.xml", header),
+        ("word/header1.xml", header_with_deletion()),
     ]);
     let warnings = inspect_docx_unsupported(&bytes).expect("inspect");
-    assert!(
-        warnings
-            .iter()
-            .any(|warning| warning.contains("Tracked deletions in headers and footers")),
-        "{warnings:?}"
-    );
+    assert!(!warned_about_header_deletions(&warnings), "{warnings:?}");
+}
+
+#[test]
+fn deletions_in_a_referenced_part_with_any_name_are_disclosed() {
+    // The importer resolves the reference, so the part's name does not matter.
+    let mut parts = document_with_header("parts/final-page.xml");
+    parts.push(("word/parts/final-page.xml", header_with_deletion()));
+    let warnings = inspect_docx_unsupported(&package(&parts)).expect("inspect");
+    assert!(warned_about_header_deletions(&warnings), "{warnings:?}");
 }
 
 #[test]

@@ -60,12 +60,14 @@ pub fn merge_records(doc: &WriterDocument, csv: &str) -> Result<Vec<WriterDocume
         case_sensitive: true,
         whole_word: false,
     };
-    // Each column gets a marker built from a private-use character that occurs
+    // Each column gets a marker built from two private-use characters that occur
     // nowhere in the template or the data, so no value can contain a marker and
-    // be replaced again, and template text can never match one.
-    let marker_char = unused_private_use_char(doc, &rows);
+    // be replaced again, and template text can never match one. The opening and
+    // closing characters differ, so adjacent markers cannot match across their
+    // boundary.
+    let (open, close) = marker_delimiters(doc, &rows)?;
     let markers: Vec<String> = (0..header.len())
-        .map(|column| format!("{marker_char}{column}{marker_char}"))
+        .map(|column| format!("{open}{column}{close}"))
         .collect();
     Ok(rows
         .iter()
@@ -92,19 +94,22 @@ fn first_duplicate(header: &[String]) -> Option<&str> {
         .map(|(_, name)| name.as_str())
 }
 
-/// A private-use character that appears in neither the template text nor any
-/// record value. The private-use area holds 6400 code points, and the data is
-/// finite, so one is always free.
-fn unused_private_use_char(doc: &WriterDocument, rows: &[Vec<String>]) -> char {
+/// Two distinct private-use characters that appear in neither the template text
+/// nor any record value: the opening and closing delimiters of every marker.
+/// Refuses when fewer than two are free, rather than reusing one that a value
+/// contains.
+fn marker_delimiters(doc: &WriterDocument, rows: &[Vec<String>]) -> Result<(char, char), String> {
     let used = |character: char| {
         doc.blocks
             .iter()
             .any(|block| block.text.as_str().contains(character))
             || rows.iter().flatten().any(|value| value.contains(character))
     };
-    ('\u{e000}'..='\u{f8ff}')
-        .find(|&character| !used(character))
-        .unwrap_or('\u{e000}')
+    let mut free = ('\u{e000}'..='\u{f8ff}').filter(|&character| !used(character));
+    match (free.next(), free.next()) {
+        (Some(open), Some(close)) => Ok((open, close)),
+        _ => Err("the template and data use every marker character; shorten the data".into()),
+    }
 }
 
 /// RFC 4180 rows: quoted fields may hold commas, quotes and line breaks.
@@ -212,6 +217,25 @@ mod tests {
         let csv = "name,city\n\u{e000}1\u{e001},Rome\n";
         let merged = merge_records(&doc, csv).expect("merge");
         assert_eq!(merged[0].blocks[0].text.as_str(), "\u{e000}1\u{e001}, Rome");
+    }
+
+    #[test]
+    fn adjacent_placeholders_merge_across_distinct_delimiters() {
+        let mut doc = WriterDocument::new("letter", "Letter");
+        doc.blocks = vec![RichBlock::new(1, "paragraph", "{{city}}0{{name}}")];
+        let merged = merge_records(&doc, "name,city\nAnn,Rome\n").expect("merge");
+        assert_eq!(merged[0].blocks[0].text.as_str(), "Rome0Ann");
+    }
+
+    #[test]
+    fn a_merge_that_has_no_free_marker_is_refused_not_corrupted() {
+        // Every private-use character appears in the data, so none is free.
+        let every_marker: String = ('\u{e000}'..='\u{f8ff}').collect();
+        let mut doc = WriterDocument::new("letter", "Letter");
+        doc.blocks = vec![RichBlock::new(1, "paragraph", "{{name}}, {{city}}")];
+        let csv = format!("name,city\n{every_marker},Rome\n");
+        let error = merge_records(&doc, &csv).expect_err("no free marker");
+        assert!(error.contains("marker"), "{error}");
     }
 
     #[test]

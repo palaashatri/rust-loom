@@ -220,7 +220,17 @@ pub fn inspect_docx_unsupported(docx_bytes: &[u8]) -> Result<Vec<String>, String
         }
     }
 
-    inspect_warnings::degradation_warnings(&archive, document.as_ref(), &mut warnings);
+    // When the section cannot be read the importer imports no header or footer
+    // text either, so there is no part whose deletions could be lost.
+    let header_footer_parts = document_xml
+        .and_then(|xml| header_footer::resolved_part_paths(xml, &archive).ok())
+        .unwrap_or_default();
+    inspect_warnings::degradation_warnings(
+        &archive,
+        document.as_ref(),
+        &header_footer_parts,
+        &mut warnings,
+    );
 
     Ok(warnings)
 }
