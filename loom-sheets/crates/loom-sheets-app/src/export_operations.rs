@@ -16,7 +16,7 @@ pub(crate) enum ExportFormat {
 }
 
 impl ExportFormat {
-    fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Csv => "CSV",
             Self::Xlsx => "Excel",

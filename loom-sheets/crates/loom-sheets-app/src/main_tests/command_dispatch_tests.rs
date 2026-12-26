@@ -719,3 +719,26 @@ fn advertised_shortcuts_dispatch_without_collisions() {
         assert!(seen.insert(label), "duplicate shortcut {label} for {id}");
     }
 }
+
+#[test]
+fn menu_command_held_by_the_password_prompt_is_not_reported_unsupported() {
+    set_platform();
+    let app = SheetsApp::new().expect("create SheetsApp");
+    let calls = Rc::new(std::cell::Cell::new(0));
+    let calls_ref = calls.clone();
+    app.on_open_sheet(move || calls_ref.set(calls_ref.get() + 1));
+    app.global::<crate::PasswordState>().set_open(true);
+
+    app.set_status_left("Enter the password".into());
+    run_menu_action(&app, "file.open");
+    assert_eq!(
+        calls.get(),
+        0,
+        "the open prompt must still hold the command"
+    );
+    assert_eq!(
+        app.get_status_left().as_str(),
+        "Enter the password",
+        "a command held by the password prompt is not an unsupported command"
+    );
+}

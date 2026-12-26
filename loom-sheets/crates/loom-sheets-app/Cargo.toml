@@ -14,7 +14,7 @@ path = "src/main.rs"
 loom-sheets-core = { path = "../loom-sheets-core" }
 loom-desktop = { path = "../../../loom-core/crates/loom-desktop" }
 loom-production = { path = "../../../loom-core/crates/loom-production" }
-loom-package = { workspace = true }
+loom-package = { workspace = true, features = ["protect"] }
 loom-storage = { path = "../../../loom-core/crates/loom-storage" }
 loom-ui = { workspace = true }
 loom-test-support = { workspace = true }

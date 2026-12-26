@@ -102,11 +102,13 @@ pub(crate) fn process_worker_tick(
 ) {
     let completions =
         crate::file_operation_completions::drain_completions(app, state, menu_service);
+    crate::password_prompt::settle_protection(app, state);
     let result = state
         .workbook_worker
         .borrow()
         .as_ref()
         .and_then(crate::workbook_worker::WorkbookWorker::take_latest_result);
+    crate::password_prompt::check_recovery_confirmation(app, result.as_ref());
     let mut worker_failures = result
         .as_ref()
         .and_then(|result| relevant_worker_failure(state, &completions, result));

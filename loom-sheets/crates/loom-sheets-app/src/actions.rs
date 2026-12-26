@@ -80,6 +80,7 @@ pub(crate) fn create_template_workbook(
     recents.truncate(3);
     app.set_template_recents(Rc::new(VecModel::from(recents)).into());
     let sheet = crate::template_sheet(idx);
+    let protection_changed = crate::password_prompt::unprotect();
     *state.current.borrow_mut() = sheet.clone();
     *state.sheets.borrow_mut() = vec![sheet];
     *state.active_sheet_index.borrow_mut() = 0;
@@ -91,6 +92,14 @@ pub(crate) fn create_template_workbook(
     sync_sheet_tabs(app, state);
     sync_menu_state(menu_service, app, state);
     app.set_template_chooser_open(false);
+    if protection_changed {
+        if let Err(error) = crate::record_workbook_snapshot(state) {
+            app.set_status_left(SharedString::from(format!(
+                "Workbook update unavailable: {error}"
+            )));
+            return;
+        }
+    }
     app.set_status_left("Created template workbook".into());
 }
 
