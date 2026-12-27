@@ -31,6 +31,14 @@ pub struct ArchiveLimits {
     pub max_total_size: u64,
     /// Maximum path byte length.
     pub max_path_len: usize,
+    /// Maximum uncompressed bytes for markup parts (`*.xml`, `*.rels`),
+    /// checked from the central directory before any part is inflated.
+    pub max_markup_entry_size: u64,
+}
+
+/// Whether an entry is XML markup (`*.xml` or `*.rels`) for the markup cap.
+fn is_markup_name(name: &str) -> bool {
+    name.ends_with(".xml") || name.ends_with(".rels")
 }
 
 impl Default for ArchiveLimits {
@@ -40,6 +48,7 @@ impl Default for ArchiveLimits {
             max_entry_size: MAX_ENTRY_SIZE,
             max_total_size: MAX_TOTAL_SIZE,
             max_path_len: MAX_PATH_LEN,
+            max_markup_entry_size: MAX_ENTRY_SIZE,
         }
     }
 }
@@ -665,6 +674,9 @@ impl PackageArchive {
                 return Err(ArchiveError::UnsupportedMethod(method));
             }
             if uncompressed_size as u64 > limits.max_entry_size {
+                return Err(ArchiveError::EntryTooLarge(name, uncompressed_size as u64));
+            }
+            if is_markup_name(&name) && uncompressed_size as u64 > limits.max_markup_entry_size {
                 return Err(ArchiveError::EntryTooLarge(name, uncompressed_size as u64));
             }
             let new_total_size = total_size

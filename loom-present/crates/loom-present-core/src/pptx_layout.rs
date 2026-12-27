@@ -836,3 +836,31 @@ mod normalize_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod master_style_tests {
+    use super::{inherited_alignment, parse_placeholder_alignments};
+    use crate::TextAlign;
+
+    #[test]
+    fn master_title_and_body_styles_supply_inherited_alignment() {
+        let master =
+            "<p:sldMaster xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\" \
+            xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><p:cSld><p:spTree>\
+            <p:sp><p:nvSpPr><p:nvPr><p:ph type=\"title\"/></p:nvPr></p:nvSpPr>\
+            <p:txBody><a:p><a:r><a:t>Title</a:t></a:r></a:p></p:txBody></p:sp>\
+            <p:sp><p:nvSpPr><p:nvPr><p:ph type=\"body\" idx=\"1\"/></p:nvPr></p:nvSpPr>\
+            <p:txBody><a:p><a:r><a:t>Body</a:t></a:r></a:p></p:txBody></p:sp>\
+            </p:spTree></p:cSld><p:txStyles><p:titleStyle><a:lvl1pPr algn=\"ctr\"/></p:titleStyle>\
+            <p:bodyStyle><a:lvl1pPr algn=\"r\"/></p:bodyStyle></p:txStyles></p:sldMaster>";
+        let alignments = parse_placeholder_alignments(master);
+        assert_eq!(
+            inherited_alignment(&alignments, &("title".to_string(), 0)),
+            Some(TextAlign::Center)
+        );
+        assert_eq!(
+            inherited_alignment(&alignments, &("body".to_string(), 1)),
+            Some(TextAlign::Right)
+        );
+    }
+}

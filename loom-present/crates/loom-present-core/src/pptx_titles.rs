@@ -100,8 +100,7 @@ fn xml_escape_pptx(value: &str) -> String {
 /// This is a targeted byte scan, not a validating XML parser: malformed or unusual slide
 /// markup degrades to an empty title rather than failing the whole import.
 pub fn extract_pptx_titles(pptx_bytes: &[u8]) -> Result<Vec<String>, String> {
-    let archive = PackageArchive::from_bytes(pptx_bytes)
-        .map_err(|err| format!("unreadable pptx archive: {err}"))?;
+    let archive = crate::pptx_import::open_pptx_archive(pptx_bytes)?;
     let mut slide_parts: Vec<(u64, &str)> = Vec::new();
     for path in archive.paths() {
         let Some(number) = path
@@ -139,8 +138,7 @@ pub fn extract_pptx_titles(pptx_bytes: &[u8]) -> Result<Vec<String>, String> {
 /// (N is the 1-based slide position) and layout `imported-pptx`. Error conditions are
 /// inherited from [`extract_pptx_titles`].
 pub fn slides_from_pptx(pptx_bytes: &[u8]) -> Result<Vec<Slide>, String> {
-    let archive = PackageArchive::from_bytes(pptx_bytes)
-        .map_err(|err| format!("unreadable pptx archive: {err}"))?;
+    let archive = crate::pptx_import::open_pptx_archive(pptx_bytes)?;
     let mut slide_parts: Vec<(u64, &str)> = Vec::new();
     for path in archive.paths() {
         let Some(number) = path
