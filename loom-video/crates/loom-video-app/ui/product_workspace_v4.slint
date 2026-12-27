@@ -466,11 +466,11 @@ export component VideoApp inherits Window {
     }
 
     LocalMenuPopup {
-        // Below the 36px menu or title bar, so the titles stay reachable.
+        // Below the menu bar or title bar, so the titles stay reachable.
         x: 0px;
-        y: 36px;
+        y: Theme.menu-bar-height;
         width: root.width;
-        height: root.height - 36px;
+        height: root.height - Theme.menu-bar-height;
         menu-enabled: root.local-menu-visible;
         labels: root.local-menu-labels;
         items: root.local-menu-popup-items;
