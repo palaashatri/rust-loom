@@ -2,6 +2,7 @@ use std::rc::Rc;
 
 use slint::{CloseRequestResponse, ComponentHandle, SharedString};
 
+use crate::export_operations::ExportFormat;
 use crate::file_operation_completions::{CompletionDrain, FileOperationStatus};
 use crate::{GuiState, SheetsApp};
 
@@ -14,6 +15,9 @@ pub(crate) enum CloseState {
     Idle,
     DirtyDecision,
     SavingForClose,
+    /// Save for a protected workbook runs its encrypted XLSX export; the close
+    /// resumes only when that export succeeds for the current revision.
+    ExportingForClose,
     Draining {
         target_revision: u64,
     },
@@ -102,13 +106,13 @@ pub(crate) fn process_worker_tick(
 ) {
     let completions =
         crate::file_operation_completions::drain_completions(app, state, menu_service);
-    crate::password_prompt::settle_protection(app, state);
+    let settled = crate::password_prompt::settle_protection(app, state);
     let result = state
         .workbook_worker
         .borrow()
         .as_ref()
         .and_then(crate::workbook_worker::WorkbookWorker::take_latest_result);
-    crate::password_prompt::check_recovery_confirmation(app, result.as_ref());
+    let confirmed = crate::password_prompt::check_recovery_confirmation(app, result.as_ref());
     let mut worker_failures = result
         .as_ref()
         .and_then(|result| relevant_worker_failure(state, &completions, result));
@@ -131,7 +135,7 @@ pub(crate) fn process_worker_tick(
     }
     process_tick(app, state, &completions, worker_failures.as_deref());
     preserve_worker_input_failure_status(app, state, &completions);
-    crate::recovery_pause::sync(app, state);
+    crate::recovery_pause::sync_with(app, state, settled || confirmed);
 }
 
 pub(crate) fn blocks_admission(state: &GuiState) -> bool {
@@ -206,7 +210,9 @@ fn relevant_worker_failure(
 ) -> Option<String> {
     let close_state = state.close_state.get();
     let target_revision = match close_state {
-        CloseState::SavingForClose => state.last_queued_worker_revision.get(),
+        CloseState::SavingForClose | CloseState::ExportingForClose => {
+            state.last_queued_worker_revision.get()
+        }
         CloseState::Draining { target_revision } => target_revision,
         CloseState::Idle | CloseState::DirtyDecision => return None,
     };
@@ -327,6 +333,9 @@ pub(crate) fn save_for_close(app: &SheetsApp, state: &GuiState) -> Result<bool, 
     if state.close_state.get() != CloseState::DirtyDecision {
         return Err("close is no longer waiting for a Save choice".into());
     }
+    if crate::password_prompt::is_protected_now() {
+        return export_protected_for_close(app, state);
+    }
 
     // Formula-bar text is an edit only when the user accepts Save. Let this
     // synchronous commit enter the same worker FIFO before its Save barrier.
@@ -346,6 +355,36 @@ pub(crate) fn save_for_close(app: &SheetsApp, state: &GuiState) -> Result<bool, 
             Err(error)
         }
     }
+}
+
+/// A protected workbook cannot be saved natively, so Save for a close writes its
+/// encrypted XLSX export. Cancelling the picker keeps the dialog open.
+fn export_protected_for_close(app: &SheetsApp, state: &GuiState) -> Result<bool, String> {
+    let picked = state
+        .dialogs
+        .save_file(&crate::export_xlsx_request(state))
+        .map_err(|error| error.to_string())?;
+    let Some(path) = picked else {
+        app.set_status_left("Export cancelled; the workbook remains open.".into());
+        return Ok(false);
+    };
+    set_state(app, state, CloseState::ExportingForClose);
+    app.set_save_changes_open(false);
+    app.set_save_changes_close_mode(false);
+    crate::export_operations::queue_export_for_close(app, state, ExportFormat::Xlsx, path);
+    if state.export_operations.borrow().has_pending() {
+        return Ok(true);
+    }
+    // The queue refused the export and its status says why: keep the workbook open.
+    show_dirty_decision_again(app, state);
+    Ok(false)
+}
+
+fn show_dirty_decision_again(app: &SheetsApp, state: &GuiState) {
+    set_state(app, state, CloseState::DirtyDecision);
+    app.set_save_changes_close_mode(true);
+    app.set_save_changes_open(true);
+    app.invoke_focus_save_changes();
 }
 
 pub(crate) fn cancel_close(app: &SheetsApp, state: &GuiState) {
@@ -415,6 +454,43 @@ pub(crate) fn process_tick(
         return;
     }
 
+    if close_state == CloseState::ExportingForClose {
+        if state.export_operations.borrow().has_pending()
+            || state.applied_worker_result_revision.get() < state.last_queued_worker_revision.get()
+        {
+            return;
+        }
+        // An edit made after the export was queued is not in the file, so an
+        // export of an older revision does not close the workbook.
+        let current = state.last_queued_worker_revision.get();
+        let exported = completions
+            .successful_xlsx_export_revisions
+            .iter()
+            .any(|revision| *revision >= current);
+        if !exported {
+            fail_close(app, state, close_state);
+            app.set_status_left(
+                "The encrypted export did not complete for the current workbook, so the workbook remains open."
+                    .into(),
+            );
+            return;
+        }
+        if let Err(error) = clear_recovery_for_intentional_close(state) {
+            fail_close(app, state, close_state);
+            app.set_status_left(SharedString::from(format!(
+                "Close stopped: {error}. Close again to retry."
+            )));
+            return;
+        }
+        set_state(app, state, CloseState::Idle);
+        if let Err(error) = app.window().hide() {
+            app.set_status_left(SharedString::from(format!(
+                "Close failed: the window could not be hidden: {error}"
+            )));
+        }
+        return;
+    }
+
     if close_state == CloseState::SavingForClose {
         if !completions.save_outcomes.is_empty() {
             let save_succeeded = completions
@@ -481,7 +557,10 @@ fn publish_close_status(app: &SheetsApp, close_message: &str, outcomes: &[FileOp
 }
 
 fn fail_close(app: &SheetsApp, state: &GuiState, close_state: CloseState) {
-    if close_state == CloseState::SavingForClose {
+    if matches!(
+        close_state,
+        CloseState::SavingForClose | CloseState::ExportingForClose
+    ) {
         set_state(app, state, CloseState::DirtyDecision);
         app.set_save_changes_close_mode(true);
         app.set_save_changes_open(true);

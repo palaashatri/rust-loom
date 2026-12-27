@@ -41,11 +41,41 @@ pub(crate) fn describe_open_failure(error: &str) -> String {
     }
 }
 
-fn rejection_message(reason: &str) -> String {
+fn rejection_message(reason: &str, protected: bool) -> String {
     format!(
         "Edit not applied: Loom cannot keep your changes safe right now ({reason}). \
-         Choose Retry Recovery in the command palette, or Save As to keep your work."
+         Choose Retry Recovery in the command palette, or {}.",
+        keep_work_hint(protected)
     )
+}
+
+/// How the user keeps their work while recovery cannot. A protected workbook
+/// cannot be saved natively, so its work is kept by an encrypted XLSX export.
+pub(crate) fn keep_work_hint(protected: bool) -> &'static str {
+    if protected {
+        "export an encrypted XLSX to keep your work"
+    } else {
+        "use Save As to keep your work"
+    }
+}
+
+/// The status for a finished retry, or `None` when a password status was
+/// written in the same tick and must not be replaced.
+pub(crate) fn retry_outcome_status(
+    paused: Option<&str>,
+    protected: bool,
+    password_status_written: bool,
+) -> Option<String> {
+    if password_status_written {
+        return None;
+    }
+    Some(match paused {
+        None => restored_message(protected).to_string(),
+        Some(reason) => format!(
+            "Recovery retry failed: {reason}. Free disk space and retry, or {}.",
+            keep_work_hint(protected)
+        ),
+    })
 }
 
 /// Refuse a new edit while recovery is paused. Call before changing the
@@ -55,7 +85,10 @@ pub(crate) fn reject_edit(app: &SheetsApp, state: &GuiState) -> bool {
         return false;
     };
     app.set_recovery_paused(true);
-    app.set_status_left(SharedString::from(rejection_message(&reason)));
+    app.set_status_left(SharedString::from(rejection_message(
+        &reason,
+        crate::password_prompt::is_protected_now(),
+    )));
     true
 }
 
@@ -95,6 +128,13 @@ pub(crate) fn retry(app: &SheetsApp, state: &GuiState) -> bool {
 /// Mirror the worker's recovery state into the UI and report a finished retry.
 /// Runs on every worker tick.
 pub(crate) fn sync(app: &SheetsApp, state: &GuiState) {
+    sync_with(app, state, false);
+}
+
+/// `sync`, given whether a password status was written earlier in this tick.
+/// A finished retry does not replace that status: the password change's
+/// outcome is the one the user must see.
+pub(crate) fn sync_with(app: &SheetsApp, state: &GuiState, password_status_written: bool) {
     let paused = paused_reason(state);
     if app.get_recovery_paused() != paused.is_some() {
         app.set_recovery_paused(paused.is_some());
@@ -102,15 +142,22 @@ pub(crate) fn sync(app: &SheetsApp, state: &GuiState) {
         if let (Some(reason), None) = (&paused, state.recovery_retry_revision.get()) {
             // An edit that was already on screen when recovery failed is kept,
             // never rolled back, but recovery has not confirmed it.
+            let protected = crate::password_prompt::is_protected_now();
             let kept = if state.is_dirty() {
-                " Your latest changes are still on screen, but recovery has not confirmed \
-                 them; Retry Recovery, Save, or Save As keeps them."
+                if protected {
+                    " Your latest changes are still on screen, but recovery has not confirmed \
+                     them; Retry Recovery or an encrypted XLSX export keeps them."
+                } else {
+                    " Your latest changes are still on screen, but recovery has not confirmed \
+                     them; Retry Recovery, Save, or Save As keeps them."
+                }
             } else {
                 ""
             };
             app.set_status_left(SharedString::from(format!(
                 "Recovery paused: {reason}.{kept} New edits are blocked until recovery works \
-                 again. Choose Retry Recovery in the command palette, or Save As."
+                 again. Choose Retry Recovery in the command palette, or {}.",
+                keep_work_hint(protected)
             )));
         }
     }
@@ -121,12 +168,12 @@ pub(crate) fn sync(app: &SheetsApp, state: &GuiState) {
         return;
     }
     state.recovery_retry_revision.set(None);
-    app.set_status_left(SharedString::from(match paused {
-        None => restored_message(crate::password_prompt::is_protected_now()).to_string(),
-        Some(reason) => format!(
-            "Recovery retry failed: {reason}. Free disk space and retry, or use Save As to keep your work."
-        ),
-    }));
+    let protected = crate::password_prompt::is_protected_now();
+    if let Some(status) =
+        retry_outcome_status(paused.as_deref(), protected, password_status_written)
+    {
+        app.set_status_left(SharedString::from(status));
+    }
 }
 
 pub(crate) fn wire(app: &SheetsApp, state: &Rc<GuiState>) {
@@ -194,5 +241,25 @@ mod tests {
             nothing_to_retry_message(false),
             "Recovery is working; there is nothing to retry."
         );
+    }
+
+    #[test]
+    fn protected_recovery_messages_point_to_the_encrypted_export_not_save() {
+        let messages = [
+            rejection_message("disk full", true),
+            retry_outcome_status(Some("disk full"), true, false).expect("a status"),
+        ];
+        for message in messages {
+            assert!(!message.contains("Save"), "{message}");
+            assert!(message.contains("encrypted XLSX"), "{message}");
+        }
+        assert!(rejection_message("disk full", false).contains("Save As"));
+    }
+
+    #[test]
+    fn a_password_status_written_in_the_same_tick_is_not_overwritten() {
+        assert_eq!(retry_outcome_status(None, false, true), None);
+        assert_eq!(retry_outcome_status(Some("disk full"), true, true), None);
+        assert!(retry_outcome_status(None, false, false).is_some());
     }
 }

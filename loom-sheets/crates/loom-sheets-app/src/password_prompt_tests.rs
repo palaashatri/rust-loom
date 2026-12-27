@@ -68,3 +68,15 @@ fn replacing_the_workbook_ends_a_protected_load_that_was_superseded() {
         "a superseded protected load left the password prompt busy"
     );
 }
+
+#[test]
+fn a_refused_set_reports_when_its_recovery_checkpoint_could_not_be_queued() {
+    let status = refused_set_status(Some("the worker is stopping"))
+        .expect("a failed recovery restore must be reported");
+    assert!(
+        status.contains("crash recovery could not be restored")
+            && status.contains("the worker is stopping"),
+        "{status}"
+    );
+    assert!(refused_set_status(None).is_none());
+}

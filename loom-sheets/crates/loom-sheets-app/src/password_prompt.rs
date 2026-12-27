@@ -177,14 +177,23 @@ fn start_protection(
 
 /// Poll the pending protection change, from the worker tick. The change takes
 /// effect in the UI only once the worker has applied it.
-pub(crate) fn settle_protection(app: &SheetsApp, state: &GuiState) {
+pub(crate) fn settle_protection(app: &SheetsApp, state: &GuiState) -> bool {
     let Some(mut pending) = STATE.with_borrow_mut(|state_| state_.protection.take()) else {
-        return;
+        return false;
     };
     match pending.ticket.poll() {
-        None => STATE.with_borrow_mut(|state_| state_.protection = Some(pending)),
-        Some(Ok(())) => applied(app, state, pending.password, pending.action),
-        Some(Err(error)) => failed(app, state, error, pending.action),
+        None => {
+            STATE.with_borrow_mut(|state_| state_.protection = Some(pending));
+            false
+        }
+        Some(Ok(())) => {
+            applied(app, state, pending.password, pending.action);
+            true
+        }
+        Some(Err(error)) => {
+            failed(app, state, error, pending.action);
+            true
+        }
     }
 }
 
@@ -229,6 +238,17 @@ fn report_removal(app: &SheetsApp, message: String) {
     } else {
         app.set_status_left(message.into());
     }
+}
+
+/// The status when a Set Password is refused and its recovery checkpoint could
+/// not be queued: the recovery copy may already be partly gone, so the user is
+/// told to keep the work another way.
+pub(crate) fn refused_set_status(snapshot_error: Option<&str>) -> Option<String> {
+    snapshot_error.map(|error| {
+        format!(
+            "Password not set, and crash recovery could not be restored: {error}. Save As to keep your work."
+        )
+    })
 }
 
 /// Refuse a workbook change or snapshot while a protection change is queued:
@@ -276,13 +296,17 @@ fn failed(app: &SheetsApp, state: &GuiState, error: String, action: ProtectionAc
         ProtectionAction::Set => {
             app.global::<PasswordState>()
                 .set_error(SharedString::from(error));
-            // A removal outcome that waited for this change is shown now.
-            if let Some(outcome) = STATE.with_borrow_mut(|state_| state_.deferred_status.take()) {
-                app.set_status_left(outcome.into());
-            }
             // The worker may have cleared the recovery draft before refusing
             // the change. A fresh unprotected checkpoint keeps the work recoverable.
-            let _ = crate::record_workbook_snapshot(state);
+            let snapshot_error = crate::record_workbook_snapshot(state).err();
+            if let Some(status) = refused_set_status(snapshot_error.as_deref()) {
+                app.set_status_left(status.into());
+            } else if let Some(outcome) =
+                STATE.with_borrow_mut(|state_| state_.deferred_status.take())
+            {
+                // A removal outcome that waited for this change is shown now.
+                app.set_status_left(outcome.into());
+            }
         }
         ProtectionAction::Remove => {
             report_removal(app, format!("Password not removed: {error}"));
@@ -529,16 +553,19 @@ fn begin_recovery_confirmation(state: &GuiState) -> Result<(), String> {
 /// Called on every worker tick with the worker's newest result, if one was
 /// taken. Reports Remove Password's outcome once the worker has confirmed the
 /// checkpoint, or once the wait has run out.
-pub(crate) fn check_recovery_confirmation(app: &SheetsApp, result: Option<&WorkbookResult>) {
+pub(crate) fn check_recovery_confirmation(
+    app: &SheetsApp,
+    result: Option<&WorkbookResult>,
+) -> bool {
     let Some(pending) = STATE.with_borrow(|state_| state_.recovery_confirmation) else {
-        return;
+        return false;
     };
     let outcome = match result.filter(|result| result.revision >= pending.revision) {
         Some(result) => match &result.recovery_error {
             None => Ok(()),
             Some(error) => Err(error.clone()),
         },
-        None if Instant::now() < pending.deadline => return,
+        None if Instant::now() < pending.deadline => return false,
         None => Err("the worker did not confirm a recovery checkpoint in time".to_string()),
     };
     STATE.with_borrow_mut(|state_| state_.recovery_confirmation = None);
@@ -549,6 +576,7 @@ pub(crate) fn check_recovery_confirmation(app: &SheetsApp, result: Option<&Workb
         ),
     };
     report_removal(app, status);
+    true
 }
 
 /// Route the dialog's callbacks and the Set/Change/Remove Password command.

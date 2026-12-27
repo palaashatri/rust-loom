@@ -174,7 +174,28 @@ pub(crate) fn export_with_picker(app: &SheetsApp, state: &GuiState, format: Expo
 }
 
 pub(crate) fn queue_export(app: &SheetsApp, state: &GuiState, format: ExportFormat, path: PathBuf) {
-    if crate::close_operations::reject_admission(app, state)
+    queue_export_checked(app, state, format, path, false);
+}
+
+/// Queue the encrypted export that Save for a close waits on. The close state
+/// is `ExportingForClose`, which refuses ordinary admission.
+pub(crate) fn queue_export_for_close(
+    app: &SheetsApp,
+    state: &GuiState,
+    format: ExportFormat,
+    path: PathBuf,
+) {
+    queue_export_checked(app, state, format, path, true);
+}
+
+fn queue_export_checked(
+    app: &SheetsApp,
+    state: &GuiState,
+    format: ExportFormat,
+    path: PathBuf,
+    for_close: bool,
+) {
+    if (!for_close && crate::close_operations::reject_admission(app, state))
         || reject_unaccepted_worker_revision(app, state)
     {
         return;

@@ -1249,3 +1249,99 @@ fn quit_command_and_window_close_route_through_unsaved_work_guard() {
     app.invoke_save_changes_cancel();
     assert!(app.window().is_visible());
 }
+
+#[test]
+fn save_for_close_of_a_protected_workbook_exports_encrypted_xlsx_and_closes_only_then() {
+    use crate::password_prompt;
+    let recovery = ScratchDirectory::new();
+    let recovery_dir = recovery.0.join("recovery");
+    std::fs::create_dir_all(&recovery_dir).expect("create recovery directory");
+    let output = recovery.0.join("protected-export.xlsx");
+    let (app, state) = close_test_app([Some(output.clone())]);
+    attach_worker(&app, &state, &recovery_dir, true);
+    let menu_service = std::sync::Arc::new(NativeMenuBar::new());
+    register_cell_edit_action(&app, &state, &menu_service);
+    close_operations::wire_save_changes_callbacks(&app, &state, &menu_service);
+    close_operations::wire_window_close_handler(&app, &state);
+    password_prompt::wire(&app, &state);
+    let dialog = app.global::<crate::PasswordState>();
+    dialog.invoke_begin_set();
+    dialog.invoke_submit("pass one".into(), "pass one".into());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while password_prompt::protection_pending() {
+        password_prompt::settle_protection(&app, &state);
+        assert!(Instant::now() < deadline, "the password never applied");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(password_prompt::is_protected_now());
+
+    app.invoke_commit_selected_cell("2".into());
+    app.window().show().expect("show root window");
+    app.window()
+        .dispatch_event(slint::platform::WindowEvent::CloseRequested);
+    pump_worker_until(&app, &state, || {
+        state.close_state.get() == close_operations::CloseState::DirtyDecision
+    });
+    app.invoke_save_changes_save();
+    pump_worker_until(&app, &state, || !app.window().is_visible());
+
+    let bytes = std::fs::read(&output).expect("the encrypted export must exist");
+    assert!(
+        loom_package::protect::is_encrypted(&bytes),
+        "a protected Save for close must write an encrypted workbook"
+    );
+    assert_eq!(
+        state.close_state.get(),
+        close_operations::CloseState::Idle,
+        "the close completed"
+    );
+}
+
+#[test]
+fn a_failed_encrypted_export_for_close_keeps_the_workbook_open() {
+    use crate::password_prompt;
+    let recovery = ScratchDirectory::new();
+    let recovery_dir = recovery.0.join("recovery");
+    std::fs::create_dir_all(&recovery_dir).expect("create recovery directory");
+    let blocking_parent = recovery.0.join("regular-file");
+    std::fs::write(&blocking_parent, b"not a directory").expect("create blocking parent file");
+    let output = blocking_parent.join("protected.xlsx");
+    let (app, state) = close_test_app([Some(output)]);
+    attach_worker(&app, &state, &recovery_dir, true);
+    let menu_service = std::sync::Arc::new(NativeMenuBar::new());
+    register_cell_edit_action(&app, &state, &menu_service);
+    close_operations::wire_save_changes_callbacks(&app, &state, &menu_service);
+    close_operations::wire_window_close_handler(&app, &state);
+    password_prompt::wire(&app, &state);
+    let dialog = app.global::<crate::PasswordState>();
+    dialog.invoke_begin_set();
+    dialog.invoke_submit("pass one".into(), "pass one".into());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while password_prompt::protection_pending() {
+        password_prompt::settle_protection(&app, &state);
+        assert!(Instant::now() < deadline, "the password never applied");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    app.invoke_commit_selected_cell("2".into());
+    app.window().show().expect("show root window");
+    app.window()
+        .dispatch_event(slint::platform::WindowEvent::CloseRequested);
+    pump_worker_until(&app, &state, || {
+        state.close_state.get() == close_operations::CloseState::DirtyDecision
+    });
+    app.invoke_save_changes_save();
+    pump_worker_until(&app, &state, || {
+        !state.export_operations.borrow().has_pending()
+            && state.close_state.get() != close_operations::CloseState::ExportingForClose
+    });
+
+    assert!(app.window().is_visible(), "a failed export must not close");
+    assert_eq!(
+        state.close_state.get(),
+        close_operations::CloseState::DirtyDecision
+    );
+    assert!(
+        app.get_save_changes_open(),
+        "the Save choice is offered again"
+    );
+}
