@@ -91,7 +91,7 @@ A dedicated Sheets CI job is defined in `.github/workflows/ci.yml` for formattin
 
 1. Generate an SPDX or CycloneDX SBOM per artifact, and add a dependency advisory and license audit to CI.
 2. Sign the Windows and macOS artifacts (notarizing the macOS ones) and the Linux packages, keeping the credentials in CI secrets.
-3. Record the support period here. Vulnerability reports use GitHub private vulnerability reporting, which is enabled. Define how an actively exploited vulnerability is reported within 24 hours.
+3. Record the support period here. [SECURITY.md](../../.github/SECURITY.md) now documents the private reporting route and the 24-hour target (#181). Vulnerability reports use GitHub private vulnerability reporting, which is enabled. Define how an actively exploited vulnerability is reported within 24 hours.
 
 **Status 2026-11-07:** the six-target release workflow ran to `success` on GitHub run `41185632779`, on commit `1b883d4b`, and `release.yml` is unchanged to the PR #21 head. The artifacts were built with `--allow-unsigned`. Signing, SBOM, dependency audit and the support statement are still open.
 

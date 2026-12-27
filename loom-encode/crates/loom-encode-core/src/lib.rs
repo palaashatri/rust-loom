@@ -3525,16 +3525,10 @@ mod tests {
         );
 
         // Directories are preserved; only the stem receives a suffix.
-        assert_eq!(
-            resolve_output_collisions(&[
-                "exports/clip.mkv".to_string(),
-                "exports/clip.mkv".to_string(),
-            ]),
-            vec![
-                "exports/clip.mkv".to_string(),
-                "exports/clip - 2.mkv".to_string(),
-            ]
-        );
+        // As paths: Windows uses its own separator.
+        let nested = resolve_output_collisions(&["x/a.mkv".to_string(), "x/a.mkv".to_string()]);
+        let nested: Vec<_> = nested.iter().map(std::path::Path::new).collect();
+        assert_eq!(nested, ["x/a.mkv", "x/a - 2.mkv"].map(std::path::Path::new));
 
         // Extension-less names still collide and resolve.
         assert_eq!(

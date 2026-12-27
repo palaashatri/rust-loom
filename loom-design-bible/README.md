@@ -114,7 +114,7 @@ authoritative and the prose is a known defect tracked as GOV-02 in
   *structure*: principles, single token source, theme matrix, anti-patterns and
   review. It does not use Loom's values. When Loom runs on SLOPOS, a versioned
   Slint theme/chrome adapter maps SLOPOS semantic roles onto the roles in
-  `tokens/loom.toml` (future gate LOOM-SLOPOS-03, [AGENTS.md §15](../docs/rules/platforms.md#15-future-interoperability-goal--loom-as-sloposs-creative-suite)).
+  `tokens/loom.toml` (future gate LOOM-SLOPOS-03, [AGENTS.md §15](../docs/archive/platforms-future.md#15-future-interoperability-goal--loom-as-sloposs-creative-suite)).
   The adapter never edits this token source, and document content is never re-themed.
 * [PARAMA](https://github.com/palaashatri/parama) — an independent OS. A native
   PARAMA Loom target is far-future work. It would keep this bible unchanged

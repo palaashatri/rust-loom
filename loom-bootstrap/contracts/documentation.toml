@@ -19,6 +19,7 @@ audit = "docs/audits/uiux-2026-10-27.md"
 index = "docs/README.md"
 archives = [
   "docs/archive/AGENTS-ARCHIVE.md",
+  "docs/archive/platforms-future.md",
   "docs/archive/audit-evidence-2026-09-14.md",
   "docs/archive/continuation-2026-10-04-to-25.md",
   "docs/archive/product-evidence-2026-09-27-to-10-09.md",
@@ -35,6 +36,7 @@ qa_records = [
   "docs/qa/linux-2026-12-12/README.md",
 ]
 exceptions = [
+  ".github/SECURITY.md",
   ".agents/skills/linux-desktop-input/SKILL.md",
   ".agents/skills/macos-desktop-input/SKILL.md",
 ]

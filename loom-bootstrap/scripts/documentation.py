@@ -21,6 +21,7 @@ ROLE_PATHS = {
 }
 EXCEPTIONS = {
     Path(".agents/skills/linux-desktop-input/SKILL.md"),
+    Path(".github/SECURITY.md"),
     Path(".agents/skills/macos-desktop-input/SKILL.md"),
 }
 TRUTH_BEGIN = "<!-- CURRENT TRUTH START -->"

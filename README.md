@@ -44,6 +44,10 @@ cargo build --workspace --release
 
 Each application is an independent workspace with its own README: [Loom Writer](loom-writer/README.md), [Loom Sheets](loom-sheets/README.md) and [Loom Present](loom-present/README.md).
 
+## Security
+
+Report vulnerabilities privately as described in [SECURITY.md](.github/SECURITY.md).
+
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE).

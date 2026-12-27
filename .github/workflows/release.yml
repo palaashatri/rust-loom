@@ -619,6 +619,18 @@ jobs:
             fi
           }
 
+          # Set when the tag points at a commit that a history rewrite removed.
+          NIGHTLY_FORCE=false
+
+          # True when the commit is the current tip of main.
+          is_main_head() {
+            local sha="$1"
+            local head_json="$RUNNER_TEMP/loom-main-head.json"
+            local status
+            status="$(api_request GET "${api_root}/git/ref/heads/main" "$head_json")" || return 1
+            [ "$status" = "200" ] && [ "$(jq -r '.object.sha // empty' "$head_json")" = "$sha" ]
+          }
+
           ensure_nightly_not_behind() {
             local current_sha="$1"
             local candidate_sha="$2"
@@ -640,7 +652,19 @@ jobs:
             case "$relation" in
               ahead|identical)
                 ;;
-              behind|diverged|*)
+              diverged)
+                # The tagged commit is not in the candidate's history. If the
+                # candidate is main's tip, main was rewritten and the old
+                # commit is orphaned: move the tag. Anything else is stale.
+                if is_main_head "$candidate_sha"; then
+                  echo "Nightly tag ${current_sha} is no longer in main; moving it to ${candidate_sha}." >&2
+                  NIGHTLY_FORCE=true
+                else
+                  echo "Nightly candidate ${candidate_sha} diverged from ${current_sha} and is not the tip of main; refusing to move the rolling tag." >&2
+                  return 1
+                fi
+                ;;
+              *)
                 echo "Nightly candidate ${candidate_sha} is ${relation:-unrelated} to current commit ${current_sha}; refusing to regress the rolling tag." >&2
                 return 1
                 ;;
@@ -983,7 +1007,7 @@ jobs:
                 # Refuse a stale read if an external writer advanced the ref
                 # before this PATCH. A non-fast-forward update must not clobber
                 # the newer target.
-                payload="$(jq -cn --arg sha "$target_sha" '{sha:$sha, force:false}')"
+                payload="$(jq -cn --arg sha "$target_sha" --argjson force "$NIGHTLY_FORCE" '{sha:$sha, force:$force}')"
                 expected_status="200"
                 status="$(api_request PATCH "${api_root}/git/refs/tags/${encoded}" "$ref_json" "$payload")"
                 ;;

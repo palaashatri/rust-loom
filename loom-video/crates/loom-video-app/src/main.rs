@@ -38,10 +38,10 @@ use slint::{
     SharedString, VecModel,
 };
 
-mod window_chrome;
 mod media_setup;
 mod menus;
 mod timeline_viewport;
+mod window_chrome;
 
 slint::include_modules!();
 

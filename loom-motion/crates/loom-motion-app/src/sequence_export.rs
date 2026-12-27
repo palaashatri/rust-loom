@@ -136,8 +136,10 @@ fn raster_options() -> resvg::usvg::Options<'static> {
             Arc::new(db)
         })
         .clone();
-    let mut options = resvg::usvg::Options::default();
-    options.fontdb = fontdb;
+    let mut options = resvg::usvg::Options {
+        fontdb,
+        ..Default::default()
+    };
     // Exported text carries `font-family="sans-serif"`; resolving the
     // generic name through the mapping above finds a loaded face.
     options.font_family = "sans-serif".to_string();

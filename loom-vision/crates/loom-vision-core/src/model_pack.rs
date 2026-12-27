@@ -430,7 +430,8 @@ fn check_relative_path(path: &str) -> Result<(), VisionError> {
         ));
     }
     let path = Path::new(path);
-    if path.is_absolute() {
+    // `has_root` also catches `/etc/passwd` on Windows, where it is not "absolute".
+    if path.is_absolute() || path.has_root() {
         return Err(VisionError::InvalidModelPack(format!(
             "model path must be relative, got absolute path {path:?}"
         )));

@@ -4,10 +4,10 @@
     windows_subsystem = "windows"
 )]
 
-mod window_chrome;
 mod assets;
 mod audio_io;
 mod menus;
+mod window_chrome;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;

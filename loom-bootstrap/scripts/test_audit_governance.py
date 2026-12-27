@@ -20,6 +20,7 @@ class GovernanceTests(unittest.TestCase):
         names = [*manifest["roles"].values(), manifest["documents"]["index"],
                  *manifest["documents"]["archives"],
                  *manifest["documents"].get("qa_records", []), "README.md",
+                 ".github/SECURITY.md",
                  "loom-bootstrap/contracts/documentation.toml",
                  "loom-bootstrap/contracts/workflow.toml",
                  "loom-bootstrap/scripts/documentation.py",

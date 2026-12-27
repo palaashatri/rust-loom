@@ -24,10 +24,10 @@ use loom_test_support::journey::{record_keyboard_palette_journey, PaletteProbe};
 use slint::private_unstable_api::re_exports::DataTransfer;
 use slint::{ComponentHandle, Model, ModelRc, PhysicalSize, SharedString, VecModel};
 
-mod window_chrome;
 mod history;
 mod media_setup;
 mod menus;
+mod window_chrome;
 
 use history::QueueHistory;
 
