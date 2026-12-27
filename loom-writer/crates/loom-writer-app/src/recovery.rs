@@ -37,10 +37,10 @@ pub(super) fn initialize_editing_session(open: Option<&Path>) -> Result<StartupR
 fn start(open: Option<&Path>) -> Result<StartupRecovery, String> {
     RECOVERY_STARTED.with(|started| started.set(true));
     let kept_root = recovery_draft::quarantine_root()?;
-    {
-        let retirements = recovery_draft::lock_retirements(&kept_root)?;
-        recovery_draft::recover_interrupted(&kept_root, &retirements)?;
-    }
+    // Held through the restore below, so a retirement in another process cannot
+    // change the kept drafts while they are read back.
+    let retirements = recovery_draft::lock_retirements(&kept_root)?;
+    recovery_draft::recover_interrupted(&kept_root, &retirements)?;
     let live = initialize_snapshot_recovery()?;
     let mut draft = None;
     let mut notice = None;
@@ -471,9 +471,14 @@ pub(super) fn checkpoint_document(
 /// an intentional close must not, or a discarded draft comes back every time.
 pub(super) fn discard_document_recovery() -> Result<(), String> {
     DEFERRED.with(DeferredWrite::settled);
-    LOOM_SNAPSHOT_RECOVERY.with(|slot| match slot.borrow_mut().take() {
-        Some(recovery) => recovery.clear().map_err(|error| error.to_string()),
-        None => Ok(()),
+    let Some(recovery) = LOOM_SNAPSHOT_RECOVERY.with(|slot| slot.borrow_mut().take()) else {
+        return Ok(());
+    };
+    recovery.clear().map_err(|error| {
+        // The discarded draft may still be stored. Writes stay off, so a later edit
+        // cannot reopen the slot and keep that draft as if it were another window's.
+        LIVE_SLOT_WITHHELD.with(|withheld| withheld.set(true));
+        error.to_string()
     })
 }
 
@@ -602,13 +607,18 @@ fn record_live(label: &str, payload: Vec<u8>) -> Result<(), String> {
 }
 
 fn live_slot_ready() -> Result<(), String> {
-    ensure_live_slot_with(|| initialize_snapshot_recovery().map(|_| ()))
+    let root = recovery_draft::quarantine_root()?;
+    ensure_live_slot_with(&root, initialize_snapshot_recovery, reset_live_slot)
 }
 
-/// Run `open` when a started session has no live slot. A failed open is retried
-/// by the next call.
+/// Reopen the live slot when a started session has none. A draft that the reopened
+/// slot already holds was not written by this session, possibly by another window,
+/// so it is kept under `root` before `clear` empties the slot. A draft that cannot
+/// be kept withholds recovery for the session. A failed open is retried by the next call.
 pub(super) fn ensure_live_slot_with(
-    open: impl FnOnce() -> Result<(), String>,
+    root: &Path,
+    open: impl FnOnce() -> Result<Option<Vec<u8>>, String>,
+    clear: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
     let started = RECOVERY_STARTED.with(std::cell::Cell::get);
     let open_now = LOOM_SNAPSHOT_RECOVERY.with(|slot| slot.borrow().is_some());
@@ -622,7 +632,18 @@ pub(super) fn ensure_live_slot_with(
     if !started || open_now {
         return Ok(());
     }
-    open()
+    let Some(payload) = open()? else {
+        return Ok(());
+    };
+    if let Err(error) = recovery_draft::keep(root, &payload) {
+        LIVE_SLOT_WITHHELD.with(|withheld| withheld.set(true));
+        let _ = LOOM_SNAPSHOT_RECOVERY.with(|slot| slot.borrow_mut().take());
+        return Err(format!(
+            "recovery is off for this session: a stored draft could not be preserved ({error}). \
+             Restart Writer to resume recovery"
+        ));
+    }
+    clear()
 }
 
 /// How long after an unrecorded keystroke before recovery serialization is
@@ -768,15 +789,24 @@ mod tests {
     fn a_failed_reopen_is_retried_by_the_next_write() {
         RECOVERY_STARTED.with(|started| started.set(true));
         let mut attempts = 0;
-        let first = ensure_live_slot_with(|| {
-            attempts += 1;
-            Err("the live slot cannot be opened".into())
-        });
+        let root = scratch("retry-reopen").join("quarantine");
+        let first = ensure_live_slot_with(
+            &root,
+            || {
+                attempts += 1;
+                Err("the live slot cannot be opened".into())
+            },
+            || Ok(()),
+        );
         assert!(first.is_err(), "the failure is reported");
-        let second = ensure_live_slot_with(|| {
-            attempts += 1;
-            Ok(())
-        });
+        let second = ensure_live_slot_with(
+            &root,
+            || {
+                attempts += 1;
+                Ok(None)
+            },
+            || Ok(()),
+        );
         assert!(second.is_ok(), "the next write reopens the slot");
         assert_eq!(attempts, 2, "the slot was reopened again, not skipped");
         RECOVERY_STARTED.with(|started| started.set(false));
@@ -807,6 +837,64 @@ mod tests {
             !DEFERRED.with(|deferred| deferred.is_stale()),
             "a committed change supersedes the pending write"
         );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_reopened_slot_holding_another_draft_keeps_it_before_clearing() {
+        let dir = scratch("reopen-keeps");
+        let root = dir.join("quarantine");
+        let foreign = recovery_draft::encode(
+            Some(Path::new("other.docx")),
+            b"unsaved work of another window",
+        );
+        let cleared = std::cell::Cell::new(false);
+        RECOVERY_STARTED.with(|started| started.set(true));
+        let outcome = ensure_live_slot_with(
+            &root,
+            || Ok(Some(foreign.clone())),
+            || {
+                cleared.set(true);
+                Ok(())
+            },
+        );
+        RECOVERY_STARTED.with(|started| started.set(false));
+        assert!(outcome.is_ok(), "{outcome:?}");
+        assert!(cleared.get(), "the slot is cleared once its draft is kept");
+        assert_eq!(
+            recovery_draft::kept_entries(&root).len(),
+            1,
+            "the draft is kept, not lost"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_reopened_slot_whose_draft_cannot_be_kept_stays_withheld() {
+        let dir = scratch("reopen-blocked");
+        // A file where the kept-draft directory should be makes keeping fail.
+        let root = dir.join("quarantine");
+        std::fs::write(&root, b"not a directory").expect("blocking file");
+        let foreign = recovery_draft::encode(Some(Path::new("other.docx")), b"unsaved work");
+        let cleared = std::cell::Cell::new(false);
+        RECOVERY_STARTED.with(|started| started.set(true));
+        let outcome = ensure_live_slot_with(
+            &root,
+            || Ok(Some(foreign.clone())),
+            || {
+                cleared.set(true);
+                Ok(())
+            },
+        );
+        let withheld = LIVE_SLOT_WITHHELD.with(std::cell::Cell::get);
+        LIVE_SLOT_WITHHELD.with(|flag| flag.set(false));
+        RECOVERY_STARTED.with(|started| started.set(false));
+        assert!(outcome.is_err(), "a draft that cannot be kept is reported");
+        assert!(
+            !cleared.get(),
+            "the slot is never cleared over an unkept draft"
+        );
+        assert!(withheld, "writes stay off for the session");
         let _ = std::fs::remove_dir_all(dir);
     }
 

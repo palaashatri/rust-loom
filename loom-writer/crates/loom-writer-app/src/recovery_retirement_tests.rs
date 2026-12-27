@@ -170,3 +170,22 @@ fn an_interrupted_backup_of_the_newest_edits_is_offered_again() {
     );
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn a_retirement_lock_wait_is_bounded() {
+    let dir = scratch("bounded-lock");
+    let root = dir.join("org.loom.writer-quarantine");
+    let held = lock_retirements(&root).expect("hold the lock");
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let waiting = root.clone();
+    std::thread::spawn(move || {
+        let outcome = lock_retirements_within(&waiting, std::time::Duration::from_millis(200));
+        let _ = sender.send(outcome.map(|_| ()));
+    });
+    let outcome = receiver
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("a held lock must be refused after a bounded wait, not waited for forever");
+    assert!(outcome.is_err(), "the held lock is refused");
+    drop(held);
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -241,6 +241,17 @@ pub(crate) struct RetirementLock {
 
 /// Waits for the retirement lock of `root`, then holds it.
 pub(crate) fn lock_retirements(root: &Path) -> Result<RetirementLock, String> {
+    lock_retirements_within(root, RETIREMENT_LOCK_WAIT)
+}
+
+/// How long a retirement waits for another process's lock before it is refused.
+const RETIREMENT_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Holds the retirement lock of `root`, waiting at most `wait` for another process.
+pub(crate) fn lock_retirements_within(
+    root: &Path,
+    wait: std::time::Duration,
+) -> Result<RetirementLock, String> {
     let path = retirement_lock_path(root);
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
@@ -253,9 +264,25 @@ pub(crate) fn lock_retirements(root: &Path) -> Result<RetirementLock, String> {
         .write(true)
         .open(&path)
         .map_err(|error| format!("could not open {}: {error}", path.display()))?;
-    file.lock()
-        .map_err(|error| format!("could not lock {}: {error}", path.display()))?;
-    Ok(RetirementLock { _file: file })
+    let deadline = std::time::Instant::now() + wait;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(RetirementLock { _file: file }),
+            Err(std::fs::TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            Err(std::fs::TryLockError::WouldBlock) => {
+                return Err(format!(
+                    "another Writer window is changing protection or recovery for these drafts; \
+                     try again in a moment ({})",
+                    path.display()
+                ))
+            }
+            Err(std::fs::TryLockError::Error(error)) => {
+                return Err(format!("could not lock {}: {error}", path.display()))
+            }
+        }
+    }
 }
 
 /// The directory that retirements move kept drafts into while a protection change

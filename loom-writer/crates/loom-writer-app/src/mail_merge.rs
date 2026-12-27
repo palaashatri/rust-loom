@@ -21,7 +21,51 @@ pub(crate) const COMMAND_ID: &str = "file.mail_merge";
 /// those are reported by name.
 struct Merged {
     written: Vec<PathBuf>,
-    leftovers: Vec<String>,
+    notes: Leftovers,
+}
+
+/// Staging entries that a merge could not account for. Staging holds plaintext
+/// copies of merged documents, so each is named, and each kind says what is known.
+#[derive(Default)]
+struct Leftovers {
+    /// Entries this merge created and could not remove. The merge has ended.
+    unremoved: Vec<String>,
+    /// Earlier staging folders found but not opened. A merge elsewhere may still use one.
+    unverified: Vec<String>,
+    /// Failures to list or inspect the output folder for earlier staging folders.
+    scan_errors: Vec<String>,
+}
+
+impl Leftovers {
+    fn is_empty(&self) -> bool {
+        self.unremoved.is_empty() && self.unverified.is_empty() && self.scan_errors.is_empty()
+    }
+
+    /// One sentence per kind of leftover, for the status line and for errors.
+    fn describe(&self) -> String {
+        let mut parts = Vec::new();
+        if !self.unremoved.is_empty() {
+            parts.push(format!(
+                "Could not remove staging files from this merge, which has ended; delete them: {}",
+                self.unremoved.join(", ")
+            ));
+        }
+        if !self.unverified.is_empty() {
+            parts.push(format!(
+                "Earlier staging folders were found but not opened, so their state is unknown. \
+                 Before deleting any, confirm that no merge is using it: {}",
+                self.unverified.join(", ")
+            ));
+        }
+        if !self.scan_errors.is_empty() {
+            parts.push(format!(
+                "Could not check the output folder for earlier staging folders, which may hold \
+                 plaintext copies: {}",
+                self.scan_errors.join(", ")
+            ));
+        }
+        parts.join(". ")
+    }
 }
 
 /// Writes `name-1.docx`, `name-2.docx`, … next to `base`. Existing files are
@@ -45,31 +89,29 @@ fn merge_to_files(doc: &WriterDocument, csv: &Path, base: &Path) -> Result<Merge
         .unwrap_or(Path::new("."));
     // Staging folders from earlier merges are named and never removed: a name is
     // not proof that a folder belongs to this program, or to a merge that has ended.
-    let mut leftovers = find_leftover_staging(parent);
+    let mut notes = Leftovers::default();
+    find_leftover_staging(parent, &mut notes);
     if let Some(taken) = targets.iter().find(|path| path.exists()) {
-        return Err(with_leftovers(
+        return Err(with_notes(
             format!("{} already exists", taken.display()),
-            &leftovers,
+            &notes,
         ));
     }
-    let mut staging = Staging::create(parent).map_err(|error| with_leftovers(error, &leftovers))?;
+    let mut staging = Staging::create(parent).map_err(|error| with_notes(error, &notes))?;
     let outcome = stage_and_commit(&mut staging, &merged, &targets);
-    leftovers.extend(staging.finish());
+    notes.unremoved.extend(staging.finish());
     match outcome {
-        Ok(written) => Ok(Merged { written, leftovers }),
-        Err(error) => Err(with_leftovers(error, &leftovers)),
+        Ok(written) => Ok(Merged { written, notes }),
+        Err(error) => Err(with_notes(error, &notes)),
     }
 }
 
-/// Adds the entries that could not be removed to an error message.
-fn with_leftovers(error: String, leftovers: &[String]) -> String {
-    if leftovers.is_empty() {
+/// Adds what the merge could not account for to an error message.
+fn with_notes(error: String, notes: &Leftovers) -> String {
+    if notes.is_empty() {
         error
     } else {
-        format!(
-            "{error}; could not remove staging files that hold merged copies: {}",
-            leftovers.join(", ")
-        )
+        format!("{error}. {}", notes.describe())
     }
 }
 
@@ -99,6 +141,9 @@ const STAGING_PREFIX: &str = ".loom-merge-";
 struct Staging {
     dir: PathBuf,
     files: Vec<PathBuf>,
+    /// The mode of an ordinary new file, or `None` where modes do not apply. It is
+    /// applied to each staged file through the handle that created it.
+    mode: Option<u32>,
 }
 
 impl Staging {
@@ -110,10 +155,18 @@ impl Staging {
             let dir = parent.join(format!("{STAGING_PREFIX}{process}-{sequence}"));
             match create_private_dir(&dir) {
                 Ok(()) => {
+                    let mode = match ordinary_mode(&dir) {
+                        Ok(mode) => mode,
+                        Err(error) => {
+                            let _ = std::fs::remove_dir(&dir);
+                            return Err(error);
+                        }
+                    };
                     return Ok(Self {
                         dir,
                         files: Vec::new(),
-                    })
+                        mode,
+                    });
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
                 Err(error) => return Err(format!("create {}: {error}", dir.display())),
@@ -133,6 +186,11 @@ impl Staging {
         file.write_all(bytes)
             .and_then(|()| file.sync_all())
             .map_err(|error| format!("write {}: {error}", path.display()))?;
+        // Through this handle, which created the file, so no later open by name
+        // can reach a different object.
+        if let Some(mode) = self.mode {
+            set_mode(&file, mode).map_err(|error| format!("write {}: {error}", path.display()))?;
+        }
         Ok(path)
     }
 
@@ -156,22 +214,47 @@ impl Staging {
     }
 }
 
-/// Names the staging folders that earlier merges left in `parent`. Nothing in them
-/// is read or removed here: a folder may belong to a merge that is still running.
-fn find_leftover_staging(parent: &Path) -> Vec<String> {
-    let Ok(listing) = std::fs::read_dir(parent) else {
-        return Vec::new();
+/// Records the earlier staging folders in `parent`. Nothing in them is opened or
+/// removed: a folder may belong to a merge that is still running. A failure to list
+/// or inspect the folder is recorded as well, so an unchecked folder never reads as clear.
+fn find_leftover_staging(parent: &Path, notes: &mut Leftovers) {
+    let listing = match std::fs::read_dir(parent) {
+        Ok(listing) => listing,
+        Err(error) => {
+            notes
+                .scan_errors
+                .push(format!("{} ({error})", parent.display()));
+            return;
+        }
     };
-    listing
-        .flatten()
-        .filter_map(|entry| {
-            let name = entry.file_name();
-            let path = entry.path();
-            let is_folder = std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir());
-            let staging_name = name.to_str().is_some_and(is_staging_folder_name);
-            (staging_name && is_folder).then(|| path.display().to_string())
-        })
-        .collect()
+    for entry in listing {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                notes
+                    .scan_errors
+                    .push(format!("{} ({error})", parent.display()));
+                continue;
+            }
+        };
+        let path = entry.path();
+        let staging_name = entry
+            .file_name()
+            .to_str()
+            .is_some_and(is_staging_folder_name);
+        if !staging_name {
+            continue;
+        }
+        match std::fs::symlink_metadata(&path) {
+            Ok(metadata) if metadata.is_dir() => {
+                notes.unverified.push(path.display().to_string());
+            }
+            Ok(_) => {}
+            Err(error) => notes
+                .scan_errors
+                .push(format!("{} ({error})", path.display())),
+        }
+    }
 }
 
 /// Whether `name` is the name of a staging folder this program creates.
@@ -187,8 +270,16 @@ fn is_digits(text: &str) -> bool {
 
 #[cfg(unix)]
 fn create_private_dir(dir: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::DirBuilderExt;
-    std::fs::DirBuilder::new().mode(0o700).create(dir)
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    std::fs::DirBuilder::new().mode(0o700).create(dir)?;
+    // The umask can remove owner access from a new folder. Owner access is restored
+    // through a handle to the folder just created, or staging could not write to it.
+    let restored = File::open(dir)
+        .and_then(|folder| folder.set_permissions(std::fs::Permissions::from_mode(0o700)));
+    if restored.is_err() {
+        let _ = std::fs::remove_dir(dir);
+    }
+    restored
 }
 
 #[cfg(not(unix))]
@@ -234,16 +325,14 @@ fn hard_link_at(staged: &Path, target: &Path) -> std::io::Result<()> {
 /// links are unsupported (FAT and exFAT, for example) the target is created
 /// exclusively and filled from the staged file instead.
 ///
-/// The mode of the output is set on the staged file, through its own handle, before
-/// the link is made. The published name is that same inode, so it takes the mode
-/// without any change made by pathname.
+/// The staged file already has the ordinary mode: it was set through the handle that
+/// created the file, so the output takes that mode without a second open by name.
 fn publish(
     staged: &Path,
     target: &Path,
     created: &mut Vec<PathBuf>,
     link: impl Fn(&Path, &Path) -> std::io::Result<()>,
 ) -> Result<(), String> {
-    set_ordinary_mode(staged)?;
     match link(staged, target) {
         Ok(()) => {
             created.push(target.to_path_buf());
@@ -256,32 +345,41 @@ fn publish(
     }
 }
 
-/// Gives the staged file the mode of an ordinary new file. The mode is read from a
-/// file created with default options in the staging folder, so the umask applies
-/// exactly as it does to every other new file.
+/// The mode of an ordinary new file in `folder`, which the umask decides. It is read
+/// from a probe that this call creates exclusively, and the probe is removed only
+/// when this call created it: an entry already there is never removed.
 #[cfg(unix)]
-fn set_ordinary_mode(staged: &Path) -> Result<(), String> {
+fn ordinary_mode(folder: &Path) -> Result<Option<u32>, String> {
     use std::os::unix::fs::PermissionsExt;
-    let folder = staged.parent().unwrap_or(Path::new("."));
     let probe = folder.join("mode-probe");
-    let probed = std::fs::OpenOptions::new()
+    let file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&probe)
-        .and_then(|file| file.metadata())
+        .map_err(|error| format!("write {}: {error}", probe.display()))?;
+    let mode = file
+        .metadata()
         .map(|metadata| metadata.permissions().mode() & 0o777);
+    drop(file);
     let removed = std::fs::remove_file(&probe);
-    let mode = probed.map_err(|error| format!("write {}: {error}", probe.display()))?;
+    let mode = mode.map_err(|error| format!("write {}: {error}", probe.display()))?;
     removed.map_err(|error| format!("write {}: {error}", probe.display()))?;
-    let handle =
-        File::open(staged).map_err(|error| format!("read {}: {error}", staged.display()))?;
-    handle
-        .set_permissions(std::fs::Permissions::from_mode(mode))
-        .map_err(|error| format!("write {}: {error}", staged.display()))
+    Ok(Some(mode))
 }
 
 #[cfg(not(unix))]
-fn set_ordinary_mode(_staged: &Path) -> Result<(), String> {
+fn ordinary_mode(_folder: &Path) -> Result<Option<u32>, String> {
+    Ok(None)
+}
+
+#[cfg(unix)]
+fn set_mode(file: &File, mode: u32) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    file.set_permissions(std::fs::Permissions::from_mode(mode))
+}
+
+#[cfg(not(unix))]
+fn set_mode(_file: &File, _mode: u32) -> std::io::Result<()> {
     Ok(())
 }
 
@@ -349,12 +447,12 @@ fn run(state: &GuiState) -> Result<String, String> {
         merged.written.len(),
         folder.display()
     );
-    if merged.leftovers.is_empty() {
+    if merged.notes.is_empty() {
         Ok(crate::protection::unprotected(status))
     } else {
         Ok(crate::protection::unprotected(format!(
-            "{status}. Could not remove staging files that hold merged copies; delete them: {}",
-            merged.leftovers.join(", ")
+            "{status}. {}",
+            merged.notes.describe()
         )))
     }
 }
@@ -408,7 +506,7 @@ mod tests {
             merged.written,
             [dir.join("letter-1.docx"), dir.join("letter-2.docx")]
         );
-        assert!(merged.leftovers.is_empty(), "{:?}", merged.leftovers);
+        assert!(merged.notes.is_empty(), "{}", merged.notes.describe());
         let names: Vec<String> = std::fs::read_dir(&dir)
             .expect("list")
             .map(|entry| {
@@ -589,7 +687,12 @@ mod tests {
         let merged =
             merge_to_files(&letter("Hi {{name}}"), &csv, &dir.join("letter.docx")).expect("merge");
         assert_eq!(merged.written.len(), 1);
-        assert_eq!(merged.leftovers, [stale.display().to_string()]);
+        assert_eq!(merged.notes.unverified, [stale.display().to_string()]);
+        assert!(merged.notes.unremoved.is_empty());
+        assert!(
+            !merged.notes.describe().contains("delete them"),
+            "an unverified folder is never presented as safe to delete"
+        );
         assert!(
             stale.join("0.tmp").exists(),
             "an entry this merge did not create is never removed"
@@ -647,6 +750,34 @@ mod tests {
         );
         assert_eq!(std::fs::read(&target).expect("read output"), b"merged");
         assert!(staging.finish().is_empty());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_mode_probe_never_removes_an_entry_it_did_not_create() {
+        let dir = scratch("loom-merge-probe");
+        let planted = dir.join("mode-probe");
+        std::fs::write(&planted, b"not ours").expect("planted entry");
+        assert!(ordinary_mode(&dir).is_err(), "the probe name is taken");
+        assert_eq!(std::fs::read(&planted).expect("still there"), b"not ours");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_scan_that_cannot_list_the_output_folder_is_reported() {
+        let dir = scratch("loom-merge-scan");
+        let not_a_folder = dir.join("plain-file");
+        std::fs::write(&not_a_folder, b"x").expect("file");
+        let mut notes = Leftovers::default();
+        find_leftover_staging(&not_a_folder, &mut notes);
+        assert_eq!(notes.scan_errors.len(), 1, "{}", notes.describe());
+        assert!(notes.unverified.is_empty());
+        assert!(
+            notes.describe().contains("Could not check"),
+            "{}",
+            notes.describe()
+        );
         std::fs::remove_dir_all(dir).ok();
     }
 
