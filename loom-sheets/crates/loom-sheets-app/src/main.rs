@@ -1096,6 +1096,9 @@ pub(crate) struct GuiState {
     pub(crate) applied_worker_result_revision: Cell<u64>,
     pub(crate) close_state: Cell<close_operations::CloseState>,
     pub(crate) deferred_close_recovery_error: RefCell<Option<(u64, String)>>,
+    /// The revision whose lossy encrypted export the user saw warnings for. A
+    /// second Save of that same revision is the explicit choice to close.
+    pub(crate) lossy_export_acknowledged: Cell<Option<u64>>,
     pub(crate) worker_saved_baseline_generation: Cell<Option<u64>>,
     pub(crate) worker_saved_baseline_revision: Cell<Option<u64>>,
     pub(crate) pending_cell_commit: Cell<Option<(u64, CellRef)>>,
@@ -1158,6 +1161,7 @@ impl GuiState {
             applied_worker_result_revision: Cell::new(0),
             close_state: Cell::new(close_operations::CloseState::Idle),
             deferred_close_recovery_error: RefCell::new(None),
+            lossy_export_acknowledged: Cell::new(None),
             worker_saved_baseline_generation: Cell::new(None),
             worker_saved_baseline_revision: Cell::new(None),
             pending_cell_commit: Cell::new(None),

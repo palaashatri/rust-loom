@@ -18,8 +18,8 @@ pub(crate) struct CompletionDrain {
     pub(crate) outcomes: Vec<FileOperationStatus>,
     pub(crate) save_outcomes: Vec<FileOperationStatus>,
     pub(crate) successful_save_revisions: Vec<u64>,
-    /// Target revisions of accepted encrypted-or-plain XLSX exports that succeeded.
-    pub(crate) successful_xlsx_export_revisions: Vec<u64>,
+    /// Target revisions and export warnings of accepted XLSX exports that succeeded.
+    pub(crate) successful_xlsx_exports: Vec<(u64, Vec<String>)>,
 }
 
 enum WorkerFileCompletion {
@@ -104,7 +104,7 @@ pub(super) fn drain_completions(
     let mut outcomes = Vec::new();
     let mut save_outcomes = Vec::new();
     let mut successful_save_revisions = Vec::new();
-    let mut successful_xlsx_export_revisions = Vec::new();
+    let mut successful_xlsx_exports = Vec::new();
     for completion in ready {
         let current_generation = state.open_operations.borrow().document_generation();
         let outcome = match completion {
@@ -130,7 +130,10 @@ pub(super) fn drain_completions(
                     && completion.operation.format == crate::export_operations::ExportFormat::Xlsx
                     && completion.result.is_ok()
                 {
-                    successful_xlsx_export_revisions.push(completion.operation.target_revision);
+                    successful_xlsx_exports.push((
+                        completion.operation.target_revision,
+                        xlsx_warnings(&completion.result),
+                    ));
                 }
                 Some(crate::export_operations::handle_completion(
                     completion,
@@ -150,7 +153,7 @@ pub(super) fn drain_completions(
         outcomes,
         save_outcomes,
         successful_save_revisions,
-        successful_xlsx_export_revisions,
+        successful_xlsx_exports,
     }
 }
 
@@ -190,5 +193,17 @@ mod tests {
                 "Export failed at one.csv: disk full · Saved one.loomtable · Save failed: permission denied · Exported second.csv"
             )
         );
+    }
+}
+
+/// The warnings an XLSX export reported: losses the file does not show.
+fn xlsx_warnings(
+    result: &Result<crate::export_operations::ExportOutputSummary, String>,
+) -> Vec<String> {
+    match result {
+        Ok(crate::export_operations::ExportOutputSummary::Xlsx { warnings, .. }) => {
+            warnings.clone()
+        }
+        _ => Vec::new(),
     }
 }

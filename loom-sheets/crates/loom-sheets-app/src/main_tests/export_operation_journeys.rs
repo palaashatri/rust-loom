@@ -122,6 +122,7 @@ fn queue_export_completion(
                 format: crate::export_operations::ExportFormat::Csv,
                 path,
                 source_name: "Current workbook".into(),
+                require_encryption: false,
             },
             result,
             worker_duration: Duration::ZERO,
@@ -498,6 +499,7 @@ fn stale_export_completions_report_outcomes_without_changing_document_state() {
                 format: crate::export_operations::ExportFormat::Csv,
                 path: success_path.clone(),
                 source_name: "Prior workbook".into(),
+                require_encryption: false,
             },
             result: Ok(crate::export_operations::ExportOutputSummary::Csv {
                 sheet_name: "Old data".into(),
@@ -530,6 +532,7 @@ fn stale_export_completions_report_outcomes_without_changing_document_state() {
                 format: crate::export_operations::ExportFormat::Xlsx,
                 path: failure_path.clone(),
                 source_name: "Prior workbook".into(),
+                require_encryption: false,
             },
             result: Err("XLSX generation failed: invalid workbook".into()),
             worker_duration: Duration::from_millis(2),

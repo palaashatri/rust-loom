@@ -140,25 +140,12 @@ pub(crate) fn sync_with(app: &SheetsApp, state: &GuiState, password_status_writt
         app.set_recovery_paused(paused.is_some());
         crate::sync_window_title(app, state);
         if let (Some(reason), None) = (&paused, state.recovery_retry_revision.get()) {
-            // An edit that was already on screen when recovery failed is kept,
-            // never rolled back, but recovery has not confirmed it.
             let protected = crate::password_prompt::is_protected_now();
-            let kept = if state.is_dirty() {
-                if protected {
-                    " Your latest changes are still on screen, but recovery has not confirmed \
-                     them; Retry Recovery or an encrypted XLSX export keeps them."
-                } else {
-                    " Your latest changes are still on screen, but recovery has not confirmed \
-                     them; Retry Recovery, Save, or Save As keeps them."
-                }
-            } else {
-                ""
-            };
-            app.set_status_left(SharedString::from(format!(
-                "Recovery paused: {reason}.{kept} New edits are blocked until recovery works \
-                 again. Choose Retry Recovery in the command palette, or {}.",
-                keep_work_hint(protected)
-            )));
+            if let Some(status) =
+                new_pause_status(reason, state.is_dirty(), protected, password_status_written)
+            {
+                app.set_status_left(SharedString::from(status));
+            }
         }
     }
     let Some(revision) = state.recovery_retry_revision.get() else {
@@ -174,6 +161,38 @@ pub(crate) fn sync_with(app: &SheetsApp, state: &GuiState, password_status_writt
     {
         app.set_status_left(SharedString::from(status));
     }
+}
+
+/// The status for a recovery pause that began in this tick. A password status
+/// written in the same tick is the outcome the user must see, so it is kept.
+/// An edit already on screen when recovery failed is kept too, but recovery
+/// has not confirmed it, and a protected workbook's retry clears the pause
+/// without keeping that edit in recovery.
+pub(crate) fn new_pause_status(
+    reason: &str,
+    has_unconfirmed_edits: bool,
+    protected: bool,
+    password_status_written: bool,
+) -> Option<String> {
+    if password_status_written {
+        return None;
+    }
+    let kept = match (has_unconfirmed_edits, protected) {
+        (false, _) => "",
+        (true, true) => {
+            " Your latest changes are still on screen, but recovery has not confirmed them. \
+             Retry Recovery clears this pause; an encrypted XLSX export keeps the work."
+        }
+        (true, false) => {
+            " Your latest changes are still on screen, but recovery has not confirmed them; \
+             Retry Recovery, Save, or Save As keeps them."
+        }
+    };
+    Some(format!(
+        "Recovery paused: {reason}.{kept} New edits are blocked until recovery works again. \
+         Choose Retry Recovery in the command palette, or {}.",
+        keep_work_hint(protected)
+    ))
 }
 
 pub(crate) fn wire(app: &SheetsApp, state: &Rc<GuiState>) {
@@ -261,5 +280,33 @@ mod tests {
         assert_eq!(retry_outcome_status(None, false, true), None);
         assert_eq!(retry_outcome_status(Some("disk full"), true, true), None);
         assert!(retry_outcome_status(None, false, false).is_some());
+    }
+}
+
+#[cfg(test)]
+mod pause_status_tests {
+    use super::new_pause_status;
+
+    #[test]
+    fn a_protected_pause_says_retry_clears_it_and_the_export_keeps_the_work() {
+        let status = new_pause_status("disk full", true, true, false).expect("a status");
+        assert!(
+            status.contains("Retry Recovery clears this pause"),
+            "{status}"
+        );
+        assert!(
+            status.contains("an encrypted XLSX export keeps the work"),
+            "{status}"
+        );
+        assert!(
+            !status.contains("Retry Recovery or an encrypted XLSX export keeps them"),
+            "{status}"
+        );
+    }
+
+    #[test]
+    fn a_password_status_written_in_the_same_tick_is_not_replaced_by_a_new_pause() {
+        assert_eq!(new_pause_status("disk full", true, false, true), None);
+        assert!(new_pause_status("disk full", false, false, false).is_some());
     }
 }

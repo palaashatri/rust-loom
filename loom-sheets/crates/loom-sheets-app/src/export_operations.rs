@@ -33,6 +33,9 @@ pub(crate) struct ExportOperation {
     pub(crate) format: ExportFormat,
     pub(crate) path: PathBuf,
     pub(crate) source_name: String,
+    /// The export must be sealed with the workbook's password. The worker
+    /// rejects it rather than write the contents unencrypted.
+    pub(crate) require_encryption: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -113,6 +116,7 @@ impl ExportOperations {
             format,
             path,
             source_name,
+            require_encryption: false,
         }
     }
 
@@ -210,13 +214,14 @@ fn queue_export_checked(
     let document_generation = state.open_operations.borrow().document_generation();
     let target_revision = state.last_queued_worker_revision.get();
     let source_name = super::workbook_display_name(state);
-    let operation = state.export_operations.borrow_mut().begin(
+    let mut operation = state.export_operations.borrow_mut().begin(
         document_generation,
         target_revision,
         format,
         path,
         source_name,
     );
+    operation.require_encryption = for_close;
     let result = state
         .workbook_worker
         .borrow()

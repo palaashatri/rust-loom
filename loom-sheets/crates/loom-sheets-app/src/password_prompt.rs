@@ -243,6 +243,18 @@ fn report_removal(app: &SheetsApp, message: String) {
 /// The status when a Set Password is refused and its recovery checkpoint could
 /// not be queued: the recovery copy may already be partly gone, so the user is
 /// told to keep the work another way.
+/// The status a refused Set leaves: the recovery failure, else a removal
+/// outcome that waited for this change, else the refusal itself.
+pub(crate) fn refused_set_message(
+    snapshot_error: Option<&str>,
+    deferred: Option<String>,
+    error: &str,
+) -> String {
+    refused_set_status(snapshot_error)
+        .or(deferred)
+        .unwrap_or_else(|| format!("Password not set: {error}."))
+}
+
 pub(crate) fn refused_set_status(snapshot_error: Option<&str>) -> Option<String> {
     snapshot_error.map(|error| {
         format!(
@@ -295,18 +307,15 @@ fn failed(app: &SheetsApp, state: &GuiState, error: String, action: ProtectionAc
     match action {
         ProtectionAction::Set => {
             app.global::<PasswordState>()
-                .set_error(SharedString::from(error));
+                .set_error(SharedString::from(error.as_str()));
             // The worker may have cleared the recovery draft before refusing
             // the change. A fresh unprotected checkpoint keeps the work recoverable.
             let snapshot_error = crate::record_workbook_snapshot(state).err();
-            if let Some(status) = refused_set_status(snapshot_error.as_deref()) {
-                app.set_status_left(status.into());
-            } else if let Some(outcome) =
-                STATE.with_borrow_mut(|state_| state_.deferred_status.take())
-            {
-                // A removal outcome that waited for this change is shown now.
-                app.set_status_left(outcome.into());
-            }
+            // A removal outcome that waited for this change is shown in its place.
+            let deferred = STATE.with_borrow_mut(|state_| state_.deferred_status.take());
+            app.set_status_left(
+                refused_set_message(snapshot_error.as_deref(), deferred, &error).into(),
+            );
         }
         ProtectionAction::Remove => {
             report_removal(app, format!("Password not removed: {error}"));

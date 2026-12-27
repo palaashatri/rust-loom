@@ -77,6 +77,7 @@ fn export_operation(
         format,
         path,
         source_name: "Test workbook".into(),
+        require_encryption: false,
     }
 }
 

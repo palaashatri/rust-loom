@@ -210,6 +210,7 @@ fn xlsx_export_of_a_protected_workbook_is_sealed_and_plain_formats_are_refused()
                 format,
                 path,
                 source_name: "Budget".into(),
+                require_encryption: false,
             })
             .expect("queue export");
     }
@@ -252,6 +253,7 @@ fn plain_xlsx_export_never_replaces_a_protected_file() {
             format: crate::export_operations::ExportFormat::Xlsx,
             path: target.clone(),
             source_name: "Plain".into(),
+            require_encryption: false,
         })
         .expect("queue export");
     let completion = exports
@@ -295,6 +297,7 @@ fn queue_plain_export(worker: &WorkbookWorker, operation_id: u64, path: PathBuf)
             format: crate::export_operations::ExportFormat::Xlsx,
             path,
             source_name: "Plain".into(),
+            require_encryption: false,
         })
         .expect("queue export");
 }
@@ -367,6 +370,7 @@ fn a_queued_export_keeps_the_protection_of_the_revision_it_exports() {
             format: crate::export_operations::ExportFormat::Xlsx,
             path: xlsx.clone(),
             source_name: "Budget".into(),
+            require_encryption: false,
         })
         .expect("queue export");
     worker.set_protection(None);
@@ -737,4 +741,38 @@ fn a_protection_change_is_queued_without_waiting_for_the_worker() {
     };
     assert!(answer.is_ok(), "{answer:?}");
     assert!(worker.recovery_pause().is_none());
+}
+
+#[test]
+fn an_export_that_requires_encryption_is_refused_rather_than_written_plain() {
+    let scratch = Scratch::new();
+    let (worker, _saves, exports) = start(&scratch);
+    worker
+        .initialize_workbook(1, 0, vec![Sheet::new("Plain")])
+        .expect("initialize");
+    worker.wait_for_result(1).expect("initial result");
+
+    let path = scratch.0.join("must-be-sealed.xlsx");
+    worker
+        .queue_export(crate::export_operations::ExportOperation {
+            operation_id: 1,
+            document_generation: 1,
+            target_revision: 1,
+            format: crate::export_operations::ExportFormat::Xlsx,
+            path: path.clone(),
+            source_name: "Plain".into(),
+            require_encryption: true,
+        })
+        .expect("queue export");
+    let completion = exports
+        .recv_timeout(Duration::from_secs(5))
+        .expect("export result");
+    assert!(
+        completion.result.is_err(),
+        "an export that requires encryption was accepted for an unprotected workbook"
+    );
+    assert!(
+        !path.exists(),
+        "a refused encrypted export must not write plaintext"
+    );
 }

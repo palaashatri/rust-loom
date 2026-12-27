@@ -80,3 +80,14 @@ fn a_refused_set_reports_when_its_recovery_checkpoint_could_not_be_queued() {
     );
     assert!(refused_set_status(None).is_none());
 }
+
+#[test]
+fn a_refused_set_always_leaves_a_status_even_when_its_checkpoint_succeeded() {
+    let status = refused_set_message(None, None, "the worker refused the change");
+    assert!(status.contains("Password not set"), "{status}");
+    assert!(status.contains("the worker refused the change"), "{status}");
+    assert_eq!(
+        refused_set_message(None, Some("Password removed.".into()), "refused"),
+        "Password removed."
+    );
+}

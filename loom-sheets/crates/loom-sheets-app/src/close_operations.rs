@@ -360,14 +360,54 @@ pub(crate) fn save_for_close(app: &SheetsApp, state: &GuiState) -> Result<bool, 
 /// A protected workbook cannot be saved natively, so Save for a close writes its
 /// encrypted XLSX export. Cancelling the picker keeps the dialog open.
 fn export_protected_for_close(app: &SheetsApp, state: &GuiState) -> Result<bool, String> {
+    // Admission is open for the formula-bar commit below, as for native Save.
+    // Every path that keeps the window open returns to the Save choice.
+    set_state(app, state, CloseState::Idle);
+    // The open formula-bar entry is part of the work being saved. Commit it
+    // through the same path as native Save, and keep the window open unless
+    // the entry is accepted, so the export holds what the user typed.
+    let draft = app.get_formula_edit_buffer();
+    if draft != app.get_selection_formula() {
+        let queued_before = state.last_queued_worker_revision.get();
+        app.invoke_commit_selected_cell(draft.clone());
+        if state.last_queued_worker_revision.get() == queued_before {
+            // Refused (for example, an invalid entry): the draft is not in the workbook.
+            app.set_status_left(
+                "The cell entry was not accepted, so the workbook stays open. Fix it, then choose Save again."
+                    .into(),
+            );
+            show_dirty_decision_again(app, state);
+            return Ok(false);
+        }
+        // Accepted: the bar shows the committed entry, so a second Save does not commit it again.
+        app.set_selection_formula(draft);
+    }
+    if state.unaccepted_worker_revision_message().is_some() {
+        app.set_status_left(
+            "The cell entry is still being applied. Choose Save again to export the workbook."
+                .into(),
+        );
+        show_dirty_decision_again(app, state);
+        return Ok(false);
+    }
     let picked = state
         .dialogs
         .save_file(&crate::export_xlsx_request(state))
         .map_err(|error| error.to_string())?;
     let Some(path) = picked else {
         app.set_status_left("Export cancelled; the workbook remains open.".into());
+        show_dirty_decision_again(app, state);
         return Ok(false);
     };
+    // A password change still queued would export under the old protection
+    // state. Keep the window open until it has settled.
+    if crate::password_prompt::protection_pending() {
+        app.set_status_left(
+            "Finish the password change first, then export the protected workbook.".into(),
+        );
+        show_dirty_decision_again(app, state);
+        return Ok(false);
+    }
     set_state(app, state, CloseState::ExportingForClose);
     app.set_save_changes_open(false);
     app.set_save_changes_close_mode(false);
@@ -396,6 +436,7 @@ pub(crate) fn cancel_close(app: &SheetsApp, state: &GuiState) {
     }
     app.set_save_changes_open(false);
     app.set_save_changes_close_mode(false);
+    state.lossy_export_acknowledged.set(None);
     set_state(app, state, CloseState::Idle);
     app.set_status_left("Close cancelled; the workbook remains open.".into());
 }
@@ -464,15 +505,30 @@ pub(crate) fn process_tick(
         // export of an older revision does not close the workbook.
         let current = state.last_queued_worker_revision.get();
         let exported = completions
-            .successful_xlsx_export_revisions
+            .successful_xlsx_exports
             .iter()
-            .any(|revision| *revision >= current);
-        if !exported {
+            .find(|(revision, _)| *revision >= current);
+        let Some((_, warnings)) = exported else {
             fail_close(app, state, close_state);
             app.set_status_left(
                 "The encrypted export did not complete for the current workbook, so the workbook remains open."
                     .into(),
             );
+            return;
+        };
+        // An export that left something out is not the only durable copy
+        // until the user accepts that: show the warnings, and close only on a
+        // second Save of the same revision.
+        if !warnings.is_empty() && state.lossy_export_acknowledged.get() != Some(current) {
+            state.lossy_export_acknowledged.set(Some(current));
+            app.set_status_left(
+                format!(
+                    "The encrypted copy was written with warnings: {}. Choose Save again to close with this copy, or Cancel to keep working.",
+                    warnings.join("; ")
+                )
+                .into(),
+            );
+            show_dirty_decision_again(app, state);
             return;
         }
         if let Err(error) = clear_recovery_for_intentional_close(state) {

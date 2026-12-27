@@ -19,6 +19,14 @@ pub(super) fn export_at_revision(
             operation.target_revision
         ));
     }
+    if operation.require_encryption && password.is_none() {
+        // The close flow asked for an encrypted copy. A plaintext fallback would
+        // make a lossy or unencrypted file look like the protected save.
+        return Err(
+            "the encrypted export was refused: the workbook is not password-protected, so nothing was written"
+                .to_string(),
+        );
+    }
     if let Some(password) = password {
         // The sealed write replaces the destination without reading it, so it
         // works on a file the user can write but not read.

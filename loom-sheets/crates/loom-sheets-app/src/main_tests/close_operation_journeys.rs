@@ -120,6 +120,7 @@ fn enqueue_successful_export_completion(state: &GuiState, operation_id: u64, pat
         format: crate::export_operations::ExportFormat::Csv,
         path,
         source_name: "Current workbook".into(),
+        require_encryption: false,
     };
     state.export_operations.borrow_mut().accept(operation_id);
     state
@@ -1343,5 +1344,139 @@ fn a_failed_encrypted_export_for_close_keeps_the_workbook_open() {
     assert!(
         app.get_save_changes_open(),
         "the Save choice is offered again"
+    );
+}
+
+/// Opens a protected workbook whose close is waiting on a Save choice.
+fn protected_close_fixture(output: PathBuf) -> (SheetsApp, std::rc::Rc<GuiState>, PathBuf) {
+    use crate::password_prompt;
+    let recovery = ScratchDirectory::new();
+    let recovery_dir = recovery.0.join("recovery");
+    std::fs::create_dir_all(&recovery_dir).expect("create recovery directory");
+    let (app, state) = close_test_app([Some(output.clone())]);
+    attach_worker(&app, &state, &recovery_dir, true);
+    let menu_service = std::sync::Arc::new(NativeMenuBar::new());
+    register_cell_edit_action(&app, &state, &menu_service);
+    close_operations::wire_save_changes_callbacks(&app, &state, &menu_service);
+    close_operations::wire_window_close_handler(&app, &state);
+    password_prompt::wire(&app, &state);
+    let dialog = app.global::<crate::PasswordState>();
+    dialog.invoke_begin_set();
+    dialog.invoke_submit("pass one".into(), "pass one".into());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while password_prompt::protection_pending() {
+        password_prompt::settle_protection(&app, &state);
+        assert!(Instant::now() < deadline, "the password never applied");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(password_prompt::is_protected_now());
+    (app, state, recovery.0.clone())
+}
+
+#[test]
+fn a_protected_close_save_exports_the_formula_bar_entry_not_the_old_cell() {
+    let scratch = ScratchDirectory::new();
+    let output = scratch.0.join("formula-entry.xlsx");
+    let (app, state, _) = protected_close_fixture(output.clone());
+    app.set_selected_cell("A1".into());
+    app.invoke_commit_selected_cell("1".into());
+    app.set_selection_formula("1".into());
+    app.set_formula_edit_buffer("2".into());
+    app.window().show().expect("show root window");
+    app.window()
+        .dispatch_event(slint::platform::WindowEvent::CloseRequested);
+    pump_worker_until(&app, &state, || {
+        state.close_state.get() == close_operations::CloseState::DirtyDecision
+    });
+    app.invoke_save_changes_save();
+    // The first Save commits the open entry; the export waits until the worker accepts it.
+    pump_worker_until(&app, &state, || {
+        state.applied_worker_result_revision.get() >= state.last_queued_worker_revision.get()
+            && !crate::open_operations::has_formula_draft(&app)
+    });
+    app.invoke_save_changes_save();
+    pump_worker_until(&app, &state, || !app.window().is_visible());
+
+    let bytes = std::fs::read(&output).expect("the encrypted export must exist");
+    let imported = loom_sheets_core::xlsx::import_protected_xlsx(&bytes, "pass one")
+        .expect("the export opens with its password");
+    assert_eq!(
+        imported.sheets[0].raw(CellRef::parse("A1").expect("cell")),
+        Some("2"),
+        "the export must hold the formula-bar entry, not the old cell value"
+    );
+}
+
+#[test]
+fn a_protected_close_export_waits_for_a_pending_password_change() {
+    let scratch = ScratchDirectory::new();
+    let output = scratch.0.join("pending-change.xlsx");
+    let (app, state, _) = protected_close_fixture(output.clone());
+    let dialog = app.global::<crate::PasswordState>();
+    dialog.invoke_begin_set();
+    dialog.invoke_submit("pass two".into(), "pass two".into());
+    assert!(crate::password_prompt::protection_pending());
+
+    state
+        .close_state
+        .set(close_operations::CloseState::DirtyDecision);
+    let result = close_operations::save_for_close(&app, &state);
+    assert_eq!(result, Ok(false));
+    assert!(
+        !output.exists(),
+        "no export may start during a password change"
+    );
+    assert_eq!(
+        state.close_state.get(),
+        close_operations::CloseState::DirtyDecision,
+        "the workbook stays open with the Save choice"
+    );
+    assert!(
+        app.get_status_left().contains("Finish the password change"),
+        "{}",
+        app.get_status_left()
+    );
+}
+
+#[test]
+fn a_lossy_protected_close_export_keeps_the_workbook_open_until_the_same_save_is_repeated() {
+    use crate::file_operation_completions::CompletionDrain;
+    let (app, state) = close_test_app([None]);
+    let lossy = CompletionDrain {
+        #[cfg(test)]
+        count: 0,
+        outcomes: Vec::new(),
+        save_outcomes: Vec::new(),
+        successful_save_revisions: Vec::new(),
+        successful_xlsx_exports: vec![(
+            1,
+            vec!["2 floating tables exported as OOXML tables; freeform canvas geometry is not preserved.".into()],
+        )],
+    };
+    state.last_queued_worker_revision.set(1);
+    state.applied_worker_result_revision.set(1);
+    state
+        .close_state
+        .set(close_operations::CloseState::ExportingForClose);
+    close_operations::process_tick(&app, &state, &lossy, None);
+    assert_eq!(
+        state.close_state.get(),
+        close_operations::CloseState::DirtyDecision,
+        "a lossy export must not close the workbook on its own"
+    );
+    assert!(
+        app.get_status_left().contains("freeform canvas geometry"),
+        "{}",
+        app.get_status_left()
+    );
+
+    state
+        .close_state
+        .set(close_operations::CloseState::ExportingForClose);
+    close_operations::process_tick(&app, &state, &lossy, None);
+    assert_eq!(
+        state.close_state.get(),
+        close_operations::CloseState::Idle,
+        "a second Save of the same revision is the explicit choice to close"
     );
 }
