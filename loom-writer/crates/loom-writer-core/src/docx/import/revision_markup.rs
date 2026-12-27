@@ -295,15 +295,14 @@ fn collect_revision_runs_at_depth<'a, 'input>(
                 return Ok(());
             }
             // Word writes a deletion inside an insertion when a second
-            // reviewer removes text the first one inserted. The text is
-            // deleted now, so the inner deletion is the state that imports
-            // and the outer insertion mark is dropped. Any other nesting
-            // still fails.
-            let deletes_inserted_text = kind == RevisionKind::Deletion
-                && context
-                    .as_ref()
-                    .is_some_and(|outer| outer.kind == RevisionKind::Insertion);
-            if context.is_some() && !deletes_inserted_text {
+            // reviewer removes text the first one inserted. That text is in
+            // neither the original nor the current document, so it is left
+            // out: importing it as a deletion would let Reject All add text
+            // the original never had. Any other nesting still fails.
+            if let Some(outer) = &context {
+                if outer.kind == RevisionKind::Insertion && kind == RevisionKind::Deletion {
+                    return Ok(());
+                }
                 return Err("nested DOCX insertion/deletion revisions are unsupported".into());
             }
             let markup = revision_markup(node, kind)?;
@@ -319,7 +318,11 @@ fn collect_revision_runs_at_depth<'a, 'input>(
             }
             // An empty wrapper tracks nothing and is skipped; one holding
             // content we cannot read still fails rather than losing it.
-            if runs.len() == count && node.children().any(|child| child.is_element()) {
+            let unread = node.children().any(|child| {
+                child.is_element()
+                    && !(kind == RevisionKind::Insertion && child.has_tag_name((W_NS, "del")))
+            });
+            if runs.len() == count && unread {
                 return Err("DOCX tracked change has no supported text runs".into());
             }
             return Ok(());

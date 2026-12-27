@@ -197,6 +197,8 @@ fn empty_and_nested_revision_wrappers_import() {
     );
     let doc = import_docx(&nested).expect("insertion containing a deletion imports");
     assert!(doc.editor_text().contains("tail"));
+    // In neither the original nor the current text, so not imported.
+    assert!(!doc.editor_text().contains("gone"));
 }
 
 #[test]
