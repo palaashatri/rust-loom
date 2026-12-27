@@ -2124,9 +2124,10 @@ fn wire_application(app: &VideoApp, state: Arc<AppState>) {
     {
         let state = state.clone();
         let app_ref = app.as_weak();
-        app.on_open_download_page(|| {
-            if let Err(error) = loom_desktop::open_url("https://ffmpeg.org/download.html") {
-                eprintln!("Could not open the download page: {error}");
+        let download_app = app.as_weak();
+        app.on_open_download_page(move || {
+            if let Some(app) = download_app.upgrade() {
+                media_setup::open_download_page_with(&app, loom_desktop::open_url_reporting);
             }
         });
         app.on_choose_backend(move || {
