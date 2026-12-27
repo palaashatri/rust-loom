@@ -126,3 +126,103 @@ fn layer_budget_failure_falls_back_to_the_merged_image() {
     let bytes = build_psd(2000, 2000, &layers, None, None);
     assert!(decode_psd(&bytes).unwrap_err().contains("memory"));
 }
+
+/// A 1x1 8-bit RGB PSD whose single layer-info block is `info_body`
+/// (layer count and records, plus any trailing bytes the records may read).
+fn psd_with_layer_info(info_body: &[u8]) -> Vec<u8> {
+    let mut section = Vec::new();
+    section.extend_from_slice(&(info_body.len() as u32).to_be_bytes());
+    section.extend_from_slice(info_body);
+    section.extend_from_slice(&0u32.to_be_bytes()); // global layer mask: none
+    let mut bytes = b"8BPS".to_vec();
+    bytes.extend_from_slice(&1u16.to_be_bytes());
+    bytes.extend_from_slice(&[0; 6]);
+    bytes.extend_from_slice(&3u16.to_be_bytes()); // header channels
+    bytes.extend_from_slice(&1u32.to_be_bytes()); // height
+    bytes.extend_from_slice(&1u32.to_be_bytes()); // width
+    bytes.extend_from_slice(&8u16.to_be_bytes()); // depth
+    bytes.extend_from_slice(&3u16.to_be_bytes()); // RGB
+    bytes.extend_from_slice(&[0; 8]); // colour mode data and resources
+    bytes.extend_from_slice(&(section.len() as u32).to_be_bytes());
+    bytes.extend_from_slice(&section);
+    bytes.extend_from_slice(&[0, 0, 0, 0, 0]); // merged: raw, 1x1 RGB
+    bytes
+}
+
+/// One layer record (no channels) with the given extra-data length field.
+fn bare_layer_record(extra_len: u32) -> Vec<u8> {
+    let mut rec = Vec::new();
+    for v in [0i32, 0, 1, 1] {
+        rec.extend_from_slice(&v.to_be_bytes()); // top, left, bottom, right
+    }
+    rec.extend_from_slice(&0u16.to_be_bytes()); // channel count
+    rec.extend_from_slice(b"8BIMnorm");
+    rec.extend_from_slice(&[255, 0, 0, 0]); // opacity, clipping, flags, filler
+    rec.extend_from_slice(&extra_len.to_be_bytes());
+    rec
+}
+
+#[test]
+fn layer_extra_data_too_short_for_mask_length_is_an_error_not_a_panic() {
+    // Extra-data length 0, but the record still carries a mask-length field
+    // and a 20-byte mask block after it.
+    let mut info = vec![0, 1];
+    info.extend(bare_layer_record(0));
+    info.extend_from_slice(&20u32.to_be_bytes());
+    info.extend_from_slice(&[0; 20]);
+    let err = decode_psd(&psd_with_layer_info(&info)).unwrap_err();
+    assert!(err.contains("layer"), "{err}");
+}
+
+#[test]
+fn layer_name_overrunning_its_extra_data_is_an_error_not_a_panic() {
+    // Extra data: empty mask block, empty blending ranges, then a Pascal name
+    // of 200 bytes that only exists as padding after the record.
+    let mut info = vec![0, 1];
+    info.extend(bare_layer_record(9));
+    info.extend_from_slice(&[0; 4]); // mask length
+    info.extend_from_slice(&[0; 4]); // blending ranges length
+    info.push(200); // Pascal name length, data lies beyond the extra data
+    info.extend_from_slice(&[0; 300]);
+    let err = decode_psd(&psd_with_layer_info(&info)).unwrap_err();
+    assert!(err.contains("layer"), "{err}");
+}
+
+#[test]
+fn layer_mask_header_cut_short_by_extra_data_is_ignored_with_a_warning() {
+    // Mask length claims 36 bytes, but the extra data ends after 8 of them.
+    let mut info = vec![0, 1];
+    info.extend(bare_layer_record(12));
+    info.extend_from_slice(&36u32.to_be_bytes());
+    info.extend_from_slice(&[0; 8]);
+    info.extend_from_slice(&[0; 64]); // bytes after the extra data, not ours
+    let decoded = decode_psd(&psd_with_layer_info(&info)).unwrap();
+    assert_eq!(decoded.layers.len(), 1);
+    assert!(decoded.layers[0].mask.is_none());
+    assert!(decoded.warnings.iter().any(|w| w.contains("too short")));
+}
+
+#[test]
+fn latin1_and_unicode_layer_names_survive_export_and_reimport() {
+    let mut doc = PhotoDocument::new("names", "Names", 2, 2);
+    doc.layers[0].name = "Caf\u{e9} \u{fc}ber".into();
+    let mut sign = Layer::new_pixel("sign", "Sign \u{2713} \u{6f22}\u{5b57}");
+    sign.opacity = 1.0;
+    doc.add_layer(sign);
+    let mut canvas = PhotoCanvas::new(doc).unwrap();
+    let ids: Vec<String> = canvas
+        .document
+        .layers
+        .iter()
+        .map(|l| l.id.clone())
+        .collect();
+    for id in &ids {
+        canvas
+            .set_layer_image(id, RgbaImage::solid(2, 2, [9, 8, 7, 255]).unwrap())
+            .unwrap();
+    }
+    let exported = export_psd_reported(&canvas).expect("export");
+    let decoded = decode_psd(&exported.bytes).expect("decode");
+    assert_eq!(decoded.layers[0].name, "Caf\u{e9} \u{fc}ber");
+    assert_eq!(decoded.layers[1].name, "Sign \u{2713} \u{6f22}\u{5b57}");
+}

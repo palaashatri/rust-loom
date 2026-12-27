@@ -161,7 +161,7 @@ pub fn export_psd_reported(canvas: &PhotoCanvas) -> Result<PsdExport, String> {
         }
         for (cid, block) in &blocks {
             push_i16(&mut records, *cid);
-            push_u32(&mut records, block.len() as u32);
+            push_u32(&mut records, psd_len(block.len())?);
         }
         records.extend_from_slice(b"8BIM");
         records.extend_from_slice(&layer.blend_key);
@@ -203,12 +203,12 @@ pub fn export_psd_reported(canvas: &PhotoCanvas) -> Result<PsdExport, String> {
         if needs_luni {
             let units: Vec<u16> = layer.name.encode_utf16().collect();
             let mut data: Vec<u8> = Vec::new();
-            push_u32(&mut data, units.len() as u32);
+            push_u32(&mut data, psd_len(units.len())?);
             for u in &units {
                 push_u16(&mut data, *u);
             }
             extra.extend_from_slice(b"8BIMluni");
-            push_u32(&mut extra, data.len() as u32);
+            push_u32(&mut extra, psd_len(data.len())?);
             extra.extend_from_slice(&data);
             if data.len() % 2 == 1 {
                 extra.push(0);
@@ -217,7 +217,7 @@ pub fn export_psd_reported(canvas: &PhotoCanvas) -> Result<PsdExport, String> {
         if extra.len() % 2 == 1 {
             extra.push(0);
         }
-        push_u32(&mut records, extra.len() as u32);
+        push_u32(&mut records, psd_len(extra.len())?);
         records.extend_from_slice(&extra);
         for (_, block) in &blocks {
             channel_data.extend_from_slice(block);
