@@ -425,8 +425,9 @@ fn reap() {
 }
 
 /// Whether so many stopped decoders are still running that another must wait.
-fn decoders_stopping_at_limit() -> bool {
-    LINGERING.with(|lingering| lingering.borrow().workers.len() >= MAX_LINGERING_DECODERS)
+fn decoder_room() -> usize {
+    LINGERING
+        .with(|lingering| MAX_LINGERING_DECODERS.saturating_sub(lingering.borrow().workers.len()))
 }
 
 /// Decodes on its own thread, so a slow source never stalls the show. The
@@ -569,9 +570,7 @@ fn start_slide(show: &mut Show, document: &PresentationDocument) -> Result<(), S
         slide: slide.id.clone(),
         ..Default::default()
     };
-    // The take starts with the slide, not with its media, so every slide reached
-    // while recording has a take and its speech is kept.
-    let mut outcome = start_take(show);
+    let mut outcome = Ok(());
     let mut held = Held {
         since: Instant::now(),
         generation: crate::deck_generation::current(),
@@ -610,6 +609,18 @@ fn start_slide(show: &mut Show, document: &PresentationDocument) -> Result<(), S
             }
         }
     }
+    // A recording starts only when every video of the slide can get a decoder now.
+    // Otherwise the take would hold speech over media that did not play, so the
+    // slide is reported as not recorded and plays as it would without a recording.
+    if show.microphone.is_some() {
+        if held.videos.len() <= decoder_room() {
+            outcome = start_take(show);
+        } else {
+            show.failure.get_or_insert_with(|| {
+                "a video on a slide had no decoder, so that slide was not recorded".to_string()
+            });
+        }
+    }
     show.playing.held = Some(held);
     let released = start_held(show);
     outcome.and(released)
@@ -632,11 +643,10 @@ fn start_held(show: &mut Show) -> Result<(), String> {
         return Ok(());
     };
     let usable = crate::deck_generation::is_current(held.generation);
-    let blocked = usable && !held.videos.is_empty() && decoders_stopping_at_limit();
-    // A recording does not wait: its take starts with the slide, so a held video
-    // would make the speech and the clips run out of step. The video is left out.
-    let waiting = show.microphone.is_none() && held.since.elapsed() < HOLD_LIMIT;
-    if blocked && waiting {
+    let room = decoder_room();
+    // Videos that do not fit the free places wait for decoders to end, up to the hold limit.
+    let short = usable && held.videos.len() > room;
+    if short && held.since.elapsed() < HOLD_LIMIT {
         return Ok(());
     }
     let Some(held) = show.playing.held.take() else {
@@ -648,27 +658,35 @@ fn start_held(show: &mut Show) -> Result<(), String> {
     if !usable {
         return first_error.map_or(Ok(()), Err);
     }
-    if blocked {
-        first_error.get_or_insert_with(|| {
-            "earlier clips were still stopping, so a video did not start".to_string()
-        });
-    } else {
-        for video in held.videos {
-            match decode_with(
-                show.decoder.clone(),
-                video.element,
-                video.file.clone(),
-                video.size,
-            ) {
-                Ok(decoded) => {
-                    show.playing.videos.push(decoded);
-                    play_sound(show, &video.file, &mut first_error);
-                }
-                Err(error) => {
-                    first_error.get_or_insert(error);
-                }
+    // Each video admitted takes one of the free places, so the stopping decoders that
+    // the next slide leaves behind stay within the limit.
+    let mut places = room;
+    let mut refused = 0;
+    for video in held.videos {
+        if places == 0 {
+            refused += 1;
+            continue;
+        }
+        match decode_with(
+            show.decoder.clone(),
+            video.element,
+            video.file.clone(),
+            video.size,
+        ) {
+            Ok(decoded) => {
+                places -= 1;
+                show.playing.videos.push(decoded);
+                play_sound(show, &video.file, &mut first_error);
+            }
+            Err(error) => {
+                first_error.get_or_insert(error);
             }
         }
+    }
+    if refused > 0 {
+        first_error.get_or_insert_with(|| {
+            format!("earlier clips were still stopping, so {refused} video(s) did not start")
+        });
     }
     for file in held.sounds.iter().chain(held.narration.iter()) {
         play_sound(show, file, &mut first_error);
@@ -677,8 +695,8 @@ fn start_held(show: &mut Show) -> Result<(), String> {
 }
 
 /// Starts the take for the slide on screen, when recording. Called as the slide
-/// starts, so every slide reached has a take. A recorded slide does not hold its
-/// media back, so the take and the media start together.
+/// starts, and only when the slide's videos can all start, so the take and the
+/// media start together.
 fn start_take(show: &mut Show) -> Result<(), String> {
     let Some(input) = show.microphone.clone() else {
         return Ok(());
@@ -1020,7 +1038,7 @@ mod tests {
             LINGERING.with(|lingering| lingering.borrow_mut().workers.push(worker));
         }
         assert!(
-            decoders_stopping_at_limit(),
+            (decoder_room() == 0),
             "a full set of stopping decoders must refuse another clip"
         );
         // Ending them lets the reaper clear the list.
@@ -1030,14 +1048,11 @@ mod tests {
             }
         });
         let deadline = Instant::now() + Duration::from_secs(10);
-        while decoders_stopping_at_limit() && Instant::now() < deadline {
+        while (decoder_room() == 0) && Instant::now() < deadline {
             reap();
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert!(
-            !decoders_stopping_at_limit(),
-            "the reaper did not clear them"
-        );
+        assert!(!(decoder_room() == 0), "the reaper did not clear them");
     }
 
     #[cfg(unix)]
@@ -1158,7 +1173,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_recorded_slide_takes_its_recording_at_once_and_does_not_wait_for_a_video() {
+    fn a_recorded_slide_without_a_decoder_is_not_recorded_and_plays_nothing() {
         block_decoder_limit();
         let (mut show, session) = show_with_video("mic-hold.mp4", PathBuf::new());
         show.microphone = Some(
@@ -1166,19 +1181,64 @@ mod tests {
                 .map(String::from)
                 .to_vec(),
         );
-        let result = start_slide(&mut show, &session.document);
+        let _ = start_slide(&mut show, &session.document);
         release_decoder_limit();
-        // The take is attempted for the slide the presenter reached, so speech is kept.
-        assert_eq!(show.takes, 1, "no take was attempted for the slide");
-        // While recording, the media is not held back, so the take and the media start together.
-        assert!(
-            show.playing.held.is_none(),
-            "the media of a recorded slide waited while the recording ran"
+        // No take is attempted for a slide whose video has no decoder, so no speech is
+        // saved against media that did not play.
+        assert_eq!(
+            show.takes, 0,
+            "a take was attempted for a slide whose video had no decoder"
         );
-        // The recorder may fail first when no FFmpeg is installed; either way it is reported.
         assert!(
-            result.is_err(),
-            "no failure was reported for the refused video"
+            show.recorder.is_none(),
+            "a recorder was started for that slide"
+        );
+        assert!(
+            show.playing.videos.is_empty(),
+            "a video started while the decoder limit held"
+        );
+        assert!(
+            show.playing.sounds.is_empty(),
+            "a clip sound started while its video was refused"
+        );
+        assert!(
+            show.failure
+                .as_deref()
+                .is_some_and(|error| error.contains("not recorded")),
+            "the slide that was not recorded was not reported"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_decoder_limit_counts_the_videos_a_slide_admits() {
+        // No decoder is stopping, so the slide has every place; five videos can take
+        // only four of them, or the next slide would leave more than the limit stopping.
+        let (mut show, _session) = show_with_video("five.mp4", PathBuf::new());
+        let videos = (0..MAX_LINGERING_DECODERS + 1)
+            .map(|element| {
+                let file = show.dir.0.join(format!("five-{element}.mp4"));
+                std::fs::write(&file, b"not a real clip").unwrap();
+                HeldVideo {
+                    element,
+                    file,
+                    size: (2, 2),
+                }
+            })
+            .collect();
+        show.playing.held = Some(Held {
+            since: Instant::now() - HOLD_LIMIT - Duration::from_secs(1),
+            generation: crate::deck_generation::current(),
+            videos,
+            sounds: Vec::new(),
+            narration: None,
+            advance_at: None,
+        });
+        let _ = start_held(&mut show);
+        assert_eq!(
+            show.playing.videos.len(),
+            MAX_LINGERING_DECODERS,
+            "the slide admitted more videos than the decoder limit leaves room for"
         );
     }
 

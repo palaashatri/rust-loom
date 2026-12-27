@@ -85,31 +85,34 @@ thread_local! {
     static CLIP_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-thread_local! {
-    /// Clip copies this thread has read back and found equal to the clip, or has
-    /// written itself. A save then needs only the length check for them. The
-    /// content hash in the name means a copy can only ever be the one clip.
-    static VERIFIED_COPIES: std::cell::RefCell<std::collections::HashSet<PathBuf>> =
-        std::cell::RefCell::new(std::collections::HashSet::new());
+/// Clip copies this process has read back and found equal to the clip, or has
+/// written itself. A save then needs only the length check for them, on any
+/// thread, so the automatic checkpoints on worker threads reuse the same set. The
+/// content hash in the name means a copy can only ever be the one clip.
+static VERIFIED_COPIES: std::sync::Mutex<std::collections::BTreeSet<PathBuf>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+fn verified_copies() -> std::sync::MutexGuard<'static, std::collections::BTreeSet<PathBuf>> {
+    VERIFIED_COPIES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Whether the copy at `path` is the clip. A copy verified earlier on this thread
 /// is trusted while its length is unchanged, so a save does not reread every
 /// clip. A copy that is not the clip is never trusted again.
 fn clip_copy_is_current(path: &Path, bytes: &[u8]) -> bool {
-    let verified = VERIFIED_COPIES.with(|verified| verified.borrow().contains(path));
+    let verified = verified_copies().contains(path);
     if verified && std::fs::metadata(path).is_ok_and(|m| m.len() == bytes.len() as u64) {
         return true;
     }
     let current = read_clip_copy(path).is_ok_and(|kept| kept == bytes);
-    VERIFIED_COPIES.with(|verified| {
-        let mut verified = verified.borrow_mut();
-        if current {
-            verified.insert(path.to_path_buf());
-        } else {
-            verified.remove(path);
-        }
-    });
+    let mut verified = verified_copies();
+    if current {
+        verified.insert(path.to_path_buf());
+    } else {
+        verified.remove(path);
+    }
     current
 }
 
@@ -141,7 +144,7 @@ fn payload_in(
         std::fs::create_dir_all(media).map_err(|e| format!("recovery media folder: {e}"))?;
         loom_storage::atomic_write(&path, &asset.bytes)
             .map_err(|e| format!("could not keep a media clip for recovery: {e}"))?;
-        VERIFIED_COPIES.with(|verified| verified.borrow_mut().insert(path.clone()));
+        verified_copies().insert(path.clone());
     }
     let header = if session.document.used_media().is_empty() {
         HEADER
