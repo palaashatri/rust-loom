@@ -39,10 +39,18 @@ pub fn build_demo_fixture_zip() -> Vec<u8> {
 /// Write the demo zip to `target/fixtures/demo.loomplugin` and return its
 /// path. Used by the fixture-generation test and by integration tests.
 pub fn write_demo_fixture_zip() -> PathBuf {
-    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/fixtures/demo.loomplugin");
-    std::fs::create_dir_all(out.parent().unwrap()).unwrap();
-    std::fs::write(&out, build_demo_fixture_zip()).unwrap();
-    out
+    // Written once per process: tests run in parallel, and a second write
+    // would truncate the file under a reader.
+    static WRITTEN: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    WRITTEN
+        .get_or_init(|| {
+            let out =
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/fixtures/demo.loomplugin");
+            std::fs::create_dir_all(out.parent().unwrap()).unwrap();
+            std::fs::write(&out, build_demo_fixture_zip()).unwrap();
+            out
+        })
+        .clone()
 }
 
 #[cfg(test)]
