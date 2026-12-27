@@ -189,3 +189,40 @@ fn a_retirement_lock_wait_is_bounded() {
     drop(held);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn a_failed_discard_keeps_the_drafts_it_had_already_deleted() {
+    let dir = scratch("discard-rollback");
+    let root = dir.join("org.loom.writer-quarantine");
+    let source = dir.join("letter.docx");
+    let first = keep_draft_of(&root, &source, b"first draft");
+    let second = keep_draft_of(&root, &source, b"second draft");
+    let aside = super::set_aside_kept_of(&root, &source).expect("set aside");
+    // The first deletion succeeds, and the second fails.
+    super::REMOVALS_BEFORE_FAILURE.with(|removals| removals.set(Some(1)));
+    let error = aside.discard().expect_err("the second deletion fails");
+    super::REMOVALS_BEFORE_FAILURE.with(|removals| removals.set(None));
+    assert!(error.contains("injected"), "{error}");
+
+    let mut kept: Vec<Vec<u8>> = super::try_kept_entries(&root)
+        .expect("list the quarantine")
+        .iter()
+        .filter_map(|entry| super::read_kept(entry).ok().flatten())
+        .collect();
+    kept.sort();
+    let mut expected = vec![first, second];
+    expected.sort();
+    assert_eq!(
+        kept, expected,
+        "both drafts are kept after the failed discard"
+    );
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn only_the_busy_refusal_itself_is_a_busy_refusal() {
+    let busy = super::retirement_busy_message(Path::new("q.lock"));
+    assert!(super::is_retirement_busy(&busy));
+    let embedded = format!("could not inspect {busy}");
+    assert!(!super::is_retirement_busy(&embedded), "{embedded}");
+}

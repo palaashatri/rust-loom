@@ -253,8 +253,17 @@ pub(crate) fn retirement_busy_message(path: &Path) -> String {
 }
 
 /// Whether a startup or write error was the transient busy refusal above.
+/// Whether `error` is the busy refusal itself. The message is produced at the start of
+/// the text, so a path or other error that merely contains the sentence is not busy.
 pub(crate) fn is_retirement_busy(error: &str) -> bool {
-    error.contains(RETIREMENT_BUSY)
+    error.starts_with(RETIREMENT_BUSY)
+}
+
+// Test seam: after this many successful deletions, the next `remove_kept` fails.
+#[cfg(test)]
+thread_local! {
+    pub(crate) static REMOVALS_BEFORE_FAILURE: std::cell::Cell<Option<usize>> =
+        const { std::cell::Cell::new(None) };
 }
 
 const RETIREMENT_BUSY: &str =
@@ -380,11 +389,14 @@ impl SetAside {
     }
 
     /// Delete the set-aside drafts. Any that cannot be deleted go back to the
-    /// quarantine, and the backup is deleted only when nothing else failed.
+    /// quarantine, and the backup is deleted only when nothing else failed. A draft
+    /// deleted before a failure is kept again from the payload read before its deletion,
+    /// so a failed discard never loses a draft that it had already deleted.
     pub(crate) fn discard(mut self) -> Result<usize, String> {
         let names = std::mem::take(&mut self.moved);
         let count = names.len();
         let mut failures = Vec::new();
+        let mut cleared: Vec<Vec<u8>> = Vec::new();
         let mut remaining = SetAside {
             root: self.root.clone(),
             aside: self.aside.clone(),
@@ -392,9 +404,22 @@ impl SetAside {
             backup: None,
         };
         for name in names {
-            if let Err(error) = remove_kept(&self.aside.join(&name)) {
-                failures.push(error);
-                remaining.moved.push(name);
+            let entry = self.aside.join(&name);
+            // Read first: an entry that cannot be read is not deleted.
+            let payload = match read_kept(&entry) {
+                Ok(payload) => payload,
+                Err(error) => {
+                    failures.push(error);
+                    remaining.moved.push(name);
+                    continue;
+                }
+            };
+            match remove_kept(&entry) {
+                Ok(()) => cleared.extend(payload),
+                Err(error) => {
+                    failures.push(error);
+                    remaining.moved.push(name);
+                }
             }
         }
         if let Some(backup) = self.backup.take() {
@@ -411,9 +436,19 @@ impl SetAside {
             return Ok(count);
         }
         let message = failures.join("; ");
-        match remaining.restore() {
-            Ok(()) => Err(message),
-            Err(restore) => Err(format!("{message}; {restore}")),
+        let mut problems = Vec::new();
+        if let Err(restore) = remaining.restore() {
+            problems.push(restore);
+        }
+        for payload in &cleared {
+            if let Err(error) = keep(&self.root, payload) {
+                problems.push(error);
+            }
+        }
+        if problems.is_empty() {
+            Err(message)
+        } else {
+            Err(format!("{message}; {}", problems.join("; ")))
         }
     }
 }
@@ -516,6 +551,17 @@ fn free_name(root: &Path, name: &str) -> PathBuf {
 
 /// Remove one kept entry: its draft is live again, or the user discarded it.
 pub(crate) fn remove_kept(entry: &Path) -> Result<(), String> {
+    #[cfg(test)]
+    if REMOVALS_BEFORE_FAILURE.with(|removals| match removals.get() {
+        Some(0) => true,
+        Some(remaining) => {
+            removals.set(Some(remaining - 1));
+            false
+        }
+        None => false,
+    }) {
+        return Err(format!("could not remove {} (injected)", entry.display()));
+    }
     let store = SnapshotRecovery::open_at(entry).map_err(|error| error.to_string())?;
     store.clear().map_err(|error| error.to_string())?;
     let _ = std::fs::remove_dir_all(entry);

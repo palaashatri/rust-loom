@@ -26,6 +26,45 @@ pub(crate) fn get_recovery_notice() -> Option<String> {
     RECOVERY_NOTICE.with(|cell| cell.borrow().clone())
 }
 
+/// The notice for a startup that could not start crash recovery.
+pub(crate) const RECOVERY_UNAVAILABLE: &str =
+    "Recovery unavailable. Save regularly; crash recovery may be out of date.";
+
+/// A recovery write that succeeds has resumed recovery, so the unavailable notice no
+/// longer holds and is dropped. Other notices, such as a restored draft, are kept.
+/// Returns whether the notice was dropped.
+pub(crate) fn clear_recovery_unavailable() -> bool {
+    RECOVERY_NOTICE.with(|cell| {
+        let mut notice = cell.borrow_mut();
+        if notice.as_deref() == Some(RECOVERY_UNAVAILABLE) {
+            *notice = None;
+            true
+        } else {
+            false
+        }
+    })
+}
+
+#[cfg(test)]
+mod recovery_notice_tests {
+    use super::*;
+
+    #[test]
+    fn a_successful_recovery_write_clears_only_the_unavailable_notice() {
+        set_recovery_notice(Some(RECOVERY_UNAVAILABLE.to_string()));
+        assert!(clear_recovery_unavailable());
+        assert_eq!(get_recovery_notice(), None);
+
+        set_recovery_notice(Some("Restored your unsaved draft.".to_string()));
+        assert!(!clear_recovery_unavailable());
+        assert_eq!(
+            get_recovery_notice().as_deref(),
+            Some("Restored your unsaved draft.")
+        );
+        set_recovery_notice(None);
+    }
+}
+
 /// The left status text: the document's counts, with paragraphs named as
 /// writers name them (the model's block is an implementation term). Text that
 /// has words also says how long it takes to read, so the estimate stays on

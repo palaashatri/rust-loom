@@ -122,14 +122,14 @@ fn stage_and_commit(
     merged: &[WriterDocument],
     targets: &[PathBuf],
 ) -> Result<Vec<PathBuf>, String> {
-    let mut pairs = Vec::with_capacity(merged.len());
+    let mut pairs: Vec<(Staged, PathBuf)> = Vec::with_capacity(merged.len());
     for (index, (document, target)) in merged.iter().zip(targets).enumerate() {
         let export = export_docx(document).map_err(|error| error.to_string())?;
         let staged = staging.stage(index, &export.bytes)?;
         pairs.push((staged, target.clone()));
     }
     staging.verify()?;
-    commit_all(&pairs)
+    commit_all(&mut pairs)
 }
 
 /// Name prefix of a staging folder. Only this program creates folders with it.
@@ -148,9 +148,13 @@ struct Staging {
     /// folder is never written to or removed from.
     identity: FolderId,
     files: Vec<PathBuf>,
-    /// The mode of an ordinary new file, or `None` where modes do not apply. It is
-    /// applied to each staged file through the handle that created it.
-    mode: Option<u32>,
+}
+
+/// A staged document: its name, and the handle that created it. Publishing reads
+/// through the handle, not the name, so only the file this merge wrote is copied.
+struct Staged {
+    path: PathBuf,
+    file: File,
 }
 
 impl Staging {
@@ -162,20 +166,11 @@ impl Staging {
             let dir = parent.join(format!("{STAGING_PREFIX}{process}-{sequence}"));
             match create_private_dir(&dir) {
                 Ok((folder, identity)) => {
-                    let mode = match ordinary_mode(&dir) {
-                        Ok(mode) => mode,
-                        Err(error) => {
-                            drop(folder);
-                            let _ = std::fs::remove_dir(&dir);
-                            return Err(error);
-                        }
-                    };
                     return Ok(Self {
                         dir,
                         folder,
                         identity,
                         files: Vec::new(),
-                        mode,
                     });
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
@@ -185,24 +180,19 @@ impl Staging {
         Err("could not create a staging folder for the merge".into())
     }
 
-    /// Writes `bytes` to a new file named for its position, and returns its path.
-    /// The name is short and independent of the output name, so it always fits.
-    fn stage(&mut self, index: usize, bytes: &[u8]) -> Result<PathBuf, String> {
+    /// Writes `bytes` to a new file named for its position, and returns it with the
+    /// handle that created it. The name is short and independent of the output name.
+    fn stage(&mut self, index: usize, bytes: &[u8]) -> Result<Staged, String> {
         self.verify()?;
         let path = self.dir.join(format!("{index}.tmp"));
-        let mut file = create_private_file(&path)
+        let mut file = create_staged_file(&path)
             .map_err(|error| format!("write {}: {error}", path.display()))?;
         // Recorded as soon as the file exists, so a partial write is removed too.
         self.files.push(path.clone());
         file.write_all(bytes)
             .and_then(|()| file.sync_all())
             .map_err(|error| format!("write {}: {error}", path.display()))?;
-        // Through this handle, which created the file, so no later open by name
-        // can reach a different object.
-        if let Some(mode) = self.mode {
-            set_mode(&file, mode).map_err(|error| format!("write {}: {error}", path.display()))?;
-        }
-        Ok(path)
+        Ok(Staged { path, file })
     }
 
     /// Refuses to continue when the staging path no longer names the folder this merge
@@ -396,17 +386,31 @@ mod windows_folder_info {
     }
 }
 
-/// Creates the staging folder, owner-only where modes apply, and returns it open with
-/// its identity.
+/// Whether a folder with `mode` lets its owner read, write and enter it, which the
+/// merge needs to open and fill it.
+#[cfg(unix)]
+fn owner_has_full_access(mode: u32) -> bool {
+    mode & 0o700 == 0o700
+}
+
+/// Creates the staging folder with the owner-only mode, and returns it open with its
+/// identity. The folder is not chmod-ed afterwards: a chmod by path could follow a
+/// replacement, and a chmod by handle needs owner access that this check requires
+/// anyway. A umask that removes owner access is refused, and the folder removed, so
+/// nothing is written to a folder the owner cannot use. Creating a folder inside a
+/// setgid folder keeps the setgid bit, which a chmod would have cleared.
 #[cfg(unix)]
 fn create_private_dir(dir: &Path) -> std::io::Result<(File, FolderId)> {
-    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
     std::fs::DirBuilder::new().mode(0o700).create(dir)?;
-    // The umask can remove owner access from a new folder. Owner access is restored
-    // through a handle to this folder, never by a path that might name another.
-    let made = open_folder(dir).and_then(|(folder, id)| {
-        folder.set_permissions(std::fs::Permissions::from_mode(0o700))?;
-        Ok((folder, id))
+    let made = std::fs::symlink_metadata(dir).and_then(|named| {
+        if !owner_has_full_access(named.mode()) {
+            return Err(std::io::Error::other(format!(
+                "the umask leaves no owner access to {}; choose a different folder or umask",
+                dir.display()
+            )));
+        }
+        open_folder(dir)
     });
     if made.is_err() {
         let _ = std::fs::remove_dir(dir);
@@ -424,15 +428,18 @@ fn create_private_dir(dir: &Path) -> std::io::Result<(File, FolderId)> {
     made
 }
 
-/// Creates `path` only if nothing is there. Symbolic links are not followed: an
-/// existing entry of any kind makes the creation fail.
-fn create_private_file(path: &Path) -> std::io::Result<File> {
+/// Creates `path` only if nothing is there, and returns it open for writing and for
+/// reading back. Symbolic links are not followed: an existing entry of any kind makes
+/// the creation fail. The mode requested is the ordinary one, so the umask decides
+/// the mode the file gets, with no probe and no later change: the file lives in the
+/// owner-only staging folder until it is published.
+fn create_staged_file(path: &Path) -> std::io::Result<File> {
     let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
+    options.read(true).write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
+        options.mode(0o666);
     }
     options.open(path)
 }
@@ -441,9 +448,9 @@ fn create_private_file(path: &Path) -> std::io::Result<File> {
 /// when one fails. Outputs are never deleted: a name can be replaced by another
 /// participant at any time, so a later deletion could remove a file Writer did not
 /// create. The outputs written are returned, or named in the error.
-fn commit_all(pairs: &[(PathBuf, PathBuf)]) -> Result<Vec<PathBuf>, String> {
+fn commit_all(pairs: &mut [(Staged, PathBuf)]) -> Result<Vec<PathBuf>, String> {
     let mut created = Vec::with_capacity(pairs.len());
-    for (staged, target) in pairs {
+    for (staged, target) in pairs.iter_mut() {
         if let Err(error) = publish(staged, target, &mut created, hard_link_at) {
             return Err(kept_outputs(&created, &error));
         }
@@ -460,17 +467,24 @@ fn hard_link_at(staged: &Path, target: &Path) -> std::io::Result<()> {
 /// Publishes `staged` at `target`, which must not exist. A hard link fails when the
 /// name is taken, so a file created since the check is never replaced. Where hard
 /// links are unsupported (FAT and exFAT, for example) the target is created
-/// exclusively and filled from the staged file instead.
+/// exclusively and filled from the handle that created the staged file.
 ///
-/// The staged file already has the ordinary mode: it was set through the handle that
-/// created the file, so the output takes that mode without a second open by name.
+/// The staged file already has the ordinary mode, which the umask gave it when it was
+/// created, so the output takes that mode with no further change.
 fn publish(
-    staged: &Path,
+    staged: &mut Staged,
     target: &Path,
     created: &mut Vec<PathBuf>,
     link: impl Fn(&Path, &Path) -> std::io::Result<()>,
 ) -> Result<(), String> {
-    match link(staged, target) {
+    if !names_handle(staged) {
+        return Err(format!(
+            "{} was replaced after it was staged; {} was not written",
+            staged.path.display(),
+            target.display()
+        ));
+    }
+    match link(&staged.path, target) {
         Ok(()) => {
             created.push(target.to_path_buf());
             Ok(())
@@ -482,47 +496,34 @@ fn publish(
     }
 }
 
-/// The mode of an ordinary new file in `folder`, which the umask decides. It is read
-/// from a probe that this call creates exclusively, and the probe is removed only
-/// when this call created it: an entry already there is never removed.
+/// Whether the staged name still names the file this merge created. Checked before
+/// the name is linked: a file put at the name by another process is not published.
 #[cfg(unix)]
-fn ordinary_mode(folder: &Path) -> Result<Option<u32>, String> {
-    use std::os::unix::fs::PermissionsExt;
-    let probe = folder.join("mode-probe");
-    let file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&probe)
-        .map_err(|error| format!("write {}: {error}", probe.display()))?;
-    let mode = file
-        .metadata()
-        .map(|metadata| metadata.permissions().mode() & 0o777);
-    drop(file);
-    let removed = std::fs::remove_file(&probe);
-    let mode = mode.map_err(|error| format!("write {}: {error}", probe.display()))?;
-    removed.map_err(|error| format!("write {}: {error}", probe.display()))?;
-    Ok(Some(mode))
+fn names_handle(staged: &Staged) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (
+        std::fs::symlink_metadata(&staged.path),
+        staged.file.metadata(),
+    ) {
+        (Ok(named), Ok(opened)) => (named.dev(), named.ino()) == (opened.dev(), opened.ino()),
+        _ => false,
+    }
 }
 
+/// Windows does not expose the identity of a path without a further open, so the
+/// name check is not made there. The staged file sits inside a folder this merge
+/// holds open without delete sharing; see `Staging::create`.
 #[cfg(not(unix))]
-fn ordinary_mode(_folder: &Path) -> Result<Option<u32>, String> {
-    Ok(None)
+fn names_handle(_staged: &Staged) -> bool {
+    true
 }
 
-#[cfg(unix)]
-fn set_mode(file: &File, mode: u32) -> std::io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    file.set_permissions(std::fs::Permissions::from_mode(mode))
-}
-
-#[cfg(not(unix))]
-fn set_mode(_file: &File, _mode: u32) -> std::io::Result<()> {
-    Ok(())
-}
-
-/// Creates `target` exclusively and copies `staged` into it. The target is recorded
-/// before any byte is copied, so a partial copy is reported as an output left behind.
-fn copy_new(staged: &Path, target: &Path, created: &mut Vec<PathBuf>) -> Result<(), String> {
+/// Creates `target` exclusively and copies the staged file into it, reading through
+/// the handle that created the staged file rather than its name. The target is
+/// recorded before any byte is copied, so a partial copy is reported as an output left
+/// behind.
+fn copy_new(staged: &mut Staged, target: &Path, created: &mut Vec<PathBuf>) -> Result<(), String> {
+    use std::io::{Seek, SeekFrom};
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -532,9 +533,11 @@ fn copy_new(staged: &Path, target: &Path, created: &mut Vec<PathBuf>) -> Result<
             _ => format!("write {}: {error}", target.display()),
         })?;
     created.push(target.to_path_buf());
-    let mut source =
-        File::open(staged).map_err(|error| format!("read {}: {error}", staged.display()))?;
-    std::io::copy(&mut source, &mut file)
+    staged
+        .file
+        .seek(SeekFrom::Start(0))
+        .map_err(|error| format!("read {}: {error}", staged.path.display()))?;
+    std::io::copy(&mut staged.file, &mut file)
         .and_then(|_| file.sync_all())
         .map_err(|error| format!("write {}: {error}", target.display()))
 }
@@ -680,7 +683,7 @@ mod tests {
     fn a_staged_document_is_written_to_disk_under_a_short_name() {
         let dir = scratch("loom-merge-stage");
         let mut staging = Staging::create(&dir).expect("staging folder");
-        let staged = staging.stage(0, b"serialized").expect("stage");
+        let staged = staging.stage(0, b"serialized").expect("stage").path;
         assert_eq!(staged.file_name().and_then(|n| n.to_str()), Some("0.tmp"));
         assert_eq!(std::fs::read(&staged).expect("read"), b"serialized");
         assert!(staging.finish().is_empty());
@@ -723,10 +726,10 @@ mod tests {
         std::fs::write(&taken, b"someone else's work").expect("existing file");
 
         let mut staging = Staging::create(&dir).expect("staging folder");
-        let staged = staging.stage(0, b"merged").expect("stage");
+        let mut staged = staging.stage(0, b"merged").expect("stage");
         let mut created = Vec::new();
-        let error =
-            publish(&staged, &taken, &mut created, hard_link_at).expect_err("no-replace publish");
+        let error = publish(&mut staged, &taken, &mut created, hard_link_at)
+            .expect_err("no-replace publish");
         assert!(error.contains("already exists"), "{error}");
         assert_eq!(std::fs::read(&taken).expect("read"), b"someone else's work");
         assert!(staging.finish().is_empty(), "staging is cleaned up");
@@ -739,17 +742,17 @@ mod tests {
     fn publishing_without_hard_links_copies_exclusively() {
         let dir = scratch("loom-merge-copy");
         let mut staging = Staging::create(&dir).expect("staging folder");
-        let staged = staging.stage(0, b"merged bytes").expect("stage");
+        let mut staged = staging.stage(0, b"merged bytes").expect("stage");
         let target = dir.join("letter-1.docx");
         let no_links = |_: &Path, _: &Path| -> std::io::Result<()> {
             Err(std::io::ErrorKind::PermissionDenied.into())
         };
         let mut created = Vec::new();
-        publish(&staged, &target, &mut created, no_links).expect("copy fallback");
+        publish(&mut staged, &target, &mut created, no_links).expect("copy fallback");
         assert_eq!(std::fs::read(&target).expect("read"), b"merged bytes");
         assert_eq!(created.len(), 1, "the copy is recorded as written");
 
-        let again = publish(&staged, &target, &mut Vec::new(), no_links);
+        let again = publish(&mut staged, &target, &mut Vec::new(), no_links);
         assert!(again.is_err_and(|error| error.contains("already exists")));
         assert_eq!(std::fs::read(&target).expect("read"), b"merged bytes");
         assert!(staging.finish().is_empty());
@@ -766,7 +769,7 @@ mod tests {
         let second = dir.join("letter-2.docx");
         std::fs::write(&second, b"someone else's file").expect("taken name");
 
-        let error = commit_all(&[
+        let error = commit_all(&mut [
             (first_staged, first.clone()),
             (second_staged, second.clone()),
         ])
@@ -794,9 +797,9 @@ mod tests {
         let target = dir.join("letter-1.docx");
         std::os::unix::fs::symlink(&victim, &target).expect("planted symlink");
         let mut staging = Staging::create(&dir).expect("staging folder");
-        let staged = staging.stage(0, b"merged").expect("stage");
+        let mut staged = staging.stage(0, b"merged").expect("stage");
 
-        let error = publish(&staged, &target, &mut Vec::new(), hard_link_at)
+        let error = publish(&mut staged, &target, &mut Vec::new(), hard_link_at)
             .expect_err("the planted entry blocks the output");
         assert!(error.contains("already exists"), "{error}");
         use std::os::unix::fs::PermissionsExt;
@@ -862,7 +865,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let dir = scratch("loom-merge-mode");
         let mut staging = Staging::create(&dir).expect("staging folder");
-        let staged = staging.stage(0, b"merged").expect("stage");
+        let mut staged = staging.stage(0, b"merged").expect("stage");
         let reference = dir.join("reference.docx");
         std::fs::OpenOptions::new()
             .write(true)
@@ -871,7 +874,7 @@ mod tests {
             .expect("reference file");
         let target = dir.join("letter-1.docx");
         let mut created = Vec::new();
-        publish(&staged, &target, &mut created, hard_link_at).expect("publish");
+        publish(&mut staged, &target, &mut created, hard_link_at).expect("publish");
 
         let mode = |path: &Path| {
             std::fs::metadata(path)
@@ -890,13 +893,22 @@ mod tests {
         std::fs::remove_dir_all(dir).ok();
     }
 
-    #[cfg(unix)]
     #[test]
-    fn a_mode_probe_never_removes_an_entry_it_did_not_create() {
+    fn a_staged_file_never_replaces_an_entry_it_did_not_create() {
+        // The mode probe this test covered is gone: staged files are created with the
+        // ordinary mode directly, so this checks the creation that replaced it.
         let dir = scratch("loom-merge-probe");
-        let planted = dir.join("mode-probe");
+        let mut staging = Staging::create(&dir).expect("staging folder");
+        let planted = staging.dir.join("0.tmp");
         std::fs::write(&planted, b"not ours").expect("planted entry");
-        assert!(ordinary_mode(&dir).is_err(), "the probe name is taken");
+        assert!(staging.stage(0, b"merged").is_err(), "the name is taken");
+        assert_eq!(std::fs::read(&planted).expect("still there"), b"not ours");
+        let leftovers = staging.finish();
+        assert_eq!(
+            leftovers.len(),
+            1,
+            "the planted entry keeps the folder: {leftovers:?}"
+        );
         assert_eq!(std::fs::read(&planted).expect("still there"), b"not ours");
         std::fs::remove_dir_all(dir).ok();
     }
@@ -1002,7 +1014,7 @@ mod tests {
     fn a_staging_entry_that_cannot_be_removed_is_named() {
         let dir = scratch("loom-merge-cleanup");
         let mut staging = Staging::create(&dir).expect("staging folder");
-        let staged = staging.stage(0, b"plaintext").expect("stage");
+        let staged = staging.stage(0, b"plaintext").expect("stage").path;
         // Replace the staged file with a non-empty folder, which cannot be removed
         // as a file.
         std::fs::remove_file(&staged).expect("remove staged file");
@@ -1012,6 +1024,63 @@ mod tests {
         let leftovers = staging.finish();
         assert_eq!(leftovers.len(), 1, "{leftovers:?}");
         assert!(leftovers[0].contains("0.tmp"), "{leftovers:?}");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_staging_folder_inside_a_setgid_folder_keeps_the_setgid_bit() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let parent = scratch("loom-merge-setgid");
+        std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o2770))
+            .expect("setgid parent");
+        let staging = Staging::create(&parent).expect("staging folder");
+        let mode = std::fs::symlink_metadata(&staging.dir)
+            .expect("staging metadata")
+            .mode();
+        assert_ne!(mode & 0o2000, 0, "the setgid bit is kept: {mode:o}");
+        assert_eq!(
+            mode & 0o777 & 0o077,
+            0,
+            "no group or other access: {mode:o}"
+        );
+        assert!(staging.finish().is_empty());
+        std::fs::remove_dir_all(parent).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_umask_that_removes_owner_access_is_refused() {
+        assert!(owner_has_full_access(0o700));
+        assert!(owner_has_full_access(0o2700));
+        assert!(!owner_has_full_access(0o300), "write-only owner access");
+        assert!(!owner_has_full_access(0o500), "no owner write access");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_staged_name_replaced_before_publishing_publishes_nothing() {
+        let dir = scratch("loom-merge-swapped");
+        let mut staging = Staging::create(&dir).expect("staging folder");
+        let mut staged = staging.stage(0, b"merged").expect("stage");
+        // Another process puts a different file at the staged name.
+        let impostor = staging.dir.join("impostor.tmp");
+        std::fs::write(&impostor, b"someone else's bytes").expect("impostor");
+        std::fs::rename(&impostor, &staged.path).expect("swap the staged name");
+
+        let target = dir.join("letter-1.docx");
+        let error = publish(&mut staged, &target, &mut Vec::new(), hard_link_at)
+            .expect_err("a replaced staged name is not published");
+        assert!(
+            error.contains("was replaced after it was staged"),
+            "{error}"
+        );
+        assert!(!target.exists(), "nothing was written to the output");
+        drop(staged);
+        assert!(
+            staging.finish().is_empty(),
+            "the swapped name is removed by name"
+        );
         std::fs::remove_dir_all(dir).ok();
     }
 }

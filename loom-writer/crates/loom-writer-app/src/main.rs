@@ -1638,6 +1638,12 @@ fn clear_recovery_failed(app: &WriterApp) {
     if app.get_status_left() == RECOVERY_FAILED_STATUS {
         app.set_status_left(SharedString::default());
     }
+    // A startup that was unavailable (for example, busy) is resumed by this write.
+    if status_notice::clear_recovery_unavailable()
+        && app.get_status_left() == status_notice::RECOVERY_UNAVAILABLE
+    {
+        app.set_status_left(SharedString::default());
+    }
 }
 
 fn warn_recovery_failed(app: &WriterApp, error: &str) {
@@ -3502,7 +3508,7 @@ fn initialize_recovery_for_gui(
         }
         Err(error) => {
             eprintln!("Writer recovery initialization failed: {error}");
-            let msg = "Recovery unavailable. Save regularly; crash recovery may be out of date.";
+            let msg = status_notice::RECOVERY_UNAVAILABLE;
             status_notice::set_recovery_notice(Some(msg.to_string()));
             app.set_status_left(SharedString::from(msg));
             None
