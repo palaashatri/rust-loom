@@ -79,6 +79,47 @@ pub(crate) fn payload(
     payload_in(&media_directory()?, session, source)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many clip copies a save has read, for the tests of that read.
+    static CLIP_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+thread_local! {
+    /// Clip copies this thread has read back and found equal to the clip, or has
+    /// written itself. A save then needs only the length check for them. The
+    /// content hash in the name means a copy can only ever be the one clip.
+    static VERIFIED_COPIES: std::cell::RefCell<std::collections::HashSet<PathBuf>> =
+        std::cell::RefCell::new(std::collections::HashSet::new());
+}
+
+/// Whether the copy at `path` is the clip. A copy verified earlier on this thread
+/// is trusted while its length is unchanged, so a save does not reread every
+/// clip. A copy that is not the clip is never trusted again.
+fn clip_copy_is_current(path: &Path, bytes: &[u8]) -> bool {
+    let verified = VERIFIED_COPIES.with(|verified| verified.borrow().contains(path));
+    if verified && std::fs::metadata(path).is_ok_and(|m| m.len() == bytes.len() as u64) {
+        return true;
+    }
+    let current = read_clip_copy(path).is_ok_and(|kept| kept == bytes);
+    VERIFIED_COPIES.with(|verified| {
+        let mut verified = verified.borrow_mut();
+        if current {
+            verified.insert(path.to_path_buf());
+        } else {
+            verified.remove(path);
+        }
+    });
+    current
+}
+
+/// Reads a clip copy in the recovery store, to check it against the clip.
+fn read_clip_copy(path: &Path) -> std::io::Result<Vec<u8>> {
+    #[cfg(test)]
+    CLIP_READS.with(|reads| reads.set(reads.get() + 1));
+    std::fs::read(path)
+}
+
 fn payload_in(
     media: &Path,
     session: &PresentationSession,
@@ -94,12 +135,13 @@ fn payload_in(
         let path = media.join(id);
         // The name is the content hash and the write is atomic. A copy that is not
         // the clip, even one of the same length, gives way to the clip.
-        if std::fs::read(&path).is_ok_and(|kept| kept == *asset.bytes) {
+        if clip_copy_is_current(&path, &asset.bytes) {
             continue;
         }
         std::fs::create_dir_all(media).map_err(|e| format!("recovery media folder: {e}"))?;
         loom_storage::atomic_write(&path, &asset.bytes)
             .map_err(|e| format!("could not keep a media clip for recovery: {e}"))?;
+        VERIFIED_COPIES.with(|verified| verified.borrow_mut().insert(path.clone()));
     }
     let header = if session.document.used_media().is_empty() {
         HEADER
@@ -630,6 +672,25 @@ mod tests {
         std::fs::remove_file(&kept).unwrap();
         prune_media(&media, &sample_session(), &kept_drafts);
         assert!(!media.join(&clip.id).exists());
+    }
+
+    #[test]
+    fn a_save_does_not_read_again_a_clip_copy_it_has_already_verified() {
+        let dir = crate::movie_export::TempDir::new("recovery-reads").unwrap();
+        let media = dir.0.join("media");
+        let mut session = sample_session();
+        let clip = loom_present_core::MediaAsset::from_bytes("a.mp3", vec![7; 64]).unwrap();
+        session.set_soundtrack(Some(clip.clone()));
+        payload_in(&media, &session, None).unwrap();
+
+        CLIP_READS.with(|reads| reads.set(0));
+        payload_in(&media, &session, None).unwrap();
+        assert_eq!(
+            CLIP_READS.with(std::cell::Cell::get),
+            0,
+            "a save read a verified clip copy again"
+        );
+        assert_eq!(std::fs::read(media.join(&clip.id)).unwrap(), *clip.bytes);
     }
 
     #[test]

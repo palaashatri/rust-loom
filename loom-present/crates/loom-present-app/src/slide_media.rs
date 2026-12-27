@@ -569,7 +569,9 @@ fn start_slide(show: &mut Show, document: &PresentationDocument) -> Result<(), S
         slide: slide.id.clone(),
         ..Default::default()
     };
-    let mut outcome = Ok(());
+    // The take starts with the slide, not with its media, so every slide reached
+    // while recording has a take and its speech is kept.
+    let mut outcome = start_take(show);
     let mut held = Held {
         since: Instant::now(),
         generation: crate::deck_generation::current(),
@@ -631,7 +633,10 @@ fn start_held(show: &mut Show) -> Result<(), String> {
     };
     let usable = crate::deck_generation::is_current(held.generation);
     let blocked = usable && !held.videos.is_empty() && decoders_stopping_at_limit();
-    if blocked && held.since.elapsed() < HOLD_LIMIT {
+    // A recording does not wait: its take starts with the slide, so a held video
+    // would make the speech and the clips run out of step. The video is left out.
+    let waiting = show.microphone.is_none() && held.since.elapsed() < HOLD_LIMIT;
+    if blocked && waiting {
         return Ok(());
     }
     let Some(held) = show.playing.held.take() else {
@@ -639,8 +644,7 @@ fn start_held(show: &mut Show) -> Result<(), String> {
     };
     show.playing.started = Some(Instant::now());
     show.playing.advance_at = held.advance_at;
-    // The take starts with the media, so the recording and the clips line up.
-    let mut first_error = start_take(show).err();
+    let mut first_error = None;
     if !usable {
         return first_error.map_or(Ok(()), Err);
     }
@@ -672,8 +676,9 @@ fn start_held(show: &mut Show) -> Result<(), String> {
     first_error.map_or(Ok(()), Err)
 }
 
-/// Starts the take for the slide on screen, when recording. Called when the slide's
-/// media is released, so the recording does not run ahead of the media.
+/// Starts the take for the slide on screen, when recording. Called as the slide
+/// starts, so every slide reached has a take. A recorded slide does not hold its
+/// media back, so the take and the media start together.
 fn start_take(show: &mut Show) -> Result<(), String> {
     let Some(input) = show.microphone.clone() else {
         return Ok(());
@@ -1153,7 +1158,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn the_microphone_starts_with_the_held_media_not_before() {
+    fn a_recorded_slide_takes_its_recording_at_once_and_does_not_wait_for_a_video() {
         block_decoder_limit();
         let (mut show, session) = show_with_video("mic-hold.mp4", PathBuf::new());
         show.microphone = Some(
@@ -1161,10 +1166,20 @@ mod tests {
                 .map(String::from)
                 .to_vec(),
         );
-        let _ = start_slide(&mut show, &session.document);
-        let takes = show.takes;
+        let result = start_slide(&mut show, &session.document);
         release_decoder_limit();
-        assert_eq!(takes, 0, "a take started before the held media could start");
+        // The take is attempted for the slide the presenter reached, so speech is kept.
+        assert_eq!(show.takes, 1, "no take was attempted for the slide");
+        // While recording, the media is not held back, so the take and the media start together.
+        assert!(
+            show.playing.held.is_none(),
+            "the media of a recorded slide waited while the recording ran"
+        );
+        // The recorder may fail first when no FFmpeg is installed; either way it is reported.
+        assert!(
+            result.is_err(),
+            "no failure was reported for the refused video"
+        );
     }
 
     #[cfg(unix)]
