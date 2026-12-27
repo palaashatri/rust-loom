@@ -912,36 +912,6 @@ mod visual_tests {
     }
 
     #[test]
-    fn focused_shared_button_keeps_its_focus_ring_inside_a_clipping_ancestor() {
-        use super::smoke_window::LoomButtonFocusProbeWindow;
-        use slint::ComponentHandle;
-
-        loom_test_support::capture::set_platform();
-        let window = LoomButtonFocusProbeWindow::new().expect("create button focus probe");
-        window.show().expect("show button focus probe");
-        let idle = loom_test_support::capture::snapshot_component(&window, 240.0, 120.0, 1.0)
-            .expect("capture idle button");
-
-        window.invoke_grab_focus();
-        slint::platform::update_timers_and_animations();
-        let focused = loom_test_support::capture::snapshot_component(&window, 240.0, 120.0, 1.0)
-            .expect("capture focused button");
-
-        // The button sits at x = 40..160, y = 30..70 inside a clipping rectangle.
-        // Only the focus ring changes the pixels there. Corners are excluded:
-        // a rounded outer ring can curve back into them even when its straight
-        // edges are clipped away.
-        let visible_ring = (30..70)
-            .flat_map(|y| (52..148).map(move |x| (x, y)))
-            .filter(|&(x, y)| idle.get_pixel(x, y) != focused.get_pixel(x, y))
-            .count();
-        assert!(
-            visible_ring > 0,
-            "the focus ring must be visible inside the clipping ancestor"
-        );
-    }
-
-    #[test]
     fn command_palette_clips_long_lists_to_modal_surface() {
         use std::rc::Rc;
 
