@@ -409,11 +409,14 @@ export component EmptyState inherits Rectangle {
         width: min(480px, parent.width - 32px); height: min(280px, parent.height - 32px); border-radius: 16px;
         background: Theme.palette().surface; border-width: 1px; border-color: Theme.palette().border;
         VerticalLayout {
-            spacing: 10px; padding: 28px; alignment: center; cross-axis-alignment: center;
-            Rectangle { width: 54px; height: 54px; border-radius: 18px; background: Theme.palette().selection-soft; Icon { icon: root.icon; size: 25px; tint: Theme.palette().accent; } }
-            Text { text: root.title; font-size: Theme.tokens.typography.heading; font-weight: 650; color: Theme.palette().ink; horizontal-alignment: center; }
+            spacing: 10px; padding: 28px; alignment: center; cross-axis-alignment: stretch;
+            // Children stretch to the card's content width, so the wrapped
+            // description narrows in a small card. Fixed-size items centre
+            // themselves in a horizontal row.
+            HorizontalLayout { alignment: center; Rectangle { width: 54px; height: 54px; border-radius: 18px; background: Theme.palette().selection-soft; Icon { icon: root.icon; size: 25px; tint: Theme.palette().accent; } } }
+            Text { text: root.title; font-size: Theme.tokens.typography.heading; font-weight: 650; color: Theme.palette().ink; horizontal-alignment: center; wrap: word-wrap; min-width: 0px; }
             Text { text: root.description; font-size: Theme.tokens.typography.body; color: Theme.palette().ink-secondary; horizontal-alignment: center; wrap: word-wrap; max-width: 390px; min-width: 0px; }
-            if root.action-text != "" : PrimaryButton { text: root.action-text; clicked => { root.action(); } }
+            if root.action-text != "" : HorizontalLayout { alignment: center; PrimaryButton { text: root.action-text; clicked => { root.action(); } } }
         }
     }
 }

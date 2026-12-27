@@ -2540,14 +2540,14 @@ fn master_palette(app: &EncodeApp) -> Vec<PaletteCommand> {
 
 fn rebuild_palette(app: &EncodeApp, query: &str) {
     let query_lower = query.trim().to_lowercase();
-    let items: Vec<CommandPaletteItem> = master_palette(app)
+    let items: Vec<LoomCommandPaletteItem> = master_palette(app)
         .into_iter()
         .filter(|c| {
             query_lower.is_empty()
                 || c.label.to_lowercase().contains(&query_lower)
                 || c.id.to_lowercase().contains(&query_lower)
         })
-        .map(|c| CommandPaletteItem {
+        .map(|c| LoomCommandPaletteItem {
             id: c.id.into(),
             label: c.label.into(),
             shortcut: c.shortcut.into(),

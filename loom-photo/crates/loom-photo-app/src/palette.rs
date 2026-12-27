@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use slint::{ComponentHandle, Model, SharedString, VecModel};
 
-use crate::{CommandPaletteItem, PaletteAction, PaletteCommand, PhotoApp};
+use crate::{LoomCommandPaletteItem, PaletteAction, PaletteCommand, PhotoApp};
 
 pub(crate) fn palette_action_enabled(app: &PhotoApp, action: &PaletteAction) -> bool {
     match action {
@@ -251,14 +251,14 @@ pub(crate) fn rebuild_palette(app: &PhotoApp, query: &str) {
         None
     };
     let query_lower = query.trim().to_lowercase();
-    let items: Vec<CommandPaletteItem> = master_palette(app)
+    let items: Vec<LoomCommandPaletteItem> = master_palette(app)
         .into_iter()
         .filter(|c| {
             query_lower.is_empty()
                 || c.label.to_lowercase().contains(&query_lower)
                 || c.id.to_lowercase().contains(&query_lower)
         })
-        .map(|c| CommandPaletteItem {
+        .map(|c| LoomCommandPaletteItem {
             id: c.id.into(),
             label: c.label.into(),
             shortcut: c.shortcut.into(),
