@@ -175,6 +175,18 @@ pub(super) fn combined_message(outcomes: &[FileOperationStatus]) -> Option<Strin
     (!messages.is_empty()).then(|| messages.join(" · "))
 }
 
+/// The warnings an XLSX export reported: losses the file does not show.
+fn xlsx_warnings(
+    result: &Result<crate::export_operations::ExportOutputSummary, String>,
+) -> Vec<String> {
+    match result {
+        Ok(crate::export_operations::ExportOutputSummary::Xlsx { warnings, .. }) => {
+            warnings.clone()
+        }
+        _ => Vec::new(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -193,17 +205,5 @@ mod tests {
                 "Export failed at one.csv: disk full · Saved one.loomtable · Save failed: permission denied · Exported second.csv"
             )
         );
-    }
-}
-
-/// The warnings an XLSX export reported: losses the file does not show.
-fn xlsx_warnings(
-    result: &Result<crate::export_operations::ExportOutputSummary, String>,
-) -> Vec<String> {
-    match result {
-        Ok(crate::export_operations::ExportOutputSummary::Xlsx { warnings, .. }) => {
-            warnings.clone()
-        }
-        _ => Vec::new(),
     }
 }
