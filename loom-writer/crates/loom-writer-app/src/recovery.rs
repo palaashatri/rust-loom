@@ -25,13 +25,22 @@ pub(super) struct StartupRecovery {
 /// the live draft, or the newest kept draft when the live slot is empty.
 pub(super) fn initialize_editing_session(open: Option<&Path>) -> Result<StartupRecovery, String> {
     let startup = start(open);
-    if startup.is_err() {
-        // The live slot must stop recording now: a new edit appended to it would
-        // become the newest record and displace the draft still stored there.
-        let _ = LOOM_SNAPSHOT_RECOVERY.with(|slot| slot.borrow_mut().take());
-        LIVE_SLOT_WITHHELD.with(|withheld| withheld.set(true));
+    if let Err(error) = &startup {
+        if withholds_after_startup(error) {
+            // The live slot must stop recording now: a new edit appended to it would
+            // become the newest record and displace the draft still stored there.
+            let _ = LOOM_SNAPSHOT_RECOVERY.with(|slot| slot.borrow_mut().take());
+            LIVE_SLOT_WITHHELD.with(|withheld| withheld.set(true));
+        }
     }
     startup
+}
+
+/// A startup that stopped only because another window held the retirement lock read
+/// nothing and changed nothing. Recovery is not withheld for it: the next write reopens
+/// the slot under the lock, and keeps any draft found there before clearing it.
+fn withholds_after_startup(error: &str) -> bool {
+    !recovery_draft::is_retirement_busy(error)
 }
 
 fn start(open: Option<&Path>) -> Result<StartupRecovery, String> {
@@ -580,12 +589,47 @@ fn restore_after(set_aside: recovery_draft::SetAside, error: String) -> String {
 /// Clear the live slot's data, then reopen the empty slot. The slot is reopened
 /// whether or not the clear worked, as `end_replaced_session` does.
 fn clear_live_slot() -> Result<(), String> {
-    let Some(live) = LOOM_SNAPSHOT_RECOVERY.with(|slot| slot.borrow_mut().take()) else {
+    match LOOM_SNAPSHOT_RECOVERY.with(|slot| slot.borrow_mut().take()) {
+        Some(live) => {
+            let cleared = live.clear().map_err(|error| error.to_string());
+            // Reopen the slot whether or not the clear worked, as end_replaced_session does.
+            let reopened = initialize_snapshot_recovery().map(|_| ());
+            after_clear(cleared.and(reopened))
+        }
+        // With no live handle the store may still hold a draft. It is opened to find out,
+        // rather than assuming it is empty.
+        None if RECOVERY_STARTED.with(std::cell::Cell::get) => match initialize_snapshot_recovery()
+        {
+            Ok(stored) => after_absent_slot(stored),
+            Err(error) => after_clear(Err(error)),
+        },
+        None => Ok(()),
+    }
+}
+
+/// A clear that failed, or whose reopen failed, may leave a draft in the store that this
+/// session no longer tracks. Recovery is then withheld, so no write reopens over it.
+fn after_clear(outcome: Result<(), String>) -> Result<(), String> {
+    if outcome.is_err() {
+        LIVE_SLOT_WITHHELD.with(|withheld| withheld.set(true));
+    }
+    outcome
+}
+
+/// With no live handle, a stored draft that is still there refuses the change and
+/// withholds recovery, since the store cannot be verified as clear.
+fn after_absent_slot(stored: Option<Vec<u8>>) -> Result<(), String> {
+    if stored.is_none() {
         return Ok(());
-    };
-    let cleared = live.clear().map_err(|error| error.to_string());
-    let reopened = initialize_snapshot_recovery().map(|_| ());
-    cleared.and(reopened)
+    }
+    // Drop the handle without clearing: the stored draft is not this session's to erase.
+    let _ = LOOM_SNAPSHOT_RECOVERY.with(|slot| slot.borrow_mut().take());
+    LIVE_SLOT_WITHHELD.with(|withheld| withheld.set(true));
+    Err(
+        "protection is unavailable: a stored draft is still recorded and was not cleared. \
+         Restart Writer to change protection"
+            .into(),
+    )
 }
 
 std::thread_local! {
@@ -608,6 +652,15 @@ fn record_live(label: &str, payload: Vec<u8>) -> Result<(), String> {
 
 fn live_slot_ready() -> Result<(), String> {
     let root = recovery_draft::quarantine_root()?;
+    // A reopen reads the shared store, so it waits for a retirement in another process
+    // and holds the lock through the keep and the clear.
+    let reopening = RECOVERY_STARTED.with(std::cell::Cell::get)
+        && LOOM_SNAPSHOT_RECOVERY.with(|slot| slot.borrow().is_none());
+    let _lock = if reopening {
+        Some(recovery_draft::lock_retirements(&root)?)
+    } else {
+        None
+    };
     ensure_live_slot_with(&root, initialize_snapshot_recovery, reset_live_slot)
 }
 
@@ -896,6 +949,44 @@ mod tests {
         );
         assert!(withheld, "writes stay off for the session");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_failed_clear_withholds_recovery_even_when_the_reopen_works() {
+        let outcome = after_clear(Err("the clear failed".into()));
+        let withheld = LIVE_SLOT_WITHHELD.with(std::cell::Cell::get);
+        LIVE_SLOT_WITHHELD.with(|flag| flag.set(false));
+        assert!(outcome.is_err());
+        assert!(
+            withheld,
+            "a draft may remain that this session no longer tracks"
+        );
+    }
+
+    #[test]
+    fn a_missing_handle_with_a_stored_draft_refuses_protection() {
+        let outcome = after_absent_slot(Some(b"stored draft".to_vec()));
+        let withheld = LIVE_SLOT_WITHHELD.with(std::cell::Cell::get);
+        LIVE_SLOT_WITHHELD.with(|flag| flag.set(false));
+        assert!(
+            outcome.is_err(),
+            "the change must not report success over a stored draft"
+        );
+        assert!(withheld);
+        assert!(
+            after_absent_slot(None).is_ok(),
+            "an empty store lets the change proceed"
+        );
+    }
+
+    #[test]
+    fn a_busy_retirement_lock_at_startup_does_not_withhold_recovery() {
+        let busy = recovery_draft::retirement_busy_message(std::path::Path::new("q.lock"));
+        assert!(
+            !withholds_after_startup(&busy),
+            "a transient lock wait is retried later"
+        );
+        assert!(withholds_after_startup("could not open the store"));
     }
 
     #[test]

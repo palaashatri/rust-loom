@@ -244,6 +244,22 @@ pub(crate) fn lock_retirements(root: &Path) -> Result<RetirementLock, String> {
     lock_retirements_within(root, RETIREMENT_LOCK_WAIT)
 }
 
+/// The refusal for a retirement lock held by another window past the wait.
+pub(crate) fn retirement_busy_message(path: &Path) -> String {
+    format!(
+        "{RETIREMENT_BUSY}; try again in a moment ({})",
+        path.display()
+    )
+}
+
+/// Whether a startup or write error was the transient busy refusal above.
+pub(crate) fn is_retirement_busy(error: &str) -> bool {
+    error.contains(RETIREMENT_BUSY)
+}
+
+const RETIREMENT_BUSY: &str =
+    "another Writer window is changing protection or recovery for these drafts";
+
 /// How long a retirement waits for another process's lock before it is refused.
 const RETIREMENT_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -271,13 +287,7 @@ pub(crate) fn lock_retirements_within(
             Err(std::fs::TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
-            Err(std::fs::TryLockError::WouldBlock) => {
-                return Err(format!(
-                    "another Writer window is changing protection or recovery for these drafts; \
-                     try again in a moment ({})",
-                    path.display()
-                ))
-            }
+            Err(std::fs::TryLockError::WouldBlock) => return Err(retirement_busy_message(&path)),
             Err(std::fs::TryLockError::Error(error)) => {
                 return Err(format!("could not lock {}: {error}", path.display()))
             }

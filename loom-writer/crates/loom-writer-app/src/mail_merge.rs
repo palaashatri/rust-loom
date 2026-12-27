@@ -128,6 +128,7 @@ fn stage_and_commit(
         let staged = staging.stage(index, &export.bytes)?;
         pairs.push((staged, target.clone()));
     }
+    staging.verify()?;
     commit_all(&pairs)
 }
 
@@ -140,6 +141,9 @@ const STAGING_PREFIX: &str = ".loom-merge-";
 /// so nothing already in the folder is followed or reused.
 struct Staging {
     dir: PathBuf,
+    /// The device and inode of the folder this merge created. A path that names any
+    /// other folder is never written to or removed from.
+    identity: (u64, u64),
     files: Vec<PathBuf>,
     /// The mode of an ordinary new file, or `None` where modes do not apply. It is
     /// applied to each staged file through the handle that created it.
@@ -154,7 +158,7 @@ impl Staging {
             let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
             let dir = parent.join(format!("{STAGING_PREFIX}{process}-{sequence}"));
             match create_private_dir(&dir) {
-                Ok(()) => {
+                Ok(identity) => {
                     let mode = match ordinary_mode(&dir) {
                         Ok(mode) => mode,
                         Err(error) => {
@@ -164,6 +168,7 @@ impl Staging {
                     };
                     return Ok(Self {
                         dir,
+                        identity,
                         files: Vec::new(),
                         mode,
                     });
@@ -178,6 +183,7 @@ impl Staging {
     /// Writes `bytes` to a new file named for its position, and returns its path.
     /// The name is short and independent of the output name, so it always fits.
     fn stage(&mut self, index: usize, bytes: &[u8]) -> Result<PathBuf, String> {
+        self.verify()?;
         let path = self.dir.join(format!("{index}.tmp"));
         let mut file = create_private_file(&path)
             .map_err(|error| format!("write {}: {error}", path.display()))?;
@@ -194,9 +200,25 @@ impl Staging {
         Ok(path)
     }
 
+    /// Refuses to continue when the staging path no longer names the folder this merge
+    /// created, so nothing is written to or removed from a replacement.
+    fn verify(&self) -> Result<(), String> {
+        match std::fs::symlink_metadata(&self.dir) {
+            Ok(now) if now.is_dir() && identity(&now) == self.identity => Ok(()),
+            _ => Err(format!(
+                "{} was replaced during the merge; nothing more is written there",
+                self.dir.display()
+            )),
+        }
+    }
+
     /// Removes the staged files and their folder. Returns each entry that could
     /// not be removed; an empty list means nothing was left behind.
     fn finish(self) -> Vec<String> {
+        if let Err(error) = self.verify() {
+            // Nothing in a replaced folder is this merge's to remove.
+            return vec![format!("{} ({error})", self.dir.display())];
+        }
         let mut leftovers = Vec::new();
         for file in &self.files {
             if let Err(error) = std::fs::remove_file(file) {
@@ -268,23 +290,61 @@ fn is_digits(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
 }
 
+/// The device and inode of a folder, which name it whatever its path is.
 #[cfg(unix)]
-fn create_private_dir(dir: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-    std::fs::DirBuilder::new().mode(0o700).create(dir)?;
-    // The umask can remove owner access from a new folder. Owner access is restored
-    // through a handle to the folder just created, or staging could not write to it.
-    let restored = File::open(dir)
-        .and_then(|folder| folder.set_permissions(std::fs::Permissions::from_mode(0o700)));
-    if restored.is_err() {
-        let _ = std::fs::remove_dir(dir);
-    }
-    restored
+fn identity(metadata: &std::fs::Metadata) -> (u64, u64) {
+    use std::os::unix::fs::MetadataExt;
+    (metadata.dev(), metadata.ino())
 }
 
 #[cfg(not(unix))]
-fn create_private_dir(dir: &Path) -> std::io::Result<()> {
-    std::fs::create_dir(dir)
+fn identity(_metadata: &std::fs::Metadata) -> (u64, u64) {
+    (0, 0)
+}
+
+/// Opens the folder at `path` without following a symbolic link, and checks that the
+/// handle is the folder the path names. A link or a replaced folder is an error.
+#[cfg(unix)]
+fn open_folder(path: &Path) -> std::io::Result<File> {
+    let named = std::fs::symlink_metadata(path)?;
+    if !named.is_dir() {
+        return Err(std::io::Error::other(format!(
+            "{} is not a folder",
+            path.display()
+        )));
+    }
+    let folder = File::open(path)?;
+    let opened = folder.metadata()?;
+    if !opened.is_dir() || identity(&opened) != identity(&named) {
+        return Err(std::io::Error::other(format!(
+            "{} was replaced while it was opened",
+            path.display()
+        )));
+    }
+    Ok(folder)
+}
+
+/// Creates the staging folder owner-only and returns its identity.
+#[cfg(unix)]
+fn create_private_dir(dir: &Path) -> std::io::Result<(u64, u64)> {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    std::fs::DirBuilder::new().mode(0o700).create(dir)?;
+    // The umask can remove owner access from a new folder. Owner access is restored
+    // through a handle to this folder, never by a path that might name another.
+    let made = open_folder(dir).and_then(|folder| {
+        folder.set_permissions(std::fs::Permissions::from_mode(0o700))?;
+        Ok(identity(&folder.metadata()?))
+    });
+    if made.is_err() {
+        let _ = std::fs::remove_dir(dir);
+    }
+    made
+}
+
+#[cfg(not(unix))]
+fn create_private_dir(dir: &Path) -> std::io::Result<(u64, u64)> {
+    std::fs::create_dir(dir)?;
+    Ok((0, 0))
 }
 
 /// Creates `path` only if nothing is there. Symbolic links are not followed: an
@@ -777,6 +837,59 @@ mod tests {
             notes.describe().contains("Could not check"),
             "{}",
             notes.describe()
+        );
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_replaced_staging_folder_receives_no_more_output() {
+        let dir = scratch("loom-merge-replaced");
+        let mut staging = Staging::create(&dir).expect("staging folder");
+        let folder = staging.dir.clone();
+        staging.stage(0, b"first").expect("stage");
+        // Another participant renames the folder away and puts their own at the name.
+        std::fs::rename(&folder, dir.join("moved-away")).expect("rename");
+        std::fs::create_dir(&folder).expect("replacement");
+        std::fs::write(folder.join("0.tmp"), b"not ours").expect("planted");
+
+        assert!(
+            staging.stage(1, b"second").is_err(),
+            "no output is staged into a replaced folder"
+        );
+        assert!(!folder.join("1.tmp").exists());
+        let leftovers = staging.finish();
+        assert_eq!(leftovers.len(), 1, "{leftovers:?}");
+        assert_eq!(
+            std::fs::read(folder.join("0.tmp")).expect("unrelated file"),
+            b"not ours",
+            "an unrelated file in the replacement is untouched"
+        );
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn opening_a_staging_folder_never_follows_a_symbolic_link() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch("loom-merge-symlink-folder");
+        let target = dir.join("unrelated.txt");
+        std::fs::write(&target, b"x").expect("unrelated file");
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o640)).expect("mode");
+        let link = dir.join(".loom-merge-9-9");
+        std::os::unix::fs::symlink(&target, &link).expect("symlink");
+
+        assert!(
+            open_folder(&link).is_err(),
+            "a link is never opened as a folder"
+        );
+        assert_eq!(
+            std::fs::metadata(&target)
+                .expect("metadata")
+                .permissions()
+                .mode()
+                & 0o777,
+            0o640,
+            "the link's target is not changed"
         );
         std::fs::remove_dir_all(dir).ok();
     }
