@@ -1,0 +1,22 @@
+import { Theme } from "../theme.slint";
+import { RangeSlider } from "../foundation.slint";
+export { Theme } from "../theme.slint";
+
+export component RangeSliderProbeWindow inherits Window {
+    title: "Range slider probe";
+    width: 400px;
+    height: 60px;
+    background: Theme.palette().canvas;
+
+    in-out property <float> slider-value: 25.0;
+
+    HorizontalLayout {
+        padding: 16px;
+        RangeSlider {
+            label: "Probe";
+            minimum: 0.0;
+            maximum: 100.0;
+            value <=> root.slider-value;
+        }
+    }
+}
