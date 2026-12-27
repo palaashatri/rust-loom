@@ -276,7 +276,8 @@ pub(crate) fn remove_orphan_sidecars(kept_drafts: &Path) {
         else {
             continue;
         };
-        if path.is_dir() && !draft.exists() {
+        // Only a confirmed absence counts: an error leaves the clips in place.
+        if path.is_dir() && matches!(draft.try_exists(), Ok(false)) {
             let _ = std::fs::remove_dir_all(&path);
         }
     }
