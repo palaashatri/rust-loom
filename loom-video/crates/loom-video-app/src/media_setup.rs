@@ -3,6 +3,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use slint::ComponentHandle;
+
 pub fn version(path: &Path, tool: &str) -> Result<String, String> {
     let mut child = Command::new(path)
         .arg("-version")
@@ -113,5 +115,81 @@ mod tests {
             .contains("within 3 seconds"));
         assert!(start.elapsed() < Duration::from_secs(5));
         std::fs::remove_file(path).unwrap();
+    }
+}
+
+pub(crate) const FFMPEG_DOWNLOAD_PAGE: &str = "https://ffmpeg.org/download.html";
+
+const DOWNLOAD_PAGE_ERROR: &str = "Could not open the FFmpeg download page";
+
+fn show_download_failure(app: &crate::VideoApp, why: &str) {
+    app.set_setup_error(
+        format!(
+            "{DOWNLOAD_PAGE_ERROR} ({why}). Visit {FFMPEG_DOWNLOAD_PAGE} in a browser to download FFmpeg, then choose the FFmpeg executable to retry."
+        )
+        .into(),
+    );
+}
+
+/// Opens the FFmpeg download page; a failure to launch, or a launcher that
+/// then fails, is shown in the setup notice with the address and how to retry.
+pub(crate) fn open_download_page_with(
+    app: &crate::VideoApp,
+    open: impl FnOnce(&'static str, loom_desktop::OpenFailure) -> std::io::Result<()>,
+) {
+    if app.get_setup_error().starts_with(DOWNLOAD_PAGE_ERROR) {
+        app.set_setup_error("".into());
+    }
+    let weak = app.as_weak();
+    let exit_failure = Box::new(move |why: String| {
+        // Fails only once the event loop is gone, and then nobody can read it.
+        let _ = weak.upgrade_in_event_loop(move |app| show_download_failure(&app, &why));
+    });
+    if let Err(error) = open(FFMPEG_DOWNLOAD_PAGE, exit_failure) {
+        show_download_failure(app, &error.to_string());
+    }
+}
+
+#[cfg(test)]
+mod download_page_tests {
+    use super::*;
+
+    fn app() -> crate::VideoApp {
+        loom_test_support::capture::set_platform();
+        crate::VideoApp::new().expect("create VideoApp")
+    }
+
+    #[test]
+    fn download_page_launch_failure_is_shown_in_ui_with_address() {
+        let app = app();
+        open_download_page_with(&app, |url, _| {
+            assert_eq!(url, FFMPEG_DOWNLOAD_PAGE);
+            Err(std::io::Error::other("no browser"))
+        });
+        let message = app.get_setup_error().to_string();
+        assert!(
+            message.contains("https://ffmpeg.org/download.html"),
+            "{message}"
+        );
+        assert!(message.contains("no browser"), "{message}");
+        assert!(message.contains("retry"), "{message}");
+    }
+
+    #[test]
+    fn download_page_retry_clears_its_own_failure_only() {
+        let app = app();
+        open_download_page_with(&app, |_, _| Err(std::io::Error::other("no browser")));
+        open_download_page_with(&app, |_, _| Ok(()));
+        assert_eq!(app.get_setup_error().to_string(), "");
+        app.set_setup_error("unrelated".into());
+        open_download_page_with(&app, |_, _| Ok(()));
+        assert_eq!(app.get_setup_error().to_string(), "unrelated");
+    }
+
+    #[test]
+    fn download_page_launch_success_leaves_setup_notice_clear() {
+        let app = app();
+        open_download_page_with(&app, |_, _| Ok(()));
+        assert_eq!(app.get_setup_error().to_string(), "");
     }
 }
