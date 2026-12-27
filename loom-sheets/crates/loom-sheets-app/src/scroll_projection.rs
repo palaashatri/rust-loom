@@ -300,6 +300,8 @@ pub(crate) fn project_scroll(app: &SheetsApp, state: &GuiState) {
         viewport,
     );
     apply_grid(app, grid, None, &geometry, zoom);
+    // AutoFilter indicators follow the visible columns, which just moved.
+    crate::data_tools::sync_data_tools_state(app, &sheet);
     crate::parity_actions::sync_overlays(
         app,
         &sheet,

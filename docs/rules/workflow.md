@@ -42,7 +42,7 @@ Read one complete card between its `###` heading and the next `###` heading in `
 ## 3. Active workflow and audit repair gate
 
 The current phase and active repair scope are recorded together in the [current-truth section](../workflow/current.md#current-truth) and `loom-bootstrap/contracts/workflow.toml`. Do not infer them from old acceptance prose or this file's history.
-The dated owner overrides summarized at the top of this file (full text in the archive) are explicit exceptions for the 2026-09-15 P0/P1 run and the 2026-09-18 Sheets-then-Writer completion run. The latter authorizes the recorded phase transition and serial application edits while preserving the binary acceptance gates.
+The dated owner overrides summarized at the top of this file (full text in the archive) are explicit exceptions for the runs they name, each listed above. The 2026-09-18 Sheets-then-Writer completion run authorizes the recorded phase transition and serial application edits while preserving the binary acceptance gates.
 
 During `audit-repair`, new application features and new foundation consumers are locked. In the active `sheets` phase, product edits are limited to Sheets and the evidence required by its gate; later applications remain locked. Existing foundation imports may remain only for consumers enumerated in the workflow contract; retaining an import is not acceptance.
 

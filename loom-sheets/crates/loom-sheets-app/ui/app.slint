@@ -491,7 +491,7 @@ export component SheetsApp inherits Window {
                     height: parent.height;
                     spacing: 0px;
                     vertical-stretch: 1;
-                if root.rtl && root.inspector-docked-visible : Rectangle { width: 320px; background: transparent; }
+                if root.rtl && root.inspector-docked-visible : Rectangle { width: inspector-panel.width; background: transparent; }
 
                 Rectangle {
                     horizontal-stretch: 1;
@@ -606,7 +606,7 @@ export component SheetsApp inherits Window {
                         }
                     }
                 }
-                if !root.rtl && root.inspector-docked-visible : Rectangle { width: 320px; background: transparent; }
+                if !root.rtl && root.inspector-docked-visible : Rectangle { width: inspector-panel.width; background: transparent; }
             }
 
                 if root.compact-inspector-visible : Rectangle {
@@ -619,7 +619,6 @@ export component SheetsApp inherits Window {
                     active: root.inspector-visible;
                     quiet-open <=> root.inspector-quiet-open;
                     x: root.rtl ? 0px : parent.width - self.width;
-                    width: 320px;
                     height: parent.height;
                     close-requested => { root.toggle-inspector(); }
                     selection-range: root.selection-range;
