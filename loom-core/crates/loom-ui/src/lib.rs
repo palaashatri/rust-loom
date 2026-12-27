@@ -884,7 +884,11 @@ mod visual_tests {
         assert_eq!(press_return(1), Some(1), "an enabled row runs");
         for selected in [0, -1, 2] {
             assert_eq!(press_return(selected), None, "selection {selected}");
-        }
+            window.set_commands(Rc::new(slint::VecModel::<CommandPaletteItem>::default()).into());
+        assert_eq!(press_return(0), None, "an empty list runs nothing");
+    }
+        window.set_commands(Rc::new(slint::VecModel::<CommandPaletteItem>::default()).into());
+        assert_eq!(press_return(0), None, "an empty list runs nothing");
     }
 
     #[test]
