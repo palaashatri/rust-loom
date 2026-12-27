@@ -3328,6 +3328,7 @@ dependencies = [
  "raw-window-handle",
  "slint",
  "slint-build",
+ "tempfile",
 ]
 
 [[package]]

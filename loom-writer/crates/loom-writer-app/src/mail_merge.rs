@@ -554,18 +554,41 @@ fn open_named_file(path: &Path) -> std::io::Result<File> {
 fn copy_new(staged: &Staged, target: &Path, created: &mut Vec<PathBuf>) -> Result<(), String> {
     let mut source =
         open_staged(staged).map_err(|error| format!("read {}: {error}", staged.path.display()))?;
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(target)
-        .map_err(|error| match error.kind() {
+    let perms = source
+        .metadata()
+        .map_err(|error| format!("read {}: {error}", staged.path.display()))?
+        .permissions();
+    copy_new_from(&mut source, &perms, target, created)
+}
+
+/// The body of `copy_new`, reading from any source. The contents go to a temporary
+/// file in the target's folder, which is published with a no-replace persist, so the
+/// final name never holds a partial file and an existing `target` is refused and left
+/// untouched. `perms` are the permissions the published file takes.
+fn copy_new_from(
+    source: &mut impl std::io::Read,
+    perms: &std::fs::Permissions,
+    target: &Path,
+    created: &mut Vec<PathBuf>,
+) -> Result<(), String> {
+    let folder = target
+        .parent()
+        .ok_or_else(|| format!("{} has no folder", target.display()))?;
+    let mut temp = tempfile::Builder::new()
+        .prefix(".writer-merge-")
+        .tempfile_in(folder)
+        .map_err(|error| format!("write {}: {error}", target.display()))?;
+    std::io::copy(source, temp.as_file_mut())
+        .and_then(|_| temp.as_file().sync_all())
+        .and_then(|()| temp.as_file().set_permissions(perms.clone()))
+        .map_err(|error| format!("write {}: {error}", target.display()))?;
+    temp.persist_noclobber(target)
+        .map_err(|error| match error.error.kind() {
             std::io::ErrorKind::AlreadyExists => format!("{} already exists", target.display()),
-            _ => format!("write {}: {error}", target.display()),
+            _ => format!("write {}: {}", target.display(), error.error),
         })?;
     created.push(target.to_path_buf());
-    std::io::copy(&mut source, &mut file)
-        .and_then(|_| file.sync_all())
-        .map_err(|error| format!("write {}: {error}", target.display()))
+    Ok(())
 }
 
 /// Names the outputs a failed merge left in place. Nothing is removed.
@@ -782,6 +805,53 @@ mod tests {
         assert!(again.is_err_and(|error| error.contains("already exists")));
         assert_eq!(std::fs::read(&target).expect("read"), b"merged bytes");
         assert!(staging.finish().is_empty());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_copy_fallback_never_shows_partial_contents_under_the_final_name() {
+        /// Yields some bytes, then stalls: records whether the final name existed
+        /// while the copy was still in progress.
+        struct Stalled {
+            target: PathBuf,
+            reads: u32,
+            absent_mid_copy: Option<bool>,
+        }
+        impl std::io::Read for Stalled {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                self.reads += 1;
+                if self.reads == 1 {
+                    let chunk = &b"half"[..];
+                    let n = chunk.len().min(buf.len());
+                    buf[..n].copy_from_slice(&chunk[..n]);
+                    return Ok(n);
+                }
+                self.absent_mid_copy = Some(!self.target.exists());
+                Err(std::io::Error::other("stalled"))
+            }
+        }
+        let dir = scratch("loom-merge-partial");
+        let reference = dir.join("reference.bin");
+        std::fs::write(&reference, b"x").expect("reference");
+        let perms = std::fs::metadata(&reference)
+            .expect("metadata")
+            .permissions();
+        let target = dir.join("letter-1.docx");
+        let mut reader = Stalled {
+            target: target.clone(),
+            reads: 0,
+            absent_mid_copy: None,
+        };
+        let mut created = Vec::new();
+        let result = copy_new_from(&mut reader, &perms, &target, &mut created);
+        assert!(result.is_err(), "the stalled copy fails");
+        assert_eq!(
+            reader.absent_mid_copy,
+            Some(true),
+            "no partial file appears under the final name during the copy"
+        );
+        assert!(!target.exists(), "the failed copy leaves no output");
+        assert!(created.is_empty(), "nothing is recorded as written");
         std::fs::remove_dir_all(dir).ok();
     }
 
