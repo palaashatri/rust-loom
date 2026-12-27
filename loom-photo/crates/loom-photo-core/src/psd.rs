@@ -265,6 +265,9 @@ struct RawRecord {
 
 fn parse_pascal_name(r: &mut Reader, end: usize, ctx: &str) -> Result<String, String> {
     let len = r.u8(ctx)? as usize;
+    if len > end.saturating_sub(r.pos) {
+        return Err(format!("{ctx} overruns its layer extra data"));
+    }
     let raw = r.bytes(len, ctx)?.to_vec();
     // Field is padded to a multiple of 4 bytes including the length byte.
     let total = 1 + len;
@@ -302,7 +305,7 @@ fn parse_tagged_blocks(
     is_psb: bool,
 ) -> Result<(Option<String>, bool, bool, bool), String> {
     let (mut luni, mut has_text, mut has_vector, mut divider) = (None, false, false, false);
-    while end - r.pos >= 12 {
+    while end.saturating_sub(r.pos) >= 12 {
         let sig = r.bytes(4, ctx)?.to_vec();
         if sig != b"8BIM" && sig != b"8B64" && sig != b"PhUT" {
             break;
@@ -396,9 +399,13 @@ fn parse_record(
     }
     let has_real_channel = channels.iter().any(|(id, _)| *id == -3);
     let mut mask_data: Option<RawMask> = None;
+    if extra_end.saturating_sub(r.pos) < 4 {
+        return Err("PSD layer extra data is too short for its mask length".into());
+    }
     let mask_len = r.u32("layer mask data length")? as usize;
+    // Only the bytes inside the extra data belong to the mask block.
     let mask_end = r.pos + mask_len.min(extra_end - r.pos);
-    if mask_len >= 18 {
+    if mask_len >= 18 && mask_end - r.pos >= 18 {
         let mtop = r.i32("mask rect top")?;
         let mleft = r.i32("mask rect left")?;
         let mbottom = r.i32("mask rect bottom")?;
@@ -417,7 +424,7 @@ fn parse_record(
                 .sum();
             r.skip(skip.min(mask_end.saturating_sub(r.pos)), "mask parameters")?;
         }
-        if has_real_channel && mask_end - r.pos >= 18 {
+        if has_real_channel && mask_end.saturating_sub(r.pos) >= 18 {
             let rflags = r.u8("real mask flags")?;
             let rdefault = r.u8("real mask default color")?;
             let rtop = r.i32("real mask top")?;
@@ -448,7 +455,7 @@ fn parse_record(
         ));
     }
     r.seek(mask_end, "layer mask data")?;
-    if extra_end - r.pos >= 4 {
+    if extra_end.saturating_sub(r.pos) >= 4 {
         let ranges_len = r.u32("blending ranges length")? as usize;
         let ranges_end = (r.pos + ranges_len).min(extra_end);
         r.seek(ranges_end, "blending ranges")?;
