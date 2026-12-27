@@ -365,16 +365,20 @@ struct Video {
     worker: Option<Worker>,
     size: (u32, u32),
     taken: u64,
+    /// When this video's decoder was started. Its frames count from here.
+    begun: Instant,
 }
 
 /// A decoder thread, and what stops its FFmpeg process so the thread can end.
 struct Worker {
     thread: std::thread::JoinHandle<()>,
     kill: Box<dyn Fn() + Send>,
+    /// The folder of the clips that the decoder reads.
+    owner: PathBuf,
 }
 
 /// Stopped decoders that have not ended yet, and the folders they read from. A
-/// folder is removed only after no stopped decoder is left.
+/// folder is removed once no stopped decoder that reads from it is left.
 #[derive(Default)]
 struct Lingering {
     workers: Vec<Worker>,
@@ -411,10 +415,9 @@ fn reap() {
         for worker in ended {
             let _ = worker.thread.join();
         }
-        if lingering.workers.is_empty() {
-            lingering.folders.clear();
-        }
-        lingering.workers.is_empty()
+        let Lingering { workers, folders } = &mut *lingering;
+        folders.retain(|folder| workers.iter().any(|worker| worker.owner == folder.0));
+        workers.is_empty()
     });
     if idle {
         REAPER.with(Timer::stop);
@@ -427,14 +430,21 @@ fn decoders_stopping_at_limit() -> bool {
 }
 
 /// Decodes on its own thread, so a slow source never stalls the show. The
-/// thread ends when the receiver is dropped or the decoder is stopped.
-fn decode(element: usize, source: PathBuf, size: (u32, u32)) -> Video {
+/// thread ends when the receiver is dropped or the decoder is stopped. Fails when
+/// the decoder cannot be started, so the caller can report it.
+fn decode(element: usize, source: PathBuf, size: (u32, u32)) -> Result<Video, String> {
     decode_with(ffmpeg_path(), element, source, size)
 }
 
 /// `decode`, with the FFmpeg program given.
-fn decode_with(ffmpeg: PathBuf, element: usize, source: PathBuf, size: (u32, u32)) -> Video {
+fn decode_with(
+    ffmpeg: PathBuf,
+    element: usize,
+    source: PathBuf,
+    size: (u32, u32),
+) -> Result<Video, String> {
     let (send, frames) = std::sync::mpsc::sync_channel(2);
+    let owner = source.parent().map(Path::to_path_buf).unwrap_or_default();
     // Only the program is used to decode; `probe` would also need a full path.
     let capabilities = MediaCapabilities {
         ffmpeg,
@@ -456,29 +466,28 @@ fn decode_with(ffmpeg: PathBuf, element: usize, source: PathBuf, size: (u32, u32
     };
     // Started here rather than on the thread, so the show holds the handle that
     // stops the decoder.
-    let worker = PreviewSession::start(capabilities, configuration)
-        .ok()
-        .map(|mut session| {
-            let kill = session.kill_handle();
-            let thread = std::thread::spawn(move || {
-                while let Ok(frame) = session.decode_video_frame() {
-                    if send.send(frame.rgba).is_err() {
-                        break;
-                    }
-                }
-            });
-            Worker {
-                thread,
-                kill: Box::new(move || kill.kill()),
+    let mut session = PreviewSession::start(capabilities, configuration)
+        .map_err(|error| format!("the video decoder did not start: {error}"))?;
+    let kill = session.kill_handle();
+    let thread = std::thread::spawn(move || {
+        while let Ok(frame) = session.decode_video_frame() {
+            if send.send(frame.rgba).is_err() {
+                break;
             }
-        });
-    Video {
+        }
+    });
+    Ok(Video {
         element,
         frames: Some(frames),
-        worker,
+        worker: Some(Worker {
+            thread,
+            kill: Box::new(move || kill.kill()),
+            owner,
+        }),
         size,
         taken: 0,
-    }
+        begun: Instant::now(),
+    })
 }
 
 /// What is playing for the slide on screen.
@@ -564,14 +573,6 @@ fn start_slide(show: &mut Show, document: &PresentationDocument) -> Result<(), S
         ..Default::default()
     };
     let mut outcome = Ok(());
-    if let Some(input) = &show.microphone {
-        show.takes += 1;
-        let file = show.dir.0.join(format!("take-{}.m4a", show.takes));
-        match Recorder::start(input, file, slide.id.clone()) {
-            Ok(recorder) => show.recorder = Some(recorder),
-            Err(error) => outcome = Err(error),
-        }
-    }
     let mut held = Held {
         since: Instant::now(),
         generation: crate::deck_generation::current(),
@@ -586,14 +587,16 @@ fn start_slide(show: &mut Show, document: &PresentationDocument) -> Result<(), S
         };
         match file_in(&show.dir, media) {
             Ok(file) => {
+                // A video's clip sound starts with the video, so it is not held apart.
                 if media.is_video() {
                     held.videos.push(HeldVideo {
                         element: index,
-                        file: file.clone(),
+                        file,
                         size: video_size(element),
                     });
+                } else {
+                    held.sounds.push(file);
                 }
-                held.sounds.push(file);
             }
             Err(error) => outcome = outcome.and(Err(error)),
         }
@@ -639,29 +642,55 @@ fn start_held(show: &mut Show) -> Result<(), String> {
     };
     show.playing.started = Some(Instant::now());
     show.playing.advance_at = held.advance_at;
+    // The take starts with the media, so the recording and the clips line up.
+    let mut first_error = start_take(show).err();
     if !usable {
-        return Ok(());
+        return first_error.map_or(Ok(()), Err);
     }
-    let mut first_error = None;
     if blocked {
-        first_error =
-            Some("earlier clips were still stopping, so a video did not start".to_string());
+        first_error.get_or_insert_with(|| {
+            "earlier clips were still stopping, so a video did not start".to_string()
+        });
     } else {
         for video in held.videos {
-            show.playing
-                .videos
-                .push(decode(video.element, video.file, video.size));
-        }
-    }
-    for file in held.sounds.iter().chain(held.narration.iter()) {
-        match Sound::play(&show.player, file, false) {
-            Ok(sound) => show.playing.sounds.push(sound),
-            Err(error) => {
-                first_error.get_or_insert(error);
+            match decode(video.element, video.file.clone(), video.size) {
+                Ok(decoded) => {
+                    show.playing.videos.push(decoded);
+                    play_sound(show, &video.file, &mut first_error);
+                }
+                Err(error) => {
+                    first_error.get_or_insert(error);
+                }
             }
         }
     }
+    for file in held.sounds.iter().chain(held.narration.iter()) {
+        play_sound(show, file, &mut first_error);
+    }
     first_error.map_or(Ok(()), Err)
+}
+
+/// Starts the take for the slide on screen, when recording. Called when the slide's
+/// media is released, so the recording does not run ahead of the media.
+fn start_take(show: &mut Show) -> Result<(), String> {
+    let Some(input) = show.microphone.clone() else {
+        return Ok(());
+    };
+    show.takes += 1;
+    let file = show.dir.0.join(format!("take-{}.m4a", show.takes));
+    let recorder = Recorder::start(&input, file, show.playing.slide.clone())?;
+    show.recorder = Some(recorder);
+    Ok(())
+}
+
+/// Plays a sound for the slide on screen. The first failure is kept.
+fn play_sound(show: &mut Show, file: &Path, first_error: &mut Option<String>) {
+    match Sound::play(&show.player, file, false) {
+        Ok(sound) => show.playing.sounds.push(sound),
+        Err(error) => {
+            first_error.get_or_insert(error);
+        }
+    }
 }
 
 /// Ends the take in progress, if any, and stores it in the deck.
@@ -830,9 +859,10 @@ fn tick(app: &PresentApp, state: &GuiState) {
             // A slide with click builds needs one more step per build.
             show.playing.advance_at = Some(at + Duration::from_secs(1));
         }
-        let due = (elapsed.as_secs_f64() * f64::from(FPS)) as u64 + 1;
         let images = app.get_element_images();
         for video in &mut show.playing.videos {
+            // Each video counts its frames from its own start.
+            let due = (video.begun.elapsed().as_secs_f64() * f64::from(FPS)) as u64 + 1;
             let mut latest = None;
             while video.taken < due {
                 let Some(frames) = &video.frames else { break };
@@ -946,7 +976,13 @@ pub(crate) fn stop() {
     {
         drop((playing, soundtrack, recorder));
         // A decoder still stopping reads its clips from `dir`, so the folder waits for it.
-        let stopping = LINGERING.with(|lingering| !lingering.borrow().workers.is_empty());
+        let stopping = LINGERING.with(|lingering| {
+            lingering
+                .borrow()
+                .workers
+                .iter()
+                .any(|worker| worker.owner == dir.0)
+        });
         if stopping {
             LINGERING.with(|lingering| lingering.borrow_mut().folders.push(dir));
         } else {
@@ -967,6 +1003,7 @@ mod tests {
                 let _ = blocked.recv();
             });
             let worker = Worker {
+                owner: PathBuf::new(),
                 thread,
                 kill: Box::new(move || {
                     let _ = release.send(());
@@ -1007,7 +1044,7 @@ mod tests {
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
         let clip = folder.join("clip.mp4");
         std::fs::write(&clip, b"not a real clip").unwrap();
-        let video = decode_with(fake, 0, clip, (64, 64));
+        let video = decode_with(fake, 0, clip, (64, 64)).unwrap();
         let show = Show {
             dir: show_dir,
             playing: Playing {
@@ -1059,7 +1096,7 @@ mod tests {
             std::fs::write(&source, b"not a real clip").unwrap();
             playing
                 .videos
-                .push(decode_with(fake.clone(), element, source, (64, 64)));
+                .push(decode_with(fake.clone(), element, source, (64, 64)).unwrap());
         }
         let deadline = Instant::now() + Duration::from_secs(10);
         while Instant::now() < deadline
@@ -1111,6 +1148,100 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn the_microphone_starts_with_the_held_media_not_before() {
+        block_decoder_limit();
+        let (mut show, session) = show_with_video("mic-hold.mp4", PathBuf::new());
+        show.microphone = Some(
+            ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]
+                .map(String::from)
+                .to_vec(),
+        );
+        let _ = start_slide(&mut show, &session.document);
+        let takes = show.takes;
+        release_decoder_limit();
+        assert_eq!(takes, 0, "a take started before the held media could start");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_video_left_out_after_the_hold_limit_takes_its_sound_with_it() {
+        block_decoder_limit();
+        // `true` exits at once, so a sound that starts is recorded as one.
+        let (mut show, session) = show_with_video("left-out.mp4", PathBuf::from("true"));
+        start_slide(&mut show, &session.document).expect("the video waits");
+        show.playing.held.as_mut().expect("held").since =
+            Instant::now() - HOLD_LIMIT - Duration::from_secs(1);
+        let _ = start_held(&mut show);
+        release_decoder_limit();
+        assert!(
+            show.playing.videos.is_empty(),
+            "a video started over the limit"
+        );
+        assert!(
+            show.playing.sounds.is_empty(),
+            "the sound of a video left out started"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_decoder_that_cannot_start_is_reported_not_taken_for_a_video() {
+        let show_dir = TempDir::new("decoder-start").unwrap();
+        let source = show_dir.0.join("clip.mp4");
+        std::fs::write(&source, b"not a real clip").unwrap();
+        let result = decode_with(
+            PathBuf::from("/no/such/ffmpeg-for-this-test"),
+            0,
+            source,
+            (64, 64),
+        );
+        assert!(
+            result.is_err(),
+            "a decoder that did not start was accepted as a video"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_stopped_show_does_not_keep_its_folder_for_another_shows_decoder() {
+        // Another show's decoder is still stopping.
+        let (release, blocked) = std::sync::mpsc::channel::<()>();
+        let thread = std::thread::spawn(move || {
+            let _ = blocked.recv();
+        });
+        let other = TempDir::new("other-show").unwrap();
+        let worker = Worker {
+            thread,
+            kill: Box::new(move || {
+                let _ = release.send(());
+            }),
+            owner: other.0.clone(),
+        };
+        LINGERING.with(|lingering| lingering.borrow_mut().workers.push(worker));
+        let dir = TempDir::new("stopped-show").unwrap();
+        let folder = dir.0.clone();
+        let show = Show {
+            dir,
+            playing: Playing::default(),
+            soundtrack: None,
+            microphone: None,
+            recorder: None,
+            takes: 0,
+            saved: 0,
+            failure: None,
+            player: PathBuf::new(),
+        };
+        SHOW.with(|cell| *cell.borrow_mut() = Some(show));
+        stop();
+        release_decoder_limit();
+        assert!(
+            !folder.exists(),
+            "a stopped show's folder is kept for another show's decoder"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn a_video_the_decoder_limit_refused_starts_once_the_stopping_decoders_end() {
         // Four decoders stay blocked after being stopped, which fills the limit.
         for _ in 0..MAX_LINGERING_DECODERS {
@@ -1119,6 +1250,7 @@ mod tests {
                 let _ = blocked.recv();
             });
             let worker = Worker {
+                owner: PathBuf::new(),
                 thread,
                 kill: Box::new(move || {
                     let _ = release.send(());
@@ -1188,6 +1320,7 @@ mod tests {
                 let _ = blocked.recv();
             });
             let worker = Worker {
+                owner: PathBuf::new(),
                 thread,
                 kill: Box::new(move || {
                     let _ = release.send(());
@@ -1284,6 +1417,7 @@ mod tests {
             element: 0,
             frames: None,
             worker: Some(Worker {
+                owner: PathBuf::new(),
                 thread,
                 kill: Box::new(move || {
                     let _ = release.send(());
@@ -1291,6 +1425,7 @@ mod tests {
             }),
             size: (2, 2),
             taken: 0,
+            begun: Instant::now(),
         };
         let (done_send, done) = std::sync::mpsc::channel::<()>();
         std::thread::spawn(move || {
@@ -1328,7 +1463,7 @@ mod tests {
         assert!(media.is_video());
         assert_eq!((poster.width, poster.height), (64, 48));
         assert!(load(&file, false).is_err(), "a video is not an audio file");
-        let video = decode(0, file, (32, 24));
+        let video = decode(0, file, (32, 24)).unwrap();
         let frame = video
             .frames
             .as_ref()

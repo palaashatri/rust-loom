@@ -92,8 +92,9 @@ fn payload_in(
             .get(id)
             .ok_or_else(|| format!("media '{id}' has no data and cannot be recovered"))?;
         let path = media.join(id);
-        // The name is the content hash and the write is atomic.
-        if std::fs::metadata(&path).is_ok_and(|m| m.len() == asset.bytes.len() as u64) {
+        // The name is the content hash and the write is atomic. A copy that is not
+        // the clip, even one of the same length, gives way to the clip.
+        if std::fs::read(&path).is_ok_and(|kept| kept == *asset.bytes) {
             continue;
         }
         std::fs::create_dir_all(media).map_err(|e| format!("recovery media folder: {e}"))?;
@@ -112,14 +113,15 @@ fn payload_in(
     ))
 }
 
-/// Copies every clip that `sources` hold beside a kept unreadable draft, in a
-/// folder named after the draft. The draft's journal bytes name those clips, so
-/// the copy is what makes the draft repairable after the store is reset. A clip
+/// Copies the clips that `sources` hold and that `entry` names, beside a kept
+/// unreadable draft, in a folder named after the draft. Only the named clips are
+/// needed to repair the draft, so the others are left where they are. A clip
 /// already copied is not written again. Call this before the reset removes any
 /// of the sources.
 pub(crate) fn preserve_media_beside(
     preserved_draft: &Path,
     sources: &[PathBuf],
+    entry: &[u8],
 ) -> Result<(), String> {
     let mut folder = preserved_draft.as_os_str().to_os_string();
     folder.push(".media");
@@ -141,12 +143,19 @@ pub(crate) fn preserve_media_beside(
         };
         std::fs::create_dir_all(&folder)
             .map_err(|error| format!("could not create '{}': {error}", folder.display()))?;
-        for entry in entries {
-            let source = entry.map_err(|error| error.to_string())?.path();
+        for item in entries {
+            let source = item.map_err(|error| error.to_string())?.path();
             let Some(name) = source.file_name() else {
                 continue;
             };
-            if !source.is_file() {
+            if !contains_bytes(entry, name.to_string_lossy().as_bytes()) {
+                continue;
+            }
+            // A clip whose metadata cannot be read may still be a clip, so the
+            // reset must not go ahead without it.
+            let metadata = std::fs::metadata(&source)
+                .map_err(|error| format!("could not inspect '{}': {error}", source.display()))?;
+            if !metadata.is_file() {
                 continue;
             }
             let bytes = std::fs::read(&source)
@@ -259,7 +268,7 @@ fn wrap_under(header: &[u8], source: Option<&Path>, package: &[u8]) -> Vec<u8> {
 
 /// Whether `bytes` are the clip named `id`. A clip id is derived from its bytes.
 fn clip_matches(id: &str, bytes: &[u8]) -> bool {
-    MediaAsset::from_bytes(id, bytes.to_vec()).is_ok_and(|asset| asset.id == id)
+    MediaAsset::id_for(id, bytes).is_ok_and(|computed| computed == id)
 }
 
 /// Splits a recovery entry. Anything without a header is an older plain package.
@@ -406,6 +415,46 @@ mod tests {
     }
 
     #[test]
+    fn preserving_copies_only_the_clips_the_unreadable_entry_names() {
+        let dir = crate::movie_export::TempDir::new("preserve-named").unwrap();
+        let sibling = dir.0.join("sibling");
+        std::fs::create_dir_all(&sibling).unwrap();
+        let named = "audio-0000000000000001.mp3";
+        let unrelated = "audio-0000000000000002.mp3";
+        std::fs::write(sibling.join(named), b"named").unwrap();
+        std::fs::write(sibling.join(unrelated), b"unrelated").unwrap();
+        let kept = dir.0.join("kept").join("Deck.recovered");
+        std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
+        let entry = format!("journal naming {named}").into_bytes();
+
+        preserve_media_beside(&kept, std::slice::from_ref(&sibling), &entry).unwrap();
+        let folder = PathBuf::from(format!("{}.media", kept.display()));
+        assert_eq!(std::fs::read(folder.join(named)).unwrap(), b"named");
+        assert!(
+            !folder.join(unrelated).exists(),
+            "a clip the unreadable entry does not name was kept beside it"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_clip_whose_metadata_cannot_be_read_stops_preservation() {
+        let dir = crate::movie_export::TempDir::new("preserve-metadata").unwrap();
+        let legacy = dir.0.join("legacy");
+        std::fs::create_dir_all(&legacy).unwrap();
+        let id = "audio-0000000000000003.mp3";
+        // A link whose target is missing: its metadata cannot be read.
+        std::os::unix::fs::symlink(dir.0.join("gone"), legacy.join(id)).unwrap();
+        let kept = dir.0.join("kept.recovered");
+        let entry = format!("journal naming {id}").into_bytes();
+
+        assert!(
+            preserve_media_beside(&kept, std::slice::from_ref(&legacy), &entry).is_err(),
+            "a clip that could not be inspected was passed over silently"
+        );
+    }
+
+    #[test]
     fn an_invalid_sibling_copy_does_not_hide_an_intact_legacy_copy() {
         let _state_directory = crate::test_environment::StateDirectoryScratch::new();
         let store = loom_production::snapshot::application_state_directory("org.loom.present")
@@ -464,9 +513,14 @@ mod tests {
         .unwrap();
         let kept = dir.0.join("kept").join("Deck (unsaved 1).recovered");
         std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
-        std::fs::write(&kept, b"journal").unwrap();
+        std::fs::write(&kept, b"journal naming audio-0000000000000001.mp3").unwrap();
 
-        preserve_media_beside(&kept, std::slice::from_ref(&store_media)).unwrap();
+        preserve_media_beside(
+            &kept,
+            std::slice::from_ref(&store_media),
+            b"journal naming audio-0000000000000001.mp3",
+        )
+        .unwrap();
         // The reset that follows removes the store's clips.
         std::fs::remove_dir_all(&store_media).unwrap();
 
@@ -576,6 +630,25 @@ mod tests {
         std::fs::remove_file(&kept).unwrap();
         prune_media(&media, &sample_session(), &kept_drafts);
         assert!(!media.join(&clip.id).exists());
+    }
+
+    #[test]
+    fn a_corrupt_copy_of_the_same_length_is_replaced_before_a_save_relies_on_it() {
+        let dir = crate::movie_export::TempDir::new("recovery-sibling").unwrap();
+        let media = dir.0.join("media");
+        std::fs::create_dir_all(&media).unwrap();
+        let mut session = sample_session();
+        let clip = loom_present_core::MediaAsset::from_bytes("a.mp3", vec![7; 64]).unwrap();
+        session.set_soundtrack(Some(clip.clone()));
+        // Same length as the clip, different bytes.
+        std::fs::write(media.join(&clip.id), vec![9u8; 64]).unwrap();
+
+        payload_in(&media, &session, None).unwrap();
+        assert_eq!(
+            std::fs::read(media.join(&clip.id)).unwrap(),
+            *clip.bytes,
+            "a corrupt copy of the same length was kept"
+        );
     }
 
     #[test]

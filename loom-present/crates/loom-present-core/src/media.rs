@@ -64,6 +64,17 @@ impl PartialEq for MediaAsset {
 impl MediaAsset {
     /// Checks the extension and size. The bytes are not decoded here.
     pub fn from_bytes(name: &str, bytes: Vec<u8>) -> Result<Self, String> {
+        let id = Self::id_for(name, &bytes)?;
+        Ok(Self {
+            id,
+            name: name.to_string(),
+            bytes: Arc::new(bytes),
+        })
+    }
+
+    /// The id that `from_bytes` gives a clip with this name and these bytes. It
+    /// borrows the bytes, so a caller can check an id without copying the clip.
+    pub fn id_for(name: &str, bytes: &[u8]) -> Result<String, String> {
         if bytes.is_empty() {
             return Err("the media file is empty".into());
         }
@@ -81,11 +92,7 @@ impl MediaAsset {
             return Err(format!("'{name}' is not a supported audio or video file"));
         };
         let kind = mime.split('/').next().unwrap_or("audio");
-        Ok(Self {
-            id: format!("{kind}-{:016x}.{ext}", fnv1a64(&bytes)),
-            name: name.to_string(),
-            bytes: Arc::new(bytes),
-        })
+        Ok(format!("{kind}-{:016x}.{ext}", fnv1a64(bytes)))
     }
 
     pub fn is_video(&self) -> bool {

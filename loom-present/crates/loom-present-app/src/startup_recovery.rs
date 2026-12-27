@@ -284,7 +284,7 @@ pub(crate) fn ensure_kept_draft_is_preserved(
     };
     if !kept.readable {
         let sources = crate::recovery_replacement::store_media_sources()?;
-        crate::recovery_draft::preserve_media_beside(&path, &sources)?;
+        crate::recovery_draft::preserve_media_beside(&path, &sources, &kept.bytes)?;
     }
     Ok(path)
 }
