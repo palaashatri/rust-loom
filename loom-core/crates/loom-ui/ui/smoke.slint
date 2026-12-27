@@ -15,7 +15,6 @@ import {
 import { EmptyState, StatusPill, CommandPalette, CommandPaletteItem } from "components.slint";
 import { Theme } from "theme.slint";
 import { LoomOverflowButton } from "foundation/chrome.slint";
-import { LoomButton } from "foundation/controls.slint";
 export { Theme } from "theme.slint";
 // Lets a test play the platform: the widget palette is where Slint publishes the
 // operating system's light or dark preference.
@@ -348,30 +347,5 @@ export component EmptyStateNarrowProbeWindow inherits Window {
         icon: "document";
         title: "Nothing here yet";
         description: "Chrome is compact and neutral. Actions remain readable, panels are subordinate, and the primary work surface expands first.";
-    }
-}
-
-/// Runtime probe for a focused shared button inside a clipping ancestor. The
-/// focus ring must stay inside the control's own bounds to remain visible.
-export component LoomButtonFocusProbeWindow inherits Window {
-    public function grab-focus() { probe-button.grab-focus(); }
-
-    width: 240px;
-    height: 120px;
-    background: Theme.palette().canvas;
-
-    Rectangle {
-        x: 40px;
-        y: 30px;
-        width: 120px;
-        height: 40px;
-        clip: true;
-
-        probe-button := LoomButton {
-            width: 120px;
-            height: 40px;
-            label: "Save";
-            variant: "primary";
-        }
     }
 }

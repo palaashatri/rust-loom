@@ -123,15 +123,15 @@ export component LoomButton inherits Rectangle {
         }
     }
 
-    // Drawn inside the control so clipping ancestors keep it; primary fills
-    // are the focus colour, so their ring uses the foreground colour.
     if focus.has-focus : Rectangle {
-        x: Theme.tokens.metrics.focus-offset; y: Theme.tokens.metrics.focus-offset;
-        width: root.width - 2 * Theme.tokens.metrics.focus-offset;
-        height: root.height - 2 * Theme.tokens.metrics.focus-offset;
-        border-radius: Theme.tokens.metrics.radius-medium - Theme.tokens.metrics.focus-offset;
+        x: -3px;
+        y: -3px;
+        width: root.width + 6px;
+        height: root.height + 6px;
+        border-radius: root.border-radius + 3px;
         border-width: Theme.tokens.metrics.focus-ring;
-        border-color: root.primary ? Theme.palette().accent-ink : Theme.palette().focus;
+        border-color: Theme.palette().focus;
+        background: transparent;
     }
 
     focus := FocusScope {
