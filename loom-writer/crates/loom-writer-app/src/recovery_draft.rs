@@ -433,6 +433,7 @@ impl SetAside {
     }
 
     /// Number of kept entries set aside, the backup included.
+    #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
         self.moved.len() + usize::from(self.backup.is_some())
     }
