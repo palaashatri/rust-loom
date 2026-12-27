@@ -302,6 +302,15 @@ jobs:
             test -s "$out"
           done
 
+      # The hosted macOS runner can run out of space while creating the DMG.
+      # Packaging reads only the finished binaries.
+      - name: Free build intermediates
+        shell: bash
+        run: |
+          rm -rf target-release/release/deps target-release/release/build \
+            target-release/release/.fingerprint
+          df -h .
+
       - name: Build native installers
         shell: bash
         run: |
