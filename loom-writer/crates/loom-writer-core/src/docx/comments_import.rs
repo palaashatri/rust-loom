@@ -399,8 +399,31 @@ fn comment_paragraph_text(paragraph: Node<'_, '_>, id: u32) -> Result<String, St
             "t" => text.push_str(node.text().unwrap_or_default()),
             "tab" => text.push('\t'),
             "br" | "cr" => text.push('\n'),
-            "p" | "pPr" | "pStyle" | "r" | "rPr" | "rStyle" | "annotationRef" | "proofErr"
-            | "bookmarkStart" | "bookmarkEnd" => {}
+            "noBreakHyphen" => text.push('-'),
+            // Wrappers and markers whose visible text is a descendant
+            // `w:t`: a link, a tracked insertion, a smart tag, a simple
+            // field's result. Their text imports; the wrapper does not.
+            "p"
+            | "pPr"
+            | "pStyle"
+            | "r"
+            | "rPr"
+            | "rStyle"
+            | "annotationRef"
+            | "proofErr"
+            | "bookmarkStart"
+            | "bookmarkEnd"
+            | "hyperlink"
+            | "ins"
+            | "del"
+            | "smartTag"
+            | "fldSimple"
+            | "fldChar"
+            | "lastRenderedPageBreak"
+            | "softHyphen" => {}
+            // Deleted text and field instructions are not part of the
+            // comment as it reads now.
+            "delText" | "delInstrText" | "instrText" => {}
             "commentRangeStart" | "commentRangeEnd" | "commentReference" => {
                 return Err(format!("DOCX comment {id} contains nested comment markup"));
             }

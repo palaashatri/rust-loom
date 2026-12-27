@@ -388,11 +388,24 @@ fn parse_document_body_and_references(
         .unwrap_or_default();
     let mut cursor = 0usize;
     let mut next_id = 1u64;
+    // Absolute offset of the next `w:tbl` at or after the cursor, `None`
+    // when the body has no table left. Searching the whole remainder on
+    // every paragraph made table-free bodies quadratic (issue #195).
+    let mut next_table: Option<Option<usize>> = None;
 
     while cursor < body_xml.len() {
         let rest = &body_xml[cursor..];
         let p_pos = find_tag_start(rest, "w:p");
-        let tbl_pos = find_tag_start(rest, "w:tbl");
+        let tbl_pos = match next_table {
+            Some(found) if found.is_none_or(|absolute| absolute >= cursor) => {
+                found.map(|absolute| absolute - cursor)
+            }
+            _ => {
+                let found = find_tag_start(rest, "w:tbl").map(|relative| cursor + relative);
+                next_table = Some(found);
+                found.map(|absolute| absolute - cursor)
+            }
+        };
 
         match (p_pos, tbl_pos) {
             (Some(p_rel), Some(tbl_rel)) if tbl_rel < p_rel => {

@@ -188,6 +188,8 @@ mod gate_fixes_tests;
 #[cfg(test)]
 mod hostile_import_tests;
 #[cfg(test)]
+mod import_audit_195_tests;
+#[cfg(test)]
 mod import_shape_tests;
 #[cfg(test)]
 mod import_warning_tests;
