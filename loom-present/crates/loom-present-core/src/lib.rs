@@ -1038,6 +1038,7 @@ impl PresentationDocument {
     pub fn remove_slide(&mut self, index: usize) -> Option<Slide> {
         if self.slides.len() > 1 && index < self.slides.len() {
             let slide = self.slides.remove(index);
+            self.narrations.remove(&slide.id);
             self.active_index = self.active_index.min(self.slides.len() - 1);
             Some(slide)
         } else {
@@ -1403,6 +1404,7 @@ impl PresentationSession {
         self.checkpoint();
         let removed = self.document.slides.remove(index);
         self.transitions.remove(&removed.id);
+        self.document.narrations.remove(&removed.id);
         self.document.active_index = self
             .document
             .active_index

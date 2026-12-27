@@ -250,6 +250,8 @@ export component PresentApp inherits Window {
     callback delete-slide;
     /// The slide strip visible window.
     callback strip-window-changed(int, int);
+    /// The Slide Sorter's visible rows, as first index and count.
+    callback sorter-window-changed(int, int);
     /// A deferred recovery draft is due.
     callback recovery-flush();
     callback recovery-retry();
@@ -672,6 +674,7 @@ export component PresentApp inherits Window {
         palette-selected <=> root.palette-selected;
         focus-editor => { root.focus-editor(); }
         view-state-changed => { root.view-state-changed(); }
+        sorter-window-changed(first, count) => { root.sorter-window-changed(first, count); }
         toggle-navigator => { root.show-navigator = !root.show-navigator; }
         toggle-notes => { root.show-notes-drawer = !root.show-notes-drawer; }
         undo => { root.undo(); }

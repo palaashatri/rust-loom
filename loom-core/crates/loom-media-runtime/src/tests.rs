@@ -120,3 +120,51 @@ fn preview_frame_size_is_checked() {
     };
     assert_eq!(configuration.video_frame_bytes().expect("bytes"), 8_294_400);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_preview_decoder_blocked_on_its_output_is_stopped_from_another_thread() {
+    use std::os::unix::fs::PermissionsExt;
+    let temporary = tempfile::tempdir().expect("tempdir");
+    // A stand-in FFmpeg that never writes a frame, so reads of its output block.
+    let ffmpeg = temporary.path().join("fake-ffmpeg");
+    fs::write(&ffmpeg, "#!/bin/sh\nexec sleep 30\n").expect("fake ffmpeg");
+    fs::set_permissions(&ffmpeg, fs::Permissions::from_mode(0o755)).expect("permissions");
+    let source = temporary.path().join("clip.mp4");
+    fs::write(&source, b"not a real clip").expect("clip");
+    let capabilities = MediaCapabilities {
+        ffmpeg,
+        version: String::new(),
+        hardware_accelerators: Default::default(),
+        filters: Default::default(),
+        encoders: Default::default(),
+    };
+    let configuration = PreviewConfiguration {
+        source,
+        width: 64,
+        height: 64,
+        frames_per_second: 25.0,
+        sample_rate: 48_000,
+        channels: 2,
+        start_seconds: 0.0,
+        video_queue_frames: 1,
+        audio_queue_frames: 1,
+    };
+    let mut session = PreviewSession::start(capabilities, configuration).expect("start");
+    let kill = session.kill_handle();
+    let (done_send, done) = std::sync::mpsc::channel::<bool>();
+    let reader = std::thread::spawn(move || {
+        let ended = session.decode_video_frame().is_err();
+        let _ = done_send.send(ended);
+    });
+
+    std::thread::sleep(Duration::from_millis(100));
+    kill.kill();
+    let ended = done.recv_timeout(Duration::from_secs(10));
+    assert_eq!(
+        ended,
+        Ok(true),
+        "the blocked read did not return after the kill"
+    );
+    reader.join().expect("reader thread");
+}

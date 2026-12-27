@@ -876,6 +876,10 @@ pub struct CompiledRender {
     pub cpu_stages: Vec<String>,
 }
 
+/// Most FFmpeg diagnostic lines kept for a failed render, and their length.
+const DIAGNOSTIC_LINES: usize = 12;
+const DIAGNOSTIC_CHARS: usize = 300;
+
 impl CompiledRender {
     /// Execute the render, reporting progress from FFmpeg's machine-readable
     /// `-progress pipe:2` stream.
@@ -907,19 +911,34 @@ impl CompiledRender {
             .take()
             .ok_or_else(|| MediaRuntimeError::Process("progress stream unavailable".into()))?;
         let mut fields = BTreeMap::new();
+        // The last few lines that are not progress fields: FFmpeg's own errors.
+        let mut diagnostics: VecDeque<String> = VecDeque::new();
         for line in BufReader::new(stderr).lines() {
             let line = line?;
-            if let Some((key, value)) = line.split_once('=') {
-                fields.insert(key.to_string(), value.to_string());
-                if key == "progress" {
-                    progress(RenderProgress::from_fields(&fields));
-                    fields.clear();
+            match line.split_once('=') {
+                Some((key, value)) if !key.contains(char::is_whitespace) && !key.contains('[') => {
+                    fields.insert(key.to_string(), value.to_string());
+                    if key == "progress" {
+                        progress(RenderProgress::from_fields(&fields));
+                        fields.clear();
+                    }
+                }
+                _ => {
+                    if diagnostics.len() == DIAGNOSTIC_LINES {
+                        diagnostics.pop_front();
+                    }
+                    diagnostics.push_back(line.chars().take(DIAGNOSTIC_CHARS).collect());
                 }
             }
         }
         let status = child.wait()?;
         if !status.success() {
-            return Err(MediaRuntimeError::Process(status.to_string()));
+            let detail = diagnostics.into_iter().collect::<Vec<_>>().join("; ");
+            return Err(MediaRuntimeError::Process(if detail.is_empty() {
+                status.to_string()
+            } else {
+                format!("{status}: {detail}")
+            }));
         }
         let metadata = fs::metadata(&self.output)
             .map_err(|_| MediaRuntimeError::MissingOutput(self.output.clone()))?;
@@ -1327,13 +1346,54 @@ fn duration_to_nanos(duration: Duration) -> i128 {
     duration.as_nanos().min(i128::MAX as u128) as i128
 }
 
+/// The two decoder processes of a preview session. Shared with [`PreviewKill`], so
+/// another thread can stop them.
+#[derive(Debug)]
+struct Decoders {
+    video: Child,
+    audio: Child,
+}
+
+fn lock_decoders(decoders: &Mutex<Decoders>) -> std::sync::MutexGuard<'_, Decoders> {
+    decoders
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Stops one decoder process and reaps it.
+fn kill_and_reap(child: &mut Child) {
+    if child.try_wait().ok().flatten().is_none() {
+        let _ = child.kill();
+    }
+    let _ = child.wait();
+}
+
+/// Stops a preview session's decoder processes from another thread. Killing a
+/// decoder closes its output, so a thread blocked reading a frame returns; the
+/// session reaps the process when that thread drops it.
+#[derive(Debug, Clone)]
+pub struct PreviewKill {
+    decoders: Arc<Mutex<Decoders>>,
+}
+
+impl PreviewKill {
+    /// Kills both decoder processes without waiting for them to exit. Does nothing
+    /// when a session is already reaping its processes.
+    pub fn kill(&self) {
+        let Ok(mut decoders) = self.decoders.try_lock() else {
+            return;
+        };
+        let _ = decoders.video.kill();
+        let _ = decoders.audio.kill();
+    }
+}
+
 /// Running low-latency preview decoder pair.
 #[derive(Debug)]
 pub struct PreviewSession {
     capabilities: MediaCapabilities,
     configuration: PreviewConfiguration,
-    video_child: Child,
-    audio_child: Child,
+    decoders: Arc<Mutex<Decoders>>,
     video_stdout: ChildStdout,
     audio_stdout: ChildStdout,
     next_video_frame: u64,
@@ -1367,8 +1427,10 @@ impl PreviewSession {
         };
         Ok(Self {
             capabilities,
-            video_child,
-            audio_child,
+            decoders: Arc::new(Mutex::new(Decoders {
+                video: video_child,
+                audio: audio_child,
+            })),
             video_stdout,
             audio_stdout,
             next_video_frame: 0,
@@ -1466,9 +1528,12 @@ impl PreviewSession {
                 return Err(error);
             }
         };
-        self.video_child = video_child;
+        {
+            let mut decoders = lock_decoders(&self.decoders);
+            decoders.video = video_child;
+            decoders.audio = audio_child;
+        }
         self.video_stdout = video_stdout;
-        self.audio_child = audio_child;
         self.audio_stdout = audio_stdout;
         self.next_video_frame = 0;
         self.next_audio_frame = 0;
@@ -1480,13 +1545,17 @@ impl PreviewSession {
         self.stop_workers();
     }
 
-    fn stop_workers(&mut self) {
-        for child in [&mut self.video_child, &mut self.audio_child] {
-            if child.try_wait().ok().flatten().is_none() {
-                let _ = child.kill();
-            }
-            let _ = child.wait();
+    /// A handle that stops this session's decoders from another thread.
+    pub fn kill_handle(&self) -> PreviewKill {
+        PreviewKill {
+            decoders: Arc::clone(&self.decoders),
         }
+    }
+
+    fn stop_workers(&mut self) {
+        let mut decoders = lock_decoders(&self.decoders);
+        kill_and_reap(&mut decoders.video);
+        kill_and_reap(&mut decoders.audio);
     }
 }
 

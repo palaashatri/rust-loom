@@ -689,7 +689,6 @@ fn first_run_family(sp_xml: &str) -> Option<String> {
         };
         let tag = &sp_xml[start..=start + tag_end];
         if let Some(typeface) = extract_attr(tag, "typeface") {
-            let typeface = xml_unescape(&typeface);
             if !typeface.trim_start().starts_with('+') {
                 if let Ok(family) = crate::normalize_font_family(&typeface) {
                     return Some(family);
@@ -765,7 +764,13 @@ fn parse_shape_style(
             _ => None,
         }
     });
-    if let Some(align) = explicit_align.or(inherited_align) {
+    // An explicit alignment is kept unless it is left on a shape that is left by
+    // default, so an explicit centre stays on a shape type that centres by default.
+    if let Some(align) = explicit_align {
+        if align != TextAlign::Left || default_centred {
+            style.align = Some(align);
+        }
+    } else if let Some(align) = inherited_align {
         if (align == TextAlign::Center) != default_centred || align == TextAlign::Right {
             style.align = Some(align);
         }

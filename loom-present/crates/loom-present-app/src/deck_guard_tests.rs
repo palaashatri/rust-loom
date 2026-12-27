@@ -278,3 +278,53 @@ fn a_blank_deck_has_the_placeholders_of_the_layout_its_control_names() {
         );
     }
 }
+
+#[test]
+fn a_take_finished_for_a_replacement_ends_the_recording_show_before_the_question() {
+    if std::process::Command::new(crate::movie_export::ffmpeg_path())
+        .arg("-version")
+        .output()
+        .is_err()
+    {
+        eprintln!("skipping: FFmpeg is not installed");
+        return;
+    }
+    let s = two_slide_deck();
+    slide_media::record_show_with_input_for_tests(
+        &s.app,
+        &["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"],
+    );
+    // The show starts its first take on a timer tick.
+    for _ in 0..50 {
+        if slide_media::take_in_progress() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        slint::platform::update_timers_and_animations();
+    }
+    assert!(s.app.get_is_preview_mode(), "the recording show is running");
+    assert!(slide_media::take_in_progress(), "a take is recording");
+    // Let the take record for a while, as a presenter speaking would.
+    std::thread::sleep(std::time::Duration::from_millis(500));
+
+    s.app.invoke_new_deck();
+    render(&s.app);
+    assert!(s.app.get_save_changes_open(), "the replacement asks first");
+    assert!(
+        !s.app.get_is_preview_mode(),
+        "while the question is open the show must not keep recording speech Cancel would discard"
+    );
+    assert!(
+        !slide_media::recording_show_running(),
+        "the recording show was stopped"
+    );
+    assert!(
+        !s.state.session.borrow().document.narrations.is_empty(),
+        "the take recorded before the question is kept"
+    );
+    press(&s.app, Key::Escape);
+    assert!(
+        !s.app.get_is_preview_mode(),
+        "Cancel does not restart the show"
+    );
+}

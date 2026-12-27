@@ -773,6 +773,15 @@ fn export_pptx_request(state: &GuiState) -> SaveFileRequest {
     }
 }
 
+/// Makes `session` the live deck. Work started for the previous deck is dropped:
+/// a take still recording is cancelled and pending media is rejected by the
+/// deck generation check.
+fn install_session(state: &GuiState, session: PresentationSession) {
+    slide_media::cancel_take();
+    deck_generation::advance();
+    *state.session.borrow_mut() = session;
+}
+
 fn replace_opened_deck(
     app: &PresentApp,
     state: &GuiState,
@@ -781,7 +790,7 @@ fn replace_opened_deck(
 ) {
     *state.last_saved.borrow_mut() = session.document.clone();
     *state.last_saved_transitions.borrow_mut() = session.transitions.clone();
-    *state.session.borrow_mut() = session;
+    install_session(state, session);
     *state.save_path.borrow_mut() = Some(path.clone());
     start_hub::record_recent(&path);
     state.selected_element.set(0);
@@ -862,7 +871,7 @@ fn replace_with_empty_deck(app: &PresentApp, state: &GuiState) {
     let session = empty_session();
     *state.last_saved.borrow_mut() = session.document.clone();
     *state.last_saved_transitions.borrow_mut() = session.transitions.clone();
-    *state.session.borrow_mut() = session;
+    install_session(state, session);
     *state.save_path.borrow_mut() = None;
     state.selected_element.set(0);
     refresh(app, state);
@@ -876,7 +885,7 @@ fn replace_with_template(app: &PresentApp, state: &GuiState, choice: i32) {
     let session = slide_layouts::template_session(empty_session(), choice);
     *state.last_saved.borrow_mut() = session.document.clone();
     *state.last_saved_transitions.borrow_mut() = session.transitions.clone();
-    *state.session.borrow_mut() = session;
+    install_session(state, session);
     *state.save_path.borrow_mut() = None;
     state.selected_element.set(0);
     refresh(app, state);
@@ -894,7 +903,7 @@ fn replace_with_sample_deck(app: &PresentApp, state: &GuiState) {
     let session = sample_session();
     *state.last_saved.borrow_mut() = session.document.clone();
     *state.last_saved_transitions.borrow_mut() = session.transitions.clone();
-    *state.session.borrow_mut() = session;
+    install_session(state, session);
     *state.save_path.borrow_mut() = None;
     state.selected_element.set(0);
     refresh(app, state);
@@ -1066,10 +1075,11 @@ fn run_gui_with_dialogs(args: &Args, dialogs: Rc<dyn FileDialogService>) -> Resu
     let kept = match (pending_import.is_none(), startup.kept.take()) {
         (true, Some(kept)) => {
             let directory = startup_recovery::kept_drafts_directory()?;
-            let path = startup_recovery::write_kept_draft(
+            let mut preserved = None;
+            let path = startup_recovery::ensure_kept_draft_is_preserved(
                 &directory,
                 &kept,
-                startup_recovery::unix_seconds(),
+                &mut preserved,
             )?;
             recovery_replacement::reset_recovery_store()?;
             Some((kept.name, path))
@@ -1427,6 +1437,18 @@ fn wire_app_callbacks(app: &PresentApp, state: &Rc<GuiState>) {
             if let Some(app) = app_ref.upgrade() {
                 app.set_strip_first(first);
                 app.set_strip_count(count);
+                if let Ok(session) = state.session.try_borrow() {
+                    picture_view::sync_thumbnails(&app, &session.document);
+                }
+            }
+        });
+    }
+    {
+        let state = state.clone();
+        let app_ref = app.as_weak();
+        app.on_sorter_window_changed(move |first, count| {
+            picture_view::set_sorter_window(first, count);
+            if let Some(app) = app_ref.upgrade() {
                 if let Ok(session) = state.session.try_borrow() {
                     picture_view::sync_thumbnails(&app, &session.document);
                 }
@@ -2470,6 +2492,7 @@ mod clipboard_actions;
 mod command_dispatch;
 #[cfg(test)]
 mod creator_studio_tests;
+mod deck_generation;
 mod deck_guard;
 #[cfg(test)]
 mod dynamic_bg_tests;
@@ -2554,6 +2577,10 @@ mod accessibility_tests;
 mod color_font_picker_tests;
 #[cfg(test)]
 mod command_dispatch_tests;
+#[cfg(test)]
+mod deck_content_tests;
+#[cfg(test)]
+mod deck_generation_tests;
 #[cfg(test)]
 mod deck_guard_tests;
 #[cfg(test)]
