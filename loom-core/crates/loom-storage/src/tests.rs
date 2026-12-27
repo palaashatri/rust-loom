@@ -927,3 +927,72 @@ fn hardlinked_write_is_refused_when_the_approved_file_is_not_the_written_one() {
     );
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[cfg(unix)]
+#[test]
+fn guarded_in_place_write_refuses_an_absence_the_guard_approved() {
+    let dir = temp_dir("hardlink-absent-approval");
+    let dest = dir.join("dest.txt");
+    let alias = dir.join("alias.txt");
+    fs::write(&dest, b"original").unwrap();
+    fs::hard_link(&dest, &alias).unwrap();
+
+    // The name is gone when the guard looks. The guard approves that absence
+    // and puts the original inode back under the name before the write.
+    let dest_for_hook = dest.clone();
+    set_before_hard_link_check(Box::new(move || {
+        fs::remove_file(&dest_for_hook).unwrap();
+    }));
+    let (alias_for_guard, dest_for_guard) = (alias.clone(), dest.clone());
+    let mut saw_absence = false;
+    let result = atomic_write_guarded_file(&dest, b"new-content", |file| {
+        if file.is_none() {
+            saw_absence = true;
+            fs::rename(&alias_for_guard, &dest_for_guard).unwrap();
+        }
+        Ok(())
+    });
+
+    assert!(saw_absence, "the guard must have seen the absence");
+    assert!(
+        result.is_err(),
+        "an in-place write must not follow a guard that approved an absent destination"
+    );
+    assert_eq!(read_file(&dest).unwrap(), b"original");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn guarded_write_refuses_a_fifo_swapped_in_before_the_guard_opens() {
+    let dir = temp_dir("guarded-fifo-swap");
+    let dest = dir.join("dest.xlsx");
+    let alias = dir.join("alias.xlsx");
+    let fifo = dir.join("pipe.xlsx");
+    fs::write(&dest, b"original").unwrap();
+    fs::hard_link(&dest, &alias).unwrap();
+    assert!(std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .unwrap()
+        .success());
+
+    // The FIFO appears after the hard-link inspection, so the guard's open
+    // reaches it. The open must not block, and the write must be refused.
+    let (swap_in, dest_for_hook) = (fifo.clone(), dest.clone());
+    set_before_hard_link_check(Box::new(move || {
+        fs::rename(&swap_in, &dest_for_hook).unwrap();
+    }));
+    let result = atomic_write_guarded_file(&dest, b"new-content", |_| Ok(()));
+
+    assert!(
+        result.is_err(),
+        "a FIFO swapped in before the guard must be refused"
+    );
+    assert_eq!(
+        fs::symlink_metadata(&alias).unwrap().len(),
+        8,
+        "the original inode must keep its bytes"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}

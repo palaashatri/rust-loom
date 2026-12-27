@@ -267,14 +267,21 @@ fn write_atomic(path: &Path, data: &[u8], mut guard: Option<DestinationGuard<'_>
             run_before_hard_link_check();
             // The guard approves one inode; the in-place write must target
             // that same inode, not whichever file the name points at later.
-            let approved = check_destination(&final_path, &mut guard)?;
-            if let Some(approved) = approved {
-                if !approved_matches(existing, approved) {
+            match check_destination(&final_path, &mut guard)? {
+                Approval::Unguarded => {}
+                Approval::Absent => {
+                    return Err(StorageError::UnsafePath(format!(
+                        "destination '{}' disappeared before the guarded in-place write",
+                        final_path.display()
+                    )));
+                }
+                Approval::Present(approved) if !approved_matches(existing, approved) => {
                     return Err(StorageError::UnsafePath(format!(
                         "destination '{}' changed identity between the check and the in-place write",
                         final_path.display()
                     )));
                 }
+                Approval::Present(_) => {}
             }
             return in_place::write_in_place(&final_path, parent, data, existing);
         }
@@ -387,12 +394,20 @@ const MAX_SYMLINK_HOPS: usize = 40;
 /// handle is a regular file, and give `guard` that same handle, so the file the
 /// guard parses is the file that was checked. A named pipe or device is refused
 /// here without blocking the caller.
+/// What a guard approved: nothing (no guard), an absent destination, or the
+/// inode behind the handle it was given.
+enum Approval {
+    Unguarded,
+    Absent,
+    Present(HandleId),
+}
+
 fn check_destination(
     final_path: &Path,
     guard: &mut Option<DestinationGuard<'_>>,
-) -> Result<Option<HandleId>> {
+) -> Result<Approval> {
     let Some(guard) = guard.as_mut() else {
-        return Ok(None);
+        return Ok(Approval::Unguarded);
     };
     let mut current = match open_nonblocking(final_path) {
         Ok(file) => {
@@ -412,18 +427,20 @@ fn check_destination(
             )))
         }
     };
-    let approved = match current.as_ref() {
-        Some(file) => Some(handle_id(file)?),
-        None => None,
+    let approval = match current.as_ref() {
+        Some(file) => Approval::Present(handle_id(file)?),
+        None => Approval::Absent,
     };
     guard(current.as_mut()).map_err(StorageError::UnsafePath)?;
-    Ok(approved)
+    Ok(approval)
 }
 
 /// The identity of the inode a handle refers to.
 #[cfg(unix)]
 type HandleId = (u64, u64);
-#[cfg(not(unix))]
+#[cfg(windows)]
+type HandleId = (u32, u32, u32);
+#[cfg(not(any(unix, windows)))]
 type HandleId = ();
 
 #[cfg(unix)]
@@ -433,7 +450,13 @@ fn handle_id(file: &File) -> std::io::Result<HandleId> {
     Ok((meta.dev(), meta.ino()))
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn handle_id(file: &File) -> std::io::Result<HandleId> {
+    let id = windows_replace::handle_identity(file)?;
+    Ok((id.volume_serial, id.file_index_high, id.file_index_low))
+}
+
+#[cfg(not(any(unix, windows)))]
 fn handle_id(_file: &File) -> std::io::Result<HandleId> {
     Ok(())
 }
@@ -444,10 +467,15 @@ fn approved_matches(existing: &ExistingDest, approved: HandleId) -> bool {
     (existing.dev, existing.ino) == approved
 }
 
-/// Windows reopens the destination by its recorded file id, which
-/// `open_pinned_destination` checks. The approved handle's id is not compared
-/// here, so that check is still path-based on Windows.
-#[cfg(not(unix))]
+/// Compare the approved handle's volume and file id with the identity recorded
+/// before the guard. `open_pinned_destination` then checks the reopened file.
+#[cfg(windows)]
+fn approved_matches(existing: &ExistingDest, approved: HandleId) -> bool {
+    let id = existing.win_id;
+    (id.volume_serial, id.file_index_high, id.file_index_low) == approved
+}
+
+#[cfg(not(any(unix, windows)))]
 fn approved_matches(_existing: &ExistingDest, _approved: HandleId) -> bool {
     true
 }

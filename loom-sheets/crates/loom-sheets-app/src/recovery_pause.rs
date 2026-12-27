@@ -67,7 +67,9 @@ pub(crate) fn retry(app: &SheetsApp, state: &GuiState) -> bool {
     }
     if paused_reason(state).is_none() {
         app.set_recovery_paused(false);
-        app.set_status_left("Recovery is working; there is nothing to retry.".into());
+        app.set_status_left(
+            nothing_to_retry_message(crate::password_prompt::is_protected_now()).into(),
+        );
         return false;
     }
     if crate::close_operations::reject_admission(app, state) {
@@ -142,9 +144,19 @@ pub(crate) fn wire(app: &SheetsApp, state: &Rc<GuiState>) {
 /// not recoverable and the status must not say they are.
 pub(crate) fn restored_message(protected: bool) -> &'static str {
     if protected {
-        "Recovery paused cleared. Crash recovery is off for this protected workbook, so your changes are not kept in recovery. Save to keep them."
+        "Recovery paused cleared. Crash recovery is off for this protected workbook, so your changes are not kept in recovery. Export an encrypted XLSX to keep them."
     } else {
         "Recovery restored. Your changes are protected again."
+    }
+}
+
+/// The status when Retry Recovery finds no latched failure. A protected
+/// workbook writes no recovery checkpoint, so "working" would mislead.
+pub(crate) fn nothing_to_retry_message(protected: bool) -> &'static str {
+    if protected {
+        "Crash recovery is off for this protected workbook, so there is nothing to retry. Export an encrypted XLSX to keep your changes."
+    } else {
+        "Recovery is working; there is nothing to retry."
     }
 }
 
@@ -160,9 +172,27 @@ mod tests {
             "only the outgoing draft was cleared, so nothing is recoverable: {message}"
         );
         assert!(message.contains("not kept in recovery"), "{message}");
+        assert!(
+            message.contains("Export an encrypted XLSX") && !message.contains("Save"),
+            "a protected workbook is kept by exporting it encrypted, not by Save: {message}"
+        );
         assert_eq!(
             restored_message(false),
             "Recovery restored. Your changes are protected again."
+        );
+    }
+
+    #[test]
+    fn a_protected_retry_with_nothing_latched_does_not_say_recovery_is_working() {
+        let message = nothing_to_retry_message(true);
+        assert!(
+            !message.contains("is working"),
+            "a protected workbook has no recovery checkpoint to be working: {message}"
+        );
+        assert!(message.contains("Export an encrypted XLSX"), "{message}");
+        assert_eq!(
+            nothing_to_retry_message(false),
+            "Recovery is working; there is nothing to retry."
         );
     }
 }
