@@ -28,7 +28,7 @@ pub(super) fn parse_run_content(
             ("footnote", footnote_pos),
         ] {
             if let Some(position) = position {
-                if next_action.map_or(true, |(_, current)| position < current) {
+                if next_action.is_none_or(|(_, current)| position < current) {
                     next_action = Some((kind, position));
                 }
             }

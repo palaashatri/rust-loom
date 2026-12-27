@@ -75,7 +75,7 @@ pub(super) fn run_journey(args: &Args, out_dir: &str) -> Result<(), String> {
         ],
     ));
     let state = Rc::new(new_gui_state(
-        PhotoSession::new(initial_canvas(args)?),
+        PhotoSession::new(initial_canvas(args)?.0),
         None,
         dialogs,
     )?);

@@ -55,40 +55,45 @@ export component EncodeProgress inherits Rectangle {
                 Text {
                     text: root.selected-output;
                     font-size: Theme.tokens.typography.caption;
-                    color: Theme.palette().ink-disabled;
+                    color: Theme.palette().ink-secondary;
                     overflow: elide;
                 }
             }
         }
 
-        Rectangle { height: 1px; background: Theme.palette().border; }
-        HorizontalLayout {
-            min-height: 28px;
-            cross-axis-alignment: center;
-            Text {
-                text: "ACTIVE JOB";
-                font-size: Theme.tokens.typography.caption;
-                font-weight: 700;
-                color: Theme.palette().ink-secondary;
-                vertical-alignment: center;
+        // Nothing to report until a job has run.
+        if root.active-job-progress > 0 : VerticalLayout {
+            spacing: Theme.tokens.space.lg;
+            Rectangle { height: 1px; background: Theme.palette().border; }
+            HorizontalLayout {
+                min-height: 28px;
+                cross-axis-alignment: center;
+                Text {
+                    text: "ACTIVE JOB";
+                    font-size: Theme.tokens.typography.caption;
+                    font-weight: 700;
+                    color: Theme.palette().ink-secondary;
+                    vertical-alignment: center;
+                }
+                Rectangle { horizontal-stretch: 1; background: transparent; }
+                MetricChip { label: "Progress"; value: Math.round(root.active-job-progress) + "%"; }
             }
-            Rectangle { horizontal-stretch: 1; background: transparent; }
-            MetricChip { label: "Progress"; value: Math.round(root.active-job-progress) + "%"; }
-        }
-        Rectangle {
-            min-height: 10px;
-            preferred-height: 10px;
-            max-height: 10px;
-            border-radius: Theme.tokens.metrics.radius-small;
-            background: Theme.palette().surface-sunken;
             Rectangle {
-                x: 0px;
-                y: 0px;
-                width: parent.width * root.active-job-progress / 100;
-                height: parent.height;
+                min-height: 10px;
+                preferred-height: 10px;
+                max-height: 10px;
                 border-radius: Theme.tokens.metrics.radius-small;
-                background: Theme.palette().accent;
+                background: Theme.palette().surface-sunken;
+                Rectangle {
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width * root.active-job-progress / 100;
+                    height: parent.height;
+                    border-radius: Theme.tokens.metrics.radius-small;
+                    background: Theme.palette().accent;
+                }
             }
+
         }
 
         VerticalLayout {
@@ -98,11 +103,11 @@ export component EncodeProgress inherits Rectangle {
                 text: "Configure the selected job in the inspector, then press Start Queue to encode.";
                 horizontal-alignment: center;
                 wrap: word-wrap;
-                color: Theme.palette().ink-disabled;
+                color: Theme.palette().ink-secondary;
                 font-size: Theme.tokens.typography.caption;
             }
         }
-        Rectangle {
+        if root.backend-available : Rectangle {
             min-height: 74px;
             preferred-height: 86px;
             max-height: 108px;
@@ -115,15 +120,15 @@ export component EncodeProgress inherits Rectangle {
                 padding: Theme.tokens.space.md;
                 cross-axis-alignment: center;
                 Icon {
-                    icon: root.backend-available ? "check" : "warning";
+                    icon: "check";
                     size: 22px;
-                    tint: root.backend-available ? Theme.palette().success : Theme.palette().warning;
+                    tint: Theme.palette().success;
                 }
                 VerticalLayout {
                     horizontal-stretch: 1;
                     spacing: Theme.tokens.space.xs;
                     Text {
-                        text: root.backend-available ? "Local FFmpeg backend" : "FFmpeg backend not found";
+                        text: "Local FFmpeg backend";
                         font-size: Theme.tokens.typography.body-large;
                         font-weight: 650;
                         color: Theme.palette().ink;

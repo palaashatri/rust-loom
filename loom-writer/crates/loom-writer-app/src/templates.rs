@@ -73,6 +73,7 @@ pub(crate) fn apply_template_document(
     *state.history.borrow_mut() = super::EditorHistory::new();
     crate::status_notice::set_startup_open_error(None);
     app.set_template_chooser_open(false);
+    super::protection::forget();
     super::apply_state(app, state);
     if let Some(menu_service) = menu_service {
         super::sync_menu_state(menu_service, app, state);

@@ -198,8 +198,10 @@ pub(crate) fn apply_filter(
     let filtered = spec.evaluate(image)?;
     for (index, (dst, src)) in image
         .pixels
-        .chunks_exact_mut(4)
-        .zip(filtered.pixels.chunks_exact(4))
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(filtered.pixels.as_chunks::<4>().0.iter())
         .enumerate()
     {
         let mask_alpha = mask

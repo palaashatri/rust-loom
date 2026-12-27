@@ -151,14 +151,6 @@ export component SheetFontStyleSection inherits VerticalLayout {
         increase => { root.adjust-font(1); }
     }
 
-    Text {
-        text: "Text color";
-        font-size: Theme.type.caption;
-        color: Theme.palette().ink-secondary;
-        horizontal-alignment: Theme.rtl ? right : left;
-        accessible-role: AccessibleRole.text;
-        accessible-label: "Text color";
-    }
     SheetTextColorRow { }
 
     HorizontalLayout {

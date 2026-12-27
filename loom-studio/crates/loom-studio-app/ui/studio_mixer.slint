@@ -1,4 +1,5 @@
-import { DirectionalLayout, ToolbarButton } from "toolkit.slint";
+import { LoomButton } from "foundation.slint";
+import { DirectionalLayout } from "toolkit.slint";
 import { InspectorSurface, Slider, Field, PrimaryButton } from "components.slint";
 import { Theme } from "theme.slint";
 
@@ -46,7 +47,7 @@ export component StudioMixer inherits InspectorSurface {
         Text {
             text: root.selection-label;
             color: Theme.palette().ink-secondary;
-            font-size: Theme.tokens.typography.micro;
+            font-size: Theme.tokens.typography.caption;
             overflow: elide;
         }
         if root.active-track-index < root.track-labels.length : VerticalLayout {
@@ -78,22 +79,31 @@ export component StudioMixer inherits InspectorSurface {
             }
             DirectionalLayout {
                 spacing: Theme.tokens.space.xs;
-                ToolbarButton {
-                    text: "Mute";
+                LoomButton {
+                    label: "Mute";
                     horizontal-stretch: 1;
-                    checked: root.track-mutes[root.active-track-index];
+                    selected: root.track-mutes[root.active-track-index];
+                    accessible-checkable: true;
+                    accessible-checked: root.track-mutes[root.active-track-index];
+                    size: "sm";
                     clicked => { root.mute-toggled(root.active-track-index); }
                 }
-                ToolbarButton {
-                    text: "Solo";
+                LoomButton {
+                    label: "Solo";
                     horizontal-stretch: 1;
-                    checked: root.track-solos[root.active-track-index];
+                    selected: root.track-solos[root.active-track-index];
+                    accessible-checkable: true;
+                    accessible-checked: root.track-solos[root.active-track-index];
+                    size: "sm";
                     clicked => { root.solo-toggled(root.active-track-index); }
                 }
-                ToolbarButton {
-                    text: "Arm";
+                LoomButton {
+                    label: "Arm";
                     horizontal-stretch: 1;
-                    checked: root.track-arms[root.active-track-index];
+                    selected: root.track-arms[root.active-track-index];
+                    accessible-checkable: true;
+                    accessible-checked: root.track-arms[root.active-track-index];
+                    size: "sm";
                     enabled: root.input-available;
                     clicked => { root.record-arm-toggled(root.active-track-index); }
                 }
@@ -142,7 +152,7 @@ export component StudioMixer inherits InspectorSurface {
         Text {
             text: "Third-party CLAP/VST3 hosting is not enabled in this build. No plugin is loaded or executed implicitly.";
             wrap: word-wrap;
-            color: Theme.palette().ink-disabled;
+            color: Theme.palette().ink-secondary;
             font-size: Theme.tokens.typography.caption;
         }
     }

@@ -55,10 +55,10 @@ export component StartHubModal inherits Rectangle {
         empty-title: StartHubState.search-query == ""
             ? "No recent workbooks yet."
             : "No workbooks match \"" + StartHubState.search-query + "\".";
-        empty-body: "Choose New Document to browse templates, or Open File\u{2026} to open an existing workbook.";
+        empty-body: "Choose New Workbook to browse templates, or Open File\u{2026} to open an existing workbook.";
         sidebar-open-label: "Open File\u{2026}";
         blank-label: "Blank Workbook";
-        new-label: "New Document";
+        new-label: "New Workbook";
         hints: ["\u{2191} \u{2193}  Select workbook", "Return  Open selected", "Esc  Close hub"];
         open-recent(path) => { StartHubState.open-recent(path); }
         open-file => { StartHubState.open-file(); }

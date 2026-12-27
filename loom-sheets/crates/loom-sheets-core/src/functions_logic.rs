@@ -134,7 +134,7 @@ fn all_or_any(args: &[Expr], lookup: Lookup, all: bool) -> Value {
 /// IFS(condition1, value1, ...): the value after the first true condition;
 /// later pairs are not evaluated. No true condition is `#N/A`.
 fn ifs(args: &[Expr], lookup: Lookup) -> Value {
-    if args.is_empty() || args.len() % 2 != 0 {
+    if args.is_empty() || !args.len().is_multiple_of(2) {
         return error(CalcError::Value);
     }
     for pair in args.chunks(2) {
@@ -158,7 +158,8 @@ fn switch(args: &[Expr], lookup: Lookup) -> Value {
         return error(failure);
     }
     let rest = &args[1..];
-    for pair in rest.chunks_exact(2) {
+    let (pairs, remainder) = rest.as_chunks::<2>();
+    for pair in pairs {
         let candidate = eval_expr(&pair[0], lookup);
         if let Value::Error(failure) = candidate {
             return error(failure);
@@ -167,7 +168,7 @@ fn switch(args: &[Expr], lookup: Lookup) -> Value {
             return eval_expr(&pair[1], lookup);
         }
     }
-    match rest.chunks_exact(2).remainder() {
+    match remainder {
         [default] => eval_expr(default, lookup),
         _ => error(CalcError::NA),
     }

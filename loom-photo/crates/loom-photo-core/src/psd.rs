@@ -25,10 +25,8 @@
 //! rasterized, adjustment/filter layers and transformed layers are
 //! flattened into the merged composite only (with warnings).
 
-use crate::psd_channels::{decode_plane, decode_planes, PlaneSpec};
-use crate::{
-    BlendMode, Layer, LayerKind, PhotoCanvas, PhotoDocument, RgbaImage, MAX_REFERENCE_PIXELS,
-};
+use crate::psd_channels::{charge, check_pixel_count, decode_plane, decode_planes, PlaneSpec};
+use crate::{BlendMode, Layer, LayerKind, PhotoCanvas, PhotoDocument, RgbaImage};
 /// Maps a core blend mode to its 4-byte PSD blend-mode key.
 pub fn blend_mode_to_key(mode: &BlendMode) -> [u8; 4] {
     match mode {
@@ -90,10 +88,10 @@ pub struct PsdMask {
 
 impl PsdMask {
     pub fn width(&self) -> usize {
-        (self.right - self.left).max(0) as usize
+        self.right.saturating_sub(self.left).max(0) as usize
     }
     pub fn height(&self) -> usize {
-        (self.bottom - self.top).max(0) as usize
+        self.bottom.saturating_sub(self.top).max(0) as usize
     }
 }
 
@@ -123,10 +121,10 @@ pub struct PsdLayer {
 
 impl PsdLayer {
     pub fn width(&self) -> i32 {
-        self.right - self.left
+        self.right.saturating_sub(self.left)
     }
     pub fn height(&self) -> i32 {
-        self.bottom - self.top
+        self.bottom.saturating_sub(self.top)
     }
 }
 
@@ -225,21 +223,6 @@ impl<'a> Reader<'a> {
     }
 }
 
-fn check_pixel_count(w: i64, h: i64, ctx: &str) -> Result<usize, String> {
-    if w < 0 || h < 0 {
-        return Err(format!("PSD {ctx} has a negative size ({w}x{h})"));
-    }
-    let pixels = (w as usize)
-        .checked_mul(h as usize)
-        .ok_or_else(|| format!("PSD {ctx} size overflow"))?;
-    if pixels > MAX_REFERENCE_PIXELS {
-        return Err(format!(
-            "PSD {ctx} has {pixels} pixels; limit is {MAX_REFERENCE_PIXELS}"
-        ));
-    }
-    Ok(pixels)
-}
-
 #[derive(Debug, Clone)]
 struct RawMask {
     top: i32,
@@ -291,6 +274,27 @@ fn parse_pascal_name(r: &mut Reader, end: usize, ctx: &str) -> Result<String, St
     Ok(raw.iter().map(|&b| b as char).collect())
 }
 
+/// PSB widens the size field only for these tagged-block keys (Adobe spec,
+/// "Additional Layer Information"); all others stay 4 bytes.
+fn is_long_size_key(key: &[u8]) -> bool {
+    matches!(
+        key,
+        b"LMsk"
+            | b"Lr16"
+            | b"Lr32"
+            | b"Mt16"
+            | b"Mt32"
+            | b"Mtrn"
+            | b"Alph"
+            | b"FMsk"
+            | b"Lnk2"
+            | b"FEid"
+            | b"Fxid"
+            | b"FXid"
+            | b"PxSD"
+    )
+}
+
 fn parse_tagged_blocks(
     r: &mut Reader,
     end: usize,
@@ -304,25 +308,11 @@ fn parse_tagged_blocks(
             break;
         }
         let key = r.bytes(4, ctx)?.to_vec();
-        // PSB widens the size field only for these keys (Adobe spec,
-        // "Additional Layer Information"); all others stay 4 bytes.
-        let long_size = is_psb
-            && matches!(
-                key.as_slice(),
-                b"LMsk"
-                    | b"Lr16"
-                    | b"Lr32"
-                    | b"Mt16"
-                    | b"Mt32"
-                    | b"Mtrn"
-                    | b"Alph"
-                    | b"FMsk"
-                    | b"Lnk2"
-                    | b"FEid"
-                    | b"Fxid"
-                    | b"FXid"
-                    | b"PxSD"
-            );
+        let long_size = is_psb && is_long_size_key(&key);
+        // A long size needs 8 bytes; a shorter tail is padding.
+        if long_size && end.saturating_sub(r.pos) < 8 {
+            break;
+        }
         let size = if long_size {
             usize::try_from(r.u64(ctx)?)
                 .map_err(|_| format!("PSD tagged block {ctx} size exceeds addressable size"))?
@@ -416,6 +406,17 @@ fn parse_record(
         let default_color = r.u8("mask default color")?;
         let mflags = r.u8("mask flags")?;
         let mut real = None;
+        // Density and feather parameters (flag bit 4) precede the real-mask
+        // fields and must not be read as them.
+        if mflags & 0x10 != 0 && mask_end > r.pos {
+            let present = r.u8("mask parameters")?;
+            let skip: usize = [(1, 1), (2, 8), (4, 1), (8, 8)]
+                .iter()
+                .filter(|(bit, _)| present & bit != 0)
+                .map(|(_, bytes)| bytes)
+                .sum();
+            r.skip(skip.min(mask_end.saturating_sub(r.pos)), "mask parameters")?;
+        }
         if has_real_channel && mask_end - r.pos >= 18 {
             let rflags = r.u8("real mask flags")?;
             let rdefault = r.u8("real mask default color")?;
@@ -479,6 +480,134 @@ fn parse_record(
     })
 }
 
+/// Positions `r` at the layer count inside the global `Lr16` block, where
+/// Photoshop keeps the layers of a 16-bit file. `r` is just past a zero
+/// layer-info length. Returns the end of that block, or `None` when there is
+/// no such block.
+fn seek_lr16(r: &mut Reader, end: usize, is_psb: bool) -> Result<Option<usize>, String> {
+    if end.saturating_sub(r.pos) < 4 {
+        return Ok(None);
+    }
+    let global_mask_len = r.u32("global layer mask length")? as usize;
+    if global_mask_len > end - r.pos {
+        return Err("PSD global layer mask overruns layer and mask section".into());
+    }
+    r.skip(global_mask_len, "global layer mask")?;
+    while end.saturating_sub(r.pos) >= 12 {
+        let sig = r.bytes(4, "global block signature")?;
+        if sig != b"8BIM" && sig != b"8B64" {
+            break;
+        }
+        let key = r.bytes(4, "global block key")?;
+        let wide = is_psb && (sig == b"8B64" || is_long_size_key(key));
+        // The length field must lie inside the block: the reader itself is
+        // bounded only by the file, so a cut-off wide length would otherwise
+        // read into the merged image.
+        let length_bytes = if wide { 8 } else { 4 };
+        if end.saturating_sub(r.pos) < length_bytes {
+            return Err("PSD global block header is truncated".into());
+        }
+        let size = r.section_len(wide, "global block length")?;
+        if size > end.saturating_sub(r.pos) {
+            return Err("PSD global block overruns layer and mask section".into());
+        }
+        if key == b"Lr16" {
+            return Ok((size >= 2).then_some(r.pos + size));
+        }
+        // Global blocks are padded to a multiple of four bytes.
+        let padded = size.saturating_add((4 - size % 4) % 4);
+        r.skip(padded.min(end - r.pos), "global block")?;
+    }
+    Ok(None)
+}
+
+/// Width and height of one channel's plane. Mask rectangles size their planes
+/// independently of the layer rectangle (see issue #139).
+fn plane_size(record: &RawRecord, cid: i16) -> Result<(usize, usize), String> {
+    let layer = (
+        record.right as i64 - record.left as i64,
+        record.bottom as i64 - record.top as i64,
+    );
+    let (w, h, ctx) = match (cid, &record.mask_data) {
+        (-2, Some(m)) => (
+            m.right as i64 - m.left as i64,
+            m.bottom as i64 - m.top as i64,
+            "layer mask",
+        ),
+        (-3, Some(RawMask { real: Some(m), .. })) => (
+            m.right as i64 - m.left as i64,
+            m.bottom as i64 - m.top as i64,
+            "real layer mask",
+        ),
+        _ => (layer.0, layer.1, "layer"),
+    };
+    check_pixel_count(w, h, ctx)?;
+    Ok((w.max(0) as usize, h.max(0) as usize))
+}
+
+/// Reads the layer records and channel planes, starting at the layer count of
+/// `outer`. Reads stay before `end`, the end of the block or section holding
+/// them. Returns the memory-budget error, before any plane is decoded, when
+/// the layers do not fit.
+fn read_layers(
+    outer: &Reader,
+    end: usize,
+    is_psb: bool,
+    bps: usize,
+    records: &mut Vec<RawRecord>,
+    record_channels: &mut Vec<Vec<(i16, Vec<u8>)>>,
+    warnings: &mut Vec<String>,
+) -> Result<Option<String>, String> {
+    let mut r = Reader {
+        data: &outer.data[..end],
+        pos: outer.pos,
+    };
+    let r = &mut r;
+    let count_bytes = if is_psb { 4 } else { 2 };
+    let signed_count = r.i16("layer count")?;
+    if signed_count < 0 {
+        warnings.push(
+            "negative layer count: file carries a merged-transparency alpha channel; records still treated as layers"
+                .into(),
+        );
+    }
+    let count = signed_count.unsigned_abs() as usize;
+    for _ in 0..count {
+        records.push(parse_record(r, warnings, is_psb)?);
+    }
+    // Size every allocation before making any: each layer costs its channel
+    // planes or its RGBA image, whichever is larger.
+    let mut total = 0u64;
+    for record in records.iter() {
+        let (lw, lh) = plane_size(record, 0)?;
+        let mut planes = 0u64;
+        for &(cid, _) in &record.channels {
+            let (w, h) = plane_size(record, cid)?;
+            planes = planes.saturating_add(w as u64 * h as u64);
+        }
+        if let Err(error) = charge(&mut total, planes.max(4 * lw as u64 * lh as u64)) {
+            return Ok(Some(error));
+        }
+    }
+    for (index, record) in records.iter().enumerate() {
+        let ctx = format!("layer {} channel data", index + 1);
+        let mut decoded: Vec<(i16, Vec<u8>)> = Vec::with_capacity(record.channels.len());
+        for &(cid, clen) in &record.channels {
+            let (width, height) = plane_size(record, cid)?;
+            let spec = PlaneSpec {
+                width,
+                height,
+                bytes_per_sample: bps,
+                rle_count_bytes: count_bytes,
+            };
+            let data = decode_layer_channel(r, clen, &spec, &ctx, warnings)?;
+            decoded.push((cid, data));
+        }
+        record_channels.push(decoded);
+    }
+    Ok(None)
+}
+
 /// Decodes one layer channel block positioned at `channel_start`.
 fn decode_layer_channel(
     r: &mut Reader,
@@ -535,9 +664,9 @@ fn decode_merged(
         return Ok(None);
     }
     let channels = header_channels as usize;
-    if !(3..=4).contains(&channels) {
+    if channels < 3 {
         warnings.push(format!(
-            "merged image has {channels} channels, expected 3 or 4 for RGB; merged image unavailable"
+            "merged image has {channels} channels, expected at least 3 for RGB; merged image unavailable"
         ));
         return Ok(None);
     }
@@ -551,24 +680,30 @@ fn decode_merged(
         ));
         return Ok(None);
     }
+    // Past four channels the fourth is a saved selection or spot plate, not
+    // transparency, so only RGB is read.
+    let keep = if channels == 4 { 4 } else { 3 };
     let mut planes = decode_planes(
         &r.data[r.pos..],
         compression,
         spec,
         channels,
+        keep,
         "merged image",
     )?;
-    if channels == 3 {
+    if keep == 3 {
         planes.push(vec![255u8; pixels]);
     }
     let mut image = RgbaImage::transparent(width, height)?;
-    for (px, (((&r_ch, &g_ch), &b_ch), &a_ch)) in image.pixels.chunks_exact_mut(4).zip(
-        planes[0]
-            .iter()
-            .zip(&planes[1])
-            .zip(&planes[2])
-            .zip(&planes[3]),
-    ) {
+    for (px, (((&r_ch, &g_ch), &b_ch), &a_ch)) in
+        image.pixels.as_chunks_mut::<4>().0.iter_mut().zip(
+            planes[0]
+                .iter()
+                .zip(&planes[1])
+                .zip(&planes[2])
+                .zip(&planes[3]),
+        )
+    {
         px[0] = r_ch;
         px[1] = g_ch;
         px[2] = b_ch;
@@ -653,82 +788,46 @@ pub fn decode_psd(bytes: &[u8]) -> Result<PsdDecoded, String> {
     }
     let mut records: Vec<RawRecord> = Vec::new();
     let mut record_channels: Vec<Vec<(i16, Vec<u8>)>> = Vec::new();
+    // Set when the layers exceed the memory budget: the merged image stands in.
+    let mut layer_budget: Option<String> = None;
     if layer_section_len > 0 {
         let info_len = r.section_len(is_psb, "layer info length")?;
         let info_end = r.pos.checked_add(info_len);
+        if info_len == 0 && bps == 2 {
+            if let Some(block_end) = seek_lr16(&mut r, layer_section_end, is_psb)? {
+                layer_budget = read_layers(
+                    &r,
+                    block_end,
+                    is_psb,
+                    bps,
+                    &mut records,
+                    &mut record_channels,
+                    &mut warnings,
+                )?;
+            }
+        }
         if info_len > 0 {
-            match info_end {
-                Some(end) if end <= layer_section_end => {}
+            let info_end = match info_end {
+                Some(end) if end <= layer_section_end => end,
                 _ => return Err("PSD layer info overruns layer and mask section".into()),
-            }
-            let signed_count = r.i16("layer count")?;
-            if signed_count < 0 {
-                warnings.push(
-                    "negative layer count: file carries a merged-transparency alpha channel; records still treated as layers"
-                        .into(),
-                );
-            }
-            let count = signed_count.unsigned_abs() as usize;
-            for _ in 0..count {
-                records.push(parse_record(&mut r, &mut warnings, is_psb)?);
-            }
-            for (index, record) in records.iter().enumerate() {
-                let (lw, lh) = (
-                    record.right as i64 - record.left as i64,
-                    record.bottom as i64 - record.top as i64,
-                );
-                check_pixel_count(lw, lh, "layer")?;
-                let ctx = format!("layer {} channel data", index + 1);
-                let mut decoded: Vec<(i16, Vec<u8>)> = Vec::with_capacity(record.channels.len());
-                for &(cid, clen) in &record.channels {
-                    // Mask rectangles size their planes independently of
-                    // the layer rectangle, so they need the same limit
-                    // check before any allocation (see issue #139).
-                    let (cw, ch) = if cid == -2 {
-                        match &record.mask_data {
-                            Some(m) => {
-                                let (mw, mh) = (
-                                    m.right as i64 - m.left as i64,
-                                    m.bottom as i64 - m.top as i64,
-                                );
-                                check_pixel_count(mw, mh, "layer mask")?;
-                                (mw.max(0) as usize, mh.max(0) as usize)
-                            }
-                            None => (lw.max(0) as usize, lh.max(0) as usize),
-                        }
-                    } else if cid == -3 {
-                        match &record.mask_data {
-                            Some(m) if m.real.is_some() => {
-                                let real = m.real.as_ref().unwrap();
-                                let (mw, mh) = (
-                                    real.right as i64 - real.left as i64,
-                                    real.bottom as i64 - real.top as i64,
-                                );
-                                check_pixel_count(mw, mh, "real layer mask")?;
-                                (mw.max(0) as usize, mh.max(0) as usize)
-                            }
-                            _ => (lw.max(0) as usize, lh.max(0) as usize),
-                        }
-                    } else {
-                        (lw.max(0) as usize, lh.max(0) as usize)
-                    };
-                    let spec = PlaneSpec {
-                        width: cw,
-                        height: ch,
-                        bytes_per_sample: bps,
-                        rle_count_bytes: count_bytes,
-                    };
-                    let data = decode_layer_channel(&mut r, clen, &spec, &ctx, &mut warnings)?;
-                    decoded.push((cid, data));
-                }
-                record_channels.push(decoded);
-            }
-            r.seek(
-                info_end.expect("validated against section end above"),
-                "layer info",
+            };
+            // Layer records must stay inside the declared layer-info block.
+            layer_budget = read_layers(
+                &r,
+                info_end,
+                is_psb,
+                bps,
+                &mut records,
+                &mut record_channels,
+                &mut warnings,
             )?;
+            r.seek(info_end, "layer info")?;
         }
         r.seek(layer_section_end, "layer and mask section")?;
+        if layer_budget.is_some() {
+            records.clear();
+            record_channels.clear();
+        }
     }
 
     let merged_spec = PlaneSpec {
@@ -744,7 +843,18 @@ pub fn decode_psd(bytes: &[u8]) -> Result<PsdDecoded, String> {
         header_channels,
         &merged_spec,
         &mut warnings,
-    )?;
+    );
+    let merged = match layer_budget {
+        None => merged?,
+        // Refuse only when there is no flattened image to fall back on.
+        Some(error) => match merged {
+            Ok(Some(image)) => {
+                warnings.push(FLATTENED_WARNING.into());
+                Some(image)
+            }
+            _ => return Err(error),
+        },
+    };
 
     let mut layers: Vec<PsdLayer> = Vec::new();
     for (record, channels_data) in records.into_iter().zip(record_channels) {
@@ -780,8 +890,8 @@ pub fn decode_psd(bytes: &[u8]) -> Result<PsdDecoded, String> {
                 "layer '{name}': group divider; layer groups are flattened in the subset"
             ));
         }
-        let lw = (record.right - record.left).max(0) as usize;
-        let lh = (record.bottom - record.top).max(0) as usize;
+        let lw = record.right.saturating_sub(record.left).max(0) as usize;
+        let lh = record.bottom.saturating_sub(record.top).max(0) as usize;
         // Channel-id conventions: modern files use -1 for transparency and
         // 0/1/2 for R/G/B; older files use 0 for transparency and 1/2/3
         // for R/G/B. Prefer the modern reading whenever -1 is present.
@@ -902,7 +1012,9 @@ fn build_mask(
         (data, default_color)
     };
     let (left, top, right, bottom) = rect;
-    if (right - left).max(0) as usize * (bottom - top).max(0) as usize != data.len() {
+    if right.saturating_sub(left).max(0) as usize * bottom.saturating_sub(top).max(0) as usize
+        != data.len()
+    {
         warnings.push(format!(
             "layer '{name}': mask channel size does not match mask rectangle; mask ignored"
         ));
@@ -920,12 +1032,40 @@ fn build_mask(
     })
 }
 
+/// Import warning for a file whose layers did not fit in memory.
+pub const FLATTENED_WARNING: &str = "Layers were flattened into one to fit in memory; \
+check the picture, the original file is unchanged";
+
 /// Imports a PSD as a multi-layer [`PhotoCanvas`], embedding each layer
 /// rectangle into a document-sized transparent image (the core canvas model
 /// stores document-sized layer payloads and masks).
 pub fn import_psd_named(bytes: &[u8], name_hint: Option<&str>) -> Result<PsdImport, String> {
-    let decoded = decode_psd(bytes)?;
-    let mut warnings = decoded.warnings.clone();
+    canvas_from_decoded(decode_psd(bytes)?, name_hint)
+}
+
+fn canvas_from_decoded(
+    mut decoded: PsdDecoded,
+    name_hint: Option<&str>,
+) -> Result<PsdImport, String> {
+    let mut warnings = std::mem::take(&mut decoded.warnings);
+    // shortcut: every canvas layer is document-sized, so bound the total;
+    // lift it when the core stores layer-bounded buffers.
+    let (mut total, mut over_budget) = (0u64, None);
+    for layer in decoded.layers.iter().filter(|l| !l.is_group_divider) {
+        if layer.image.is_some() {
+            let per_pixel = if layer.mask.is_some() { 5 } else { 4 };
+            let pixels = u64::from(decoded.width) * u64::from(decoded.height);
+            over_budget = over_budget.or(charge(&mut total, per_pixel * pixels).err());
+        }
+    }
+    if let Some(error) = over_budget {
+        // Refuse only when there is nothing flattened to fall back on.
+        if decoded.merged.is_none() {
+            return Err(error);
+        }
+        warnings.push(FLATTENED_WARNING.into());
+        decoded.layers.clear();
+    }
     let name = name_hint
         .map(str::trim)
         .filter(|n| !n.is_empty())
@@ -938,7 +1078,8 @@ pub fn import_psd_named(bytes: &[u8], name_hint: Option<&str>) -> Result<PsdImpo
     let mut images: Vec<(String, RgbaImage)> = Vec::new();
     let mut masks: Vec<(String, Vec<u8>)> = Vec::new();
     let mut counter = 0usize;
-    for psd_layer in &decoded.layers {
+    // By value, so each source image is freed once it is on the canvas.
+    for psd_layer in std::mem::take(&mut decoded.layers) {
         if psd_layer.is_group_divider {
             continue;
         }
@@ -968,7 +1109,7 @@ pub fn import_psd_named(bytes: &[u8], name_hint: Option<&str>) -> Result<PsdImpo
                 continue;
             }
             for x in 0..src.width as i32 {
-                let dx = psd_layer.left + x;
+                let dx = psd_layer.left.saturating_add(x);
                 if dx < 0 || dx >= doc_w {
                     continue;
                 }
@@ -985,12 +1126,12 @@ pub fn import_psd_named(bytes: &[u8], name_hint: Option<&str>) -> Result<PsdImpo
             };
             let mut full_mask = vec![mask.default_color; (decoded.width * decoded.height) as usize];
             for y in 0..mask.height() as i32 {
-                let dy = origin_y + mask.top + y;
+                let dy = origin_y.saturating_add(mask.top).saturating_add(y);
                 if dy < 0 || dy >= doc_h {
                     continue;
                 }
                 for x in 0..mask.width() as i32 {
-                    let dx = origin_x + mask.left + x;
+                    let dx = origin_x.saturating_add(mask.left).saturating_add(x);
                     if dx < 0 || dx >= doc_w {
                         continue;
                     }
@@ -1026,7 +1167,7 @@ pub fn import_psd_named(bytes: &[u8], name_hint: Option<&str>) -> Result<PsdImpo
     Ok(PsdImport {
         canvas,
         warnings,
-        merged: decoded.merged.clone(),
+        merged: decoded.merged,
     })
 }
 
@@ -1045,281 +1186,123 @@ pub fn decode_psd_merged(bytes: &[u8]) -> Result<RgbaImage, String> {
     if decoded.layers.is_empty() {
         return Err("PSD contains no layers and no merged image data".into());
     }
-    let import = import_psd(bytes)?;
-    import.canvas.composite()
+    canvas_from_decoded(decoded, None)?.canvas.composite()
 }
 
-fn push_u16(out: &mut Vec<u8>, v: u16) {
-    out.extend_from_slice(&v.to_be_bytes());
-}
-fn push_i16(out: &mut Vec<u8>, v: i16) {
-    push_u16(out, v as u16);
-}
-fn push_u32(out: &mut Vec<u8>, v: u32) {
-    out.extend_from_slice(&v.to_be_bytes());
-}
-fn push_i32(out: &mut Vec<u8>, v: i32) {
-    push_u32(out, v as u32);
-}
-
-struct ExportLayer {
-    name: String,
-    blend_key: [u8; 4],
-    opacity: u8,
-    visible: bool,
-    planes: Vec<(i16, Vec<u8>)>,
-    mask: Option<Vec<u8>>,
-}
-
-/// Exports a canvas as an 8-bit RGB PSD (raw channel compression).
-pub fn export_psd_reported(canvas: &PhotoCanvas) -> Result<PsdExport, String> {
-    canvas.document.validate()?;
-    let doc = &canvas.document;
-    let mut warnings: Vec<String> = Vec::new();
-    let composite = canvas.composite()?;
-    let canvas_transform_identity = doc.canvas_transform.is_identity();
-
-    let mut export_layers: Vec<ExportLayer> = Vec::new();
-    for layer in &doc.layers {
-        let needs_raster = layer.kind == LayerKind::Text || layer.kind == LayerKind::Vector;
-        let is_pixel = layer.kind == LayerKind::Pixel;
-        if !is_pixel && !needs_raster {
-            warnings.push(format!(
-                "layer '{0}': adjustment/filter layers are not exported as PSD layers in the subset; the effect is preserved in the merged composite",
-                layer.name
-            ));
-            continue;
-        }
-        if !canvas_transform_identity || !layer.transform.is_identity() || layer.crop.is_some() {
-            warnings.push(format!(
-                "layer '{0}': transforms/crops are not preserved in the PSD subset; layer is flattened into the merged composite only",
-                layer.name
-            ));
-            continue;
-        }
-        let image: RgbaImage = if is_pixel {
-            match canvas.layer_image(&layer.id) {
-                Some(img) => img.clone(),
-                None => {
-                    warnings.push(format!(
-                        "layer '{0}': no pixel payload attached; layer omitted from PSD export",
-                        layer.name
-                    ));
-                    continue;
-                }
-            }
-        } else if layer.kind == LayerKind::Text {
-            match &layer.text_spec {
-                Some(spec) => {
-                    match crate::vector_text::rasterize_text_layer_cached(
-                        spec, doc.width, doc.height,
-                    ) {
-                        Ok(img) => (*img).clone(),
-                        Err(e) => {
-                            warnings.push(format!(
-                                "layer '{}': text rasterization failed ({e}); layer omitted from PSD export",
-                                layer.name
-                            ));
-                            continue;
-                        }
-                    }
-                }
-                None => continue,
-            }
-        } else {
-            match &layer.vector_spec {
-                Some(spec) => {
-                    match crate::vector_text::rasterize_vector_layer_cached(
-                        spec, doc.width, doc.height,
-                    ) {
-                        Ok(img) => (*img).clone(),
-                        Err(e) => {
-                            warnings.push(format!(
-                                "layer '{}': vector rasterization failed ({e}); layer omitted from PSD export",
-                                layer.name
-                            ));
-                            continue;
-                        }
-                    }
-                }
-                None => continue,
-            }
-        };
-        if needs_raster {
-            warnings.push(format!(
-                "layer '{0}': text/vector layer exported rasterized; editable source is not preserved in the PSD subset",
-                layer.name
-            ));
-        }
-        let pixels = (doc.width * doc.height) as usize;
-        let mut planes: Vec<(i16, Vec<u8>)> = Vec::with_capacity(5);
-        for (cid, channel) in [(0i16, 0usize), (1, 1), (2, 2), (-1, 3)] {
-            let mut plane = vec![0u8; pixels];
-            for (dst, px) in plane.iter_mut().zip(image.pixels.chunks_exact(4)) {
-                *dst = px[channel];
-            }
-            planes.push((cid, plane));
-        }
-        let mask = canvas.layer_mask(&layer.id).map(|m| m.to_vec());
-        export_layers.push(ExportLayer {
-            name: layer.name.clone(),
-            blend_key: blend_mode_to_key(&layer.blend_mode),
-            opacity: (layer.opacity.clamp(0.0, 1.0) * 255.0).round() as u8,
-            visible: layer.visible,
-            planes,
-            mask,
-        });
-    }
-
-    // Build layer records and channel data (raw compression).
-    let mut records: Vec<u8> = Vec::new();
-    let mut channel_data: Vec<u8> = Vec::new();
-    for layer in &export_layers {
-        let channel_count = layer.planes.len() + usize::from(layer.mask.is_some());
-        push_i32(&mut records, 0);
-        push_i32(&mut records, 0);
-        push_i32(&mut records, doc.height as i32);
-        push_i32(&mut records, doc.width as i32);
-        push_u16(&mut records, channel_count as u16);
-        let mut blocks: Vec<(i16, Vec<u8>)> = Vec::new();
-        for (cid, plane) in &layer.planes {
-            let mut block = Vec::with_capacity(plane.len() + 2);
-            push_u16(&mut block, 0);
-            block.extend_from_slice(plane);
-            blocks.push((*cid, block));
-        }
-        if let Some(mask) = &layer.mask {
-            let mut block = Vec::with_capacity(mask.len() + 2);
-            push_u16(&mut block, 0);
-            block.extend_from_slice(mask);
-            blocks.push((-2, block));
-        }
-        for (cid, block) in &blocks {
-            push_i16(&mut records, *cid);
-            push_u32(&mut records, block.len() as u32);
-        }
-        records.extend_from_slice(b"8BIM");
-        records.extend_from_slice(&layer.blend_key);
-        records.push(layer.opacity);
-        records.push(0); // clipping: base
-        records.push(if layer.visible { 0 } else { 2 } | 8);
-        records.push(0); // filler
-                         // Extra data.
-        let mut extra: Vec<u8> = Vec::new();
-        if layer.mask.is_some() {
-            push_u32(&mut extra, 20);
-            push_i32(&mut extra, 0);
-            push_i32(&mut extra, 0);
-            push_i32(&mut extra, doc.height as i32);
-            push_i32(&mut extra, doc.width as i32);
-            extra.push(255);
-            extra.push(0);
-            extra.extend_from_slice(&[0, 0]);
-        } else {
-            push_u32(&mut extra, 0);
-        }
-        push_u32(&mut extra, 0); // blending ranges: none
-                                 // Pascal name (lossy for >255 or non-latin1; luni block preserves).
-        let mut pascal: Vec<u8> = Vec::new();
-        for ch in layer.name.chars() {
-            if pascal.len() >= 255 {
-                break;
-            }
-            let code = ch as u32;
-            pascal.push(if code <= 255 { code as u8 } else { b'?' });
-        }
-        extra.push(pascal.len() as u8);
-        extra.extend_from_slice(&pascal);
-        // Pad the name field (length byte + data) to a multiple of 4.
-        let name_field_len = 1 + pascal.len();
-        let pad = (4 - name_field_len % 4) % 4;
-        extra.extend(std::iter::repeat(0u8).take(pad));
-        let needs_luni = layer.name.chars().any(|c| (c as u32) > 255) || layer.name.len() > 255;
-        if needs_luni {
-            let units: Vec<u16> = layer.name.encode_utf16().collect();
-            let mut data: Vec<u8> = Vec::new();
-            push_u32(&mut data, units.len() as u32);
-            for u in &units {
-                push_u16(&mut data, *u);
-            }
-            extra.extend_from_slice(b"8BIMluni");
-            push_u32(&mut extra, data.len() as u32);
-            extra.extend_from_slice(&data);
-            if data.len() % 2 == 1 {
-                extra.push(0);
-            }
-        }
-        if extra.len() % 2 == 1 {
-            extra.push(0);
-        }
-        push_u32(&mut records, extra.len() as u32);
-        records.extend_from_slice(&extra);
-        for (_, block) in &blocks {
-            channel_data.extend_from_slice(block);
-        }
-    }
-
-    let mut out: Vec<u8> = Vec::new();
-    out.extend_from_slice(b"8BPS");
-    push_u16(&mut out, 1);
-    out.extend_from_slice(&[0u8; 6]);
-    let composite_opaque = composite.pixels.chunks_exact(4).all(|p| p[3] == 255);
-    let header_channels: u16 = if composite_opaque { 3 } else { 4 };
-    push_u16(&mut out, header_channels);
-    push_u32(&mut out, doc.height);
-    push_u32(&mut out, doc.width);
-    push_u16(&mut out, 8);
-    push_u16(&mut out, 3); // RGB
-    push_u32(&mut out, 0); // colour mode data
-    push_u32(&mut out, 0); // image resources
-
-    if export_layers.is_empty() {
-        push_u32(&mut out, 0); // no layer and mask section
-    } else {
-        let mut info_body: Vec<u8> = Vec::new();
-        push_i16(&mut info_body, export_layers.len() as i16);
-        info_body.extend_from_slice(&records);
-        info_body.extend_from_slice(&channel_data);
-        if info_body.len() % 2 == 1 {
-            info_body.push(0);
-        }
-        let mut section_body: Vec<u8> = Vec::new();
-        push_u32(&mut section_body, info_body.len() as u32);
-        section_body.extend_from_slice(&info_body);
-        push_u32(&mut section_body, 0); // global layer mask info: none
-        push_u32(&mut out, section_body.len() as u32);
-        out.extend_from_slice(&section_body);
-    }
-
-    // Merged image data (raw).
-    push_u16(&mut out, 0);
-    let pixels = (doc.width * doc.height) as usize;
-    for channel in 0..usize::from(header_channels) {
-        for i in 0..pixels {
-            out.push(composite.pixels[i * 4 + channel]);
-        }
-    }
-    Ok(PsdExport {
-        bytes: out,
-        warnings,
-    })
-}
-
-/// Exports a canvas as an 8-bit RGB PSD, discarding subset warnings.
-/// Use [`export_psd_reported`] to surface them.
-pub fn export_psd(canvas: &PhotoCanvas) -> Result<Vec<u8>, String> {
-    Ok(export_psd_reported(canvas)?.bytes)
-}
+mod export;
+pub use export::{export_psd, export_psd_reported};
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::BlendMode as BM;
+    use crate::MAX_REFERENCE_PIXELS;
 
     use crate::psd_fixture::{
         be16, build_psd, build_psd_ex, build_psd_mask_rects, rgb16_channels, rgb_channels,
         solid_plane, FixtureLayer,
     };
+
+    /// A layer whose channel blocks hold a compression word and no data.
+    fn hollow_layer(rect: (i32, i32, i32, i32), ids: &[i16]) -> FixtureLayer {
+        FixtureLayer {
+            name: "L",
+            rect,
+            blend: *b"norm",
+            opacity: 255,
+            visible: true,
+            channels: ids.iter().map(|&id| (id, Vec::new(), 0)).collect(),
+            mask: None,
+            clipping: 0,
+        }
+    }
+
+    fn decode_err(width: u32, height: u32, layers: &[FixtureLayer]) -> String {
+        decode_psd(&build_psd(width, height, layers, None, None)).unwrap_err()
+    }
+
+    #[test]
+    fn hostile_layer_totals_are_rejected_before_allocating() {
+        let full = (0, 0, 10_000, 10_000);
+        // Six channel-less layers would still each need an RGBA image.
+        let layers: Vec<_> = (0..6).map(|_| hollow_layer(full, &[])).collect();
+        let err = decode_err(10_000, 10_000, &layers);
+        assert!(err.contains("memory"), "{err}");
+        // One layer with many planes.
+        let err = decode_err(10_000, 10_000, &[hollow_layer(full, &[0; 22])]);
+        assert!(err.contains("memory"), "{err}");
+    }
+
+    #[test]
+    fn nine_layer_24_megapixel_psd_is_within_the_budget() {
+        let layers: Vec<_> = (0..9)
+            .map(|_| hollow_layer((0, 0, 4000, 6000), &[0, 1, 2, -1]))
+            .collect();
+        // Failing on the missing pixel data shows the budget admitted it.
+        let err = decode_err(6000, 4000, &layers);
+        assert!(err.contains("truncated raw"), "{err}");
+    }
+
+    #[test]
+    fn tiny_layers_on_a_huge_canvas_are_rejected_on_import() {
+        // Canvas layers are document-sized whatever their rectangle is.
+        let layers: Vec<_> = (0..6).map(|_| hollow_layer((0, 0, 1, 1), &[])).collect();
+        let bytes = build_psd(10_000, 10_000, &layers, None, None);
+        assert_eq!(decode_psd(&bytes).unwrap().layers.len(), 6);
+        let err = import_psd(&bytes).unwrap_err();
+        assert!(err.contains("memory"), "{err}");
+    }
+
+    #[test]
+    fn too_many_layers_fall_back_to_the_merged_image() {
+        // 135 one-pixel layers on 2000x2000 need just over 2 GiB as canvas layers.
+        let layers: Vec<_> = (0..135).map(|_| hollow_layer((0, 0, 1, 1), &[])).collect();
+        let planes = [10, 20, 30].map(|v| solid_plane(2000, 2000, v)).to_vec();
+        let bytes = build_psd(2000, 2000, &layers, Some(([0; 4], 0)), Some(planes));
+        let import = import_psd(&bytes).unwrap();
+        assert!(import.warnings.iter().any(|w| w == FLATTENED_WARNING));
+        let layers = &import.canvas.document.layers;
+        assert_eq!(layers.len(), 1);
+        let image = import.canvas.layer_image(&layers[0].id).unwrap();
+        assert_eq!(image.pixel(1999, 1999), Some([10, 20, 30, 255]));
+    }
+
+    #[test]
+    fn sixteen_bit_layers_are_read_from_the_lr16_block() {
+        let layer = FixtureLayer {
+            name: "Deep",
+            rect: (0, 0, 2, 1),
+            blend: *b"norm",
+            opacity: 255,
+            visible: true,
+            channels: rgb16_channels(&[65535; 2], &[0; 2], &[32768; 2], &[65535; 2], 0),
+            mask: None,
+            clipping: 0,
+        };
+        let plain = build_psd_ex(2, 1, &[layer], None, None, 16, false);
+        // Move the layer info into a global Lr16 block, as Photoshop writes it.
+        let info_len = u32::from_be_bytes(plain[38..42].try_into().unwrap());
+        let info = &plain[42..42 + info_len as usize];
+        let mut bytes = plain[..34].to_vec();
+        bytes.extend_from_slice(&(20 + info_len).to_be_bytes());
+        bytes.extend_from_slice(&[0; 8]); // layer info length, global mask length
+        bytes.extend_from_slice(b"8BIMLr16");
+        bytes.extend_from_slice(&info_len.to_be_bytes());
+        bytes.extend_from_slice(info);
+        let decoded = decode_psd(&bytes).unwrap();
+        assert_eq!(decoded.layers.len(), 1);
+        let image = decoded.layers[0].image.as_ref().unwrap();
+        assert_eq!(&image.pixels[..4], &[255, 0, 128, 255]);
+    }
+
+    #[test]
+    fn merged_image_with_saved_alpha_channels_is_read_as_rgb() {
+        let planes = [10, 20, 30, 0, 0].map(|v| solid_plane(1, 1, v)).to_vec();
+        let mut bytes = build_psd(1, 1, &[], Some(([0; 4], 0)), Some(planes));
+        bytes[12..14].copy_from_slice(&5u16.to_be_bytes()); // header channels
+        let merged = decode_psd(&bytes).unwrap().merged.unwrap();
+        assert_eq!(merged.pixels, [10, 20, 30, 255]);
+    }
 
     #[test]
     fn two_layer_raw_psd_decodes_order_blend_opacity_and_pixels() {
@@ -1754,3 +1737,7 @@ mod tests {
         assert!(decoded.warnings.iter().any(|w| w.contains("clipped")));
     }
 }
+
+#[cfg(test)]
+#[path = "psd_bounds_tests.rs"]
+mod bounds_tests;

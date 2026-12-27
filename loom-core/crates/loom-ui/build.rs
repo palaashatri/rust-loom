@@ -16,6 +16,7 @@ fn main() {
         "foundation/gallery.slint",
         "foundation/icon-grid.slint",
         "foundation/numeric_field_probe.slint",
+        "foundation/range_slider_probe.slint",
         "foundation/local_menu_probe.slint",
         "foundation/font_picker_probe.slint",
         "foundation/welcome_guide_probe.slint",

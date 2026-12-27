@@ -180,7 +180,7 @@ export component WriterRuler inherits Rectangle {
 
             Text {
                 text: stop.align == 1 ? "\u{22A5}" : stop.align == 2 ? "\u{22A3}" : stop.align == 3 ? "\u{22A5}\u{00B7}" : "\u{22A2}";
-                font-size: 10px;
+                font-size: Theme.tokens.typography.caption;
                 font-weight: 700;
                 color: Theme.palette().ink;
                 horizontal-alignment: center;

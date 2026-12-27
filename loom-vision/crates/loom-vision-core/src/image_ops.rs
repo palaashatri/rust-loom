@@ -920,7 +920,7 @@ mod tests {
         let left = out[(row * 16 + 7) * 4];
         let right = out[(row * 16 + 8) * 4];
         assert!(right > left + 180, "edge collapsed: {left} -> {right}");
-        assert!(out.chunks_exact(4).all(|pixel| pixel[3] == 200));
+        assert!(out.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 200));
     }
 
     #[test]

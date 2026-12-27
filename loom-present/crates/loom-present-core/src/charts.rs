@@ -185,6 +185,7 @@ pub fn extract_pptx_slide_charts_with_rels(
                     if let Some(target_path) = rids.get(&rid) {
                         if let Some(chart_bytes) = archive.get(target_path) {
                             let chart_xml = String::from_utf8_lossy(chart_bytes);
+                            let chart_xml = crate::pptx_layout::normalize_pptx_prefixes(&chart_xml);
                             if let Ok(chart) = c_chart_xml_to_chart(&chart_xml, &id) {
                                 elements.push(SlideElement::new_chart(
                                     id.clone(),

@@ -9,6 +9,8 @@
 //! The format's specification (RFC-0006) lives in the separate `loom-spec` repository.
 
 pub mod manifest;
+#[cfg(feature = "protect")]
+pub mod protect;
 pub mod zip;
 
 pub use manifest::{Manifest, ManifestError, MimeType, PackageKind, SchemaVersion};

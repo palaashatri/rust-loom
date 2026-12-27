@@ -8,6 +8,7 @@ fn test_app_and_state(scripted: ScriptedFileDialogs) -> (StudioApp, Rc<GuiState>
     let state = Rc::new(GuiState {
         saved_project: RefCell::new(session.project.clone()),
         saved_assets: RefCell::new(assets.clone()),
+        assets_dirty: Cell::new(false),
         session: RefCell::new(session),
         assets: RefCell::new(assets),
         save_path: RefCell::new(None),
@@ -38,6 +39,34 @@ fn toggle_metronome_updates_state_and_ui() {
     app.invoke_toggle_metronome();
     assert!(state.metronome_enabled.get());
     assert!(app.get_metronome_on());
+}
+
+#[test]
+fn toggle_loop_command_flips_the_loop_state() {
+    // The palette and overflow menu invoke the callback without a toolbar button.
+    let (app, _state) = test_app_and_state(ScriptedFileDialogs::default());
+    let before = app.get_is_looping();
+    app.invoke_toggle_loop();
+    assert_eq!(app.get_is_looping(), !before);
+    app.invoke_toggle_loop();
+    assert_eq!(app.get_is_looping(), before);
+}
+
+#[test]
+fn toggle_loop_chosen_in_the_overflow_palette_flips_the_loop_state() {
+    // Narrow windows hide the toolbar button; overflow opens this palette.
+    let (app, _state) = test_app_and_state(ScriptedFileDialogs::default());
+    wire_palette(&app);
+    configure_responsive_layout(&app, 1280);
+    assert!(app.get_overflow_toolbar());
+    let before = app.get_is_looping();
+    app.invoke_open_palette();
+    app.set_palette_query("Toggle Loop".into());
+    app.invoke_palette_query_changed("Toggle Loop".into());
+    assert_eq!(app.get_palette_commands().row_count(), 1);
+    app.invoke_palette_invoked(0);
+    assert_eq!(app.get_is_looping(), !before);
+    assert!(!app.get_palette_open());
 }
 
 #[test]
@@ -331,7 +360,7 @@ fn physical_arrangement_pointer_selects_and_focuses_region_commands() {
     // Materialize the deterministic scene before dispatching a native-style
     // pointer event; this is the same software window used by screenshots.
     snapshot_component(&app, 1280.0, 800.0, 1.0).expect("render arrangement");
-    let position = slint::LogicalPosition { x: 640.0, y: 210.0 };
+    let position = slint::LogicalPosition { x: 640.0, y: 170.0 };
     app.window()
         .dispatch_event(slint::platform::WindowEvent::PointerMoved { position });
     app.window()
@@ -377,7 +406,7 @@ fn physical_arrangement_pointer_selects_and_focuses_region_commands() {
 fn secondary_pointer_opens_context_actions_and_routes_typed_move() {
     let (app, state) = test_app_and_state(ScriptedFileDialogs::default());
     snapshot_component(&app, 1280.0, 800.0, 1.0).expect("render arrangement");
-    let position = slint::LogicalPosition { x: 640.0, y: 210.0 };
+    let position = slint::LogicalPosition { x: 640.0, y: 170.0 };
     app.window()
         .dispatch_event(slint::platform::WindowEvent::PointerMoved { position });
     app.window()
@@ -405,7 +434,7 @@ fn secondary_pointer_opens_context_actions_and_routes_typed_move() {
 fn context_menu_dismisses_when_selection_changes() {
     let (app, state) = test_app_and_state(ScriptedFileDialogs::default());
     snapshot_component(&app, 1280.0, 800.0, 1.0).expect("render arrangement");
-    let position = slint::LogicalPosition { x: 640.0, y: 210.0 };
+    let position = slint::LogicalPosition { x: 640.0, y: 170.0 };
     app.window()
         .dispatch_event(slint::platform::WindowEvent::PointerMoved { position });
     app.window()
@@ -913,4 +942,33 @@ mod wave_e_tests {
         assert!(app.get_about_open());
         assert!(!app.get_about_version().is_empty());
     }
+}
+
+#[test]
+fn window_title_marks_unsaved_edits() {
+    let (app, state) = test_app_and_state(ScriptedFileDialogs::default());
+    let saved = app.get_song_title();
+    assert!(!saved.starts_with('\u{2022}'));
+    state.session.borrow_mut().project.bpm += 1.0;
+    refresh(&app, &state);
+    assert_eq!(app.get_song_title(), format!("\u{2022} {saved}"));
+}
+
+#[test]
+fn asset_only_change_marks_window_unsaved_and_save_clears_it() {
+    let (app, state) = test_app_and_state(ScriptedFileDialogs::default());
+    refresh(&app, &state);
+    assert!(!app.get_song_title().to_string().starts_with("\u{2022} "));
+    assert!(state.assets.borrow().names().next().is_some());
+
+    // The project is untouched; only the host audio assets change.
+    state.replace_assets(AudioAssetStore::default());
+    refresh(&app, &state);
+    assert!(app.get_song_title().to_string().starts_with("\u{2022} "));
+    assert!(state.is_dirty());
+
+    state.mark_saved();
+    refresh(&app, &state);
+    assert!(!app.get_song_title().to_string().starts_with("\u{2022} "));
+    assert!(!state.is_dirty());
 }

@@ -343,7 +343,7 @@ pub(crate) fn run_journey(args: &Args, out_dir: &str) -> Result<(), String> {
             || current
                 .comments
                 .last()
-                .map_or(true, |c| c.body != "Review this opening")
+                .is_none_or(|c| c.body != "Review this opening")
         {
             return Err("journey comment was not added".into());
         }

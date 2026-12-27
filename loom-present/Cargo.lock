@@ -3119,9 +3119,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "loom-media-runtime"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "loom-objects"
 version = "0.1.0"
 dependencies = [
+ "image",
  "serde",
  "serde_json",
 ]
@@ -3155,6 +3164,7 @@ dependencies = [
  "loom-command",
  "loom-desktop",
  "loom-fonts",
+ "loom-media-runtime",
  "loom-objects",
  "loom-package",
  "loom-pdf",

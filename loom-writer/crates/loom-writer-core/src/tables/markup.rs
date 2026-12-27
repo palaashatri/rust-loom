@@ -67,8 +67,8 @@ pub(crate) fn parse(text: &str) -> Vec<Styled> {
             }
         }
     }
-    let bold_paired = bold_toggles % 2 == 0;
-    let italic_paired = italic_toggles % 2 == 0;
+    let bold_paired = bold_toggles.is_multiple_of(2);
+    let italic_paired = italic_toggles.is_multiple_of(2);
 
     let (mut bold, mut italic) = (false, false);
     let mut out = Vec::new();

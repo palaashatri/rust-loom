@@ -453,3 +453,39 @@ fn slide_strip_thumbnails_and_rows_follow_4_3_aspect_ratio() {
         "4:3 thumbnail/row must grow vertically vs 16:9: wide=({mini_wide:?},{row_wide:?}) 4:3=({mini_4_3:?},{row_4_3:?})"
     );
 }
+
+#[test]
+fn a_thumbnail_carries_element_looks_and_collapsed_slides_take_no_strip_row() {
+    use slint::Model;
+    let s = launched();
+    {
+        let mut session = s.state.session.borrow_mut();
+        session.document.add_slide("Child", "content");
+        session.document.add_slide("After", "content");
+        let count = session.document.slides.len();
+        session.document.slides[count - 2].indent_level = 1;
+        session.document.slides[count - 3].section_collapsed = true;
+        session.document.slides[0].elements[0].rotation_deg = 30.0;
+    }
+    refresh(&s.app, &s.state);
+    let count = s.state.session.borrow().document.slides.len();
+    let shown: Vec<i32> = s.app.get_strip_slides().iter().collect();
+    assert_eq!(shown.len(), count - 1);
+    assert!(
+        !shown.contains(&(count as i32 - 2)),
+        "the collapsed child has no row"
+    );
+    assert_eq!(
+        s.app.get_strip_rows().row_data(count - 1),
+        Some(count as i32 - 2)
+    );
+    let rows = crate::picture_view::rows_for(
+        &s.state.session.borrow().document,
+        s.state.session.borrow().document.slides.first(),
+    );
+    let meta = rows.meta.row_data(0).expect("thumbnail meta");
+    assert!(
+        meta.uses_path,
+        "a rotated object is drawn rotated in the thumbnail"
+    );
+}

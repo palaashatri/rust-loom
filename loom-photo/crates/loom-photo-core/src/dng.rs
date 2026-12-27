@@ -972,7 +972,9 @@ mod tests {
     }
 
     fn blob_u16s(blob: &[u8], little: bool) -> Vec<u16> {
-        blob.chunks_exact(2)
+        blob.as_chunks::<2>()
+            .0
+            .iter()
             .map(|c| {
                 if little {
                     u16::from_le_bytes([c[0], c[1]])

@@ -135,6 +135,9 @@ export global Theme {
     // and the shallow slope kept nine menus fitting a 1024px window at double
     // text scale while the row mirrored exactly in RTL.
     out property <length> menu-label-width: 76px + 28px * (max(1.0, root.text-scale) - 1.0);
+    // Height of the menu bar and of the custom title bar that hosts the menu
+    // labels. Every LocalMenuPopup opens below this line (issue 165).
+    out property <length> menu-bar-height: 36px;
     // Standard control height grown by the extra line height scaled body text needs.
     out property <length> scaled-control-height: tokens.metrics.control-height + (type.body - tokens.typography.body) * 1.0;
     in-out property <TypeScale> type: {

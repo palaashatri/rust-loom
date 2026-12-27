@@ -17,6 +17,8 @@ pub(crate) const SUPPORTED_COMMANDS: &[&str] = &[
     "file.print_preview",
     "file.export_pdf",
     "file.export_pptx",
+    "file.export_movie",
+    "file.export_gif",
     "edit.undo",
     "edit.redo",
     "edit.cut",
@@ -60,6 +62,8 @@ pub(crate) const SUPPORTED_COMMANDS: &[&str] = &[
     "view.slide_sorter",
     "view.preview",
     "view.presenter",
+    "view.record_narration",
+    "view.clear_narration",
     "view.zoom_in",
     "view.zoom_out",
     "view.zoom_reset",
@@ -108,6 +112,8 @@ pub(crate) fn build_present_menu_bar() -> loom_desktop::MenuBar {
                 "Export to PowerPoint...",
                 loom_desktop::MenuShortcut::primary_shift("E"),
             ),
+            loom_desktop::MenuItem::action("file.export_movie", "Export Movie..."),
+            loom_desktop::MenuItem::action("file.export_gif", "Export Animated GIF..."),
         ],
         vec![
             loom_desktop::MenuItem::action_with_shortcut(
@@ -137,6 +143,8 @@ pub(crate) fn build_present_menu_bar() -> loom_desktop::MenuBar {
             loom_desktop::MenuItem::check("view.notes", "Speaker Notes", false),
             loom_desktop::MenuItem::check("view.slide_sorter", "Slide Sorter", false),
             loom_desktop::MenuItem::check("view.inspector", "Format Inspector", false),
+            loom_desktop::MenuItem::action("view.record_narration", "Record Narrated Slideshow"),
+            loom_desktop::MenuItem::action("view.clear_narration", "Remove Recorded Narration"),
         ]
         .into_iter()
         .chain(loom_desktop::appearance::menu_items())

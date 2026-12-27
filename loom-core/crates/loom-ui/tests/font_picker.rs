@@ -57,7 +57,29 @@ fn line(
         tag_alert,
         family: family.into(),
         heading,
+        next_line: -1,
+        prev_line: -1,
     }
+}
+
+/// Fills `next_line`/`prev_line` the way a host does: the nearest non-heading
+/// line after and before each line, or -1.
+fn with_neighbours(mut lines: Vec<LoomFontLine>) -> Vec<LoomFontLine> {
+    let mut next = -1;
+    for (at, line) in lines.iter_mut().enumerate().rev() {
+        line.next_line = next;
+        if !line.heading {
+            next = at as i32;
+        }
+    }
+    let mut prev = -1;
+    for (at, line) in lines.iter_mut().enumerate() {
+        line.prev_line = prev;
+        if !line.heading {
+            prev = at as i32;
+        }
+    }
+    lines
 }
 
 #[test]
@@ -138,13 +160,13 @@ fn font_picker_rich_lines_skip_headings_and_support_external_and_floating_modes(
     Theme::get(&window).set_active_theme("light".into());
 
     window.set_rich_lines(true);
-    window.set_lines(ModelRc::new(VecModel::from(vec![
+    window.set_lines(ModelRc::new(VecModel::from(with_neighbours(vec![
         line(-1, "", "Recently used", "", false, "", true),
         line(0, "Inter", "Inter", "", false, "Inter", false),
         line(1, "Georgia", "Georgia", "In use", false, "Georgia", false),
         line(-1, "", "All fonts", "", false, "", true),
         line(2, "Menlo", "Menlo", "Not installed", true, "Inter", false),
-    ])));
+    ]))));
     window.set_type_ahead_enabled(true);
 
     // Focus the closed field (click opens, Escape closes back onto it).

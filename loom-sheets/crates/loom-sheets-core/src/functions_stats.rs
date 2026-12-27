@@ -106,7 +106,7 @@ fn mode(args: &[Expr], lookup: Lookup) -> Calc {
     let mut best: Option<(f64, usize)> = None;
     for value in &values {
         let count = counts[&key(*value)];
-        if count > 1 && best.map_or(true, |(_, top)| count > top) {
+        if count > 1 && best.is_none_or(|(_, top)| count > top) {
             best = Some((*value, count));
         }
     }

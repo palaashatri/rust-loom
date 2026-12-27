@@ -34,7 +34,7 @@ Evidence tags used below:
 
 ### Files
 - Native `.loomtable` Open, Save, Save As; all tabs, styles, alignment, freeze panes, charts, shapes and embedded images are stored in the package. Legacy single-sheet files still open. [tests] [live-W]
-- Open also takes `.csv` and `.xlsx` (imports become unsaved; Save then asks for a native name). Command line: `loom-sheets path/to/file`. [tests]
+- Open also takes `.csv`, `.tsv`, `.xlsx`, `.xlsm` and Excel 97 `.xls` (imports become unsaved; Save then asks for a native name). An `.xls` import lists what it cannot carry over before replacing anything. Command line: `loom-sheets path/to/file`. [tests]
 - CSV import and export, formulas preserved, delimiter detection on import. [tests]
 - XLSX export: sheet names, formulas, cached values, cell styles, column widths, freeze panes, arrays, one chart per sheet, shapes and embedded images. A set of exported workbooks opened in real Microsoft Excel 16 with cells, styles, widths, freeze panes, arrays, one chart and one shape matching. [tests] [live-W] A LibreOffice Calc 24.2.7.2 round trip (XLSX to ODS to XLSX to Loom) recovered four sheets, formulas, a styled cell, a chart and a shape label (Linux, 2026-09). [live-L]
 - XLSX import: sheets, formulas, cached values, cell styles, charts, shapes and images, read by a streaming reader checked against Excel-authored fixtures in `crates/loom-sheets-core/tests/fixtures/`. [tests]

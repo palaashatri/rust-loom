@@ -102,11 +102,25 @@ pub struct MediaCapabilities {
     pub encoders: BTreeSet<String>,
 }
 
+/// A process that never opens a console window when a GUI program starts it
+/// (Windows). Every FFmpeg-family launch goes through here.
+pub fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    #[allow(unused_mut)]
+    let mut command = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+}
+
 impl MediaCapabilities {
     /// Probe one FFmpeg executable without a command shell.
     pub fn probe(ffmpeg: impl AsRef<Path>) -> Result<Self, MediaRuntimeError> {
         let ffmpeg = canonical_executable(ffmpeg.as_ref())?;
-        let version_output = Command::new(&ffmpeg)
+        let version_output = command(&ffmpeg)
             .arg("-version")
             .stdin(Stdio::null())
             .output()?;
@@ -181,7 +195,7 @@ fn command_names(
     arguments: &[&str],
     table: bool,
 ) -> Result<BTreeSet<String>, MediaRuntimeError> {
-    let output = Command::new(program)
+    let output = command(program)
         .args(arguments)
         .stdin(Stdio::null())
         .output()?;
@@ -862,6 +876,10 @@ pub struct CompiledRender {
     pub cpu_stages: Vec<String>,
 }
 
+/// Most FFmpeg diagnostic lines kept for a failed render, and their length.
+const DIAGNOSTIC_LINES: usize = 12;
+const DIAGNOSTIC_CHARS: usize = 300;
+
 impl CompiledRender {
     /// Execute the render, reporting progress from FFmpeg's machine-readable
     /// `-progress pipe:2` stream.
@@ -882,7 +900,7 @@ impl CompiledRender {
             insertion..insertion,
             ["-progress".into(), "pipe:2".into(), "-nostats".into()],
         );
-        let mut child = Command::new(&self.program)
+        let mut child = command(&self.program)
             .args(&arguments)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -893,19 +911,34 @@ impl CompiledRender {
             .take()
             .ok_or_else(|| MediaRuntimeError::Process("progress stream unavailable".into()))?;
         let mut fields = BTreeMap::new();
+        // The last few lines that are not progress fields: FFmpeg's own errors.
+        let mut diagnostics: VecDeque<String> = VecDeque::new();
         for line in BufReader::new(stderr).lines() {
             let line = line?;
-            if let Some((key, value)) = line.split_once('=') {
-                fields.insert(key.to_string(), value.to_string());
-                if key == "progress" {
-                    progress(RenderProgress::from_fields(&fields));
-                    fields.clear();
+            match line.split_once('=') {
+                Some((key, value)) if !key.contains(char::is_whitespace) && !key.contains('[') => {
+                    fields.insert(key.to_string(), value.to_string());
+                    if key == "progress" {
+                        progress(RenderProgress::from_fields(&fields));
+                        fields.clear();
+                    }
+                }
+                _ => {
+                    if diagnostics.len() == DIAGNOSTIC_LINES {
+                        diagnostics.pop_front();
+                    }
+                    diagnostics.push_back(line.chars().take(DIAGNOSTIC_CHARS).collect());
                 }
             }
         }
         let status = child.wait()?;
         if !status.success() {
-            return Err(MediaRuntimeError::Process(status.to_string()));
+            let detail = diagnostics.into_iter().collect::<Vec<_>>().join("; ");
+            return Err(MediaRuntimeError::Process(if detail.is_empty() {
+                status.to_string()
+            } else {
+                format!("{status}: {detail}")
+            }));
         }
         let metadata = fs::metadata(&self.output)
             .map_err(|_| MediaRuntimeError::MissingOutput(self.output.clone()))?;
@@ -1313,13 +1346,54 @@ fn duration_to_nanos(duration: Duration) -> i128 {
     duration.as_nanos().min(i128::MAX as u128) as i128
 }
 
+/// The two decoder processes of a preview session. Shared with [`PreviewKill`], so
+/// another thread can stop them.
+#[derive(Debug)]
+struct Decoders {
+    video: Child,
+    audio: Child,
+}
+
+fn lock_decoders(decoders: &Mutex<Decoders>) -> std::sync::MutexGuard<'_, Decoders> {
+    decoders
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Stops one decoder process and reaps it.
+fn kill_and_reap(child: &mut Child) {
+    if child.try_wait().ok().flatten().is_none() {
+        let _ = child.kill();
+    }
+    let _ = child.wait();
+}
+
+/// Stops a preview session's decoder processes from another thread. Killing a
+/// decoder closes its output, so a thread blocked reading a frame returns; the
+/// session reaps the process when that thread drops it.
+#[derive(Debug, Clone)]
+pub struct PreviewKill {
+    decoders: Arc<Mutex<Decoders>>,
+}
+
+impl PreviewKill {
+    /// Kills both decoder processes without waiting for them to exit. Does nothing
+    /// when a session is already reaping its processes.
+    pub fn kill(&self) {
+        let Ok(mut decoders) = self.decoders.try_lock() else {
+            return;
+        };
+        let _ = decoders.video.kill();
+        let _ = decoders.audio.kill();
+    }
+}
+
 /// Running low-latency preview decoder pair.
 #[derive(Debug)]
 pub struct PreviewSession {
     capabilities: MediaCapabilities,
     configuration: PreviewConfiguration,
-    video_child: Child,
-    audio_child: Child,
+    decoders: Arc<Mutex<Decoders>>,
     video_stdout: ChildStdout,
     audio_stdout: ChildStdout,
     next_video_frame: u64,
@@ -1353,8 +1427,10 @@ impl PreviewSession {
         };
         Ok(Self {
             capabilities,
-            video_child,
-            audio_child,
+            decoders: Arc::new(Mutex::new(Decoders {
+                video: video_child,
+                audio: audio_child,
+            })),
             video_stdout,
             audio_stdout,
             next_video_frame: 0,
@@ -1407,7 +1483,9 @@ impl PreviewSession {
         }
         bytes.truncate(complete_frames * channels * 4);
         let samples = bytes
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|chunk| f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
             .collect();
         let presentation_time = Duration::from_secs_f64(
@@ -1450,9 +1528,12 @@ impl PreviewSession {
                 return Err(error);
             }
         };
-        self.video_child = video_child;
+        {
+            let mut decoders = lock_decoders(&self.decoders);
+            decoders.video = video_child;
+            decoders.audio = audio_child;
+        }
         self.video_stdout = video_stdout;
-        self.audio_child = audio_child;
         self.audio_stdout = audio_stdout;
         self.next_video_frame = 0;
         self.next_audio_frame = 0;
@@ -1464,13 +1545,17 @@ impl PreviewSession {
         self.stop_workers();
     }
 
-    fn stop_workers(&mut self) {
-        for child in [&mut self.video_child, &mut self.audio_child] {
-            if child.try_wait().ok().flatten().is_none() {
-                let _ = child.kill();
-            }
-            let _ = child.wait();
+    /// A handle that stops this session's decoders from another thread.
+    pub fn kill_handle(&self) -> PreviewKill {
+        PreviewKill {
+            decoders: Arc::clone(&self.decoders),
         }
+    }
+
+    fn stop_workers(&mut self) {
+        let mut decoders = lock_decoders(&self.decoders);
+        kill_and_reap(&mut decoders.video);
+        kill_and_reap(&mut decoders.audio);
     }
 }
 
@@ -1507,7 +1592,7 @@ fn spawn_video_decoder(
         "rgba".into(),
         "pipe:1".into(),
     ]);
-    let mut child = Command::new(ffmpeg)
+    let mut child = command(ffmpeg)
         .args(&arguments)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -1544,7 +1629,7 @@ fn spawn_audio_decoder(
         "pcm_f32le".into(),
         "pipe:1".into(),
     ]);
-    let mut child = Command::new(ffmpeg)
+    let mut child = command(ffmpeg)
         .args(&arguments)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -1603,127 +1688,4 @@ fn read_some(reader: &mut impl Read, buffer: &mut [u8]) -> Result<usize, MediaRu
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn fake_capabilities(filters: &[&str], accelerators: &[&str]) -> MediaCapabilities {
-        MediaCapabilities {
-            ffmpeg: PathBuf::from("/usr/bin/ffmpeg"),
-            version: "ffmpeg test".into(),
-            hardware_accelerators: accelerators.iter().map(|value| (*value).into()).collect(),
-            filters: filters.iter().map(|value| (*value).into()).collect(),
-            encoders: BTreeSet::new(),
-        }
-    }
-
-    #[test]
-    fn backend_selection_requires_real_filter_support() {
-        let capabilities = fake_capabilities(&["overlay_vulkan"], &["vulkan"]);
-        assert_eq!(
-            capabilities
-                .select_backend(&[GpuBackend::Cuda, GpuBackend::Vulkan], true)
-                .expect("backend"),
-            GpuBackend::Vulkan
-        );
-        assert_eq!(
-            capabilities
-                .select_backend(&[GpuBackend::Cuda], true)
-                .expect("fallback"),
-            GpuBackend::Cpu
-        );
-    }
-
-    #[test]
-    fn render_graph_compiles_gpu_overlay_and_reports_cpu_effects() {
-        let temporary = tempfile::tempdir().expect("tempdir");
-        let source = temporary.path().join("source.png");
-        fs::write(&source, b"not decoded during planning").expect("source");
-        let graph = RenderGraph {
-            background_rgba: 0x101010ff,
-            layers: vec![RenderLayer {
-                id: "foreground".into(),
-                source,
-                source_start_seconds: 0.0,
-                source_duration_seconds: None,
-                transform: Transform2D::default(),
-                effects: vec![Effect::Contrast(1.2), Effect::Opacity(0.8)],
-                visible: true,
-            }],
-            output: RenderOutput {
-                width: 1920,
-                height: 1080,
-                frames_per_second: 30.0,
-                duration_seconds: Some(1.0),
-                path: temporary.path().join("out.mp4"),
-                codec: "h264_nvenc".into(),
-                pixel_format: "yuv420p".into(),
-                bitrate: Some("12M".into()),
-            },
-        };
-        let capabilities = fake_capabilities(&["overlay_cuda", "scale_cuda"], &["cuda"]);
-        let compiled = graph
-            .compile(&capabilities, GpuBackend::Cuda)
-            .expect("compile");
-        assert!(compiled.gpu_stages.contains(&"overlay_cuda".into()));
-        assert!(compiled.gpu_stages.contains(&"scale_cuda".into()));
-        assert!(compiled.cpu_stages.contains(&"contrast".into()));
-        assert!(compiled
-            .arguments
-            .iter()
-            .any(|argument| argument == "-filter_complex"));
-    }
-
-    #[test]
-    fn bounded_queue_drops_oldest_and_reports_count() {
-        let queue = BoundedQueue::new(2).expect("queue");
-        queue.push(1).expect("push");
-        queue.push(2).expect("push");
-        queue.push(3).expect("push");
-        assert_eq!(queue.dropped().expect("dropped"), 1);
-        assert_eq!(queue.pop().expect("pop"), Some(2));
-        assert_eq!(queue.pop().expect("pop"), Some(3));
-    }
-
-    #[test]
-    fn audio_master_clock_advances_from_rendered_frames() {
-        let mut clock = PlaybackClock::new(48_000, Duration::from_secs(2)).expect("clock");
-        clock.start();
-        clock.audio_frames_rendered(24_000);
-        let position = clock.position();
-        assert!(position >= Duration::from_millis(2499));
-        assert!(position <= Duration::from_millis(2501));
-    }
-
-    #[test]
-    fn sync_controller_drops_late_and_holds_early_video() {
-        let controller = AvSyncController::default();
-        assert_eq!(
-            controller.video_action(Duration::from_millis(900), Duration::from_secs(1)),
-            SyncAction::DropVideo
-        );
-        assert!(matches!(
-            controller.video_action(Duration::from_millis(1100), Duration::from_secs(1)),
-            SyncAction::HoldVideo(_)
-        ));
-        assert_eq!(
-            controller.video_action(Duration::from_secs(2), Duration::from_secs(1)),
-            SyncAction::Discontinuity
-        );
-    }
-
-    #[test]
-    fn preview_frame_size_is_checked() {
-        let configuration = PreviewConfiguration {
-            source: PathBuf::from("missing"),
-            width: 1920,
-            height: 1080,
-            frames_per_second: 30.0,
-            sample_rate: 48_000,
-            channels: 2,
-            start_seconds: 0.0,
-            video_queue_frames: 3,
-            audio_queue_frames: 8,
-        };
-        assert_eq!(configuration.video_frame_bytes().expect("bytes"), 8_294_400);
-    }
-}
+mod tests;

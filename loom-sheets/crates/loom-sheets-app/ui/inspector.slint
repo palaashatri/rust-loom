@@ -1,5 +1,5 @@
 import {
-    LoomTextField, LoomSearchField, LoomSegmentedControl,
+    LoomTextField, LoomSearchField,
     LoomPanel, LoomToggle, LoomButton, LoomIconButton, LoomSplitHandle, LoomPanelLayout,
 } from "foundation.slint";
 import { Theme } from "theme.slint";
@@ -199,26 +199,16 @@ export component SheetInspector inherits LoomPanel {
             edited(text) => { root.inspector-search-edited(text); }
         }
 
-        LoomSegmentedControl {
-            items: ["Format", "Organize"];
-            current: root.inspector-tab == 0 ? 1 : 0;
-            selected(idx) => {
-                root.inspector-tab = idx == 0 ? 1 : 0;
-                root.inspector-context-changed(root.inspector-tab);
-            }
-        }
-
         inspector-scroll := Flickable {
             horizontal-stretch: 1;
             vertical-stretch: 1;
-            viewport-width: parent.width - Theme.tokens.space.md;
+            viewport-width: self.width;
             // The content keeps its own height. A taller viewport would make the
             // layout absorb the spare height as gaps between rows.
             viewport-height: cell-property-layout.preferred-height;
 
             cell-property-layout := VerticalLayout {
-                x: Theme.rtl ? Theme.tokens.space.md : 0px;
-                width: parent.width - Theme.tokens.space.md;
+                width: parent.width;
                 spacing: Theme.tokens.space.md;
                 padding-bottom: Theme.tokens.space.lg * Theme.text-scale;
 
@@ -333,13 +323,16 @@ export component SheetInspector inherits LoomPanel {
                             toggled => { root.toggle-borders(); }
                         }
                     }
+                    // The caption names the chosen swatch, "None" included.
                     Text {
-                        text: "Fill";
+                        text: "Fill: " + (root.cell-fill >= 0 && root.cell-fill < 7
+                            ? ["Red", "Orange", "Yellow", "Green", "Blue", "Purple", "Gray"][root.cell-fill]
+                            : "None");
                         font-size: Theme.type.caption;
                         color: Theme.palette().ink-secondary;
                         horizontal-alignment: Theme.rtl ? right : left;
                         accessible-role: AccessibleRole.text;
-                        accessible-label: "Fill";
+                        accessible-label: self.text;
                     }
                     SheetFillRow { cell-fill: root.cell-fill; set-fill(idx) => { root.set-fill(idx); } }
                     if !Theme.rtl : HorizontalLayout {
@@ -397,13 +390,25 @@ export component SheetInspector inherits LoomPanel {
                         }
                     }
                     Rectangle { height: 1px; background: Theme.palette().border; }
+                    SheetHeading { title: "Conditional Formatting"; }
+                    HorizontalLayout {
+                        alignment: Theme.rtl ? end : start;
+                        LoomButton {
+                            label: "Rules…";
+                            variant: "secondary";
+                            clicked => { CellRichFormat.open-conditional-formatting(); }
+                        }
+                    }
+                    Rectangle { height: 1px; background: Theme.palette().border; }
+                    DataValidationSection { }
+                    Rectangle { height: 1px; background: Theme.palette().border; }
                     SheetHeading { title: "Cells"; }
                     if !Theme.rtl : HorizontalLayout {
                         spacing: Theme.tokens.space.xs;
                         alignment: start;
                         LoomButton {
                             label: "Merge";
-                            variant: CellRichFormat.selected-merged ? "primary" : "secondary";
+                            selected: CellRichFormat.selected-merged;
                             clicked => { CellRichFormat.merge-cells(); }
                         }
                         LoomButton {
@@ -411,20 +416,10 @@ export component SheetInspector inherits LoomPanel {
                             variant: "secondary";
                             clicked => { CellRichFormat.unmerge-cells(); }
                         }
-                        LoomButton {
-                            label: "Rules…";
-                            variant: "secondary";
-                            clicked => { CellRichFormat.open-conditional-formatting(); }
-                        }
                     }
                     if Theme.rtl : HorizontalLayout {
                         spacing: Theme.tokens.space.xs;
                         alignment: end;
-                        LoomButton {
-                            label: "Rules…";
-                            variant: "secondary";
-                            clicked => { CellRichFormat.open-conditional-formatting(); }
-                        }
                         LoomButton {
                             label: "Unmerge";
                             variant: "secondary";
@@ -432,7 +427,7 @@ export component SheetInspector inherits LoomPanel {
                         }
                         LoomButton {
                             label: "Merge";
-                            variant: CellRichFormat.selected-merged ? "primary" : "secondary";
+                            selected: CellRichFormat.selected-merged;
                             clicked => { CellRichFormat.merge-cells(); }
                         }
                     }
@@ -478,7 +473,8 @@ export component SheetInspector inherits LoomPanel {
                         decrease => { root.adjust-col-width(-10); }
                         increase => { root.adjust-col-width(10); }
                     }
-                    DataValidationSection { }
+                    Rectangle { height: 1px; background: Theme.palette().border; }
+                    SheetHeading { title: "Cell Contents"; }
                     SheetFieldRow { label: "Selection"; field-label: "Selected range"; value: root.selection-range; }
                     SheetFieldRow { label: "Value"; field-label: "Displayed value"; value: root.selection-value == "" ? "Empty" : root.selection-value; }
                     SheetFieldRow { label: "Formula"; field-label: "Raw formula"; value: root.selection-formula == "" ? "No formula" : root.selection-formula; placeholder: root.selection-formula == ""; }

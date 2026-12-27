@@ -38,7 +38,7 @@ pub(crate) fn kind_badge_for_path(path: &Path) -> String {
         .map(|s| s.to_ascii_lowercase())
         .as_deref()
     {
-        Some("docx") => "DOCX".to_string(),
+        Some("docx" | "docm") => "DOCX".to_string(),
         _ => "LOOM".to_string(),
     }
 }
@@ -344,10 +344,10 @@ pub(crate) fn open_document_at_path(
     path: PathBuf,
     menu_service: &Option<Arc<NativeMenuBar>>,
 ) {
-    if path
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("docx"))
-    {
+    if crate::protection::prompt_if_encrypted(app, &path) {
+        return;
+    }
+    if crate::save_flow::is_word_path(&path) {
         match crate::docx_actions::open_docx_path(app, state, path.clone(), menu_service) {
             Ok(true) => record_recent_document(&path),
             Ok(false) => {}

@@ -26,7 +26,7 @@ export component HyperlinkDialog inherits Rectangle {
 
         Text {
             text: "Insert Hyperlink";
-            font-size: 14px;
+            font-size: Theme.tokens.typography.body-large;
             font-weight: 600;
             color: Theme.palette().ink;
         }
@@ -70,7 +70,7 @@ export component HyperlinkDialog inherits Rectangle {
         if root.error-text != "" : Text {
             text: root.error-text;
             color: Theme.palette().danger;
-            font-size: 11px;
+            font-size: Theme.tokens.typography.caption;
             wrap: word-wrap;
         }
 

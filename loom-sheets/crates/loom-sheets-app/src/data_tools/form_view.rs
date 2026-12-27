@@ -88,7 +88,9 @@ fn save(app: &SheetsApp, state: &Rc<GuiState>, menu_service: &Arc<NativeMenuBar>
         .map(|field| (field.value != field.shown).then(|| field.value.to_string()))
         .collect();
     // With nothing typed there is nothing to refuse, so the form can be left.
+    // A refusal from an earlier Save no longer applies once the record passes.
     if drafts.iter().all(Option::is_none) {
+        form.set_message(Default::default());
         return true;
     }
     if crate::close_operations::reject_admission(app, state)
@@ -112,6 +114,16 @@ fn save(app: &SheetsApp, state: &Rc<GuiState>, menu_service: &Arc<NativeMenuBar>
             crate::commit_formula_edit(sheet, &mut undo, &mut redo, *cell, draft) || changed
         })
     });
+    // The sheet now holds what the fields show. Each baseline follows it, so an
+    // edit back to an earlier value is a change again, and the record stays open.
+    let fields = form.get_fields();
+    for index in 0..fields.row_count() {
+        if let Some(mut field) = fields.row_data(index) {
+            field.shown = field.value.clone();
+            fields.set_row_data(index, field);
+        }
+    }
+    form.set_message(Default::default());
     true
 }
 
@@ -146,6 +158,25 @@ fn broken_after(state: &GuiState, record: u32, changes: &[(CellRef, String)]) ->
     })
 }
 
+/// Commits the shown drafts ahead of a workbook Save. A draft that cannot be
+/// committed stays in the form and is reported as unsaved, so the caller can
+/// refuse the Save rather than write a file that silently lacks the record.
+pub(crate) fn commit_before_save(
+    app: &SheetsApp,
+    state: &Rc<GuiState>,
+    menu_service: &Arc<NativeMenuBar>,
+) -> Result<(), String> {
+    if !app.global::<FormViewState>().get_open() || save(app, state, menu_service) {
+        return Ok(());
+    }
+    let reason = app.global::<FormViewState>().get_message();
+    Err(if reason.is_empty() {
+        "Form View record has changes that could not be committed and remain unsaved".into()
+    } else {
+        format!("Form View record remains unsaved: {reason}")
+    })
+}
+
 pub(super) fn wire(app: &SheetsApp, state: &Rc<GuiState>, menu_service: &Arc<NativeMenuBar>) {
     let form = app.global::<FormViewState>();
     let (weak, shared) = (app.as_weak(), Rc::clone(state));
@@ -165,6 +196,19 @@ pub(super) fn wire(app: &SheetsApp, state: &Rc<GuiState>, menu_service: &Arc<Nat
         }
         show_record(&app, &shared, 0);
         app.global::<FormViewState>().set_open(true);
+    });
+    let (weak, shared, menu) = (app.as_weak(), Rc::clone(state), Arc::clone(menu_service));
+    form.on_save(move |save_as| {
+        let Some(app) = weak.upgrade() else { return };
+        // The drafts are committed here as well, so a refused record is reported
+        // in place and the workbook Save is not queued without it.
+        if let Err(error) = commit_before_save(&app, &shared, &menu) {
+            app.set_status_left(error.into());
+        } else if save_as {
+            app.invoke_save_as_sheet();
+        } else {
+            app.invoke_save_sheet();
+        }
     });
     let weak = app.as_weak();
     form.on_retry_recovery(move || {

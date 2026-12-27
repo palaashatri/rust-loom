@@ -27,6 +27,8 @@ export global FormViewState {
     callback add();
     callback done();
     callback retry-recovery();
+    // Ctrl+S and Ctrl+Shift+S: save the workbook, drafts included.
+    callback save(bool);
 }
 
 export component FormViewModal inherits Rectangle {
@@ -38,6 +40,10 @@ export component FormViewModal inherits Rectangle {
         key-pressed(event) => {
             if (event.text == Key.Escape) {
                 FormViewState.open = false;
+                return accept;
+            }
+            if ((event.modifiers.control || event.modifiers.meta) && (event.text == "s" || event.text == "S")) {
+                FormViewState.save(event.modifiers.shift);
                 return accept;
             }
             return reject;

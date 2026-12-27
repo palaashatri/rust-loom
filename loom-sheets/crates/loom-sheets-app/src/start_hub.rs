@@ -269,8 +269,12 @@ pub(crate) fn wire(app: &SheetsApp, state: &Rc<GuiState>, _menu_service: &Arc<Na
                 return;
             }
             app.global::<StartHubState>().set_open(false);
-            if !request_replacement_after_dialog(&app, &state, PendingReplacement::OpenWorkbook) {
+            let was_pending = state.pending_replacement.get().is_some();
+            let replacement = PendingReplacement::OpenRecentWorkbook;
+            if !request_replacement_after_dialog(&app, &state, replacement) {
                 crate::open_operations::open_workbook_at_path(&app, &state, path, None);
+            } else if !was_pending && state.pending_replacement.get() == Some(replacement) {
+                *state.pending_recent_path.borrow_mut() = Some(path);
             }
         });
     }

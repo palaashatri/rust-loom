@@ -352,7 +352,7 @@ export component CollapsiblePanel inherits Rectangle {
                 spacing: 8px;
 
                 Icon {
-                    icon: "chevron-right";
+                    icon: root.expanded ? "chevron-down" : "chevron-right";
                     size: 16px;
                     tint: Theme.palette().ink-secondary;
                     y: (parent.height - 16px) / 2;
@@ -412,7 +412,7 @@ export component EmptyState inherits Rectangle {
             spacing: 10px; padding: 28px; alignment: center; cross-axis-alignment: center;
             Rectangle { width: 54px; height: 54px; border-radius: 18px; background: Theme.palette().selection-soft; Icon { icon: root.icon; size: 25px; tint: Theme.palette().accent; } }
             Text { text: root.title; font-size: Theme.tokens.typography.heading; font-weight: 650; color: Theme.palette().ink; horizontal-alignment: center; }
-            Text { text: root.description; font-size: Theme.tokens.typography.body; color: Theme.palette().ink-secondary; horizontal-alignment: center; wrap: word-wrap; width: 390px; }
+            Text { text: root.description; font-size: Theme.tokens.typography.body; color: Theme.palette().ink-secondary; horizontal-alignment: center; wrap: word-wrap; max-width: 390px; min-width: 0px; }
             if root.action-text != "" : PrimaryButton { text: root.action-text; clicked => { root.action(); } }
         }
     }
@@ -524,6 +524,8 @@ export component StatusPill inherits Rectangle {
     // label; otherwise `preferred-width` can feed back into `root.width`.
     measure-label := Text {
         text: root.text;
+        font-size: Theme.tokens.typography.caption;
+        font-weight: 600;
         visible: false;
     }
 

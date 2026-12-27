@@ -1,10 +1,9 @@
 import {
-    LoomPanel, LoomIconButton, LoomButton, LoomToolbarSpacer,
+    LoomPanel, LoomIconButton, LoomButton, LoomToolbarSpacer, RangeSlider,
 } from "foundation.slint";
 import { Icon } from "icons.slint";
 import { Theme } from "theme.slint";
 import { PhotoStudioState } from "studio_state.slint";
-import { PhotoRangeSlider } from "inspector_rows.slint";
 
 export struct PhotoLayerItem {
     id: string,
@@ -203,7 +202,7 @@ export component PhotoLayersSidebar inherits LoomPanel {
                 vertical-alignment: center;
             }
         }
-        PhotoRangeSlider {
+        RangeSlider {
             label: "Layer Opacity";
             minimum: 0;
             maximum: 100;

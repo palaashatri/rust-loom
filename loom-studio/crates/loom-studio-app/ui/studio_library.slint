@@ -1,5 +1,6 @@
-import { SidebarSurface, Slider, SegmentedControl, Field, StatusPill } from "components.slint";
-import { ToolbarButton, IconOnlyToolbarItem } from "toolkit.slint";
+import { LoomButton } from "foundation.slint";
+import { SidebarSurface, Slider, SegmentedControl, Field } from "components.slint";
+import { IconOnlyToolbarItem } from "toolkit.slint";
 import { Theme } from "theme.slint";
 
 /// Library/device rail for Studio.  All controls stay in a vertical flow so
@@ -37,9 +38,9 @@ export component StudioLibrary inherits SidebarSurface {
             placeholder: "Choose a WAV file…";
             value <=> root.import-path;
         }
-        ToolbarButton {
+        LoomButton {
             icon: "import";
-            text: "Import WAV";
+            label: "Import WAV";
             horizontal-stretch: 1;
             enabled: root.import-path != "";
             clicked => { root.import-audio(root.import-path); }
@@ -99,18 +100,20 @@ export component StudioLibrary inherits SidebarSurface {
             accessible-role: button;
             accessible-label: "MIDI input " + root.midi-ports[min(root.selected-midi-port, root.midi-ports.length - 1)];
         }
-        ToolbarButton {
+        LoomButton {
             icon: "keyboard";
-            text: "Connect MIDI";
+            label: "Connect MIDI";
             horizontal-stretch: 1;
             enabled: root.midi-ports.length > 0;
             clicked => { root.connect-midi(root.selected-midi-port); }
         }
-        StatusPill {
+        Text {
             text: root.midi-status;
-            tone: root.midi-ports.length > 0 ? 1 : 0;
-            max-content-width: root.compact-layout ? 168px : 232px;
-            available-width: root.compact-layout ? 168px : 232px;
+            font-size: Theme.tokens.typography.caption;
+            color: Theme.palette().ink-secondary;
+            wrap: word-wrap;
+            accessible-role: AccessibleRole.text;
+            accessible-label: root.midi-status;
         }
 
         Rectangle { height: 1px; background: Theme.palette().border; }
@@ -135,9 +138,9 @@ export component StudioLibrary inherits SidebarSurface {
         }
 
         Rectangle { vertical-stretch: 1; background: transparent; }
-        ToolbarButton {
+        LoomButton {
             icon: "plus";
-            text: "Add Track";
+            label: "Add Track";
             horizontal-stretch: 1;
             clicked => { root.add-track(); }
         }

@@ -134,6 +134,8 @@ pub(crate) const ALLOWED: &[&str] = &[
     "next",
     "add",
     "done",
+    // Commits drafts through `form_view::save`, then invokes the workbook save.
+    "save",
     "bounds_drag_started",
     "bounds_drag_moved",
     "bounds_drag_cancelled",

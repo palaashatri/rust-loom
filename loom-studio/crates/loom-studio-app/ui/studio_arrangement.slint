@@ -1,4 +1,5 @@
 import { ToolbarButton } from "toolkit.slint";
+import { LoomButton } from "foundation.slint";
 import { Theme } from "theme.slint";
 import { ArrangementRegion, StudioTrackRow } from "studio_track_row.slint";
 export { ArrangementRegion }
@@ -70,6 +71,7 @@ export component StudioArrangement inherits Rectangle {
     callback split-region(int, string);
     callback delete-region(int, string);
     callback cancel-job;
+    callback add-track;
 
     background: Theme.palette().canvas;
 
@@ -147,7 +149,7 @@ export component StudioArrangement inherits Rectangle {
             }
             Text {
                 text: root.duration-seconds > 0 ? Math.round(root.duration-seconds * 10) / 10 + " seconds" : "Empty project";
-                color: Theme.palette().ink-disabled;
+                color: Theme.palette().ink-secondary;
                 font-size: Theme.tokens.typography.caption;
                 vertical-alignment: center;
             }
@@ -187,9 +189,9 @@ export component StudioArrangement inherits Rectangle {
                 enabled: root.timeline-scroll-seconds < Math.max(0, root.duration-seconds * (root.timeline-zoom - 1));
                 clicked => { root.timeline-scroll-seconds = Math.min(Math.max(0, root.duration-seconds * (root.timeline-zoom - 1)), root.timeline-scroll-seconds + 1); }
             }
-            ToolbarButton {
-                text: root.job-state;
-                enabled: root.job-cancellable;
+            if root.job-cancellable : LoomButton {
+                label: "Cancel " + root.job-state;
+                size: "sm";
                 clicked => { root.cancel-job(); }
             }
         }
@@ -198,7 +200,7 @@ export component StudioArrangement inherits Rectangle {
             Text {
                 text: root.selection-label;
                 color: Theme.palette().ink-secondary;
-                font-size: Theme.tokens.typography.micro;
+                font-size: Theme.tokens.typography.caption;
                 horizontal-stretch: 1;
                 vertical-alignment: center;
                 overflow: elide;
@@ -212,34 +214,40 @@ export component StudioArrangement inherits Rectangle {
                 font-size: Theme.tokens.typography.micro;
                 vertical-alignment: center;
             }
-            ToolbarButton {
-                text: "←";
-                accessible-label: "Move selected region earlier";
+            LoomButton {
+                size: "sm";
+                label: "←";
+                accessible-name: "Move selected region earlier";
                 clicked => { root.move-region(root.selected-region-track, root.selected-region-id, -0.1); }
             }
-            ToolbarButton {
-                text: "→";
-                accessible-label: "Move selected region later";
+            LoomButton {
+                size: "sm";
+                label: "→";
+                accessible-name: "Move selected region later";
                 clicked => { root.move-region(root.selected-region-track, root.selected-region-id, 0.1); }
             }
-            ToolbarButton {
-                text: "In";
-                accessible-label: "Trim selected region start earlier";
+            LoomButton {
+                size: "sm";
+                label: "Trim in";
+                accessible-name: "Trim selected region start earlier";
                 clicked => { root.trim-region-start(root.selected-region-track, root.selected-region-id, -0.1); }
             }
-            ToolbarButton {
-                text: "Out";
-                accessible-label: "Trim selected region end later";
+            LoomButton {
+                size: "sm";
+                label: "Trim out";
+                accessible-name: "Trim selected region end later";
                 clicked => { root.trim-region-end(root.selected-region-track, root.selected-region-id, 0.1); }
             }
-            ToolbarButton {
-                text: "Split";
-                accessible-label: "Split selected region";
+            LoomButton {
+                size: "sm";
+                label: "Split";
+                accessible-name: "Split selected region";
                 clicked => { root.split-region(root.selected-region-track, root.selected-region-id); }
             }
-            ToolbarButton {
-                text: "Delete";
-                accessible-label: "Delete selected region";
+            LoomButton {
+                size: "sm";
+                label: "Delete";
+                accessible-name: "Delete selected region";
                 clicked => { root.delete-region(root.selected-region-track, root.selected-region-id); }
             }
         }
@@ -282,6 +290,16 @@ export component StudioArrangement inherits Rectangle {
                 context-menu-focus.focus();
             }
             focus-requested => { timeline-focus.focus(); }
+        }
+        HorizontalLayout {
+            alignment: center;
+            padding-top: Theme.tokens.space.sm;
+            LoomButton {
+                icon: "plus";
+                label: "Add Track";
+                accessible-name: "Add track below the last track";
+                clicked => { root.add-track(); }
+            }
         }
         Rectangle { vertical-stretch: 1; background: transparent; }
     }

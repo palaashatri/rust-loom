@@ -350,7 +350,9 @@ fn audio(args: &[String]) -> ExitCode {
         return ExitCode::from(1);
     }
     let samples = bytes
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|sample| i16::from_le_bytes([sample[0], sample[1]]) as f32 / 32768.0)
         .collect::<Vec<_>>();
     let input = ProviderInput::Audio {

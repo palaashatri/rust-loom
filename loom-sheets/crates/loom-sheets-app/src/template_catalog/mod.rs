@@ -11,6 +11,9 @@ use loom_sheets_core::{CellRef, NumberFormat, Sheet};
 
 /// Build one of the 16 expanded catalog templates (`11..=26`), or `None` for
 /// indices handled by the core starter set (`0..=10`).
+/// The highest template ID the chooser offers.
+pub(crate) const LAST_TEMPLATE_ID: i32 = 26;
+
 pub(crate) fn catalog_template_sheet(idx: i32) -> Option<Sheet> {
     let sheet = match idx {
         11 => finance::loan_amortization(),

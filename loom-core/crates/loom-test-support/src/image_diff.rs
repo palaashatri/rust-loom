@@ -51,7 +51,7 @@ pub fn perceptual_diff(actual: &RgbaImage, baseline: &RgbaImage) -> DiffReport {
     let mut sum: f64 = 0.0;
     let mut max_err: f32 = 0.0;
     let mut differing: usize = 0;
-    for (pa, pb) in a.chunks_exact(4).zip(b.chunks_exact(4)) {
+    for (pa, pb) in a.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0.iter()) {
         for c in 0..3 {
             let da = (pa[c] as i32 - pb[c] as i32).abs() as f32;
             sum += da as f64;
@@ -85,7 +85,13 @@ pub fn highlight_diff(actual: &RgbaImage, baseline: &RgbaImage) -> RgbaImage {
     let mut out = RgbaImage::new(aw, ah);
     let a = actual.as_raw();
     let b = baseline.as_raw();
-    for (i, (pa, pb)) in a.chunks_exact(4).zip(b.chunks_exact(4)).enumerate() {
+    for (i, (pa, pb)) in a
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(b.as_chunks::<4>().0.iter())
+        .enumerate()
+    {
         let diff = (0..3).any(|c| (pa[c] as i32 - pb[c] as i32).abs() > DEFAULT_EPSILON as i32);
         if diff {
             let x = i as u32 % aw;

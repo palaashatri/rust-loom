@@ -853,6 +853,41 @@ mod visual_tests {
     }
 
     #[test]
+    fn command_palette_return_runs_only_an_enabled_selection() {
+        use slint::platform::{Key, WindowEvent};
+        use slint::ComponentHandle;
+        use std::{cell::Cell, rc::Rc};
+
+        loom_test_support::capture::set_platform();
+        let window = CommandPalette::new().expect("create palette window");
+        let item = |enabled| CommandPaletteItem {
+            enabled,
+            ..Default::default()
+        };
+        window.set_commands(Rc::new(slint::VecModel::from(vec![item(false), item(true)])).into());
+        let invoked = Rc::new(Cell::new(None));
+        let sink = invoked.clone();
+        window.on_command_invoked(move |index| sink.set(Some(index)));
+        window.show().expect("show palette window");
+        window.set_open(true);
+        window.invoke_grab_focus();
+        slint::platform::update_timers_and_animations();
+
+        let press_return = |selected| {
+            window.set_selected(selected);
+            let text: slint::SharedString = Key::Return.into();
+            window
+                .window()
+                .dispatch_event(WindowEvent::KeyPressed { text });
+            invoked.take()
+        };
+        assert_eq!(press_return(1), Some(1), "an enabled row runs");
+        for selected in [0, -1, 2] {
+            assert_eq!(press_return(selected), None, "selection {selected}");
+        }
+    }
+
+    #[test]
     fn command_palette_clips_long_lists_to_modal_surface() {
         use std::rc::Rc;
 
@@ -911,8 +946,7 @@ mod visual_tests {
         assert!(window.get_probe_caret_on(), "caret starts solid");
 
         // One 530 ms blink interval toggles the phase off.
-        std::thread::sleep(Duration::from_millis(560));
-        slint::platform::update_timers_and_animations();
+        loom_test_support::capture::advance_time(Duration::from_millis(560));
         assert!(
             !window.get_probe_caret_on(),
             "caret blinks off after one interval"
@@ -931,8 +965,7 @@ mod visual_tests {
 
         // The next interval would toggle it back off, but blink-enabled=false
         // froze the timer: the phase stays solid (Writer's pixel-test pin).
-        std::thread::sleep(Duration::from_millis(560));
-        slint::platform::update_timers_and_animations();
+        loom_test_support::capture::advance_time(Duration::from_millis(560));
         assert!(
             window.get_probe_caret_on(),
             "blink-disabled caret stays frozen solid"
@@ -943,8 +976,7 @@ mod visual_tests {
         // restarted timer's start time; the live event loop does this itself.
         window.set_probe_blink_enabled(true);
         slint::platform::update_timers_and_animations();
-        std::thread::sleep(Duration::from_millis(560));
-        slint::platform::update_timers_and_animations();
+        loom_test_support::capture::advance_time(Duration::from_millis(560));
         assert!(
             !window.get_probe_caret_on(),
             "re-enabled caret blinks off again"
@@ -960,8 +992,7 @@ mod visual_tests {
         // Kick the timer loop so the stop registers before time advances.
         window.set_probe_blink_active(false);
         slint::platform::update_timers_and_animations();
-        std::thread::sleep(Duration::from_millis(560));
-        slint::platform::update_timers_and_animations();
+        loom_test_support::capture::advance_time(Duration::from_millis(560));
         assert!(
             window.get_probe_caret_on(),
             "inactive host freezes the caret phase"

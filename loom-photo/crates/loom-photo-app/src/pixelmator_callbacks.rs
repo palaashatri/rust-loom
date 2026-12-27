@@ -71,8 +71,6 @@ fn wire_tool_options(app: &PhotoApp, state: &Rc<GuiState>) {
 
 pub(crate) fn wire(app: &PhotoApp, state: &Rc<GuiState>) {
     let studio = app.global::<PhotoStudioState>();
-    studio.set_header_title(app.get_project_name());
-    studio.set_header_meta(app.get_dimensions_text());
     wire_tool_options(app, state);
 
     {
@@ -700,8 +698,6 @@ pub(crate) fn sync_studio_state(
 ) {
     let studio = app.global::<PhotoStudioState>();
     crate::photo_features::sync_export_estimate(app, session);
-    studio.set_header_title(app.get_project_name());
-    studio.set_header_meta(app.get_dimensions_text());
     if let Some(active) = session.canvas.document.active_layer() {
         studio.set_sidebar_blend_mode(app.get_active_blend_mode());
         studio.set_sidebar_opacity((active.opacity * 100.0).clamp(0.0, 100.0));

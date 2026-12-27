@@ -49,5 +49,11 @@ pub(crate) fn wire(app: &PresentApp, state: &Rc<GuiState>) {
         if let (Some(app), Some(menu_service)) = (app_ref.upgrade(), &state.menu_service) {
             sync_menu_state(menu_service, &app, &state);
         }
+        // Closing the Slide Sorter releases its thumbnails, which only a sync does.
+        if let Some(app) = app_ref.upgrade() {
+            if let Ok(session) = state.session.try_borrow() {
+                crate::picture_view::sync_thumbnails(&app, &session.document);
+            }
+        }
     });
 }

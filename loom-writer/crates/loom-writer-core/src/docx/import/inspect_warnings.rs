@@ -48,6 +48,25 @@ pub(super) fn degradation_warnings(
             warnings,
         );
     }
+    let formatted_comments = archive
+        .get("word/comments.xml")
+        .and_then(|bytes| std::str::from_utf8(bytes).ok())
+        .and_then(|xml| roxmltree::Document::parse(xml).ok())
+        .is_some_and(|part| {
+            part.descendants().any(|node| {
+                matches!(
+                    node.tag_name().name(),
+                    "b" | "i" | "u" | "strike" | "color" | "sz" | "rFonts" | "vertAlign"
+                )
+            })
+        });
+    if formatted_comments {
+        warn_once(
+            "Comment formatting",
+            "Comment formatting is not supported; comment text is imported as plain text.",
+            warnings,
+        );
+    }
     if let Some(doc) = document.as_ref() {
         let section_count = doc
             .descendants()

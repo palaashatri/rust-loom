@@ -37,7 +37,6 @@ const ALLOWED: &[(&str, &str)] = &[
     ("=RATE(10,-100,1000)", "RATE iterates to a different tolerance; both are within 1e-8 of the true rate 0"),
     ("=(0.1+0.2)-0.3", "Excel snaps a final subtraction near zero to exactly 0; Loom keeps the binary residue"),
     ("=1234567890123456&\"\"", "Excel truncates number literals to 15 significant digits while parsing; Loom keeps 16"),
-    ("=#NULL!", "#NULL! has no CalcError variant"),
     ("=SUM(1,", "Excel auto-closes an unterminated call on entry; Loom reports a parse error"),
     ("=A1 B1", "the range intersection operator (space) is not supported"),
     ("=A1:A3 A2:B2", "the range intersection operator (space) is not supported"),
@@ -55,6 +54,7 @@ fn error_code(e: CalcError) -> &'static str {
         CalcError::Num => "#NUM!",
         CalcError::Spill => "#SPILL!",
         CalcError::Calc => "#CALC!",
+        CalcError::Null => "#NULL!",
         CalcError::Parse => "#PARSE!",
     }
 }

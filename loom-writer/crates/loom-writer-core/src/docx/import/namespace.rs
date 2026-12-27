@@ -31,6 +31,9 @@ const WP_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/wordproces
 const PIC_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/picture";
 const V_NS: &str = "urn:schemas-microsoft-com:vml";
 const O_NS: &str = "urn:schemas-microsoft-com:office:office";
+const C_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/chart";
+const M_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/math";
+const DC_NS: &str = "http://purl.org/dc/elements/1.1/";
 
 fn canonical_prefix(uri: &str) -> Option<&'static str> {
     match uri {
@@ -42,12 +45,18 @@ fn canonical_prefix(uri: &str) -> Option<&'static str> {
         PIC_NS => Some("pic"),
         V_NS => Some("v"),
         O_NS => Some("o"),
+        C_NS => Some("c"),
+        M_NS => Some("m"),
+        DC_NS => Some("dc"),
         _ => None,
     }
 }
 
 fn is_canonical_prefix(prefix: &str) -> bool {
-    matches!(prefix, "w" | "r" | "mc" | "a" | "wp" | "pic" | "v" | "o")
+    matches!(
+        prefix,
+        "w" | "r" | "mc" | "a" | "wp" | "pic" | "v" | "o" | "c" | "m" | "dc"
+    )
 }
 
 /// Reads a DOCX archive under the import entry-size cap, then normalizes
@@ -193,12 +202,15 @@ struct Frame {
 }
 
 /// Rewrites element and attribute prefixes in `xml` to the conventional
-/// prefix for their bound namespace URI.
+/// prefix for their bound namespace URI, and puts the markup in the one form
+/// the literal searches expect: no comments, CDATA as escaped text, attributes
+/// as ` name="value"`, and empty text elements as start/end pairs.
 pub(super) fn normalize_xml_prefixes(xml: &str) -> Result<String, String> {
     let mut out = String::with_capacity(xml.len());
     let mut frames: Vec<Frame> = Vec::new();
     let mut next_reloc_id = 1usize;
     let mut cursor = 0usize;
+    let spells_reserved = xml.contains("loom_ns_");
     while cursor < xml.len() {
         let Some(relative) = xml[cursor..].find('<') else {
             out.push_str(&xml[cursor..]);
@@ -208,7 +220,15 @@ pub(super) fn normalize_xml_prefixes(xml: &str) -> Result<String, String> {
         out.push_str(&xml[cursor..start]);
         match special_markup_end(xml, start) {
             Ok(Some(end)) => {
-                out.push_str(&xml[start..end]);
+                let markup = &xml[start..end];
+                if let Some(data) = markup
+                    .strip_prefix("<![CDATA[")
+                    .and_then(|rest| rest.strip_suffix("]]>"))
+                {
+                    out.push_str(&super::super::xml::text(data));
+                } else if !markup.starts_with("<!--") {
+                    out.push_str(markup);
+                }
                 cursor = end;
                 continue;
             }
@@ -223,7 +243,13 @@ pub(super) fn normalize_xml_prefixes(xml: &str) -> Result<String, String> {
             break;
         };
         let tag = &xml[start..=tag_end];
-        out.push_str(&rewrite_tag(tag, xml, &mut frames, &mut next_reloc_id)?);
+        out.push_str(&rewrite_tag(
+            tag,
+            xml,
+            &mut frames,
+            &mut next_reloc_id,
+            &spells_reserved,
+        )?);
         cursor = tag_end + 1;
     }
     Ok(out)
@@ -253,6 +279,7 @@ fn fresh_relocated_prefix(
     frames: &[Frame],
     own: &[Binding],
     next_reloc_id: &mut usize,
+    spells_reserved: &bool,
 ) -> String {
     loop {
         let candidate = format!("loom_ns_{}", *next_reloc_id);
@@ -265,7 +292,10 @@ fn fresh_relocated_prefix(
         let used_in_own = own
             .iter()
             .any(|b| b.output_prefix == candidate || b.source_prefix == candidate);
-        if !used_in_frames && !used_in_own && !xml.contains(&candidate) {
+        // Scanning for every candidate would be quadratic on a part that
+        // shadows a prefix on each element; the generated name only needs the
+        // scan when the part spells the reserved prefix at all.
+        if !used_in_frames && !used_in_own && !(*spells_reserved && xml.contains(&candidate)) {
             return candidate;
         }
     }
@@ -289,7 +319,6 @@ fn renamed_qname(frames: &[Frame], own: &[Binding], qname: &str) -> String {
 }
 
 struct Attribute<'a> {
-    leading_ws: &'a str,
     name: &'a str,
     rest: &'a str,
 }
@@ -333,6 +362,7 @@ fn rewrite_tag(
     xml: &str,
     frames: &mut Vec<Frame>,
     next_reloc_id: &mut usize,
+    spells_reserved: &bool,
 ) -> Result<String, String> {
     if let Some(after_slash) = tag.strip_prefix("</") {
         let name_len = after_slash
@@ -408,7 +438,6 @@ fn rewrite_tag(
             return Err(format!("malformed DOCX XML attribute in <{qname}>"));
         }
         attributes.push(Attribute {
-            leading_ws: &content[ws_start..name_start],
             name,
             rest: &content[rest_start..pos],
         });
@@ -430,7 +459,7 @@ fn rewrite_tag(
             let output_prefix = if let Some(canon) = canonical_prefix(&uri) {
                 canon.to_string()
             } else if is_canonical_prefix(prefix) {
-                fresh_relocated_prefix(xml, frames, &own, next_reloc_id)
+                fresh_relocated_prefix(xml, frames, &own, next_reloc_id, spells_reserved)
             } else {
                 prefix.to_string()
             };
@@ -450,7 +479,9 @@ fn rewrite_tag(
     let mut seen_source_names: Vec<&str> = Vec::new();
     let mut seen_output_xmlns: Vec<String> = Vec::new();
 
-    if !qname.contains(':') {
+    // Only the element that declares the default namespace needs the canonical
+    // declaration added; its descendants inherit it.
+    if !qname.contains(':') && own.iter().any(|b| b.source_prefix.is_empty()) {
         if let Some(binding) = lookup_binding(frames, &own, "") {
             if let Some(canonical) = canonical_prefix(&binding.uri) {
                 let declaration = format!("xmlns:{canonical}");
@@ -476,17 +507,29 @@ fn rewrite_tag(
         if is_xmlns {
             seen_output_xmlns.push(out_name.clone());
         }
-        out.push_str(attribute.leading_ws);
+        out.push(' ');
         out.push_str(&out_name);
-        if out_name == "mc:Ignorable" {
-            out.push_str(&rewrite_ignorable_rest(attribute.rest, frames, &own));
+        let rest = if out_name == "mc:Ignorable" {
+            rewrite_ignorable_rest(attribute.rest, frames, &own)
         } else {
-            out.push_str(attribute.rest);
+            attribute.rest.to_string()
+        };
+        if rest.contains(['"', '\'']) {
+            out.push_str("=\"");
+            out.push_str(&attribute_value(&rest).replace('"', "&quot;"));
+            out.push('"');
+        } else {
+            out.push_str(&rest);
         }
     }
-    out.push_str(tail);
+    out.push_str(tail.trim_end());
     if self_closing {
-        out.push('/');
+        if matches!(output_qname.as_str(), "w:t" | "w:delText" | "w:instrText") {
+            out.push_str("></");
+            out.push_str(&output_qname);
+        } else {
+            out.push('/');
+        }
     }
     out.push('>');
 
@@ -535,7 +578,7 @@ mod tests {
         assert!(out.contains("r:id=\"rId1\""), "{out}");
         assert!(out.contains("xw:val=\"AABBCC\""), "{out}");
         assert!(out.contains("w:val=\"112233\""), "{out}");
-        assert!(out.contains("<!-- <wml:p> -->"), "{out}");
+        assert!(!out.contains("<!--"), "{out}");
         assert!(out.contains("wml:not-a-tag"), "{out}");
         assert_eq!(
             normalize_xml_prefixes(&out).unwrap(),
@@ -549,8 +592,16 @@ mod tests {
         let xml = r#"<document xmlns="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><body><p/></body></document>"#;
         let out = normalize_xml_prefixes(xml).unwrap();
         assert!(out.contains("<w:document"), "{out}");
-        assert!(out.contains("<w:p "), "{out}");
+        assert!(out.contains("<w:p/>"), "{out}");
         assert!(out.contains("xmlns:w="), "{out}");
+    }
+
+    #[test]
+    fn a_default_namespace_is_redeclared_once_not_on_every_element() {
+        let xml = format!(r#"<document xmlns="{W_NS}"><body><p/><p/></body></document>"#);
+        let out = normalize_xml_prefixes(&xml).unwrap();
+        assert_eq!(out.matches("xmlns:w=").count(), 1, "{out}");
+        assert!(roxmltree::Document::parse(&out).is_ok(), "{out}");
     }
 
     #[test]

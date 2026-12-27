@@ -300,7 +300,7 @@ pub(crate) fn update_table_selection_properties(
 ) {
     let location = doc.table_cell_at_offset(caret);
     if get_table_cell_selection_range()
-        .is_some_and(|range| location.map_or(true, |location| location.block_id != range.block_id))
+        .is_some_and(|range| location.is_none_or(|location| location.block_id != range.block_id))
     {
         clear_table_cell_selection_range();
     }

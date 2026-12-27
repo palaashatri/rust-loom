@@ -54,7 +54,7 @@ pub(super) fn paragraph_style_from_docx(p_xml: &str) -> Result<ParagraphStyle, S
         let line_rule = attribute_value(tag, "w:lineRule");
         let auto_rule = line_rule
             .as_deref()
-            .map_or(true, |rule| rule.eq_ignore_ascii_case("auto"));
+            .is_none_or(|rule| rule.eq_ignore_ascii_case("auto"));
         if auto_rule {
             if let Some(line) = twips_value(tag, "line") {
                 if line > 0 {
@@ -320,7 +320,7 @@ pub(super) fn validate_tracked_paragraph_properties(
             }
         } else if name == "jc" {
             let value = property.attribute((super::xml::W_NS, "val"));
-            if value.map_or(true, |value| {
+            if value.is_none_or(|value| {
                 !["start", "end", "left", "center", "right", "both"]
                     .iter()
                     .any(|allowed| value.eq_ignore_ascii_case(allowed))

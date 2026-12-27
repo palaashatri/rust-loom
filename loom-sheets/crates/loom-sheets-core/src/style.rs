@@ -9,6 +9,10 @@ pub enum NumberFormat {
     #[default]
     General,
     Currency,
+    /// Currency shown with `€`, as typed.
+    CurrencyEuro,
+    /// Currency shown with `£`, as typed.
+    CurrencyPound,
     Percentage,
     Number,
     Scientific,
@@ -17,31 +21,54 @@ pub enum NumberFormat {
     PlainText,
 }
 
+impl NumberFormat {
+    /// The symbol of a currency format; `$` for any other.
+    pub fn currency_symbol(self) -> &'static str {
+        match self {
+            Self::CurrencyEuro => "€",
+            Self::CurrencyPound => "£",
+            _ => "$",
+        }
+    }
+
+    /// Whether this is one of the three currency formats.
+    pub fn is_currency(self) -> bool {
+        matches!(
+            self,
+            Self::Currency | Self::CurrencyEuro | Self::CurrencyPound
+        )
+    }
+}
+
 /// Formats a numeric value as currency (e.g. "$1,234.50").
+///
+/// The digits come from the rounded amount's own decimal text, so an amount of
+/// any size keeps every integer digit (no narrowing to a fixed-width integer).
 pub fn format_number_currency(value: f64, symbol: &str, decimals: usize) -> String {
     let sign = if value < 0.0 { "-" } else { "" };
     let abs_val = functions_format::round_decimals(value.abs(), decimals);
-    let int_part = abs_val.trunc() as u64;
-    let frac_part = abs_val.fract();
-
-    let int_str = int_part.to_string();
-    let mut grouped = String::new();
-    let chars: Vec<char> = int_str.chars().collect();
-    let len = chars.len();
-    for (i, c) in chars.into_iter().enumerate() {
-        if i > 0 && (len - i) % 3 == 0 {
-            grouped.push(',');
-        }
-        grouped.push(c);
-    }
+    let text = format!("{abs_val:.decimals$}");
+    let (int_digits, frac_digits) = text.split_once('.').unwrap_or((text.as_str(), ""));
+    let grouped = group_thousands(int_digits);
 
     if decimals == 0 {
         format!("{sign}{symbol}{grouped}")
     } else {
-        let frac_str = format!("{:.1$}", frac_part, decimals);
-        let frac_formatted = frac_str.trim_start_matches("0.");
-        format!("{sign}{symbol}{grouped}.{frac_formatted}")
+        format!("{sign}{symbol}{grouped}.{frac_digits}")
     }
+}
+
+/// Inserts a comma between each group of three digits, counted from the right.
+fn group_thousands(digits: &str) -> String {
+    let len = digits.len();
+    let mut grouped = String::with_capacity(len + len / 3);
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (len - i).is_multiple_of(3) {
+            grouped.push(',');
+        }
+        grouped.push(c);
+    }
+    grouped
 }
 
 /// Formats a fractional numeric value as percentage (e.g. "25.0%").
@@ -60,9 +87,9 @@ pub fn format_cell_display(raw: &str, format: NumberFormat) -> String {
     }
     match format {
         NumberFormat::General | NumberFormat::PlainText => raw.to_string(),
-        NumberFormat::Currency => {
+        NumberFormat::Currency | NumberFormat::CurrencyEuro | NumberFormat::CurrencyPound => {
             if let Some(num) = crate::number_text::parse_finite_number(raw) {
-                format_number_currency(num, "$", 2)
+                format_number_currency(num, format.currency_symbol(), 2)
             } else {
                 raw.to_string()
             }
@@ -388,7 +415,9 @@ impl CellStyle {
         // If decimal places are explicitly set, format numerical values accordingly.
         if let Some(num) = crate::number_text::parse_finite_number(raw) {
             let decimals = self.decimal_places.unwrap_or(match self.number_format {
-                NumberFormat::Currency => 2,
+                NumberFormat::Currency
+                | NumberFormat::CurrencyEuro
+                | NumberFormat::CurrencyPound => 2,
                 NumberFormat::Percentage => 1,
                 _ => 2,
             }) as usize;
@@ -413,7 +442,11 @@ impl CellStyle {
                     crate::functions_format::round_decimals(num, decimals),
                     decimals
                 ),
-                NumberFormat::Currency => format_number_currency(num, "$", decimals),
+                NumberFormat::Currency
+                | NumberFormat::CurrencyEuro
+                | NumberFormat::CurrencyPound => {
+                    format_number_currency(num, self.number_format.currency_symbol(), decimals)
+                }
                 NumberFormat::Percentage => format_number_percentage(num, decimals),
                 NumberFormat::Scientific => format!("{:e}", num),
                 NumberFormat::DateIso => {
@@ -465,6 +498,42 @@ fn general_display(num: f64, raw: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn currency_groups_digits_of_amounts_beyond_u64() {
+        // The integer part used to narrow to u64, so 1e20 showed u64::MAX.
+        assert_eq!(
+            format_number_currency(1e20, "$", 2),
+            "$100,000,000,000,000,000,000.00"
+        );
+        assert_eq!(
+            format_number_currency(-2.5e19, "€", 2),
+            "-€25,000,000,000,000,000,000.00"
+        );
+        assert_eq!(
+            format_number_currency(1e20, "£", 0),
+            "£100,000,000,000,000,000,000"
+        );
+        let largest = format_number_currency(f64::MAX, "$", 2);
+        let whole = largest
+            .trim_start_matches('$')
+            .split('.')
+            .next()
+            .unwrap()
+            .replace(',', "");
+        assert_eq!(whole.len(), 309, "{largest}");
+        assert!(whole.starts_with("17976931348623157"), "{largest}");
+    }
+
+    #[test]
+    fn currency_keeps_small_negative_and_fractional_amounts() {
+        assert_eq!(format_number_currency(1234.5, "$", 2), "$1,234.50");
+        assert_eq!(format_number_currency(-1234.5, "$", 2), "-$1,234.50");
+        assert_eq!(format_number_currency(999.999, "$", 2), "$1,000.00");
+        assert_eq!(format_number_currency(-7.25, "€", 1), "-€7.3");
+        assert_eq!(format_number_currency(999.0, "$", 0), "$999");
+        assert_eq!(format_number_currency(0.5, "$", 0), "$1");
+    }
 
     #[test]
     fn general_format_shortens_long_floats_but_keeps_short_values() {

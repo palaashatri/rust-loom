@@ -120,6 +120,8 @@ pub enum FailPoint {
     JournalPartialWriteRollbackTruncate,
     /// Write half a journal record, truncate it, then fail to sync the rollback.
     JournalPartialWriteRollbackSync,
+    /// Fail when an in-place write tries to restore the destination from its recovery copy.
+    RestoreFromBackup,
 }
 
 thread_local! {
@@ -144,6 +146,7 @@ fn check_fail_point(fp: FailPoint) -> Result<()> {
             FailPoint::JournalBeforeSync => "JournalBeforeSync",
             FailPoint::JournalPartialWriteRollbackTruncate => "JournalRollbackTruncate",
             FailPoint::JournalPartialWriteRollbackSync => "JournalRollbackSync",
+            FailPoint::RestoreFromBackup => "RestoreFromBackup",
         }));
     }
     Ok(())
@@ -198,34 +201,22 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {
         }
     }
 
-    let count = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let pid = std::process::id();
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let tmp_name = format!(".loom-tmp-{pid}-{count}-{now}");
-    let tmp_path = parent.join(tmp_name);
     let existing_mode = existing.as_ref().and_then(|dest| dest.mode);
+    let stage = create_stage(parent)?;
 
-    // Write and sync the temporary file first. On any failure (including a
-    // full volume mid-write) remove the temporary sibling so no orphan is
-    // left behind; the destination has not been touched yet.
+    // Write and sync the payload first. On any failure (including a full
+    // volume mid-write) remove the staging entry so no orphan is left
+    // behind; the destination has not been touched yet.
     let write_outcome = (|| -> Result<()> {
-        // `create_new` refuses a pre-planted symlink at the staging name, and
-        // 0600 keeps a private file private until the final mode is applied.
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        if existing_mode.is_some() {
-            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        }
-        let mut file = options.open(&tmp_path)?;
+        let mut file = create_payload(&stage.payload)?;
         check_fail_point(FailPoint::DuringWrite)?;
         file.write_all(data)?;
         file.flush()?;
-        // Carry the replaced file's mode onto the stage after writing (so a
-        // write cannot clear setuid bits) and before sync/rename.
+        // A replaced file keeps its mode. It is applied after the write, so
+        // a write cannot clear setuid bits, and before sync/rename. A new
+        // file keeps the mode it was created with: the ordinary create mode
+        // in `parent`, so the umask and default ACLs apply to the inode that
+        // is published.
         if let Some(mode) = existing_mode {
             apply_mode(&file, mode)?;
         }
@@ -234,12 +225,12 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {
         Ok(())
     })();
     if let Err(error) = write_outcome {
-        let _ = fs::remove_file(&tmp_path);
+        stage.discard();
         return Err(error);
     }
 
     if let Err(error) = check_fail_point(FailPoint::BeforeRename) {
-        let _ = fs::remove_file(&tmp_path);
+        stage.discard();
         return Err(error);
     }
 
@@ -248,7 +239,7 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {
     // that entry instead of the file we resolved. Abort rather than do so.
     if let Ok(meta) = fs::symlink_metadata(&final_path) {
         if meta.file_type().is_symlink() || !meta.is_file() {
-            let _ = fs::remove_file(&tmp_path);
+            stage.discard();
             return Err(StorageError::UnsafePath(format!(
                 "destination '{}' changed to a non-regular file during write",
                 final_path.display()
@@ -263,21 +254,24 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {
         // Replacement/restore failures retain the recovery files for manual
         // recovery; a backup-preparation failure removes the stage inside
         // `replace_existing` before any replacement was attempted.
-        windows_replace::replace_existing(&final_path, &tmp_path)?;
+        windows_replace::replace_existing(&final_path, &stage.payload)?;
     } else {
         // A newly created target has nothing to preserve. The move fails rather
         // than overwriting if another process creates it after the exists check.
-        if let Err(error) = windows_replace::move_file_without_replacing(&tmp_path, &final_path) {
-            let _ = fs::remove_file(&tmp_path);
+        if let Err(error) =
+            windows_replace::move_file_without_replacing(&stage.payload, &final_path)
+        {
+            stage.discard();
             return Err(error.into());
         }
     }
 
     #[cfg(not(windows))]
-    if let Err(error) = fs::rename(&tmp_path, &final_path) {
-        let _ = fs::remove_file(&tmp_path);
+    if let Err(error) = fs::rename(&stage.payload, &final_path) {
+        stage.discard();
         return Err(error.into());
     }
+    stage.remove_dir();
 
     // Durably sync directory on Unix. An empty parent means the current
     // directory; `File::open("")` would fail and the sync would be skipped.
@@ -413,6 +407,105 @@ fn dest_mode(_meta: &fs::Metadata) -> Option<u32> {
     None
 }
 
+/// Where a write's payload is staged before it is renamed over the destination.
+struct Stage {
+    /// The file that receives the bytes.
+    payload: PathBuf,
+    /// Private directory holding `payload` (Unix only, see [`create_stage`]).
+    dir: Option<PathBuf>,
+}
+
+impl Stage {
+    /// Remove the payload and the staging directory after a failed write.
+    fn discard(&self) {
+        let _ = fs::remove_file(&self.payload);
+        self.remove_dir();
+    }
+
+    /// Remove the staging directory once the payload has been renamed out of
+    /// it. A failure only leaves an empty directory, which never blocks a
+    /// later write.
+    fn remove_dir(&self) {
+        if let Some(dir) = &self.dir {
+            let _ = fs::remove_dir(dir);
+        }
+    }
+}
+
+/// How many fresh names [`create_stage`] tries before giving up.
+#[cfg(unix)]
+const STAGE_ATTEMPTS: u32 = 64;
+
+/// Reserve a staging location for a write into `parent`.
+///
+/// On Unix the payload lives in a new directory that is private (0700) from
+/// the moment it exists, so nothing else can reach the payload while it is
+/// written. `mkdir` never follows a symlink, so an entry already at a name
+/// (left by a crash, or planted) fails with `AlreadyExists`. Such an entry is
+/// left alone and the next name is tried.
+fn create_stage(parent: &Path) -> Result<Stage> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        for _ in 0..STAGE_ATTEMPTS {
+            let count = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+            let dir = parent.join(format!(".loom-tmp-{}-{count}", std::process::id()));
+            // The mode is set by `mkdir` itself, so the directory is never
+            // wider than 0700, and it keeps the set-group-ID bit inherited
+            // from `parent` (a later `chmod` to 0700 would clear it).
+            match fs::DirBuilder::new().mode(0o700).create(&dir) {
+                Ok(()) => {
+                    if let Err(error) = ensure_owner_access(&dir) {
+                        let _ = fs::remove_dir(&dir);
+                        return Err(error.into());
+                    }
+                    return Ok(Stage {
+                        payload: dir.join("payload"),
+                        dir: Some(dir),
+                    });
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Err(StorageError::Io(format!(
+            "no free staging name in '{}'",
+            parent.display()
+        )))
+    }
+    #[cfg(not(unix))]
+    {
+        let count = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let pid = std::process::id();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        Ok(Stage {
+            payload: parent.join(format!(".loom-tmp-{pid}-{count}-{now}")),
+            dir: None,
+        })
+    }
+}
+
+/// Give the owner back any access a restrictive umask took from a new staging
+/// directory, leaving every other bit (including set-group-ID) as it is.
+#[cfg(unix)]
+fn ensure_owner_access(dir: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = fs::metadata(dir)?.permissions().mode() & 0o7777;
+    if mode & 0o700 == 0o700 {
+        return Ok(());
+    }
+    fs::set_permissions(dir, fs::Permissions::from_mode(mode | 0o700))
+}
+
+/// Create the payload exclusively. It gets the ordinary create mode; on Unix
+/// it is inside a private staging directory until it is renamed.
+fn create_payload(path: &Path) -> std::io::Result<File> {
+    OpenOptions::new().write(true).create_new(true).open(path)
+}
+
 /// Copy preserved mode bits onto the staged file (Unix only; on Windows the
 /// destination is replaced via `ReplaceFileW` and read-only destinations are
 /// refused by [`existing_destination`] before staging).
@@ -434,6 +527,52 @@ pub fn read_file(path: &Path) -> Result<Vec<u8>> {
     let mut buf = Vec::new();
     f.read_to_end(&mut buf)?;
     Ok(buf)
+}
+
+/// Append torn-tail bytes to the `.rejected` sibling of `journal`.
+///
+/// The sibling must be a regular file: a symlink is refused rather than
+/// followed, and the identity of the opened handle is checked against the
+/// path. On Unix, the file is kept owner-only (`0600`), including an existing
+/// file, so recovery payloads are not readable by other local users.
+fn write_rejected_sidecar(journal: &Path, rejected: &[u8]) -> Result<()> {
+    let mut name = journal.as_os_str().to_owned();
+    name.push(".rejected");
+    let sidecar = PathBuf::from(name);
+    if let Ok(meta) = fs::symlink_metadata(&sidecar) {
+        if !meta.is_file() {
+            return Err(StorageError::UnsafePath(format!(
+                "rejected journal sidecar '{}' is not a regular file",
+                sidecar.display()
+            )));
+        }
+    }
+    let mut options = OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&sidecar)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let linked = fs::symlink_metadata(&sidecar)?;
+        let opened = file.metadata()?;
+        if !opened.is_file() || linked.dev() != opened.dev() || linked.ino() != opened.ino() {
+            return Err(StorageError::UnsafePath(format!(
+                "rejected journal sidecar '{}' changed while it was opened",
+                sidecar.display()
+            )));
+        }
+        if opened.permissions().mode() & 0o777 != 0o600 {
+            file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        }
+    }
+    file.write_all(rejected)?;
+    file.sync_all()?;
+    Ok(())
 }
 
 /// A single recovery journal entry with sequence and checksum.
@@ -460,27 +599,41 @@ pub struct RecoveryJournal {
 
 impl RecoveryJournal {
     /// Open or create a recovery journal at `path`.
-    /// Automatically detects and heals torn-tail appends caused by prior process termination.
+    ///
+    /// Verified entries are always returned as the readable prefix. A torn
+    /// tail left by an interrupted append is dropped; when its bytes are
+    /// preserved in the `.rejected` sidecar, the file is healed in place.
+    /// If the sidecar cannot be written, the file is left unchanged and open
+    /// still succeeds, but [`is_write_ready`](Self::is_write_ready) returns
+    /// `false` and [`write_blocked_reason`](Self::write_blocked_reason) says
+    /// why. Callers that append must check readiness first.
+    ///
     /// Interior corruption causes an explicit `StorageError::Corruption`.
     pub fn open(path: &Path) -> Result<Self> {
         let mut entries = Vec::new();
+        let mut append_blocked = None;
         if path.exists() {
             let data = read_file(path)?;
             let parse_result = parse_journal_with_healing(&data, &mut entries)?;
             if parse_result.repaired_bytes < data.len() {
                 // A checksum cannot tell a torn append from later damage, so
-                // the rejected bytes are kept beside the journal first.
-                let mut rejected = path.as_os_str().to_owned();
-                rejected.push(".rejected");
-                let mut keep = fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(rejected)?;
-                keep.write_all(&data[parse_result.repaired_bytes..])?;
-                keep.sync_all()?;
-                // Self-heal: rewrite the verified prefix without the torn tail
-                let verified_data = &data[..parse_result.repaired_bytes];
-                atomic_write(path, verified_data)?;
+                // the rejected bytes are kept beside the journal first. If they
+                // cannot be kept, the journal is left as it is: the verified
+                // entries stay readable, but appends are refused so that no new
+                // record is written after an unrecovered tail.
+                let rejected = &data[parse_result.repaired_bytes..];
+                match write_rejected_sidecar(path, rejected) {
+                    Ok(()) => {
+                        // Self-heal: rewrite the verified prefix without the torn tail
+                        let verified_data = &data[..parse_result.repaired_bytes];
+                        atomic_write(path, verified_data)?;
+                    }
+                    Err(error) => {
+                        append_blocked = Some(format!(
+                            "rejected journal bytes could not be preserved: {error}"
+                        ));
+                    }
+                }
             }
         }
         let next_seq = match entries.last() {
@@ -493,7 +646,7 @@ impl RecoveryJournal {
             path: path.to_path_buf(),
             entries,
             next_seq,
-            append_blocked: None,
+            append_blocked,
         })
     }
 
@@ -501,7 +654,7 @@ impl RecoveryJournal {
     pub fn append(&mut self, op: impl Into<String>, payload: Vec<u8>) -> Result<JournalEntry> {
         if let Some(reason) = &self.append_blocked {
             return Err(StorageError::Corruption(format!(
-                "journal append is blocked after rollback failed ({reason}); reopen before retrying"
+                "journal append is blocked ({reason}); reopen before retrying"
             )));
         }
         let next_seq = self.next_seq.checked_add(1).ok_or_else(|| {
@@ -611,6 +764,19 @@ impl RecoveryJournal {
                 ))
             }
         }
+    }
+
+    /// Whether [`append`](Self::append) can currently write. `false` when
+    /// open could not preserve a torn tail, or when a failed append could not
+    /// be rolled back. Reopen the journal, or clear it, to retry.
+    pub fn is_write_ready(&self) -> bool {
+        self.append_blocked.is_none()
+    }
+
+    /// The reason appends are refused, or `None` when the journal is write
+    /// ready. The readable entries stay available either way.
+    pub fn write_blocked_reason(&self) -> Option<&str> {
+        self.append_blocked.as_deref()
     }
 
     /// Return all verified journal entries.
@@ -909,617 +1075,4 @@ pub fn file_sha256(path: &Path) -> Result<[u8; 32]> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn temp_dir(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("loom-test-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&d);
-        fs::create_dir_all(&d).unwrap();
-        d
-    }
-
-    #[test]
-    fn atomic_write_roundtrip_and_no_tmp_leak() {
-        let dir = temp_dir("atomic");
-        let p = dir.join("doc.loomdoc");
-        atomic_write(&p, b"hello").unwrap();
-        assert_eq!(read_file(&p).unwrap(), b"hello");
-        atomic_write(&p, b"world").unwrap();
-        assert_eq!(read_file(&p).unwrap(), b"world");
-
-        let left: Vec<_> = fs::read_dir(&dir)
-            .unwrap()
-            .filter_map(|e| e.ok())
-            .filter(|e| e.file_name().to_string_lossy().contains("tmp"))
-            .collect();
-        assert!(left.is_empty());
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn atomic_write_accepts_a_near_limit_destination_name() {
-        // 236 letters + ".pdf" is a legal 240-byte component; a staging
-        // name derived from it would exceed the 255-byte limit.
-        let dir = temp_dir("long-name");
-        let p = dir.join(format!("{}.pdf", "a".repeat(236)));
-        atomic_write(&p, b"payload").unwrap();
-        assert_eq!(read_file(&p).unwrap(), b"payload");
-        atomic_write(&p, b"again").unwrap();
-        assert_eq!(read_file(&p).unwrap(), b"again");
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn symlink_destination_is_preserved_and_target_updated() {
-        use std::os::unix::fs::{MetadataExt, PermissionsExt};
-        let dir = temp_dir("symlink-preserved");
-        let real_dir = dir.join("real");
-        fs::create_dir_all(&real_dir).unwrap();
-        let target = real_dir.join("report.md");
-        fs::write(&target, b"old").unwrap();
-        fs::set_permissions(&target, fs::Permissions::from_mode(0o640)).unwrap();
-        let link = dir.join("link.md");
-        std::os::unix::fs::symlink("real/report.md", &link).unwrap();
-
-        atomic_write(&link, b"new").unwrap();
-
-        assert!(
-            fs::symlink_metadata(&link)
-                .unwrap()
-                .file_type()
-                .is_symlink(),
-            "the symlink itself must survive"
-        );
-        assert_eq!(read_file(&target).unwrap(), b"new");
-        assert_eq!(read_file(&link).unwrap(), b"new");
-        assert_eq!(
-            fs::metadata(&target).unwrap().mode() & 0o7777,
-            0o640,
-            "the target's mode must be preserved through the symlink"
-        );
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn symlink_chain_and_relative_links_across_directories_resolve() {
-        let dir = temp_dir("symlink-chain");
-        let real_dir = dir.join("real").join("deep");
-        fs::create_dir_all(&real_dir).unwrap();
-        let target = real_dir.join("doc.txt");
-        fs::write(&target, b"old").unwrap();
-        let link_dir = dir.join("links");
-        fs::create_dir_all(&link_dir).unwrap();
-        // link-a (in links/) -> ../real/deep/doc.txt; link-b (in dir/) -> links/link-a.
-        std::os::unix::fs::symlink("../real/deep/doc.txt", link_dir.join("link-a.txt")).unwrap();
-        std::os::unix::fs::symlink("links/link-a.txt", dir.join("link-b.txt")).unwrap();
-
-        atomic_write(&dir.join("link-b.txt"), b"new").unwrap();
-
-        assert!(fs::symlink_metadata(dir.join("link-b.txt"))
-            .unwrap()
-            .file_type()
-            .is_symlink());
-        assert!(fs::symlink_metadata(link_dir.join("link-a.txt"))
-            .unwrap()
-            .file_type()
-            .is_symlink());
-        assert_eq!(read_file(&target).unwrap(), b"new");
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn dangling_symlink_creates_target_and_missing_parents() {
-        let dir = temp_dir("symlink-dangling");
-        let link = dir.join("link.md");
-        std::os::unix::fs::symlink("missing/sub/target.md", &link).unwrap();
-
-        atomic_write(&link, b"created").unwrap();
-
-        assert!(fs::symlink_metadata(&link)
-            .unwrap()
-            .file_type()
-            .is_symlink());
-        let target = dir.join("missing").join("sub").join("target.md");
-        assert_eq!(read_file(&target).unwrap(), b"created");
-        assert_eq!(read_file(&link).unwrap(), b"created");
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn symlink_loop_is_refused_without_touching_links() {
-        let dir = temp_dir("symlink-loop");
-        let a = dir.join("a.txt");
-        let b = dir.join("b.txt");
-        std::os::unix::fs::symlink("b.txt", &a).unwrap();
-        std::os::unix::fs::symlink("a.txt", &b).unwrap();
-
-        let error = atomic_write(&a, b"new").unwrap_err();
-        assert!(matches!(error, StorageError::UnsafePath(_)), "{error}");
-        assert!(fs::symlink_metadata(&a).unwrap().file_type().is_symlink());
-        assert!(fs::symlink_metadata(&b).unwrap().file_type().is_symlink());
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn existing_file_mode_is_preserved_after_overwrite() {
-        use std::os::unix::fs::{MetadataExt, PermissionsExt};
-        let dir = temp_dir("mode-preserved");
-        let path = dir.join("private.md");
-        fs::write(&path, b"secret").unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
-
-        atomic_write(&path, b"still-secret").unwrap();
-
-        assert_eq!(fs::metadata(&path).unwrap().mode() & 0o7777, 0o600);
-        assert_eq!(read_file(&path).unwrap(), b"still-secret");
-
-        // Special bits are part of the preserved mode: setuid + sticky + 0640.
-        let special = dir.join("special.md");
-        fs::write(&special, b"data").unwrap();
-        fs::set_permissions(&special, fs::Permissions::from_mode(0o5640)).unwrap();
-        atomic_write(&special, b"data2").unwrap();
-        assert_eq!(fs::metadata(&special).unwrap().mode() & 0o7777, 0o5640);
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn readonly_destination_is_refused_and_left_intact() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = temp_dir("readonly-refused");
-        let path = dir.join("locked.md");
-        fs::write(&path, b"original").unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o444)).unwrap();
-
-        let error = atomic_write(&path, b"overwrite").unwrap_err();
-        assert!(matches!(error, StorageError::Io(_)), "{error}");
-        assert_eq!(read_file(&path).unwrap(), b"original");
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn hardlinked_destination_keeps_one_inode_for_all_names() {
-        use std::os::unix::fs::MetadataExt;
-        let dir = temp_dir("hardlink-preserved");
-        let a = dir.join("a.txt");
-        let b = dir.join("b.txt");
-        fs::write(&a, b"old").unwrap();
-        fs::hard_link(&a, &b).unwrap();
-        let ino_before = fs::metadata(&a).unwrap().ino();
-
-        atomic_write(&a, b"new-content").unwrap();
-
-        assert_eq!(read_file(&a).unwrap(), b"new-content");
-        assert_eq!(
-            read_file(&b).unwrap(),
-            b"new-content",
-            "the other hard link must see the new content"
-        );
-        assert_eq!(fs::metadata(&a).unwrap().ino(), ino_before);
-        assert_eq!(fs::metadata(&b).unwrap().ino(), ino_before);
-        assert_eq!(fs::metadata(&a).unwrap().nlink(), 2);
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn hardlinked_target_written_through_symlink_stays_linked() {
-        use std::os::unix::fs::MetadataExt;
-        let dir = temp_dir("hardlink-through-symlink");
-        let target = dir.join("real.txt");
-        let other = dir.join("other.txt");
-        fs::write(&target, b"old").unwrap();
-        fs::hard_link(&target, &other).unwrap();
-        let ino_before = fs::metadata(&target).unwrap().ino();
-        let link = dir.join("link.txt");
-        std::os::unix::fs::symlink("real.txt", &link).unwrap();
-
-        atomic_write(&link, b"via-link").unwrap();
-
-        assert!(fs::symlink_metadata(&link)
-            .unwrap()
-            .file_type()
-            .is_symlink());
-        assert_eq!(read_file(&target).unwrap(), b"via-link");
-        assert_eq!(read_file(&other).unwrap(), b"via-link");
-        assert_eq!(fs::metadata(&target).unwrap().ino(), ino_before);
-        assert_eq!(fs::metadata(&other).unwrap().ino(), ino_before);
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn non_regular_destinations_are_refused_not_replaced() {
-        let dir = temp_dir("non-regular-refused");
-        let subdir = dir.join("a-directory");
-        fs::create_dir_all(&subdir).unwrap();
-        fs::write(subdir.join("keep.txt"), b"keep").unwrap();
-
-        let error = atomic_write(&subdir, b"new").unwrap_err();
-        assert!(matches!(error, StorageError::UnsafePath(_)), "{error}");
-        assert!(subdir.is_dir());
-        assert_eq!(read_file(&subdir.join("keep.txt")).unwrap(), b"keep");
-
-        // A symlink to a directory resolves to the directory and is refused too.
-        let link = dir.join("dir-link");
-        std::os::unix::fs::symlink("a-directory", &link).unwrap();
-        let error = atomic_write(&link, b"new").unwrap_err();
-        assert!(matches!(error, StorageError::UnsafePath(_)), "{error}");
-        assert!(fs::symlink_metadata(&link)
-            .unwrap()
-            .file_type()
-            .is_symlink());
-        assert!(subdir.is_dir());
-        let _ = fs::remove_dir_all(&dir);
-
-        // Device entries must never be renamed over, even by this test.
-        let dev_null = Path::new("/dev/null");
-        if dev_null.exists() {
-            let error = atomic_write(dev_null, b"new").unwrap_err();
-            assert!(matches!(error, StorageError::UnsafePath(_)), "{error}");
-            assert!(!fs::symlink_metadata(dev_null).unwrap().is_file());
-        }
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn fifo_destination_is_refused_not_replaced() {
-        let dir = temp_dir("fifo-refused");
-        let fifo = dir.join("pipe");
-        let status = std::process::Command::new("mkfifo")
-            .arg(&fifo)
-            .status()
-            .expect("run mkfifo");
-        assert!(status.success(), "mkfifo failed");
-        // Do not open the FIFO (that would block); symlink_metadata suffices.
-        let mode = {
-            use std::os::unix::fs::MetadataExt;
-            fs::symlink_metadata(&fifo).unwrap().mode()
-        };
-        assert_eq!(mode & 0o170000, 0o010000, "fixture must be a FIFO");
-
-        let error = atomic_write(&fifo, b"new").unwrap_err();
-        assert!(matches!(error, StorageError::UnsafePath(_)), "{error}");
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn prior_valid_destination_survives_interrupted_write() {
-        let dir = temp_dir("failpoint");
-        let path = dir.join("important.loomdoc");
-        atomic_write(&path, b"original-good-data").unwrap();
-
-        for fp in [
-            FailPoint::BeforeTempCreate,
-            FailPoint::DuringWrite,
-            FailPoint::BeforeSync,
-            FailPoint::BeforeRename,
-        ] {
-            set_fail_point(Some(fp));
-            let res = atomic_write(&path, b"corrupted-overwrite");
-            assert!(res.is_err(), "failpoint {:?} should cause error", fp);
-            // Prior valid file must be completely intact
-            assert_eq!(read_file(&path).unwrap(), b"original-good-data");
-        }
-
-        set_fail_point(None);
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn interrupted_write_removes_tmp_and_preserves_destination() {
-        let dir = temp_dir("tmp-cleanup");
-        let path = dir.join("important.loomdoc");
-        atomic_write(&path, b"original-good-data").unwrap();
-
-        for fp in [
-            FailPoint::BeforeTempCreate,
-            FailPoint::DuringWrite,
-            FailPoint::BeforeSync,
-            FailPoint::BeforeRename,
-        ] {
-            set_fail_point(Some(fp));
-            let res = atomic_write(&path, b"corrupted-overwrite");
-            set_fail_point(None);
-            assert!(res.is_err(), "failpoint {:?} should cause error", fp);
-            // Prior valid file must be completely intact.
-            assert_eq!(read_file(&path).unwrap(), b"original-good-data");
-            // The interrupted attempt must not leave its temporary sibling.
-            let leftovers: Vec<_> = fs::read_dir(&dir)
-                .unwrap()
-                .filter_map(|entry| entry.ok())
-                .filter(|entry| entry.file_name().to_string_lossy().contains("loom-tmp"))
-                .collect();
-            assert!(
-                leftovers.is_empty(),
-                "failpoint {:?} left temp files behind: {:?}",
-                fp,
-                leftovers.iter().map(|e| e.file_name()).collect::<Vec<_>>()
-            );
-        }
-
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn journal_reads_legacy_records_authenticates_headers_and_heals_a_torn_trailer() {
-        let dir = std::env::temp_dir().join(format!("loom-journal-v2-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("journal.bin");
-        // A legacy record: magic, seq, op, payload, sha256(payload).
-        let mut legacy = b"LOOM".to_vec();
-        legacy.extend_from_slice(&1u64.to_le_bytes());
-        legacy.extend_from_slice(&1u32.to_le_bytes());
-        legacy.push(b'a');
-        legacy.extend_from_slice(&1u32.to_le_bytes());
-        legacy.push(b'x');
-        legacy.extend_from_slice(&sha256(b"x"));
-        fs::write(&path, &legacy).unwrap();
-        let mut journal = RecoveryJournal::open(&path).unwrap();
-        journal.append("b", b"y".to_vec()).unwrap();
-        journal.append("c", b"z".to_vec()).unwrap();
-        assert_eq!(RecoveryJournal::open(&path).unwrap().len(), 3);
-
-        // Tampering with an interior operation name is corruption.
-        let good = fs::read(&path).unwrap();
-        let mut tampered = good.clone();
-        tampered[legacy.len() + 16] = b'q';
-        fs::write(&path, &tampered).unwrap();
-        assert!(RecoveryJournal::open(&path).is_err());
-
-        // A damaged final trailer is a torn append: the tail is dropped.
-        let mut torn = good;
-        *torn.last_mut().unwrap() ^= 0xff;
-        fs::write(&path, &torn).unwrap();
-        assert_eq!(RecoveryJournal::open(&path).unwrap().len(), 2);
-        let kept = fs::read(dir.join(format!(
-            "{}.rejected",
-            path.file_name().unwrap().to_str().unwrap()
-        )))
-        .unwrap();
-        assert!(torn.ends_with(&kept) && !kept.is_empty());
-        fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn journal_append_reopen_and_checksum() {
-        let dir = temp_dir("journal");
-        let p = dir.join("recovery.journal");
-        {
-            let mut j = RecoveryJournal::open(&p).unwrap();
-            j.append("edit.bold", vec![1, 2, 3]).unwrap();
-            j.append("edit.italic", vec![4]).unwrap();
-        }
-        let j2 = RecoveryJournal::open(&p).unwrap();
-        assert_eq!(j2.len(), 2);
-        assert_eq!(j2.entries()[0].op, "edit.bold");
-        assert_eq!(j2.entries()[0].payload, vec![1, 2, 3]);
-        assert_eq!(j2.entries()[1].seq, 2);
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn failed_journal_write_does_not_consume_sequence() {
-        let dir = temp_dir("journal-failed-write");
-        let p = dir.join("recovery.journal");
-        let mut journal = RecoveryJournal::open(&p).unwrap();
-
-        set_fail_point(Some(FailPoint::JournalBeforeWrite));
-        assert!(journal.append("edit", vec![1, 2, 3]).is_err());
-        set_fail_point(None);
-
-        let entry = journal.append("edit", vec![4, 5, 6]).unwrap();
-        assert_eq!(entry.seq, 1);
-        let reopened = RecoveryJournal::open(&p).unwrap();
-        assert_eq!(reopened.entries()[0].seq, 1);
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn failed_journal_open_does_not_consume_sequence() {
-        let dir = temp_dir("journal-failed-open");
-        let p = dir.join("recovery.journal");
-        let mut journal = RecoveryJournal::open(&p).unwrap();
-        fs::create_dir(&p).unwrap();
-
-        let error = journal.append("edit", vec![1, 2, 3]).unwrap_err();
-        assert!(matches!(error, StorageError::Io(_)));
-        fs::remove_dir(&p).unwrap();
-
-        let entry = journal.append("edit", vec![4, 5, 6]).unwrap();
-        assert_eq!(entry.seq, 1);
-        let reopened = RecoveryJournal::open(&p).unwrap();
-        assert_eq!(reopened.entries()[0].seq, 1);
-        assert_eq!(reopened.entries()[0].payload, vec![4, 5, 6]);
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn partial_journal_write_is_truncated_before_retry() {
-        let dir = temp_dir("journal-partial-write");
-        let p = dir.join("recovery.journal");
-        let mut journal = RecoveryJournal::open(&p).unwrap();
-
-        set_fail_point(Some(FailPoint::JournalPartialWrite));
-        let error = journal.append("edit", vec![1, 2, 3]).unwrap_err();
-        assert_eq!(error, StorageError::InjectedFailure("JournalPartialWrite"));
-        set_fail_point(None);
-
-        let entry = journal.append("edit", vec![4, 5, 6]).unwrap();
-        assert_eq!(entry.seq, 1);
-        let reopened = RecoveryJournal::open(&p).unwrap();
-        assert_eq!(reopened.entries()[0].payload, vec![4, 5, 6]);
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn failed_journal_sync_is_truncated_before_retry() {
-        let dir = temp_dir("journal-failed-sync");
-        let p = dir.join("recovery.journal");
-        let mut journal = RecoveryJournal::open(&p).unwrap();
-
-        set_fail_point(Some(FailPoint::JournalBeforeSync));
-        let error = journal.append("edit", vec![1, 2, 3]).unwrap_err();
-        assert_eq!(error, StorageError::InjectedFailure("JournalBeforeSync"));
-        set_fail_point(None);
-
-        let entry = journal.append("edit", vec![4, 5, 6]).unwrap();
-        assert_eq!(entry.seq, 1);
-        let reopened = RecoveryJournal::open(&p).unwrap();
-        assert_eq!(reopened.entries()[0].payload, vec![4, 5, 6]);
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn rollback_failures_block_the_handle_and_reopen_recovers_next_sequence() {
-        for (fail_point, suffix, rollback_error) in [
-            (
-                FailPoint::JournalPartialWriteRollbackTruncate,
-                "truncate",
-                "injected failure at: JournalRollbackTruncate",
-            ),
-            (
-                FailPoint::JournalPartialWriteRollbackSync,
-                "sync",
-                "injected failure at: JournalRollbackSync",
-            ),
-        ] {
-            let dir = temp_dir(&format!("journal-rollback-{suffix}"));
-            let p = dir.join("recovery.journal");
-            let mut journal = RecoveryJournal::open(&p).unwrap();
-            assert_eq!(journal.append("seed", vec![1]).unwrap().seq, 1);
-
-            set_fail_point(Some(fail_point));
-            let append_error = journal.append("failed", vec![2, 3, 4]).unwrap_err();
-            set_fail_point(None);
-            assert!(matches!(&append_error, StorageError::Io(_)));
-            let diagnostic = append_error.to_string();
-            assert!(
-                diagnostic.contains("injected failure at: JournalPartialWrite"),
-                "{diagnostic}"
-            );
-            assert!(diagnostic.contains(rollback_error), "{diagnostic}");
-
-            let failed_tail_len = fs::metadata(&p).unwrap().len();
-            let blocked_error = journal.append("same-handle-retry", vec![5]).unwrap_err();
-            assert!(matches!(blocked_error, StorageError::Corruption(_)));
-            assert_eq!(fs::metadata(&p).unwrap().len(), failed_tail_len);
-            drop(journal);
-
-            let mut reopened = RecoveryJournal::open(&p).unwrap();
-            assert_eq!(reopened.len(), 1);
-            assert_eq!(reopened.entries()[0].seq, 1);
-            assert_eq!(reopened.entries()[0].op, "seed");
-            assert_eq!(reopened.append("recovered", vec![6]).unwrap().seq, 2);
-
-            let final_reopen = RecoveryJournal::open(&p).unwrap();
-            assert_eq!(final_reopen.len(), 2);
-            assert_eq!(final_reopen.entries()[1].seq, 2);
-            assert_eq!(final_reopen.entries()[1].op, "recovered");
-            let _ = fs::remove_dir_all(&dir);
-        }
-    }
-
-    #[test]
-    fn journal_torn_tail_self_heals() {
-        let dir = temp_dir("torn-tail");
-        let p = dir.join("recovery.journal");
-        {
-            let mut j = RecoveryJournal::open(&p).unwrap();
-            j.append("op.1", vec![10, 20]).unwrap();
-            j.append("op.2", vec![30, 40]).unwrap();
-        }
-
-        // Simulate crash during append: append half a record to the end of the file
-        let mut file = OpenOptions::new().append(true).open(&p).unwrap();
-        file.write_all(b"LOOM\x03\x00\x00\x00\x00\x00\x00\x00partial")
-            .unwrap();
-        drop(file);
-
-        // Open should heal torn tail, keeping the two verified records
-        let mut j2 = RecoveryJournal::open(&p).unwrap();
-        assert_eq!(j2.len(), 2);
-        assert_eq!(j2.entries()[0].op, "op.1");
-        assert_eq!(j2.entries()[1].op, "op.2");
-
-        // Appending a new record works cleanly with next sequence number 3
-        j2.append("op.3", vec![50]).unwrap();
-        assert_eq!(j2.entries()[2].seq, 3);
-
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn journal_interior_corruption_fails_loudly() {
-        let dir = temp_dir("corrupt-interior");
-        let p = dir.join("recovery.journal");
-        {
-            let mut j = RecoveryJournal::open(&p).unwrap();
-            j.append("op.1", vec![10, 20]).unwrap();
-            j.append("op.2", vec![30, 40]).unwrap();
-            j.append("op.3", vec![50, 60]).unwrap();
-        }
-
-        // Corrupt a byte in the interior record payload
-        let mut data = fs::read(&p).unwrap();
-        data[25] ^= 0xff; // Flip bits in interior record
-        fs::write(&p, data).unwrap();
-
-        let result = RecoveryJournal::open(&p);
-        assert!(matches!(result, Err(StorageError::Corruption(_))));
-
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn journal_clear() {
-        let dir = temp_dir("journal-clear");
-        let p = dir.join("recovery.journal");
-        let mut j = RecoveryJournal::open(&p).unwrap();
-        j.append("a", vec![]).unwrap();
-        assert_eq!(j.len(), 1);
-        j.clear().unwrap();
-        assert!(j.is_empty());
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn autosave_recency_pruning() {
-        let dir = temp_dir("autosave-prune");
-        let mut a = Autosave::in_dir(&dir).unwrap();
-        for i in 0..5 {
-            a.save_snapshot(&format!("doc-{i}"), &[i]).unwrap();
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-
-        a.prune_keep(2).unwrap();
-        let remaining = fs::read_dir(&dir)
-            .unwrap()
-            .filter_map(|e| e.ok())
-            .filter(|e| {
-                e.path()
-                    .extension()
-                    .map(|s| s == "autosave")
-                    .unwrap_or(false)
-            })
-            .count();
-        assert_eq!(remaining, 2);
-
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn safe_path_validation() {
-        assert!(is_safe_storage_path(Path::new("doc/contents.x")));
-        assert!(!is_safe_storage_path(Path::new("../secret.x")));
-        assert!(is_absolute_path(Path::new("/etc/passwd")));
-        assert!(!is_absolute_path(Path::new("relative")));
-    }
-}
+mod tests;

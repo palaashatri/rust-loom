@@ -21,8 +21,10 @@ pub(crate) fn blend_transformed_image(
         {
             for (dst, src) in destination
                 .pixels
-                .chunks_exact_mut(4)
-                .zip(source.pixels.chunks_exact(4))
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .zip(source.pixels.as_chunks::<4>().0.iter())
             {
                 let sa = src[3];
                 if sa == 0 {
@@ -45,8 +47,10 @@ pub(crate) fn blend_transformed_image(
         let w = destination.width as usize;
         for (idx, (dst, src)) in destination
             .pixels
-            .chunks_exact_mut(4)
-            .zip(source.pixels.chunks_exact(4))
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(source.pixels.as_chunks::<4>().0.iter())
             .enumerate()
         {
             if src[3] == 0 {
@@ -256,7 +260,7 @@ pub(crate) fn apply_adjustment(
         None
     };
 
-    for (pixel_index, pixel) in image.pixels.chunks_exact_mut(4).enumerate() {
+    for (pixel_index, pixel) in image.pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         if pixel[3] == 0 {
             continue;
         }
@@ -440,7 +444,7 @@ pub fn gaussian_blur_premultiplied(image: &RgbaImage, radius: u32) -> RgbaImage 
     let w = image.width as usize;
     let h = image.height as usize;
     let mut premul = vec![0.0f32; w * h * 4];
-    for (i, px) in image.pixels.chunks_exact(4).enumerate() {
+    for (i, px) in image.pixels.as_chunks::<4>().0.iter().enumerate() {
         let a = px[3] as f32 / 255.0;
         premul[i * 4] = px[0] as f32 * a;
         premul[i * 4 + 1] = px[1] as f32 * a;
@@ -515,7 +519,7 @@ pub fn gaussian_blur_premultiplied(image: &RgbaImage, radius: u32) -> RgbaImage 
         }
     }
     let mut out = image.clone();
-    for (i, px) in out.pixels.chunks_exact_mut(4).enumerate() {
+    for (i, px) in out.pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let a_byte = premul[i * 4 + 3].round().clamp(0.0, 255.0) as u8;
         if a_byte == 0 {
             px.copy_from_slice(&[0, 0, 0, 0]);

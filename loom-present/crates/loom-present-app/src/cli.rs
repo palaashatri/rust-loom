@@ -4,6 +4,7 @@ pub(crate) const DEFAULT_SIZE: (u32, u32) = (1280, 800);
 
 pub(crate) struct Args {
     pub screenshot: Option<String>,
+    pub export_movie: Option<String>,
     pub smoke: bool,
     pub palette: bool,
     pub journey: Option<String>,
@@ -32,6 +33,7 @@ OPTIONS:
     --open <PATH>             Open a .loomdeck or .pptx presentation file
     --screenshot <PATH>       Render a headless PNG screenshot and exit
     --journey <DIR>           Run scripted manipulation journey and save PNGs
+    --export-movie <PATH>     Export the --open deck as MP4 or GIF (needs FFmpeg) and exit
     --smoke                   Verify window creation and exit
     --palette                 Start with the command palette open
     --theme-chooser           Start with the template/theme chooser open
@@ -59,6 +61,7 @@ where
 {
     let mut args = Args {
         screenshot: None,
+        export_movie: None,
         smoke: false,
         palette: false,
         journey: None,
@@ -87,6 +90,9 @@ where
             }
             "--screenshot" => {
                 args.screenshot = Some(iterator.next().ok_or("--screenshot needs a path")?)
+            }
+            "--export-movie" => {
+                args.export_movie = Some(iterator.next().ok_or("--export-movie needs a path")?)
             }
             "--smoke" => args.smoke = true,
             "--palette" => args.palette = true,

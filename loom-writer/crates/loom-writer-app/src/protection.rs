@@ -1,0 +1,217 @@
+//! Password-protected documents (#150).
+//!
+//! The password lives in memory only, for as long as its document is open. A
+//! protected document is never written to the recovery store: a draft would
+//! put its text on disk unencrypted, so crash recovery is off for it and the
+//! dialog says so.
+
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Arc;
+
+use loom_desktop::NativeMenuBar;
+use loom_package::protect;
+use slint::{ComponentHandle, SharedString};
+
+use crate::{docx_actions, recovery, GuiState, PasswordState, WriterApp};
+
+#[derive(Default)]
+struct State {
+    password: Option<String>,
+    /// The file on disk is encrypted, even if the password was just removed.
+    file_protected: bool,
+    /// The password changed and the file does not show it yet.
+    changed: bool,
+    /// The encrypted file the dialog is asking about.
+    opening: Option<PathBuf>,
+}
+
+thread_local! {
+    static STATE: RefCell<State> = RefCell::default();
+}
+
+pub(crate) fn suppresses_recovery() -> bool {
+    STATE.with_borrow(|state| state.password.is_some() || state.file_protected)
+}
+
+pub(crate) fn has_unsaved_change() -> bool {
+    STATE.with_borrow(|state| state.changed)
+}
+
+/// The open document is being replaced: its password goes with it.
+pub(crate) fn forget() {
+    STATE.with_borrow_mut(|state| *state = State::default());
+}
+
+/// `status` for an export that is written in the clear although the document
+/// has a password. The warning leads, so an eliding status bar keeps it.
+pub(crate) fn unprotected(status: String) -> String {
+    if STATE.with_borrow(|state| state.password.is_some()) {
+        format!("Warning: not password-protected. {status}")
+    } else {
+        status
+    }
+}
+
+pub(crate) fn is_encrypted_file(path: &Path) -> bool {
+    std::fs::read(path).is_ok_and(|bytes| protect::is_encrypted(&bytes))
+}
+
+/// A recovered draft whose file has been encrypted since would otherwise be
+/// saved over it in the clear: it loses the path, so Save asks for one.
+pub(crate) fn detach_protected_source(
+    mut draft: crate::recovery_draft::RecoveredDraft,
+) -> crate::recovery_draft::RecoveredDraft {
+    draft.source = draft.source.filter(|path| !is_encrypted_file(path));
+    draft
+}
+
+/// The bytes to write for the open document.
+pub(crate) fn seal(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
+    STATE.with_borrow(|state| match &state.password {
+        Some(password) => protect::encrypt(&bytes, password)
+            .map_err(|error| format!("could not encrypt the document: {error}")),
+        None => Ok(bytes),
+    })
+}
+
+/// A write succeeded, so the file now matches the protection chosen.
+pub(crate) fn saved() {
+    STATE.with_borrow_mut(|state| {
+        state.file_protected = state.password.is_some();
+        state.changed = false;
+    });
+}
+
+/// The open document came from a file encrypted with `password`.
+pub(crate) fn adopt(app: &WriterApp, password: String) {
+    recovery::end_replaced_session(app);
+    STATE.with_borrow_mut(|state| {
+        state.password = Some(password);
+        state.file_protected = true;
+    });
+}
+
+/// Set or remove the password of the open document.
+fn change(app: &WriterApp, password: Option<String>) {
+    let file_protected = STATE.with_borrow(|state| state.file_protected);
+    // Drops the draft already stored for this document.
+    recovery::end_replaced_session(app);
+    STATE.with_borrow_mut(|state| {
+        state.password = password;
+        state.file_protected = file_protected;
+        state.changed = true;
+    });
+}
+
+/// Show the set/remove dialog for the open document.
+pub(crate) fn open_settings(app: &WriterApp) {
+    let dialog = app.global::<PasswordState>();
+    dialog.set_setting(true);
+    dialog.set_protected(STATE.with_borrow(|state| state.password.is_some()));
+    dialog.set_error(SharedString::default());
+    dialog.set_open(true);
+}
+
+/// Ask for the password if `path` is encrypted; `true` when it is, so the
+/// caller's ordinary open must not run.
+pub(crate) fn prompt_if_encrypted(app: &WriterApp, path: &Path) -> bool {
+    if !is_encrypted_file(path) {
+        return false;
+    }
+    STATE.with_borrow_mut(|state| state.opening = Some(path.to_path_buf()));
+    let dialog = app.global::<PasswordState>();
+    dialog.set_setting(false);
+    dialog.set_file_name(SharedString::from(
+        path.file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+    ));
+    dialog.set_error(SharedString::default());
+    dialog.set_open(true);
+    true
+}
+
+fn open_with(
+    app: &WriterApp,
+    state: &GuiState,
+    menu_service: &Option<Arc<NativeMenuBar>>,
+    path: &Path,
+    password: &str,
+) -> Result<(), String> {
+    let bytes = std::fs::read(path).map_err(|error| format!("read {}: {error}", path.display()))?;
+    let package = protect::decrypt(&bytes, password).map_err(|error| error.to_string())?;
+    if crate::save_flow::is_word_path(path) {
+        let mut prepared = docx_actions::prepare_docx_bytes(path, &package)?;
+        prepared.password = Some(password.to_owned());
+        docx_actions::open_prepared_docx_import(app, state, prepared, menu_service, false);
+    } else {
+        let document = loom_writer_core::load_document(&package)
+            .map_err(|error| format!("load {}: {error}", path.display()))?;
+        crate::replace_opened_document(app, state, path.to_path_buf(), document);
+        adopt(app, password.to_owned());
+        crate::sync_writer_menu_if_present(menu_service, app, state);
+        crate::start_hub::record_recent_document(path);
+        app.set_status_left(SharedString::from(format!("Opened {}", path.display())));
+    }
+    Ok(())
+}
+
+pub(crate) fn wire(
+    app: &WriterApp,
+    state: &Rc<GuiState>,
+    menu_service: &Option<Arc<NativeMenuBar>>,
+) {
+    let dialog = app.global::<PasswordState>();
+    let (app_ref, gui, menu) = (app.as_weak(), state.clone(), menu_service.clone());
+    dialog.on_submit(move |password, confirm| {
+        let Some(app) = app_ref.upgrade() else { return };
+        let dialog = app.global::<PasswordState>();
+        if password.is_empty() {
+            dialog.set_error("Enter a password".into());
+            return;
+        }
+        if dialog.get_setting() {
+            if password != confirm {
+                dialog.set_error("The two passwords do not match".into());
+                return;
+            }
+            change(&app, Some(password.to_string()));
+            app.set_document_dirty(true);
+            app.set_status_left(
+                "Password set. Save to apply it; crash recovery is off for this document.".into(),
+            );
+        } else {
+            let Some(path) = STATE.with_borrow(|state| state.opening.clone()) else {
+                return;
+            };
+            if let Err(error) = open_with(&app, &gui, &menu, &path, &password) {
+                dialog.set_error(error.into());
+                return;
+            }
+        }
+        dialog.set_open(false);
+        app.invoke_focus_page();
+    });
+    let app_ref = app.as_weak();
+    dialog.on_remove(move || {
+        let Some(app) = app_ref.upgrade() else { return };
+        change(&app, None);
+        app.set_document_dirty(true);
+        app.set_status_left("Password removed. Save to apply it.".into());
+        app.global::<PasswordState>().set_open(false);
+        app.invoke_focus_page();
+    });
+    let app_ref = app.as_weak();
+    dialog.on_cancel(move || {
+        let Some(app) = app_ref.upgrade() else { return };
+        STATE.with_borrow_mut(|state| state.opening = None);
+        app.global::<PasswordState>().set_open(false);
+        app.invoke_focus_page();
+    });
+}
+
+#[cfg(test)]
+#[path = "protection_tests.rs"]
+mod tests;

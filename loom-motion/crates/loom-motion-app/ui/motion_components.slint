@@ -1,9 +1,10 @@
 // Loom Motion - Supporting Components (Layers Panel & Status Bar)
 import {
-    LoomPanel, LoomSectionHeader, LoomButton, LoomIconButton,
+    LoomPanel, LoomButton, LoomIconButton,
     LoomStatusBar, LoomStatusText, LoomEmptyState, RangeSlider,
     LoomNumericField, LoomToolbarSpacer
 } from "foundation.slint";
+import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Icon } from "icons.slint";
 
@@ -15,6 +16,12 @@ export component MotionRangeSlider inherits RangeSlider { }
 
 export component MotionSliderRow inherits VerticalLayout {
     in property <string> label: "Value";
+    // Spoken name when the visible label repeats (two "Frequency" rows).
+    in property <string> name: root.label;
+    // The layer (or keyframe) being edited; a change discards a typed draft.
+    in property <string> context: "";
+    // Display rounding: 100 = two decimals, 1 = whole numbers.
+    in property <float> precision: 100;
     in property <string> unit: "";
     in-out property <float> value: 0.0;
     in property <float> minimum: 0.0;
@@ -26,13 +33,24 @@ export component MotionSliderRow inherits VerticalLayout {
     // only while the field is unfocused, so slider drags and refreshes
     // cannot clobber typing; Enter commits through the same validated
     // `changed` callback, Escape restores the host value.
-    property <string> typed-draft: "" + root.value;
+    function shown() -> string { return "" + Math.round(root.value * root.precision) / root.precision; }
+    property <string> typed-draft: root.shown();
     property <bool> typed-focused: false;
     property <bool> typed-invalid: false;
+    // True only after the user types in the field; Enter commits only an edit,
+    // so an untouched draft that matches the rounded display never overwrites
+    // the full-precision host value. Cleared on commit, cancel, focus loss and context change.
+    property <bool> typed-edited: false;
     changed value => {
         if (!root.typed-focused) {
-            root.typed-draft = "" + root.value;
+            root.typed-draft = root.shown();
         }
+    }
+
+    changed context => {
+        root.typed-invalid = false;
+        root.typed-edited = false;
+        root.typed-draft = root.shown();
     }
 
     spacing: Theme.tokens.space.xs;
@@ -40,25 +58,32 @@ export component MotionSliderRow inherits VerticalLayout {
         Text { text: root.label; font-size: Theme.tokens.typography.caption; color: Theme.palette().ink-secondary; vertical-alignment: center; }
         LoomToolbarSpacer { }
         typed-field := LoomNumericField {
-            label: root.label;
+            label: root.name;
             unit: root.unit;
             enabled: root.enabled;
             field-min-width: 76px;
             invalid: root.typed-invalid;
             value <=> root.typed-draft;
+            edited => { root.typed-edited = true; }
             accepted(t) => {
                 if (t.is-float()) {
-                    root.value = clamp(t.to-float(), root.minimum, root.maximum);
-                    root.changed(root.value);
+                    // An explicit edit is committed even when its text equals the rounded
+                    // display (12.35 over 12.346); an untouched draft is not.
+                    if (root.typed-edited) {
+                        root.value = clamp(t.to-float(), root.minimum, root.maximum);
+                        root.changed(root.value);
+                    }
                     root.typed-invalid = false;
                 } else {
                     root.typed-invalid = true;
                 }
-                root.typed-draft = "" + root.value;
+                root.typed-edited = false;
+                root.typed-draft = root.shown();
             }
             cancelled => {
                 root.typed-invalid = false;
-                root.typed-draft = "" + root.value;
+                root.typed-edited = false;
+                root.typed-draft = root.shown();
             }
         }
         property <bool> field-focused: typed-field.focused;
@@ -66,12 +91,13 @@ export component MotionSliderRow inherits VerticalLayout {
             root.typed-focused = field-focused;
             if (!field-focused) {
                 root.typed-invalid = false;
-                root.typed-draft = "" + root.value;
+                root.typed-edited = false;
+                root.typed-draft = root.shown();
             }
         }
     }
     MotionRangeSlider {
-        label: root.label;
+        label: root.name;
         value <=> root.value;
         minimum: root.minimum;
         maximum: root.maximum;
@@ -90,74 +116,76 @@ export component MotionLayersPanel inherits LoomPanel {
     callback add-particle-emitter;
 
     width: root.panel-width;
-    title: "Layers";
+    title: "Layers (" + root.layer-labels.length + ")";
 
     VerticalLayout {
         spacing: Theme.tokens.space.sm;
         padding: Theme.tokens.space.md;
 
-        LoomSectionHeader {
-            title: "COMPOSITION LAYERS (" + root.layer-labels.length + ")";
-        }
+        ScrollView {
+            vertical-stretch: 1;
+            viewport-width: self.visible-width;
+            VerticalLayout {
+                alignment: start;
+                spacing: Theme.tokens.space.sm;
+                // Layer List Items
+                for label[idx] in root.layer-labels : Rectangle {
+                    height: 44px;
+                    border-radius: Theme.tokens.metrics.radius-medium;
+                    background: idx == root.active-layer-index ? Theme.palette().selection-soft : transparent;
+                    border-width: idx == root.active-layer-index ? 1px : 0px;
+                    border-color: idx == root.active-layer-index ? Theme.palette().accent : transparent;
 
-        // Layer List Items
-        for label[idx] in root.layer-labels : Rectangle {
-            height: 44px;
-            border-radius: Theme.tokens.metrics.radius-medium;
-            background: idx == root.active-layer-index ? Theme.palette().selection-soft : transparent;
-            border-width: idx == root.active-layer-index ? 1px : 0px;
-            border-color: idx == root.active-layer-index ? Theme.palette().accent : transparent;
+                    TouchArea {
+                        clicked => { root.select-layer(idx); }
+                    }
 
-            TouchArea {
-                clicked => { root.select-layer(idx); }
-            }
+                    HorizontalLayout {
+                        spacing: Theme.tokens.space.md;
+                        padding-left: Theme.tokens.space.md;
+                        padding-right: Theme.tokens.space.md;
 
-            HorizontalLayout {
-                spacing: Theme.tokens.space.md;
-                padding-left: Theme.tokens.space.md;
-                padding-right: Theme.tokens.space.md;
+                        Rectangle {
+                            width: 28px;
+                            height: 28px;
+                            border-radius: Theme.tokens.metrics.radius-small;
+                            background: idx == root.active-layer-index ? Theme.palette().accent : Theme.palette().surface-sunken;
+                            y: (parent.height - 28px) / 2;
 
-                Rectangle {
-                    width: 28px;
-                    height: 28px;
-                    border-radius: Theme.tokens.metrics.radius-small;
-                    background: idx == root.active-layer-index ? Theme.palette().accent : Theme.palette().surface-sunken;
-                    y: (parent.height - 28px) / 2;
+                            Icon {
+                                icon: "layers";
+                                size: 14px;
+                                tint: idx == root.active-layer-index ? Theme.palette().paper : Theme.palette().ink-secondary;
+                            }
+                        }
 
-                    Icon {
-                        icon: "layers";
-                        size: 14px;
-                        tint: idx == root.active-layer-index ? Theme.palette().paper : Theme.palette().ink-secondary;
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 2px;
+                            Text {
+                                text: label;
+                                font-size: Theme.tokens.typography.caption;
+                                font-weight: idx == root.active-layer-index ? 650 : 400;
+                                color: Theme.palette().ink;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: idx == root.active-layer-index ? "Active layer" : "Motion layer";
+                                font-size: Theme.tokens.typography.micro;
+                                color: idx == root.active-layer-index ? Theme.palette().accent : Theme.palette().ink-secondary;
+                                overflow: elide;
+                            }
+                        }
                     }
                 }
 
-                VerticalLayout {
-                    alignment: center;
-                    spacing: 2px;
-                    Text {
-                        text: label;
-                        font-size: Theme.tokens.typography.caption;
-                        font-weight: idx == root.active-layer-index ? 650 : 400;
-                        color: Theme.palette().ink;
-                        overflow: elide;
-                    }
-                    Text {
-                        text: idx == root.active-layer-index ? "Active layer" : "Motion layer";
-                        font-size: Theme.tokens.typography.micro;
-                        color: idx == root.active-layer-index ? Theme.palette().accent : Theme.palette().ink-disabled;
-                        overflow: elide;
-                    }
+                if root.layer-labels.length == 0 : LoomEmptyState {
+                    icon: "layers";
+                    title: "No Layers";
+                    hint: "Add a layer to start animating in this composition.";
                 }
             }
         }
-
-        if root.layer-labels.length == 0 : LoomEmptyState {
-            icon: "layers";
-            title: "No Layers";
-            hint: "Add a layer to start animating in this composition.";
-        }
-
-        Rectangle { vertical-stretch: 1; background: transparent; }
 
         LoomButton {
             label: "+ Add Layer";

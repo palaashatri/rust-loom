@@ -218,7 +218,7 @@ fn remove_head_span(html: &str) -> String {
         let boundary = lower[after..]
             .chars()
             .next()
-            .map_or(true, |c| !c.is_ascii_alphanumeric());
+            .is_none_or(|c| !c.is_ascii_alphanumeric());
         if !boundary {
             search = after;
             continue;

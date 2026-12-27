@@ -93,7 +93,7 @@ fn simplify(text: &str) -> Vec<char> {
         }
         if is_regional_indicator(ch) {
             regional += 1;
-            if regional % 2 == 0 {
+            if regional.is_multiple_of(2) {
                 continue;
             }
         } else {

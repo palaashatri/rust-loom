@@ -27,7 +27,7 @@ pub(crate) fn wire_import_callback(app: &PhotoApp, state: &Rc<GuiState>) {
         let Some(app) = app_ref.upgrade() else { return };
         match state.dialogs.open_file(&import_image_request(&state)) {
             Ok(Some(path)) => match load_raster_canvas(&path) {
-                Ok(canvas) => {
+                Ok((canvas, notice)) => {
                     let mut session = PhotoSession::new(canvas);
                     session.bump_revision();
                     *state.session.borrow_mut() = session;
@@ -35,7 +35,8 @@ pub(crate) fn wire_import_callback(app: &PhotoApp, state: &Rc<GuiState>) {
                     state.saved_rev.set(u64::MAX);
                     state.interaction.borrow_mut().wand_mask = None;
                     let _ = refresh_photo_with_state(&app, &state);
-                    set_status(&app, format!("Imported {}", path.display()));
+                    let imported = format!("Imported {}", path.display());
+                    set_status(&app, notice.unwrap_or(imported));
                 }
                 Err(error) => set_status(&app, format!("Import failed: {error}")),
             },

@@ -200,7 +200,7 @@ export component PhotoCanvas inherits Rectangle {
                     border-color: #ffffffea;
                     Text {
                         text: "◁▷";
-                        font-size: 9px;
+                        font-size: Theme.tokens.typography.caption;
                         font-weight: 700;
                         color: #ffffff;
                         horizontal-alignment: center;
@@ -244,7 +244,7 @@ export component PhotoCanvas inherits Rectangle {
                 background: #18181bcc;
                 border-width: 1px;
                 border-color: #ffffff44;
-                Text { text: "ORIGINAL"; font-size: 9px; font-weight: 700; color: #ffffff; horizontal-alignment: center; vertical-alignment: center; }
+                Text { text: "ORIGINAL"; font-size: Theme.tokens.typography.caption; font-weight: 700; color: #ffffff; horizontal-alignment: center; vertical-alignment: center; }
             }
 
             if PhotoStudioState.split-compare : Rectangle {
@@ -254,7 +254,7 @@ export component PhotoCanvas inherits Rectangle {
                 height: 20px;
                 border-radius: 10px;
                 background: Theme.palette().accent.with-alpha(0.88);
-                Text { text: "EDITED"; font-size: 9px; font-weight: 700; color: #18181b; horizontal-alignment: center; vertical-alignment: center; }
+                Text { text: "EDITED"; font-size: Theme.tokens.typography.caption; font-weight: 700; color: #18181b; horizontal-alignment: center; vertical-alignment: center; }
             }
 
             if root.has-selection : Rectangle {
@@ -438,7 +438,6 @@ export component PhotoCanvas inherits Rectangle {
 }
 
 export component PhotoStatusBar inherits LoomStatusBar {
-    in property <string> project-name: "";
     in property <string> dimensions: "";
     in property <string> cursor-readout: "";
     in-out property <float> zoom-value: 72.0;
@@ -454,6 +453,5 @@ export component PhotoStatusBar inherits LoomStatusBar {
     LoomStatusText { text: Math.round(root.zoom-value) + "%"; }
     LoomIconButton { icon: "zoom-in"; label: "Zoom In"; tooltip: "Zoom In"; clicked => { root.zoom-value = min(400.0, root.zoom-value + 25.0); } }
     LoomIconButton { icon: "zoom-fit"; label: "Fit to Window"; tooltip: "Fit to Window"; clicked => { root.zoom-fit(); } }
-    if root.project-name != "" : LoomStatusText { text: root.project-name; }
     LoomStatusText { text: root.status-right; }
 }

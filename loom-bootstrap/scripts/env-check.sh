@@ -6,7 +6,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$ROOT/scripts/lib.sh"
 
 MSRV_MAJOR=1
-MSRV_MINOR=80
+MSRV_MINOR=92
 FAIL=0
 
 log "toolchain check (MSRV $MSRV_MAJOR.$MSRV_MINOR)"

@@ -112,6 +112,11 @@ fn num_pr_level(p_xml: &str) -> Option<String> {
     extract_attribute_value(&snippet[at..], "w:val")
 }
 
+#[cfg(test)]
+pub(super) fn normalize_for_test(xml: &str) -> String {
+    namespace::normalize_xml_prefixes(xml).expect("normalizes")
+}
+
 /// Inspects a `.docx` package archive for unsupported constructs.
 pub fn inspect_docx_unsupported(docx_bytes: &[u8]) -> Result<Vec<String>, String> {
     let archive = namespace::open_normalized_docx_archive(docx_bytes)?;
@@ -513,8 +518,36 @@ fn parse_document_body_and_references(
                                 mark_at = mend;
                             }
                         }
+                        let object = block.is_image() || block.kind == crate::CHART_BLOCK_KIND;
                         blocks.push(block);
                         next_id += 1;
+                        // A picture or chart block holds no prose, so words sharing
+                        // its paragraph become a paragraph of their own.
+                        if object {
+                            let mut text_hyperlinks = Vec::new();
+                            let text = parse_paragraph(
+                                body_xml,
+                                p_abs,
+                                next_id,
+                                None,
+                                &hyperlink_rels,
+                                root_tag,
+                                ParagraphOutput {
+                                    footnotes: &mut Vec::new(),
+                                    revisions: &mut Vec::new(),
+                                    paragraph_formats: &mut Vec::new(),
+                                    comment_anchors: &mut Vec::new(),
+                                    hyperlinks: &mut text_hyperlinks,
+                                },
+                            )?
+                            .and_then(|(block, _)| block)
+                            .filter(|block| !block.text.as_str().trim().is_empty());
+                            if let Some(block) = text {
+                                hyperlink_spans.extend(text_hyperlinks);
+                                blocks.push(block);
+                                next_id += 1;
+                            }
+                        }
                     } else if !local_references.is_empty() {
                         return Err("DOCX footnote reference has no paragraph block".into());
                     } else if !local_revisions.is_empty() {
@@ -661,10 +694,7 @@ fn parse_picture(p_xml: &str, id: u64, archive: &PackageArchive) -> Option<RichB
         .map(|b| String::from_utf8_lossy(b).to_string())
         .unwrap_or_default();
     let target = parse_rels(&rels_xml).get(&rid)?.clone();
-    let path = match target.strip_prefix('/') {
-        Some(absolute) => absolute.to_string(),
-        None => format!("word/{target}"),
-    };
+    let path = super::header_footer::resolve_target(&target).ok()?;
     let name = extract_attribute_value(drawing, "descr")
         .filter(|descr| !descr.trim().is_empty())
         .or_else(|| path.rsplit('/').next().map(str::to_string))
@@ -836,7 +866,8 @@ fn validate_tracked_run_properties(
             continue;
         }
         let name = property.tag_name().name();
-        if allow_change && name == "rPrChange" {
+        // Proofing language and "no proofing" change nothing that is drawn.
+        if matches!(name, "lang" | "noProof") || allow_change && name == "rPrChange" {
             continue;
         }
         if !matches!(
@@ -1078,7 +1109,7 @@ fn parse_paragraph_runs(
         if run_xml.contains("<w:delText")
             && context
                 .as_ref()
-                .map_or(true, |markup| markup.kind != RevisionKind::Deletion)
+                .is_none_or(|markup| markup.kind != RevisionKind::Deletion)
         {
             return Err("DOCX delText appears outside a deletion revision".into());
         }
@@ -1277,12 +1308,10 @@ fn parse_paragraph(
                         .unwrap_or_default();
                     let rels = parse_rels(&rels_xml);
                     if let Some(target) = rels.get(&rid) {
-                        let chart_path = if target.starts_with('/') {
-                            target.trim_start_matches('/').to_string()
-                        } else {
-                            format!("word/{target}")
-                        };
-                        if let Some(chart_bytes) = archive.get(&chart_path) {
+                        let chart_path = super::header_footer::resolve_target(target);
+                        if let Some(chart_bytes) =
+                            chart_path.ok().and_then(|path| archive.get(path.as_str()))
+                        {
                             if let Ok(chart_xml) = std::str::from_utf8(chart_bytes) {
                                 if let Ok(chart) = loom_objects::chart_ooxml::c_chart_xml_to_chart(
                                     chart_xml,
@@ -1313,7 +1342,10 @@ fn parse_paragraph(
         false,
     )?;
     let mut paragraph_style = paragraph_style;
-    let direct_ilvl = num_pr_level(p_xml).map(|value| crate::list_levels::parse_list_level(&value));
+    // Read the live properties only: `w:pPrChange` and textboxes carry old or
+    // unrelated levels.
+    let direct_ilvl = num_pr_level(&paragraph_properties.current_xml)
+        .map(|value| crate::list_levels::parse_list_level(&value));
     let direct_num_id = paragraph_properties
         .current_xml
         .find("<w:numPr")

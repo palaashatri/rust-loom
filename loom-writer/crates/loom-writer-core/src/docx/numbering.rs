@@ -159,17 +159,25 @@ pub(super) fn numbering_xml(numbered_lists: &[NumberedListDef]) -> String {
     out
 }
 
+/// Start of the first `element` whose `attribute` equals `value`, wherever the
+/// attribute sits among the others.
+fn find_element(xml: &str, element: &str, attribute: &str, value: &str) -> Option<usize> {
+    let open = format!("<{element} ");
+    xml.match_indices(&open).map(|(at, _)| at).find(|&at| {
+        let tag = &xml[at..xml[at..].find('>').map_or(xml.len(), |end| at + end + 1)];
+        super::import::extract_attribute_value(tag, attribute).as_deref() == Some(value)
+    })
+}
+
 fn find_lvl_block(xml: &str, ilvl: u8) -> Option<&str> {
-    let tag = format!("<w:lvl w:ilvl=\"{ilvl}\"");
-    let start = xml.find(&tag)?;
+    let start = find_element(xml, "w:lvl", "w:ilvl", &ilvl.to_string())?;
     let rest = &xml[start..];
     let end = rest.find("</w:lvl>").unwrap_or(rest.len());
     Some(&rest[..end])
 }
 
 fn find_lvl_override_block(num_block: &str, ilvl: u8) -> Option<&str> {
-    let tag = format!("<w:lvlOverride w:ilvl=\"{ilvl}\"");
-    let start = num_block.find(&tag)?;
+    let start = find_element(num_block, "w:lvlOverride", "w:ilvl", &ilvl.to_string())?;
     let rest = &num_block[start..];
     let end = rest.find("</w:lvlOverride>").unwrap_or(rest.len());
     Some(&rest[..end])
@@ -210,8 +218,7 @@ pub(super) fn resolve_num_id_list_style(
         .and_then(|a| a.get("word/numbering.xml"))
         .and_then(|b| std::str::from_utf8(b).ok())
     {
-        let num_tag = format!("<w:num w:numId=\"{num_id}\"");
-        if let Some(num_pos) = num_xml.find(&num_tag) {
+        if let Some(num_pos) = find_element(num_xml, "w:num", "w:numId", num_id) {
             let num_rest = &num_xml[num_pos..];
             let num_end = num_rest.find("</w:num>").unwrap_or(num_rest.len());
             let num_block = &num_rest[..num_end];
@@ -220,8 +227,9 @@ pub(super) fn resolve_num_id_list_style(
                 if let Some(abs_id) =
                     super::import::extract_attribute_value(&num_block[abs_pos..], "w:val")
                 {
-                    let abs_tag = format!("<w:abstractNum w:abstractNumId=\"{abs_id}\"");
-                    if let Some(abs_start) = num_xml.find(&abs_tag) {
+                    if let Some(abs_start) =
+                        find_element(num_xml, "w:abstractNum", "w:abstractNumId", &abs_id)
+                    {
                         let abs_rest = &num_xml[abs_start..];
                         let abs_end = abs_rest.find("</w:abstractNum>").unwrap_or(abs_rest.len());
                         let abs_block = &abs_rest[..abs_end];

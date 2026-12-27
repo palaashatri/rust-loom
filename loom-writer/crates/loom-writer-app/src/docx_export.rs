@@ -64,7 +64,8 @@ pub(crate) fn export_docx_file(
         path.to_path_buf()
     };
     let export = export_docx(doc).map_err(|error| error.to_string())?;
-    loom_storage::atomic_write(&path, &export.bytes)
+    let bytes = crate::protection::seal(export.bytes.clone())?;
+    loom_storage::atomic_write(&path, &bytes)
         .map_err(|error| format!("atomic write {}: {error}", path.display()))?;
     Ok((path, export))
 }

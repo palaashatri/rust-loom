@@ -33,7 +33,7 @@ export component LocalMenuBar inherits Rectangle {
     in property <[string]> labels: [];
     in-out property <int> open-index: -1;
 
-    height: 36px;
+    height: Theme.menu-bar-height;
     background: Theme.palette().surface;
 
     HorizontalLayout {

@@ -17,7 +17,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const MOVEFILE_WRITE_THROUGH: u32 = 0x0000_0008;
-const REPLACEFILE_WRITE_THROUGH: u32 = 0x0000_0001;
 const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
 static BACKUP_COUNTER: AtomicU64 = AtomicU64::new(1);
@@ -299,7 +298,9 @@ fn call_replace_file(target: &Path, replacement: &Path, backup: Option<&Path>) -
             target_wide.as_ptr(),
             replacement_wide.as_ptr(),
             backup_ptr,
-            REPLACEFILE_WRITE_THROUGH,
+            // ReplaceFileW documents no write-through flag, so none is passed.
+            // Durability comes from the staged file's sync_all before replacement.
+            0,
             std::ptr::null_mut(),
             std::ptr::null_mut(),
         )

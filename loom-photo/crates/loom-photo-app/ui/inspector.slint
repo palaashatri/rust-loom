@@ -30,7 +30,6 @@ export component PhotoInspector inherits LoomPanel {
     in-out property <float> active-adj-value: 0.0;
 
     in property <bool> has-preview: false;
-    in property <string> dimensions-text: "0 × 0";
     in property <string> active-layer-id: "";
     in property <string> active-layer-kind: "Pixel";
     in property <bool> active-layer-transform-enabled: true;
@@ -246,7 +245,6 @@ export component PhotoInspector inherits LoomPanel {
 
                 if root.inspector-tab == 2 : PhotoExportPanel {
                     has-preview: root.has-preview;
-                    dimensions-text: root.dimensions-text;
                     jpeg-quality <=> root.jpeg-quality;
                     open-new-dialog => { root.open-new-dialog(); }
                     open-resize-dialog => { root.open-resize-dialog(); }

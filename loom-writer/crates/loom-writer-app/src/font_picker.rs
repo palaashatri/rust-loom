@@ -234,7 +234,7 @@ fn publish(app: &WriterApp) {
         let selected_line = lines
             .iter()
             .position(|line| matches!(line, Line::Item(index) if *index == picker.selected));
-        let shown: Vec<FontPickerLine> = lines
+        let mut shown: Vec<FontPickerLine> = lines
             .iter()
             .map(|line| match line {
                 Line::Heading(text) => FontPickerLine {
@@ -245,6 +245,8 @@ fn publish(app: &WriterApp) {
                     tag_alert: false,
                     family: SharedString::new(),
                     heading: true,
+                    next_line: -1,
+                    prev_line: -1,
                 },
                 Line::Item(index) => {
                     let row = &picker.rows[*index];
@@ -256,10 +258,17 @@ fn publish(app: &WriterApp) {
                         tag_alert: row.tag == TAG_MISSING,
                         family: SharedString::from(row.preview.as_str()),
                         heading: false,
+                        next_line: -1,
+                        prev_line: -1,
                     }
                 }
             })
             .collect();
+        let headings: Vec<bool> = shown.iter().map(|line| line.heading).collect();
+        for (line, (next, prev)) in shown.iter_mut().zip(selectable_neighbours(&headings)) {
+            line.next_line = next;
+            line.prev_line = prev;
+        }
         let global = app.global::<FontPicker>();
         global.set_lines(ModelRc::new(VecModel::from(shown)));
         global.set_selected(if picker.rows.is_empty() {
@@ -602,3 +611,60 @@ pub(crate) fn catalogue_ready(catalog: Arc<FontCatalog>) {
 #[cfg(test)]
 #[path = "font_picker_tests.rs"]
 mod tests;
+
+/// For each line of the list, the nearest non-heading line after it and the
+/// nearest before it (-1 when there is none). The shared list uses these to
+/// move across any run of headings in one step.
+fn selectable_neighbours(headings: &[bool]) -> Vec<(i32, i32)> {
+    let mut out = vec![(-1, -1); headings.len()];
+    let mut next = -1;
+    for (at, pair) in out.iter_mut().enumerate().rev() {
+        pair.0 = next;
+        if !headings[at] {
+            next = at as i32;
+        }
+    }
+    let mut prev = -1;
+    for (at, pair) in out.iter_mut().enumerate() {
+        pair.1 = prev;
+        if !headings[at] {
+            prev = at as i32;
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod neighbour_tests {
+    use super::selectable_neighbours;
+
+    #[test]
+    fn neighbours_cross_consecutive_headings_and_stop_at_both_ends() {
+        // heading, font, heading, heading, font, heading, heading, font, heading
+        let headings = [true, false, true, true, false, true, true, false, true];
+        assert_eq!(
+            selectable_neighbours(&headings),
+            vec![
+                (1, -1),
+                (4, -1),
+                (4, 1),
+                (4, 1),
+                (7, 1),
+                (7, 4),
+                (7, 4),
+                (-1, 4),
+                (-1, 7)
+            ]
+        );
+    }
+
+    #[test]
+    fn leading_heading_run_has_no_previous_selectable_line() {
+        let headings = [true, true, false];
+        assert_eq!(
+            selectable_neighbours(&headings),
+            vec![(2, -1), (2, -1), (-1, -1)]
+        );
+        assert_eq!(selectable_neighbours(&[]), Vec::<(i32, i32)>::new());
+    }
+}

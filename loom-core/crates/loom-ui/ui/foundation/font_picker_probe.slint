@@ -48,6 +48,9 @@ export component FontPickerProbeWindow inherits Window {
     in-out property <int> type-ahead-count: 0;
     in-out property <string> last-type-ahead: "";
 
+    // Lets a test act as a host that filters inside search-changed.
+    callback searched(string);
+
     picker := LoomFontPicker {
         x: 20px;
         y: 20px;
@@ -77,6 +80,7 @@ export component FontPickerProbeWindow inherits Window {
         }
         search-changed(query) => {
             root.last-search = query;
+            root.searched(query);
         }
         cancelled => {
             root.cancel-count += 1;

@@ -1,9 +1,10 @@
 // Loom Motion - Format Inspector
 import {
     LoomPanel, LoomSectionHeader, LoomSegmentedControl, LoomNumericField,
-    LoomTextField, LoomIconButton, LoomToolbarSpacer, LoomToggle
+    LoomTextField, LoomIconButton, LoomToggle
 } from "foundation.slint";
-import { MotionRangeSlider, MotionSliderRow } from "motion_components.slint";
+import { ScrollView } from "std-widgets.slint";
+import { MotionSliderRow } from "motion_components.slint";
 import { Theme } from "theme.slint";
 
 export component MotionInspector inherits LoomPanel {
@@ -11,15 +12,18 @@ export component MotionInspector inherits LoomPanel {
     in property <bool> compact-layout: false;
     in-out property <int> inspector-tab: 0;
     in property <string> layer-detail: "";
+    // Unique layer identity (index and document id), so same-named layers never share a draft.
+    in property <string> layer-context: "";
+    in property <float> composition-width: 1920.0;
+    in property <float> composition-height: 1080.0;
     in-out property <float> pos-x: 960.0;
     in-out property <float> pos-y: 540.0;
     in-out property <float> scale-val: 100.0;
     in-out property <float> rotation-val: 0.0;
     in-out property <float> opacity-val: 100.0;
-    in property <string> timecode-display: "00:00:00:00";
-    in property <string> timecode-text: "00:00:00:00 (60 fps)";
+    in property <string> timecode-text: "60 fps";
     in property <float> duration-secs: 10.0;
-    in property <float> selected-keyframe-time: 0.0;
+    in-out property <float> selected-keyframe-time: 0.0;
     in property <string> selected-keyframe-property: "";
     in-out property <bool> wiggle-enabled: false;
     in-out property <float> wiggle-frequency: 2.0;
@@ -101,6 +105,14 @@ export component MotionInspector inherits LoomPanel {
         spacing: Theme.tokens.space.md;
         padding: Theme.tokens.space.md;
 
+        if root.layer-detail != "" : Text {
+            text: root.layer-detail;
+            font-size: Theme.tokens.typography.body;
+            font-weight: 700;
+            color: Theme.palette().ink;
+            overflow: elide;
+        }
+
         // Header Tab Strip
         HorizontalLayout {
             spacing: Theme.tokens.space.xs;
@@ -117,25 +129,15 @@ export component MotionInspector inherits LoomPanel {
             }
         }
 
-        Flickable {
+        // ScrollView, not Flickable: the scrollbar shows that more rows exist.
+        ScrollView {
             vertical-stretch: 1;
-            interactive: true;
-            viewport-width: self.width;
-            viewport-height: max(self.height, inspector-content.preferred-height);
+            viewport-width: self.visible-width;
+            viewport-height: max(self.visible-height, inspector-content.preferred-height);
 
             inspector-content := VerticalLayout {
                 width: parent.width;
                 spacing: Theme.tokens.space.md;
-
-        if root.layer-detail != "" : HorizontalLayout {
-            padding-left: Theme.tokens.space.xs;
-            Text {
-                text: root.layer-detail;
-                font-size: Theme.tokens.typography.caption;
-                font-weight: 600;
-                color: Theme.palette().accent;
-            }
-        }
 
         // Tab 0: Transform
         if root.inspector-tab == 0 : VerticalLayout {
@@ -143,86 +145,56 @@ export component MotionInspector inherits LoomPanel {
 
             LoomSectionHeader { title: "POSITION"; }
 
-            VerticalLayout {
-                spacing: Theme.tokens.space.xs;
-                HorizontalLayout {
-                    Text { text: "X Position"; font-size: Theme.tokens.typography.caption; color: Theme.palette().ink-secondary; }
-                    LoomToolbarSpacer { }
-                    Text { text: Math.round(root.pos-x) + " px"; font-size: Theme.tokens.typography.caption; font-weight: 600; color: Theme.palette().ink; }
-                }
-                MotionRangeSlider {
-                    label: "X position";
-                    value: root.pos-x;
-                    minimum: 0.0;
-                    maximum: 1920.0;
-                    changed(val) => { root.pos-x = val; root.transform-changed("pos-x", val); }
-                }
+            MotionSliderRow {
+                label: "X Position";
+                unit: "px";
+                value <=> root.pos-x;
+                minimum: -root.composition-width;
+                maximum: 2 * root.composition-width;
+                context: root.layer-context;
+                changed(val) => { root.transform-changed("pos-x", val); }
             }
 
-            VerticalLayout {
-                spacing: Theme.tokens.space.xs;
-                HorizontalLayout {
-                    Text { text: "Y Position"; font-size: Theme.tokens.typography.caption; color: Theme.palette().ink-secondary; }
-                    LoomToolbarSpacer { }
-                    Text { text: Math.round(root.pos-y) + " px"; font-size: Theme.tokens.typography.caption; font-weight: 600; color: Theme.palette().ink; }
-                }
-                MotionRangeSlider {
-                    label: "Y position";
-                    value: root.pos-y;
-                    minimum: 0.0;
-                    maximum: 1080.0;
-                    changed(val) => { root.pos-y = val; root.transform-changed("pos-y", val); }
-                }
+            MotionSliderRow {
+                label: "Y Position";
+                unit: "px";
+                value <=> root.pos-y;
+                minimum: -root.composition-height;
+                maximum: 2 * root.composition-height;
+                context: root.layer-context;
+                changed(val) => { root.transform-changed("pos-y", val); }
             }
 
             LoomSectionHeader { title: "APPEARANCE"; }
 
-            VerticalLayout {
-                spacing: Theme.tokens.space.xs;
-                HorizontalLayout {
-                    Text { text: "Scale"; font-size: Theme.tokens.typography.caption; color: Theme.palette().ink-secondary; }
-                    LoomToolbarSpacer { }
-                    Text { text: Math.round(root.scale-val) + "%"; font-size: Theme.tokens.typography.caption; font-weight: 600; color: Theme.palette().ink; }
-                }
-                MotionRangeSlider {
-                    label: "Scale";
-                    value: root.scale-val;
-                    minimum: 10.0;
-                    maximum: 200.0;
-                    changed(val) => { root.scale-val = val; root.transform-changed("scale", val); }
-                }
+            MotionSliderRow {
+                label: "Scale";
+                unit: "%";
+                value <=> root.scale-val;
+                minimum: 10.0;
+                maximum: 200.0;
+                context: root.layer-context;
+                changed(val) => { root.transform-changed("scale", val); }
             }
 
-            VerticalLayout {
-                spacing: Theme.tokens.space.xs;
-                HorizontalLayout {
-                    Text { text: "Rotation"; font-size: Theme.tokens.typography.caption; color: Theme.palette().ink-secondary; }
-                    LoomToolbarSpacer { }
-                    Text { text: Math.round(root.rotation-val) + "°"; font-size: Theme.tokens.typography.caption; font-weight: 600; color: Theme.palette().ink; }
-                }
-                MotionRangeSlider {
-                    label: "Rotation";
-                    value: root.rotation-val;
-                    minimum: -180.0;
-                    maximum: 180.0;
-                    changed(val) => { root.rotation-val = val; root.transform-changed("rotation", val); }
-                }
+            MotionSliderRow {
+                label: "Rotation";
+                unit: "°";
+                value <=> root.rotation-val;
+                minimum: -180.0;
+                maximum: 180.0;
+                context: root.layer-context;
+                changed(val) => { root.transform-changed("rotation", val); }
             }
 
-            VerticalLayout {
-                spacing: Theme.tokens.space.xs;
-                HorizontalLayout {
-                    Text { text: "Opacity"; font-size: Theme.tokens.typography.caption; color: Theme.palette().ink-secondary; }
-                    LoomToolbarSpacer { }
-                    Text { text: Math.round(root.opacity-val) + "%"; font-size: Theme.tokens.typography.caption; font-weight: 600; color: Theme.palette().ink; }
-                }
-                MotionRangeSlider {
-                    label: "Opacity";
-                    value: root.opacity-val;
-                    minimum: 0.0;
-                    maximum: 100.0;
-                    changed(val) => { root.opacity-val = val; root.transform-changed("opacity", val); }
-                }
+            MotionSliderRow {
+                label: "Opacity";
+                unit: "%";
+                value <=> root.opacity-val;
+                minimum: 0.0;
+                maximum: 100.0;
+                context: root.layer-context;
+                changed(val) => { root.transform-changed("opacity", val); }
             }
 
             LoomSectionHeader { title: "WIGGLE"; }
@@ -247,38 +219,28 @@ export component MotionInspector inherits LoomPanel {
                 }
             }
 
-            VerticalLayout {
-                spacing: Theme.tokens.space.xs;
-                HorizontalLayout {
-                    Text { text: "Frequency"; font-size: Theme.tokens.typography.caption; color: Theme.palette().ink-secondary; }
-                    LoomToolbarSpacer { }
-                    Text { text: (Math.round(root.wiggle-frequency * 10) / 10) + " Hz"; font-size: Theme.tokens.typography.caption; font-weight: 600; color: Theme.palette().ink; }
-                }
-                MotionRangeSlider {
-                    label: "Wiggle frequency";
-                    value: root.wiggle-frequency;
-                    minimum: 0.0;
-                    maximum: 10.0;
-                    enabled: root.wiggle-enabled;
-                    changed(val) => { root.wiggle-frequency = val; root.wiggle-changed("wiggle-frequency", val); }
-                }
+            MotionSliderRow {
+                label: "Frequency";
+                name: "Wiggle frequency";
+                unit: "Hz";
+                value <=> root.wiggle-frequency;
+                minimum: 0.0;
+                maximum: 10.0;
+                enabled: root.wiggle-enabled;
+                context: root.layer-context;
+                changed(val) => { root.wiggle-changed("wiggle-frequency", val); }
             }
 
-            VerticalLayout {
-                spacing: Theme.tokens.space.xs;
-                HorizontalLayout {
-                    Text { text: "Amplitude"; font-size: Theme.tokens.typography.caption; color: Theme.palette().ink-secondary; }
-                    LoomToolbarSpacer { }
-                    Text { text: Math.round(root.wiggle-amplitude) + " px"; font-size: Theme.tokens.typography.caption; font-weight: 600; color: Theme.palette().ink; }
-                }
-                MotionRangeSlider {
-                    label: "Wiggle amplitude";
-                    value: root.wiggle-amplitude;
-                    minimum: 0.0;
-                    maximum: 200.0;
-                    enabled: root.wiggle-enabled;
-                    changed(val) => { root.wiggle-amplitude = val; root.wiggle-changed("wiggle-amplitude", val); }
-                }
+            MotionSliderRow {
+                label: "Amplitude";
+                name: "Wiggle amplitude";
+                unit: "px";
+                value <=> root.wiggle-amplitude;
+                minimum: 0.0;
+                maximum: 200.0;
+                enabled: root.wiggle-enabled;
+                context: root.layer-context;
+                changed(val) => { root.wiggle-changed("wiggle-amplitude", val); }
             }
 
             VerticalLayout {
@@ -288,15 +250,15 @@ export component MotionInspector inherits LoomPanel {
                     title: "Seed";
                     enabled: root.wiggle-enabled;
                     value <=> root.wiggle-seed-draft;
-                    edited(t) => { root.wiggle-seed-draft-layer = root.layer-detail; }
+                    edited(t) => { root.wiggle-seed-draft-layer = root.layer-context; }
                     accepted(t) => {
-                        if (root.wiggle-seed-draft-layer == "" || root.wiggle-seed-draft-layer == root.layer-detail) {
+                        if (root.wiggle-seed-draft-layer == "" || root.wiggle-seed-draft-layer == root.layer-context) {
                             root.wiggle-seed-changed(t);
                         }
-                        root.wiggle-seed-draft-layer = root.layer-detail;
+                        root.wiggle-seed-draft-layer = root.layer-context;
                         root.wiggle-seed-draft = root.wiggle-seed-text;
                     }
-                    cancelled => { root.wiggle-seed-draft-layer = root.layer-detail; root.wiggle-seed-draft = root.wiggle-seed-text; }
+                    cancelled => { root.wiggle-seed-draft-layer = root.layer-context; root.wiggle-seed-draft = root.wiggle-seed-text; }
                 }
                 property <bool> seed-field-focused: wiggle-seed-field.focused;
                 changed seed-field-focused => { root.wiggle-seed-focused = seed-field-focused; if (!seed-field-focused) { root.wiggle-seed-draft = root.wiggle-seed-text; } }
@@ -316,111 +278,95 @@ export component MotionInspector inherits LoomPanel {
                 toggled(val) => { root.emitter-enabled = val; root.emitter-toggled(val); }
             }
 
-            VerticalLayout {
-                spacing: Theme.tokens.space.xs;
-                HorizontalLayout {
-                    Text { text: "Birth Rate"; font-size: Theme.tokens.typography.caption; color: Theme.palette().ink-secondary; }
-                    LoomToolbarSpacer { }
-                    Text { text: Math.round(root.emitter-birth-rate) + " /s"; font-size: Theme.tokens.typography.caption; font-weight: 600; color: Theme.palette().ink; }
-                }
-                MotionRangeSlider {
-                    label: "Emitter birth rate";
-                    value: root.emitter-birth-rate;
-                    minimum: 0.0;
-                    maximum: 600.0;
-                    enabled: root.emitter-enabled;
-                    changed(val) => { root.emitter-birth-rate = val; root.emitter-changed("emitter-birth-rate", val); }
-                }
+            MotionSliderRow {
+                label: "Birth Rate";
+                name: "Emitter birth rate";
+                unit: "/s";
+                value <=> root.emitter-birth-rate;
+                minimum: 0.0;
+                maximum: 600.0;
+                enabled: root.emitter-enabled;
+                context: root.layer-context;
+                changed(val) => { root.emitter-changed("emitter-birth-rate", val); }
             }
 
-            VerticalLayout {
-                spacing: Theme.tokens.space.xs;
-                HorizontalLayout {
-                    Text { text: "Lifetime"; font-size: Theme.tokens.typography.caption; color: Theme.palette().ink-secondary; }
-                    LoomToolbarSpacer { }
-                    Text { text: (Math.round(root.emitter-lifetime * 10) / 10) + " s"; font-size: Theme.tokens.typography.caption; font-weight: 600; color: Theme.palette().ink; }
-                }
-                MotionRangeSlider {
-                    label: "Emitter lifetime";
-                    value: root.emitter-lifetime;
-                    minimum: 0.0;
-                    maximum: 5.0;
-                    enabled: root.emitter-enabled;
-                    changed(val) => { root.emitter-lifetime = val; root.emitter-changed("emitter-lifetime", val); }
-                }
+            MotionSliderRow {
+                label: "Lifetime";
+                name: "Emitter lifetime";
+                unit: "s";
+                value <=> root.emitter-lifetime;
+                minimum: 0.0;
+                maximum: 5.0;
+                enabled: root.emitter-enabled;
+                context: root.layer-context;
+                changed(val) => { root.emitter-changed("emitter-lifetime", val); }
             }
 
-            VerticalLayout {
-                spacing: Theme.tokens.space.xs;
-                HorizontalLayout {
-                    Text { text: "Gravity"; font-size: Theme.tokens.typography.caption; color: Theme.palette().ink-secondary; }
-                    LoomToolbarSpacer { }
-                    Text { text: Math.round(root.emitter-gravity) + " px/s^2"; font-size: Theme.tokens.typography.caption; font-weight: 600; color: Theme.palette().ink; }
-                }
-                MotionRangeSlider {
-                    label: "Emitter gravity";
-                    value: root.emitter-gravity;
-                    minimum: 0.0;
-                    maximum: 600.0;
-                    enabled: root.emitter-enabled;
-                    changed(val) => { root.emitter-gravity = val; root.emitter-changed("emitter-gravity", val); }
-                }
+            MotionSliderRow {
+                label: "Gravity";
+                name: "Emitter gravity";
+                unit: "px/s²";
+                value <=> root.emitter-gravity;
+                minimum: 0.0;
+                maximum: 600.0;
+                enabled: root.emitter-enabled;
+                context: root.layer-context;
+                changed(val) => { root.emitter-changed("emitter-gravity", val); }
             }
 
-            VerticalLayout {
-                spacing: Theme.tokens.space.xs;
-                HorizontalLayout {
-                    Text { text: "Size"; font-size: Theme.tokens.typography.caption; color: Theme.palette().ink-secondary; }
-                    LoomToolbarSpacer { }
-                    Text { text: Math.round(root.emitter-size) + " px"; font-size: Theme.tokens.typography.caption; font-weight: 600; color: Theme.palette().ink; }
-                }
-                MotionRangeSlider {
-                    label: "Emitter size";
-                    value: root.emitter-size;
-                    minimum: 0.0;
-                    maximum: 40.0;
-                    enabled: root.emitter-enabled;
-                    changed(val) => { root.emitter-size = val; root.emitter-changed("emitter-size", val); }
-                }
+            MotionSliderRow {
+                label: "Size";
+                name: "Emitter size";
+                unit: "px";
+                value <=> root.emitter-size;
+                minimum: 0.0;
+                maximum: 40.0;
+                enabled: root.emitter-enabled;
+                context: root.layer-context;
+                changed(val) => { root.emitter-changed("emitter-size", val); }
             }
 
             MotionSliderRow {
                 label: "Spread";
                 unit: "°";
-                value: root.emitter-velocity-spread;
+                value <=> root.emitter-velocity-spread;
                 minimum: 0.0;
                 maximum: 180.0;
                 enabled: root.emitter-enabled;
-                changed(val) => { root.emitter-velocity-spread = val; root.emitter-changed("emitter-spread", val); }
+                context: root.layer-context;
+                changed(val) => { root.emitter-changed("emitter-spread", val); }
             }
 
             MotionSliderRow {
                 label: "Speed";
                 unit: "px/s";
-                value: root.emitter-speed;
+                value <=> root.emitter-speed;
                 minimum: 0.0;
                 maximum: 600.0;
                 enabled: root.emitter-enabled;
-                changed(val) => { root.emitter-speed = val; root.emitter-changed("emitter-speed", val); }
+                context: root.layer-context;
+                changed(val) => { root.emitter-changed("emitter-speed", val); }
             }
 
             MotionSliderRow {
                 label: "Direction";
                 unit: "°";
-                value: root.emitter-direction;
+                value <=> root.emitter-direction;
                 minimum: -180.0;
                 maximum: 180.0;
                 enabled: root.emitter-enabled;
-                changed(val) => { root.emitter-direction = val; root.emitter-changed("emitter-direction", val); }
+                context: root.layer-context;
+                changed(val) => { root.emitter-changed("emitter-direction", val); }
             }
 
             MotionSliderRow {
                 label: "Max Particles";
-                value: root.emitter-max-particles;
+                value <=> root.emitter-max-particles;
                 minimum: 0.0;
                 maximum: 2000.0;
                 enabled: root.emitter-enabled;
-                changed(val) => { root.emitter-max-particles = val; root.emitter-changed("emitter-max-particles", val); }
+                context: root.layer-context;
+                changed(val) => { root.emitter-changed("emitter-max-particles", val); }
             }
 
             VerticalLayout {
@@ -431,15 +377,15 @@ export component MotionInspector inherits LoomPanel {
                     placeholder: "#RRGGBB";
                     enabled: root.emitter-enabled;
                     value <=> root.emitter-color-draft;
-                    edited(t) => { root.emitter-color-draft-layer = root.layer-detail; }
+                    edited(t) => { root.emitter-color-draft-layer = root.layer-context; }
                     accepted(t) => {
-                        if (root.emitter-color-draft-layer == "" || root.emitter-color-draft-layer == root.layer-detail) {
+                        if (root.emitter-color-draft-layer == "" || root.emitter-color-draft-layer == root.layer-context) {
                             root.emitter-color-changed(t);
                         }
-                        root.emitter-color-draft-layer = root.layer-detail;
+                        root.emitter-color-draft-layer = root.layer-context;
                         root.emitter-color-draft = root.emitter-color-text;
                     }
-                    cancelled => { root.emitter-color-draft-layer = root.layer-detail; root.emitter-color-draft = root.emitter-color-text; }
+                    cancelled => { root.emitter-color-draft-layer = root.layer-context; root.emitter-color-draft = root.emitter-color-text; }
                 }
                 property <bool> color-field-focused: emitter-color-field.focused;
                 changed color-field-focused => { root.emitter-color-focused = color-field-focused; if (!color-field-focused) { root.emitter-color-draft = root.emitter-color-text; } }
@@ -458,34 +404,11 @@ export component MotionInspector inherits LoomPanel {
 
             LoomSectionHeader { title: "COMPOSITION"; }
 
-            Rectangle {
-                height: 32px;
-                border-radius: Theme.tokens.metrics.radius-small;
-                background: Theme.palette().surface-sunken;
-                border-width: 1px;
-                border-color: Theme.palette().border;
-                HorizontalLayout {
-                    padding-left: Theme.tokens.space.md;
-                    padding-right: Theme.tokens.space.md;
-                    Text { text: "Timecode"; font-size: Theme.tokens.typography.caption; color: Theme.palette().ink-secondary; vertical-alignment: center; }
-                    LoomToolbarSpacer { }
-                    Text { text: root.timecode-display; font-size: Theme.tokens.typography.caption; font-weight: 600; color: Theme.palette().ink; vertical-alignment: center; }
-                }
-            }
-
-            Rectangle {
-                height: 32px;
-                border-radius: Theme.tokens.metrics.radius-small;
-                background: Theme.palette().surface-sunken;
-                border-width: 1px;
-                border-color: Theme.palette().border;
-                HorizontalLayout {
-                    padding-left: Theme.tokens.space.md;
-                    padding-right: Theme.tokens.space.md;
-                    Text { text: "Frame Rate"; font-size: Theme.tokens.typography.caption; color: Theme.palette().ink-secondary; vertical-alignment: center; }
-                    LoomToolbarSpacer { }
-                    Text { text: root.timecode-text; font-size: Theme.tokens.typography.caption; font-weight: 600; color: Theme.palette().ink; vertical-alignment: center; }
-                }
+            Text {
+                text: root.timecode-text;
+                wrap: word-wrap;
+                font-size: Theme.tokens.typography.caption;
+                color: Theme.palette().ink-secondary;
             }
 
             LoomSectionHeader { title: "TIME REMAP"; }
@@ -510,38 +433,28 @@ export component MotionInspector inherits LoomPanel {
                 }
             }
 
-            VerticalLayout {
-                spacing: Theme.tokens.space.xs;
-                HorizontalLayout {
-                    Text { text: "Speed"; font-size: Theme.tokens.typography.caption; color: Theme.palette().ink-secondary; }
-                    LoomToolbarSpacer { }
-                    Text { text: (Math.round(root.time-remap-speed * 10) / 10) + "x"; font-size: Theme.tokens.typography.caption; font-weight: 600; color: Theme.palette().ink; }
-                }
-                MotionRangeSlider {
-                    label: "Time remap speed";
-                    value: root.time-remap-speed;
-                    minimum: 0.1;
-                    maximum: 4.0;
-                    enabled: root.time-remap-enabled;
-                    changed(val) => { root.time-remap-speed = val; root.time-remap-changed("time-remap-speed", val); }
-                }
+            MotionSliderRow {
+                label: "Speed";
+                name: "Time remap speed";
+                unit: "x";
+                value <=> root.time-remap-speed;
+                minimum: 0.1;
+                maximum: 4.0;
+                enabled: root.time-remap-enabled;
+                context: root.layer-context;
+                changed(val) => { root.time-remap-changed("time-remap-speed", val); }
             }
 
-            VerticalLayout {
-                spacing: Theme.tokens.space.xs;
-                HorizontalLayout {
-                    Text { text: "Offset"; font-size: Theme.tokens.typography.caption; color: Theme.palette().ink-secondary; }
-                    LoomToolbarSpacer { }
-                    Text { text: (Math.round(root.time-remap-offset * 10) / 10) + " s"; font-size: Theme.tokens.typography.caption; font-weight: 600; color: Theme.palette().ink; }
-                }
-                MotionRangeSlider {
-                    label: "Time remap offset";
-                    value: root.time-remap-offset;
-                    minimum: -2.0;
-                    maximum: 10.0;
-                    enabled: root.time-remap-enabled;
-                    changed(val) => { root.time-remap-offset = val; root.time-remap-changed("time-remap-offset", val); }
-                }
+            MotionSliderRow {
+                label: "Offset";
+                name: "Time remap offset";
+                unit: "s";
+                value <=> root.time-remap-offset;
+                minimum: -2.0;
+                maximum: 10.0;
+                enabled: root.time-remap-enabled;
+                context: root.layer-context;
+                changed(val) => { root.time-remap-changed("time-remap-offset", val); }
             }
 
             LoomSectionHeader { title: "HANDHELD CAMERA"; }
@@ -552,72 +465,48 @@ export component MotionInspector inherits LoomPanel {
                 toggled(val) => { root.handheld-enabled = val; root.handheld-toggled(val); }
             }
 
-            VerticalLayout {
-                spacing: Theme.tokens.space.xs;
-                HorizontalLayout {
-                    Text { text: "Amplitude"; font-size: Theme.tokens.typography.caption; color: Theme.palette().ink-secondary; }
-                    LoomToolbarSpacer { }
-                    Text { text: Math.round(root.handheld-amplitude) + " px"; font-size: Theme.tokens.typography.caption; font-weight: 600; color: Theme.palette().ink; }
-                }
-                MotionRangeSlider {
-                    label: "Handheld amplitude";
-                    value: root.handheld-amplitude;
-                    minimum: 0.0;
-                    maximum: 50.0;
-                    enabled: root.handheld-enabled;
-                    changed(val) => { root.handheld-amplitude = val; root.handheld-changed("handheld-amplitude", val); }
-                }
+            MotionSliderRow {
+                label: "Amplitude";
+                name: "Handheld amplitude";
+                unit: "px";
+                value <=> root.handheld-amplitude;
+                minimum: 0.0;
+                maximum: 50.0;
+                enabled: root.handheld-enabled;
+                changed(val) => { root.handheld-changed("handheld-amplitude", val); }
             }
 
-            VerticalLayout {
-                spacing: Theme.tokens.space.xs;
-                HorizontalLayout {
-                    Text { text: "Frequency"; font-size: Theme.tokens.typography.caption; color: Theme.palette().ink-secondary; }
-                    LoomToolbarSpacer { }
-                    Text { text: (Math.round(root.handheld-frequency * 10) / 10) + " Hz"; font-size: Theme.tokens.typography.caption; font-weight: 600; color: Theme.palette().ink; }
-                }
-                MotionRangeSlider {
-                    label: "Handheld frequency";
-                    value: root.handheld-frequency;
-                    minimum: 0.0;
-                    maximum: 3.0;
-                    enabled: root.handheld-enabled;
-                    changed(val) => { root.handheld-frequency = val; root.handheld-changed("handheld-frequency", val); }
-                }
+            MotionSliderRow {
+                label: "Frequency";
+                name: "Handheld frequency";
+                unit: "Hz";
+                value <=> root.handheld-frequency;
+                minimum: 0.0;
+                maximum: 3.0;
+                enabled: root.handheld-enabled;
+                changed(val) => { root.handheld-changed("handheld-frequency", val); }
             }
 
             LoomSectionHeader { title: "SHUTTER (MOTION BLUR)"; }
 
-            VerticalLayout {
-                spacing: Theme.tokens.space.xs;
-                HorizontalLayout {
-                    Text { text: "Shutter"; font-size: Theme.tokens.typography.caption; color: Theme.palette().ink-secondary; }
-                    LoomToolbarSpacer { }
-                    Text { text: Math.round(root.shutter-fraction) + "%"; font-size: Theme.tokens.typography.caption; font-weight: 600; color: Theme.palette().ink; }
-                }
-                MotionRangeSlider {
-                    label: "Shutter fraction";
-                    value: root.shutter-fraction;
-                    minimum: 0.0;
-                    maximum: 100.0;
-                    changed(val) => { root.shutter-fraction = val; root.shutter-changed("shutter-fraction", val); }
-                }
+            MotionSliderRow {
+                label: "Shutter";
+                name: "Shutter fraction";
+                unit: "%";
+                value <=> root.shutter-fraction;
+                minimum: 0.0;
+                maximum: 100.0;
+                changed(val) => { root.shutter-changed("shutter-fraction", val); }
             }
 
-            VerticalLayout {
-                spacing: Theme.tokens.space.xs;
-                HorizontalLayout {
-                    Text { text: "Samples"; font-size: Theme.tokens.typography.caption; color: Theme.palette().ink-secondary; }
-                    LoomToolbarSpacer { }
-                    Text { text: Math.round(root.shutter-samples); font-size: Theme.tokens.typography.caption; font-weight: 600; color: Theme.palette().ink; }
-                }
-                MotionRangeSlider {
-                    label: "Shutter samples";
-                    value: root.shutter-samples;
-                    minimum: 1.0;
-                    maximum: 16.0;
-                    changed(val) => { root.shutter-samples = val; root.shutter-changed("shutter-samples", val); }
-                }
+            MotionSliderRow {
+                label: "Samples";
+                name: "Shutter samples";
+                precision: 1;
+                value <=> root.shutter-samples;
+                minimum: 1.0;
+                maximum: 16.0;
+                changed(val) => { root.shutter-changed("shutter-samples", val); }
             }
 
             Text {
@@ -631,16 +520,15 @@ export component MotionInspector inherits LoomPanel {
 
             if root.selected-keyframe-property != "" : VerticalLayout {
                 spacing: Theme.tokens.space.xs;
-                HorizontalLayout {
-                    Text { text: root.selected-keyframe-property; font-size: Theme.tokens.typography.caption; font-weight: 600; color: Theme.palette().ink; }
-                    LoomToolbarSpacer { }
-                    Text { text: (Math.round(root.selected-keyframe-time * 1000) / 1000) + " s"; font-size: Theme.tokens.typography.caption; color: Theme.palette().accent; }
-                }
-                MotionRangeSlider {
-                    label: "Keyframe time";
+                MotionSliderRow {
+                    label: root.selected-keyframe-property;
+                    name: "Keyframe time";
+                    unit: "s";
+                    precision: 1000;
+                    value <=> root.selected-keyframe-time;
                     minimum: 0.0;
                     maximum: Math.max(0.001, root.duration-secs);
-                    value: root.selected-keyframe-time;
+                    context: root.layer-context + "/" + root.selected-keyframe-property;
                     changed(val) => { root.edit-keyframe-time(root.selected-keyframe-property, val); }
                 }
                 Text {

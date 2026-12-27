@@ -9,6 +9,7 @@ pub mod hyperlink;
 pub mod image;
 pub mod markdown;
 pub mod ooxml;
+pub mod raster_guard;
 pub mod shape;
 pub mod styles;
 pub mod table;

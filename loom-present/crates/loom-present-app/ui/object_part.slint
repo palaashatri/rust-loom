@@ -98,6 +98,7 @@ export global DocumentInk {
     // object_parts.rs, which draws the same shapes unrotated.
     out property <color> shape-alt-fill: #d6e0f5;
     out property <color> shape-line-fill: #1f2328;
+    out property <color> part-border: #d0d0d0;
 }
 
 /// The selected object's text style, shown by the inspector, and the one callback
@@ -288,6 +289,7 @@ export global ElementInk {
     callback add-comment(string);
     callback clear-comments();
     callback add-media-clip(string);
+    in-out property <bool> has-soundtrack: false;
     in-out property <bool> presenter-customize-open: false;
 }
 
@@ -304,16 +306,17 @@ export component ObjectPartView inherits Rectangle {
     in property <bool> has-gradient: false;
     in property <color> grad-start: transparent;
     in property <color> grad-end: transparent;
+    in property <float> grad-angle: 180.0;
     in property <bool> has-stroke: false;
     in property <color> stroke-color: transparent;
     in property <length> stroke-width: 0px;
 
     background: !root.hide-bg && root.part.has-bg && root.part.shape-kind == ""
-        ? (root.has-gradient ? @linear-gradient(180deg, root.grad-start 0%, root.grad-end 100%) : root.part.bg)
+        ? (root.has-gradient ? @linear-gradient(root.grad-angle * 1deg, root.grad-start 0%, root.grad-end 100%) : root.part.bg)
         : transparent;
     border-radius: root.part.round ? self.width / 2 : 0px;
     border-width: !root.hide-bg && root.has-stroke && root.part.shape-kind == "" ? root.stroke-width : (!root.hide-bg && root.part.has-border ? 1px : 0px);
-    border-color: root.has-stroke && root.part.shape-kind == "" ? root.stroke-color : #d0d0d0;
+    border-color: root.has-stroke && root.part.shape-kind == "" ? root.stroke-color : DocumentInk.part-border;
     clip: true;
     accessible-role: none;
 
@@ -321,7 +324,7 @@ export component ObjectPartView inherits Rectangle {
         width: 100%;
         height: 100%;
         border-radius: min(self.width, self.height) * 0.22;
-        background: root.has-gradient ? @linear-gradient(180deg, root.grad-start 0%, root.grad-end 100%) : root.part.bg;
+        background: root.has-gradient ? @linear-gradient(root.grad-angle * 1deg, root.grad-start 0%, root.grad-end 100%) : root.part.bg;
         border-width: root.has-stroke ? root.stroke-width : 0px;
         border-color: root.stroke-color;
         accessible-role: none;
@@ -341,7 +344,7 @@ export component ObjectPartView inherits Rectangle {
         height: 100%;
         viewbox-width: 100;
         viewbox-height: 100;
-        fill: root.has-gradient ? @linear-gradient(180deg, root.grad-start 0%, root.grad-end 100%) : root.part.bg;
+        fill: root.has-gradient ? @linear-gradient(root.grad-angle * 1deg, root.grad-start 0%, root.grad-end 100%) : root.part.bg;
         stroke: root.has-stroke ? root.stroke-color : transparent;
         stroke-width: root.has-stroke ? root.stroke-width : 0px;
         MoveTo { x: 0; y: 32; }
@@ -360,7 +363,7 @@ export component ObjectPartView inherits Rectangle {
         height: 100%;
         viewbox-width: 100;
         viewbox-height: 100;
-        fill: root.has-gradient ? @linear-gradient(180deg, root.grad-start 0%, root.grad-end 100%) : root.part.bg;
+        fill: root.has-gradient ? @linear-gradient(root.grad-angle * 1deg, root.grad-start 0%, root.grad-end 100%) : root.part.bg;
         stroke: root.has-stroke ? root.stroke-color : transparent;
         stroke-width: root.has-stroke ? root.stroke-width : 0px;
         MoveTo { x: 100; y: 32; }
@@ -379,7 +382,7 @@ export component ObjectPartView inherits Rectangle {
         height: 100%;
         viewbox-width: 100;
         viewbox-height: 100;
-        fill: root.has-gradient ? @linear-gradient(180deg, root.grad-start 0%, root.grad-end 100%) : root.part.bg;
+        fill: root.has-gradient ? @linear-gradient(root.grad-angle * 1deg, root.grad-start 0%, root.grad-end 100%) : root.part.bg;
         stroke: root.has-stroke ? root.stroke-color : transparent;
         stroke-width: root.has-stroke ? root.stroke-width : 0px;
         MoveTo { x: 6; y: 6; }
@@ -398,7 +401,7 @@ export component ObjectPartView inherits Rectangle {
         height: 100%;
         viewbox-width: 100;
         viewbox-height: 100;
-        fill: root.has-gradient ? @linear-gradient(180deg, root.grad-start 0%, root.grad-end 100%) : root.part.bg;
+        fill: root.has-gradient ? @linear-gradient(root.grad-angle * 1deg, root.grad-start 0%, root.grad-end 100%) : root.part.bg;
         stroke: root.has-stroke ? root.stroke-color : transparent;
         stroke-width: root.has-stroke ? root.stroke-width : 0px;
         MoveTo { x: root.flip-h ? 94 : 6; y: root.flip-v ? 94 : 6; }

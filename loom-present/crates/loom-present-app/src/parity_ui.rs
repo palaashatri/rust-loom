@@ -30,6 +30,7 @@ pub(crate) fn publish_slide_meta(app: &PresentApp, session: &PresentationSession
     }
     ink.set_slide_footer_text(session.document.footer_text.as_str().into());
     ink.set_show_slide_number(session.document.show_slide_number);
+    ink.set_has_soundtrack(session.document.soundtrack.is_some());
     ink.set_active_slide_number((session.document.active_index + 1) as i32);
     crate::animation_playback::sync_build_order(app, session);
 }
@@ -1067,44 +1068,9 @@ fn wire_keynote_parity_callbacks(app: &PresentApp, state: &Rc<GuiState>) {
         let app_ref = app.as_weak();
         let state = Rc::clone(state);
         ink.on_add_media_clip(move |kind| {
-            let Some(app) = app_ref.upgrade() else { return };
-            let mut session = state.session.borrow_mut();
-            let count = session
-                .document
-                .active_slide()
-                .map(|s| s.elements.len() + 1)
-                .unwrap_or(1);
-            let (x, y) = crate::added_object_origin(&session, (180.0, 200.0), (260.0, 90.0));
-            let label = if kind == "audio" {
-                "Audio Clip (00:30)"
-            } else {
-                "Video Clip (16:9)"
-            };
-            let mut el = crate::text_element(
-                &format!("media-{count}"),
-                loom_present_core::ElementType::ShapeRoundedRect,
-                label,
-                x,
-                y,
-                260.0,
-                90.0,
-            );
-            el.effects = Some(loom_present_core::ElementEffects {
-                media_kind: Some(kind.to_string()),
-                ..Default::default()
-            });
-            session.add_element(el);
-            if let Some(id) = session
-                .document
-                .active_slide()
-                .and_then(|s| s.elements.last())
-                .map(|e| e.id.clone())
-            {
-                session.select_element(&id, false);
+            if let Some(app) = app_ref.upgrade() {
+                crate::slide_media::media_action(&app, &state, &kind);
             }
-            drop(session);
-            refresh(&app, &state);
-            set_status(&app, format!("Inserted {label}"));
         });
     }
 }

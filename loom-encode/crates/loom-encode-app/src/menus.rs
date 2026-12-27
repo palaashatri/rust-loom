@@ -13,7 +13,11 @@ use loom_desktop::{
 
 impl AppState {
     pub(crate) fn is_dirty(&self) -> bool {
-        snapshot(self)
+        self.differs_from_saved(&snapshot(self))
+    }
+
+    pub(crate) fn differs_from_saved(&self, queue: &loom_encode_core::EncodeQueue) -> bool {
+        *queue
             != *self
                 .saved_queue
                 .lock()

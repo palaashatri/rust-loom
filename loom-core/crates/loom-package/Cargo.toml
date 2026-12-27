@@ -8,5 +8,13 @@ description = "Loom versioned, inspectable document package container"
 
 [dependencies]
 flate2 = { version = "1.1.9", default-features = false, features = ["rust_backend"] }
+# Password protection (`protect` feature). MIT; MIT; MIT OR Apache-2.0; MIT OR Apache-2.0.
+cfb = { version = "0.10", optional = true }
+office-crypto = { version = "0.4", optional = true }
+ms-offcrypto-writer = { version = "1.0.7", optional = true }
+rand = { version = "0.9", optional = true }
+
+[features]
+protect = ["dep:cfb", "dep:office-crypto", "dep:ms-offcrypto-writer", "dep:rand"]
 
 [dev-dependencies]

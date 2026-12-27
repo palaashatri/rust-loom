@@ -14,6 +14,9 @@ export struct FontPickerLine {
     /// The family the name is previewed in; empty keeps the window's face.
     family: string,
     heading: bool,
+    /// Nearest non-heading line after and before this one; -1 for none.
+    next-line: int,
+    prev-line: int,
 }
 
 /// State shared by the font field in the inspector and the controller.
@@ -124,7 +127,7 @@ export component PresentFontField inherits Rectangle {
             alignment: center;
             Text {
                 text: FontPicker.open ? "▴" : "▾";
-                font-size: 12px;
+                font-size: Theme.tokens.typography.caption;
                 color: Theme.palette().ink-secondary;
             }
         }
@@ -139,7 +142,7 @@ export component PresentFontField inherits Rectangle {
             alignment: center;
             Text {
                 text: FontPicker.open ? "▴" : "▾";
-                font-size: 12px;
+                font-size: Theme.tokens.typography.caption;
                 color: Theme.palette().ink-secondary;
             }
         }

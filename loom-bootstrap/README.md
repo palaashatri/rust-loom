@@ -14,7 +14,7 @@ loom-bootstrap/
 ├── COMPATIBILITY.toml          cross-suite pins (toolchain, slint, repo status/revs)
 ├── justfile                    optional task runner (just is not required)
 ├── scripts/                    the actual engine: bash, POSIX-safe
-│   ├── env-check.sh            toolchain vs MSRV 1.80, optional tools
+│   ├── env-check.sh            toolchain vs MSRV 1.92, optional tools
 │   ├── build-all.sh            cargo build (--release default) per repo
 │   ├── test-all.sh             cargo test --workspace per repo, aggregate report
 │   ├── fmt-all.sh              cargo fmt --check per repo
@@ -38,7 +38,7 @@ Sibling repos: `../loom-core`, `../loom-writer`, `../loom-sheets`,
 ## Quick start
 
 ```sh
-# 1. Verify the toolchain (rustc/cargo >= 1.80; docker is optional)
+# 1. Verify the toolchain (rustc/cargo >= 1.92; docker is optional)
 bash scripts/env-check.sh
 
 # Optional space guard: inspect generated output, then remove only allowlisted

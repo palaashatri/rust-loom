@@ -472,6 +472,25 @@ fn cell_inspector_controls_sit_under_their_own_headings() {
     let selection = y_of("Selected range");
     let value = y_of("Displayed value");
     let formula = y_of("Raw formula");
+    let conditional = y_of("Conditional Formatting");
+    let validation = y_of("Data Validation");
+    assert!(
+        borders < conditional && conditional < validation && validation < row_height,
+        "conditional formatting and validation have their own headings ({conditional}, {validation})"
+    );
+    let panel = ElementHandle::find_by_element_id(&app, "SheetsApp::inspector-panel")
+        .next()
+        .expect("inspector panel");
+    // The panel's 16 px padding is the one right edge of the fixed and scrolled rows.
+    let edge = panel.absolute_position().x + panel.size().width - 16.0;
+    let field = ElementHandle::find_by_accessible_label(&app, "Raw formula")
+        .next()
+        .expect("formula row");
+    let field_right = field.absolute_position().x + field.size().width;
+    assert!(
+        (field_right - edge).abs() < 1.0,
+        "body rows end at the panel padding ({field_right}, {edge})"
+    );
     assert!(
         font_style < font_size && font_size < data_format,
         "Font size must sit under Font Style and above Data Format ({font_style}, {font_size}, {data_format})"

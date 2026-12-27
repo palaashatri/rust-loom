@@ -130,7 +130,7 @@ pub fn apply_shape_mask_rgba(width: u32, height: u32, rgba: &mut [u8], mask: Ima
 /// Instant Alpha: knocks out pixels within `tolerance` RGB Euclidean distance of `key_rgb`.
 pub fn apply_instant_alpha_rgba(rgba: &mut [u8], key_rgb: [u8; 3], tolerance: f32) {
     let t2 = tolerance.max(0.0) * tolerance.max(0.0);
-    for px in rgba.chunks_exact_mut(4) {
+    for px in rgba.as_chunks_mut::<4>().0.iter_mut() {
         let dr = px[0] as f32 - key_rgb[0] as f32;
         let dg = px[1] as f32 - key_rgb[1] as f32;
         let db = px[2] as f32 - key_rgb[2] as f32;

@@ -38,18 +38,49 @@ fn transaction_bytes(tx: &SheetTransaction, counted: &mut HashSet<usize>) -> usi
                     * std::mem::size_of::<(CellRef, CellStyle)>()
                 + family_bytes
         }
+        SheetTransaction::ValueAndStyle {
+            edit,
+            before,
+            after,
+            ..
+        } => {
+            let family_bytes: usize = [before, after]
+                .into_iter()
+                .filter_map(|s| s.font_family.as_ref().map(String::capacity))
+                .sum();
+            edit.memory_bytes() + std::mem::size_of_val(tx) + family_bytes
+        }
         SheetTransaction::Snapshot { before, after } => {
             std::mem::size_of_val(tx)
                 + sheet_history_bytes(before, counted)
                 + sheet_history_bytes(after, counted)
         }
         SheetTransaction::Rows(order) => order.memory_bytes(),
+        SheetTransaction::Deletion(edit) => {
+            std::mem::size_of_val(tx)
+                + sheet_history_bytes(&edit.before, counted)
+                + sheet_history_bytes(&edit.after, counted)
+                + edit
+                    .others
+                    .iter()
+                    .flat_map(|other| other.cells.iter())
+                    .map(|(_, before, after)| {
+                        std::mem::size_of::<CellRef>() + cell_bytes(before) + cell_bytes(after)
+                    })
+                    .sum::<usize>()
+        }
         SheetTransaction::Workbook { before, after } => {
             std::mem::size_of_val(tx)
                 + workbook_state_bytes(before, counted)
                 + workbook_state_bytes(after, counted)
         }
     }
+}
+
+/// Heap and inline bytes one optional cell keeps alive.
+fn cell_bytes(cell: &Option<loom_sheets_core::Cell>) -> usize {
+    cell.as_ref()
+        .map_or(0, |cell| std::mem::size_of_val(cell) + cell.raw.capacity())
 }
 
 fn workbook_state_bytes(state: &WorkbookUndoState, counted: &mut HashSet<usize>) -> usize {

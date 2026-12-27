@@ -305,7 +305,7 @@ fn parse_sha256(value: &crate::JsonValue) -> Result<[u8; 32], WriterError> {
         return Err(WriterError::Json(error.into()));
     }
     let mut digest = [0; 32];
-    for (index, pair) in bytes.chunks_exact(2).enumerate() {
+    for (index, pair) in bytes.as_chunks::<2>().0.iter().enumerate() {
         let high = hex_digit(pair[0]).ok_or_else(|| WriterError::Json(error.into()))?;
         let low = hex_digit(pair[1]).ok_or_else(|| WriterError::Json(error.into()))?;
         digest[index] = (high << 4) | low;

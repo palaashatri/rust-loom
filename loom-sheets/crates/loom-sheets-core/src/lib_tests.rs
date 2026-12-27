@@ -546,7 +546,8 @@ fn calculation_cache_evaluates_iferror_inside_a_cycle_like_full_evaluation() {
     );
     assert_eq!(
         cache.values.get(&CellRef::parse("B1").unwrap()),
-        Some(&Value::Number(42.0))
+        Some(&Value::Error(CalcError::Circular)),
+        "IFERROR cannot catch a cycle it is part of"
     );
 }
 
@@ -572,7 +573,7 @@ fn calculation_cache_matches_full_evaluation_when_iferror_is_cycle_backedge_targ
         assert_eq!(
             cache.values.get(&reference),
             Some(&Value::Error(CalcError::Circular)),
-            "the full evaluator marks the DFS back-edge target circular"
+            "every member of the cycle is circular"
         );
     }
 }
@@ -1659,4 +1660,28 @@ fn literal_text_keeps_its_type_instead_of_becoming_a_number() {
         Some(&Value::Number(123.0)),
         "set_str must keep normal input semantics"
     );
+}
+
+#[test]
+fn merging_over_literal_text_keeps_it_literal() {
+    let mut sheet = Sheet::new("merge");
+    let b1 = CellRef::parse("B1").unwrap();
+    sheet.set_literal(b1, "=1+1");
+    let a1 = CellRef::parse("A1").unwrap();
+    assert!(sheet.merge_cells(CellRange::new(a1, b1)));
+    let anchor = sheet.cells.get(&a1).expect("content moved to the anchor");
+    assert_eq!(anchor.raw, "=1+1");
+    assert!(anchor.text, "literal text must not become a formula");
+}
+
+#[test]
+fn replacing_text_with_itself_keeps_the_cell_as_it_was() {
+    let at = CellRef::parse("A1").unwrap();
+    let mut sheet = Sheet::new("Data");
+    sheet.set_raw(at, "7");
+    let mut cached = sheet.cells.get(&at).unwrap().clone();
+    cached.cached_value = Some(CachedFormulaValue::NumberBits(7.0_f64.to_bits()));
+    sheet.cells.insert(at, cached.clone());
+    assert_eq!(sheet.replaced_cell(at, "7"), cached);
+    assert!(sheet.replaced_cell(at, "8").cached_value.is_none());
 }

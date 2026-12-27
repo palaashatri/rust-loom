@@ -56,7 +56,9 @@ fn painted_pixels(row: &WriterRenderBlock) -> Vec<[u8; 4]> {
         .flat_map(|image| {
             image
                 .as_bytes()
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .filter(|pixel| pixel[3] != 0)
                 .map(|pixel| [pixel[0], pixel[1], pixel[2], pixel[3]])
                 .collect::<Vec<_>>()

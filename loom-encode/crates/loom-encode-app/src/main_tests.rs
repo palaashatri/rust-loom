@@ -21,7 +21,7 @@ mod tests {
         });
         wire_application(&app, state.clone());
         refresh(&app, &queue, None, false);
-        update_history_controls(&app, &state);
+        update_history_controls(&app, &state, &queue);
         (app, state)
     }
 
@@ -154,6 +154,16 @@ mod tests {
             app.get_backend_version().as_str(),
             "Choose an FFmpeg executable or use Check again"
         );
+    }
+
+    #[test]
+    fn window_title_marks_unsaved_queue_edits() {
+        let (app, state) = test_app_and_state(ScriptedFileDialogs::default());
+        crate::update_history_controls(&app, &state, &crate::snapshot(&state));
+        assert!(!app.get_unsaved());
+        state.queue.lock().unwrap().name = "Edited Queue".into();
+        crate::update_history_controls(&app, &state, &crate::snapshot(&state));
+        assert!(app.get_unsaved());
     }
 
     #[test]
@@ -723,6 +733,71 @@ mod tests {
             "missing-input job must not claim an output file"
         );
     }
+
+    #[test]
+    fn selecting_a_job_updates_the_unsaved_indicator() {
+        let (app, state) = test_app_and_state(ScriptedFileDialogs::default());
+        install_queue(&state, multi_job_queue());
+        crate::update_history_controls(&app, &state, &crate::snapshot(&state));
+        assert!(!app.get_unsaved(), "freshly saved queue starts clean");
+        app.invoke_select_job(1);
+        assert!(
+            app.get_unsaved(),
+            "changing the active job is an unsaved edit"
+        );
+    }
+
+    #[test]
+    fn worker_progress_refresh_updates_the_unsaved_indicator() {
+        let (app, state) = test_app_and_state(ScriptedFileDialogs::default());
+        let mut queue = multi_job_queue();
+        install_queue(&state, queue.clone());
+        crate::update_history_controls(&app, &state, &queue);
+        assert!(!app.get_unsaved());
+        queue.jobs[0].status = JobStatus::Encoding { progress: 0.5 };
+        refresh_running_progress(&app, &state, &queue, None);
+        assert!(
+            app.get_unsaved(),
+            "a progress snapshot that differs from saved is unsaved"
+        );
+    }
+
+    #[test]
+    fn download_page_launch_failure_is_shown_in_ui_with_address() {
+        let (app, _state) = test_app_and_state(ScriptedFileDialogs::default());
+        crate::media_setup::open_download_page_with(&app, |url, _| {
+            assert_eq!(url, crate::media_setup::FFMPEG_DOWNLOAD_PAGE);
+            Err(std::io::Error::other("no browser"))
+        });
+        let message = app.get_setup_error().to_string();
+        assert!(
+            message.contains("https://ffmpeg.org/download.html"),
+            "{message}"
+        );
+        assert!(message.contains("no browser"), "{message}");
+        assert!(message.contains("retry"), "{message}");
+    }
+
+    #[test]
+    fn download_page_retry_clears_its_own_failure_only() {
+        set_platform();
+        let app = crate::EncodeApp::new().expect("create EncodeApp");
+        crate::media_setup::open_download_page_with(&app, |_, _| {
+            Err(std::io::Error::other("no browser"))
+        });
+        crate::media_setup::open_download_page_with(&app, |_, _| Ok(()));
+        assert_eq!(app.get_setup_error().to_string(), "");
+        app.set_setup_error("unrelated".into());
+        crate::media_setup::open_download_page_with(&app, |_, _| Ok(()));
+        assert_eq!(app.get_setup_error().to_string(), "unrelated");
+    }
+
+    #[test]
+    fn download_page_launch_success_leaves_setup_notice_clear() {
+        let (app, _state) = test_app_and_state(ScriptedFileDialogs::default());
+        crate::media_setup::open_download_page_with(&app, |_, _| Ok(()));
+        assert_eq!(app.get_setup_error().to_string(), "");
+    }
 }
 
 #[cfg(test)]
@@ -797,7 +872,7 @@ mod wave_e_tests {
         let app = EncodeApp::new().unwrap();
         for (w, h) in [(1280.0_f32, 800.0_f32), (900.0_f32, 680.0_f32)] {
             app.window().set_size(slint::LogicalSize::new(w, h));
-            for tab in 0..=6 {
+            for tab in 0..=3 {
                 app.set_inspector_tab(tab);
                 assert_eq!(app.get_inspector_tab(), tab);
             }

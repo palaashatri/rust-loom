@@ -38,6 +38,7 @@ pub mod image_wrap;
 mod images;
 mod layout;
 mod list_levels;
+mod mail_merge;
 mod markdown;
 mod page_setup;
 mod paragraph_edit;
@@ -76,6 +77,7 @@ pub use layout::{
 };
 pub use layout::{FootnoteLinePlacement, FootnoteReferencePlacement};
 pub use loom_objects;
+pub use mail_merge::{merge_records, MAX_MERGE_RECORDS};
 pub use page_setup::{CustomPageGeometry, PageAppearance, PageSetup};
 use paragraph_match::{exact_paragraph_matches, metadata_matches};
 pub use replace::FindOptions;

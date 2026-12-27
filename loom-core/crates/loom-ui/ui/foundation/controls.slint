@@ -254,6 +254,8 @@ export component LoomTextField inherits VerticalLayout {
     // The face of the typed value. Empty keeps the window's chrome face; a
     // document field passes Theme.document-font-family.
     in property <string> value-font-family: "";
+    /// `password` masks the typed value.
+    in property <InputType> input-type: InputType.text;
     in property <bool> enabled: true;
     in property <bool> invalid: false;
     /// The least width the field takes; narrow numeric fields may pair up in a row.
@@ -332,6 +334,7 @@ export component LoomTextField inherits VerticalLayout {
             height: parent.height;
             horizontal-alignment: Theme.rtl ? right : left;
             text <=> root.value;
+            input-type: root.input-type;
             font-family: root.value-font-family;
             accessible-role: AccessibleRole.text-input;
             accessible-label: root.label;

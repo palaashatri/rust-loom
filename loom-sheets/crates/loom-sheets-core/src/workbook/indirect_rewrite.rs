@@ -473,9 +473,34 @@ fn rewrite_let_indirect(
     };
     let mut changed = 0usize;
     let mut new_args: Vec<Expr> = Vec::with_capacity(args.len());
+    // Resolving INDIRECT evaluates bindings ahead of the LET, so a random one
+    // is drawn here once and kept for both.
+    let resolves_indirect = args.iter().any(contains_indirect);
     for pair in pairs.chunks(2) {
-        let scoped = scope_indirect_args(&pair[1], &new_args);
-        let (rewritten, count) = rw(&scoped);
+        let mut value = scope_indirect_args(&pair[1], &new_args);
+        if resolves_indirect && is_random(&pair[1]) && !contains_indirect(&pair[1]) {
+            // A LET needs at least one binding, so the first one stands alone.
+            let bound = if new_args.is_empty() {
+                pair[1].clone()
+            } else {
+                with_bindings(&pair[1], &new_args)
+            };
+            let (drawn, seen) =
+                super::eval_workbook_node(sheets, names, results, node.0, &bound, true);
+            if !has_active_pending_indirect(&bound, node.0, sheets, names, results)
+                && !reads_depend_on_pending_indirect(
+                    seen.as_ref(),
+                    sheets,
+                    names,
+                    results,
+                    parsed,
+                    rewritten_this_pass,
+                )
+            {
+                value = Expr::Constant(drawn);
+            }
+        }
+        let (rewritten, count) = rw(&value);
         changed += count;
         new_args.push(pair[0].clone());
         new_args.push(rewritten);
@@ -526,12 +551,7 @@ fn scope_indirect_args(expr: &Expr, bound: &[Expr]) -> Expr {
                 if let [key, value] = pair {
                     out.push(key.clone());
                     out.push(scope_indirect_args(value, &visible));
-                    visible = visible
-                        .chunks(2)
-                        .filter(|outer| !matches!((&outer[0], key), (Expr::Name(a), Expr::Name(b)) if a == b))
-                        .flatten()
-                        .cloned()
-                        .collect();
+                    visible = hide_name(&visible, key);
                 } else {
                     out.push(scope_indirect_args(&pair[0], &visible));
                 }
@@ -573,6 +593,19 @@ fn scope_indirect_args(expr: &Expr, bound: &[Expr]) -> Expr {
     }
 }
 
+/// Whether `expr` draws a new random value each time it is evaluated.
+fn is_random(expr: &Expr) -> bool {
+    match expr {
+        Expr::Unary(inner) => is_random(inner),
+        Expr::Binary { lhs, rhs, .. } => is_random(lhs) || is_random(rhs),
+        Expr::Func { name, args } => {
+            matches!(name.as_str(), "RAND" | "RANDBETWEEN" | "RANDARRAY")
+                || args.iter().any(is_random)
+        }
+        _ => false,
+    }
+}
+
 /// `expr` as the calculation of a LET over `bound`.
 fn with_bindings(expr: &Expr, bound: &[Expr]) -> Expr {
     let mut args = bound.to_vec();
@@ -580,6 +613,79 @@ fn with_bindings(expr: &Expr, bound: &[Expr]) -> Expr {
     Expr::Func {
         name: "LET".to_string(),
         args,
+    }
+}
+
+/// `bound` as seen by a LET that rebinds `key`. An outer binding that reads
+/// `key` takes the value `key` had here, so the rebinding cannot change it: a
+/// lexical alias keeps the value it was bound with.
+fn hide_name(bound: &[Expr], key: &Expr) -> Vec<Expr> {
+    let Expr::Name(hidden) = key else {
+        return bound.to_vec();
+    };
+    let is_hidden = |pair: &[Expr]| matches!(pair.first(), Some(Expr::Name(n)) if n == hidden);
+    let Some(value) = bound
+        .chunks(2)
+        .rev()
+        .find(|pair| is_hidden(pair))
+        .and_then(|pair| pair.get(1))
+    else {
+        return bound.to_vec();
+    };
+    bound
+        .chunks(2)
+        .filter(|pair| !is_hidden(pair))
+        .flat_map(|pair| match pair {
+            [key, value_expr] => vec![key.clone(), replace_name(value_expr, hidden, value)],
+            _ => pair.to_vec(),
+        })
+        .collect()
+}
+
+/// `expr` with each read of `name` replaced by `with`. A nested LET that
+/// rebinds `name` hides it from the parts after that binding.
+fn replace_name(expr: &Expr, name: &str, with: &Expr) -> Expr {
+    let walk = |e: &Expr| replace_name(e, name, with);
+    match expr {
+        Expr::Name(n) if n == name => with.clone(),
+        Expr::Unary(inner) => Expr::Unary(Box::new(walk(inner))),
+        Expr::Binary { lhs, op, rhs } => Expr::Binary {
+            lhs: Box::new(walk(lhs)),
+            op: *op,
+            rhs: Box::new(walk(rhs)),
+        },
+        Expr::Func { name: func, args } if func == "LET" => {
+            let mut hidden = false;
+            let mut key_hides = false;
+            let mut out = Vec::with_capacity(args.len());
+            for (at, arg) in args.iter().enumerate() {
+                let is_key = at % 2 == 0 && at + 1 < args.len();
+                if is_key {
+                    key_hides = matches!(arg, Expr::Name(n) if n == name);
+                    out.push(arg.clone());
+                    continue;
+                }
+                out.push(if hidden { arg.clone() } else { walk(arg) });
+                if at % 2 == 1 && at + 1 < args.len() {
+                    hidden |= key_hides;
+                }
+            }
+            Expr::Func {
+                name: func.clone(),
+                args: out,
+            }
+        }
+        Expr::Func { name: func, args } => Expr::Func {
+            name: func.clone(),
+            args: args.iter().map(walk).collect(),
+        },
+        Expr::ArrayConst { rows } => Expr::ArrayConst {
+            rows: rows
+                .iter()
+                .map(|row| row.iter().map(walk).collect())
+                .collect(),
+        },
+        other => other.clone(),
     }
 }
 
@@ -593,7 +699,8 @@ fn contains_indirect(expr: &Expr) -> bool {
 }
 
 /// Whether `expr` reads any name in `bound` (LET's name/value pairs). A nested
-/// LET scopes its own names, so it is left alone.
+/// LET reads outer names in its values and calculation, except where an
+/// earlier name of that LET has rebound them.
 fn uses_binding(expr: &Expr, bound: &[Expr]) -> bool {
     match expr {
         Expr::Name(name) => bound
@@ -601,10 +708,28 @@ fn uses_binding(expr: &Expr, bound: &[Expr]) -> bool {
             .any(|pair| matches!(pair.first(), Some(Expr::Name(n)) if n == name)),
         Expr::Unary(inner) => uses_binding(inner, bound),
         Expr::Binary { lhs, rhs, .. } => uses_binding(lhs, bound) || uses_binding(rhs, bound),
-        Expr::Func { name, .. } if name == "LET" => false,
+        Expr::Func { name, args } if name == "LET" => let_reads_binding(args, bound),
         Expr::Func { args, .. } => args.iter().any(|arg| uses_binding(arg, bound)),
         _ => false,
     }
+}
+
+/// Whether a LET's `args` read a name of `bound`, honouring its own rebinding.
+fn let_reads_binding(args: &[Expr], bound: &[Expr]) -> bool {
+    let mut visible = bound.to_vec();
+    for pair in args.chunks(2) {
+        match pair {
+            [key, value] => {
+                if uses_binding(value, &visible) {
+                    return true;
+                }
+                visible = hide_name(&visible, key);
+            }
+            [calculation] => return uses_binding(calculation, &visible),
+            _ => {}
+        }
+    }
+    false
 }
 
 /// Branch-aware check for whether `expr` can still evaluate an unrewritten

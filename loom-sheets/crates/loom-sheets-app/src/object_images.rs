@@ -12,10 +12,12 @@
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
+use std::io::{BufReader, Cursor};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
+use loom_objects::raster_guard::{self, RasterLimits, RasterRefusal};
 use loom_sheets_core::{SheetObject, SheetObjectKind};
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
@@ -41,6 +43,15 @@ const MAX_DECODED_EDGE: u32 = 2048;
 const MAX_DECODED_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
 /// Decoder allocation ceiling for a single raster decode (128 MiB).
 const MAX_RASTER_ALLOC_BYTES: u64 = MAX_DECODED_IMAGE_BYTES * 2;
+/// Header checks for every raster a worksheet object decodes: any format this
+/// build reads, no byte cap, and at most a 64 MiB decoded budget (4 bytes per
+/// pixel, so 16 Mi pixels), decoded under `MAX_RASTER_ALLOC_BYTES`.
+const RASTER_LIMITS: RasterLimits = RasterLimits {
+    max_encoded_bytes: None,
+    max_pixels: MAX_DECODED_IMAGE_BYTES / 4,
+    max_alloc_bytes: MAX_RASTER_ALLOC_BYTES,
+    formats: &[],
+};
 /// Maximum raw SVG byte length read from disk or rendered from an embedded asset.
 const MAX_SVG_BYTES: usize = 16 * 1024 * 1024;
 
@@ -312,56 +323,41 @@ fn render_svg(bytes: &[u8]) -> Result<Image, String> {
     Ok(image)
 }
 
-fn raster_decode_limits() -> image::Limits {
-    let mut limits = image::Limits::default();
-    limits.max_alloc = Some(MAX_RASTER_ALLOC_BYTES);
-    limits
-}
-
-/// Decodes a raster from any seekable reader. Reads header dimensions first and
-/// refuses images exceeding `MAX_DECODED_IMAGE_BYTES` (64 MiB decoded RGBA)
-/// before allocating pixel buffers, then decodes under `MAX_RASTER_ALLOC_BYTES`.
-fn decode_raster_checked<R: std::io::BufRead + std::io::Seek>(
-    open_reader: impl Fn() -> Result<image::ImageReader<R>, String>,
-) -> Result<image::DynamicImage, String> {
-    let (width, height) = open_reader()?
-        .into_dimensions()
-        .map_err(|error| format!("could not read image dimensions: {error}"))?;
-    if width == 0 || height == 0 {
-        return Err("image has zero width or height".to_string());
+/// The message a refused raster shows in a worksheet object.
+fn raster_message(refusal: RasterRefusal) -> String {
+    match refusal {
+        RasterRefusal::Empty => "could not read image dimensions: the image is empty".into(),
+        RasterRefusal::TooManyBytes { .. } => "image exceeds its size limit".into(),
+        RasterRefusal::Unreadable(error) => format!("could not read image format: {error}"),
+        RasterRefusal::UnsupportedFormat => {
+            "could not read image dimensions: unsupported image format".into()
+        }
+        RasterRefusal::MalformedHeader(error) => {
+            format!("could not read image dimensions: {error}")
+        }
+        RasterRefusal::NoPixels => "image has zero width or height".into(),
+        RasterRefusal::TooManyPixels { width, height, .. } => {
+            let decoded_mib = (u64::from(width) * u64::from(height) * 4) as f64 / (1024.0 * 1024.0);
+            format!(
+                "image dimensions {width}x{height} ({decoded_mib:.1} MiB decoded) exceed the 64 MiB limit"
+            )
+        }
+        RasterRefusal::DecodeFailed(error) => format!("could not decode image: {error}"),
     }
-    if !within_decode_budget(width, height) {
-        let decoded_mib = (u64::from(width) * u64::from(height) * 4) as f64 / (1024.0 * 1024.0);
-        return Err(format!(
-            "image dimensions {width}x{height} ({decoded_mib:.1} MiB decoded) exceed the 64 MiB limit"
-        ));
-    }
-    let mut reader = open_reader()?;
-    reader.limits(raster_decode_limits());
-    reader
-        .decode()
-        .map_err(|error| format!("could not decode image: {error}"))
-}
-
-fn cursor_reader(bytes: &[u8]) -> Result<image::ImageReader<std::io::Cursor<&[u8]>>, String> {
-    image::ImageReader::new(std::io::Cursor::new(bytes))
-        .with_guessed_format()
-        .map_err(|error| format!("could not read image format: {error}"))
 }
 
 fn decode_raster_bytes(bytes: &[u8]) -> Result<Image, String> {
-    decode_raster_checked(|| cursor_reader(bytes))
+    raster_guard::decode_checked(Cursor::new(bytes), &RASTER_LIMITS)
         .map(|decoded| bounded_image(decoded.into_rgba8()))
+        .map_err(raster_message)
 }
 
 fn decode_raster_file(path: &Path) -> Result<Image, String> {
-    decode_raster_checked(|| {
-        image::ImageReader::open(path)
-            .map_err(|error| format!("could not open image: {error}"))?
-            .with_guessed_format()
-            .map_err(|error| format!("could not read image format: {error}"))
-    })
-    .map(|decoded| bounded_image(decoded.into_rgba8()))
+    let file =
+        std::fs::File::open(path).map_err(|error| format!("could not open image: {error}"))?;
+    raster_guard::decode_checked(BufReader::new(file), &RASTER_LIMITS)
+        .map(|decoded| bounded_image(decoded.into_rgba8()))
+        .map_err(raster_message)
 }
 
 /// Decodes an embedded raster. Returns `None` when it is undecodable or when its
@@ -369,13 +365,13 @@ fn decode_raster_file(path: &Path) -> Result<Image, String> {
 /// as an empty object, the same as an undecodable one.
 #[cfg(test)]
 fn decode_raster(bytes: &[u8]) -> Option<image::DynamicImage> {
-    decode_raster_checked(|| cursor_reader(bytes)).ok()
+    raster_guard::decode_checked(Cursor::new(bytes), &RASTER_LIMITS).ok()
 }
 
 /// Whether a raster of this declared size may be decoded. Both sides fit in
 /// `u64`, so the comparison cannot overflow at the `u32` extremes.
 fn within_decode_budget(width: u32, height: u32) -> bool {
-    width > 0 && height > 0 && u64::from(width) * u64::from(height) <= MAX_DECODED_IMAGE_BYTES / 4
+    width > 0 && height > 0 && u64::from(width) * u64::from(height) <= RASTER_LIMITS.max_pixels
 }
 
 /// Copies a decoded raster into a Slint handle no larger than `MAX_DECODED_EDGE`.

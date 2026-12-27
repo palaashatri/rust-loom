@@ -498,7 +498,8 @@ fn gcd_fn(args: &[Expr], lookup: Lookup) -> Value {
     };
     let mut acc = 0u64;
     for n in nums {
-        if n < 0.0 || n > 9e15 {
+        // NaN is not rejected here (it truncates to 0), so exclude it explicitly.
+        if !(0.0..=9e15).contains(&n) && !n.is_nan() {
             return Value::Error(CalcError::Num);
         }
         acc = gcd_pair(acc, n.trunc() as u64);
@@ -519,7 +520,8 @@ fn lcm_fn(args: &[Expr], lookup: Lookup) -> Value {
     }
     let mut acc = 1u64;
     for n in nums {
-        if n < 0.0 || n > 9e15 {
+        // NaN is not rejected here (it truncates to 0), so exclude it explicitly.
+        if !(0.0..=9e15).contains(&n) && !n.is_nan() {
             return Value::Error(CalcError::Num);
         }
         let v = n.trunc() as u64;
@@ -674,7 +676,7 @@ fn format_grouped_number(n: f64, decimals: i32, commas: bool) -> String {
         let chars: Vec<char> = int_part.chars().collect();
         let mut out = String::with_capacity(chars.len() + chars.len() / 3);
         for (i, c) in chars.iter().enumerate() {
-            if i > 0 && (chars.len() - i) % 3 == 0 {
+            if i > 0 && (chars.len() - i).is_multiple_of(3) {
                 out.push(',');
             }
             out.push(*c);
@@ -725,7 +727,8 @@ fn dollar_fn(args: &[Expr], lookup: Lookup) -> Value {
         Err(e) => return Value::Error(e),
     };
     let formatted = format_grouped_number(n.abs(), decimals, true);
-    if n < 0.0 {
+    // An amount that rounds to zero carries no sign.
+    if n < 0.0 && formatted.bytes().any(|b| matches!(b, b'1'..=b'9')) {
         Value::Text(format!("(${formatted})"))
     } else {
         Value::Text(format!("${formatted}"))

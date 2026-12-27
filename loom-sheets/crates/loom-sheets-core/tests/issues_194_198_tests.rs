@@ -205,3 +205,26 @@ fn two_large_ranges_that_each_fit_are_both_read_in_full() {
         Value::Number(7.0)
     );
 }
+
+#[test]
+fn lookup_offset_and_cycle_leftovers() {
+    let value = |formula: &str| value_at(&[("A1", formula)], "A1");
+    for (formula, want) in [
+        ("=ROWS(OFFSET(B1,0,0,500000,1))", 500000.0),
+        ("=COLUMNS(OFFSET(B1,0,0,1,500))", 500.0),
+        ("=XLOOKUP(\"b\",{\"c\",\"a\"},{1,2},0,-1)", 2.0),
+        ("=XLOOKUP(\"b\",{\"c\",\"a\"},{1,2},0,1)", 1.0),
+        ("=XLOOKUP(0.00000000002,{0,0.00000000001},{1,2},0,-1)", 2.0),
+    ] {
+        assert_eq!(value(formula), Value::Number(want), "{formula}");
+    }
+    assert_eq!(value("=DOLLAR(-0.001,2)"), Value::Text("$0.00".into()));
+
+    for (formula, want) in [
+        ("=OFFSET(D!A1,4,0)", 42.0),
+        ("=SUM(OFFSET(D!B1,0,0,2,1))", 3.0),
+        ("=COUNTIF(OFFSET(D!B1,0,0,2,1),\">0\")", 2.0),
+    ] {
+        assert_eq!(cross_sheet(formula), Value::Number(want), "{formula}");
+    }
+}

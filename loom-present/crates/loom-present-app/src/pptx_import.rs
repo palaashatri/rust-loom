@@ -30,11 +30,7 @@ pub(crate) fn prepare(path: &Path) -> Result<Candidate, String> {
 
 /// Loads a Loom deck or PowerPoint file for paths that do not need a warning.
 pub(crate) fn load_session(path: &Path) -> Result<PresentationSession, String> {
-    let is_pptx = path
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("pptx"));
-    let mut session = if is_pptx {
+    let mut session = if is_pptx_path(path) {
         prepare(path)?.session
     } else {
         let bytes = std::fs::read(path).map_err(|error| {
@@ -50,7 +46,10 @@ pub(crate) fn load_session(path: &Path) -> Result<PresentationSession, String> {
 pub(crate) fn is_pptx_path(path: &Path) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("pptx"))
+        // .pptm is the same package plus macros, which the import reports and drops.
+        .is_some_and(|extension| {
+            extension.eq_ignore_ascii_case("pptx") || extension.eq_ignore_ascii_case("pptm")
+        })
 }
 
 pub(crate) fn warning_message(warnings: &[String]) -> String {

@@ -148,7 +148,7 @@ pub(crate) fn read_faces(
         let offsets = reader.read_at(12, count as usize * 4)?;
         let mut faces = Vec::new();
         let mut last_error = SfntError::NotAFont;
-        for (index, chunk) in offsets.chunks_exact(4).enumerate() {
+        for (index, chunk) in offsets.as_chunks::<4>().0.iter().enumerate() {
             let base = u64::from(u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
             match read_one(reader, base, source, index as u32) {
                 Ok(face) => faces.push(face),
@@ -189,7 +189,7 @@ fn read_one(
     let directory = reader.read_at(base + 12, usize::from(table_count) * 16)?;
     let file_len = reader.len();
     let find = |tag: &[u8; 4]| -> Option<Table> {
-        directory.chunks_exact(16).find_map(|record| {
+        directory.as_chunks::<16>().0.iter().find_map(|record| {
             if &record[0..4] != tag {
                 return None;
             }

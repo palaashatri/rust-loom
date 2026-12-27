@@ -350,6 +350,11 @@ export component PhotoOverlays inherits Rectangle {
     }
 
     LocalMenuPopup {
+        // Below the menu bar or title bar, so the titles stay reachable.
+        x: 0px;
+        y: Theme.menu-bar-height;
+        width: root.width;
+        height: root.height - Theme.menu-bar-height;
         menu-enabled: root.local-menu-visible;
         labels: root.local-menu-labels;
         items: root.local-menu-popup-items;

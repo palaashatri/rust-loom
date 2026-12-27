@@ -56,6 +56,8 @@ mod clipboard_tests;
 mod close_operation_journeys;
 #[path = "main_tests/command_dispatch_tests.rs"]
 mod command_dispatch_tests;
+#[path = "main_tests/data_safety_tests.rs"]
+mod data_safety_tests;
 #[path = "main_tests/dpi_surfaces_tests.rs"]
 mod dpi_surfaces_tests;
 #[path = "main_tests/export_operation_journeys.rs"]
@@ -64,6 +66,8 @@ mod export_operation_journeys;
 mod grid_gesture_tests;
 #[path = "main_tests/grid_interaction_tests.rs"]
 mod grid_interaction_tests;
+#[path = "main_tests/review_findings_tests.rs"]
+mod review_findings_tests;
 
 #[path = "main_tests/grid_pointer_tests.rs"]
 mod grid_pointer_tests;

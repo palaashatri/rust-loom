@@ -384,6 +384,14 @@ fn parse_comments(xml: &str) -> Result<Vec<CommentRecord>, String> {
 fn comment_paragraph_text(paragraph: Node<'_, '_>, id: u32) -> Result<String, String> {
     let mut text = String::new();
     for node in paragraph.descendants().filter(Node::is_element) {
+        // Comments are plain text here: run formatting is dropped (and
+        // disclosed by `inspect_docx_unsupported`), not a reason to reject.
+        if node
+            .ancestors()
+            .any(|ancestor| ancestor.has_tag_name((W_NS, "rPr")))
+        {
+            continue;
+        }
         if node.tag_name().namespace() != Some(W_NS) {
             continue;
         }
@@ -395,12 +403,6 @@ fn comment_paragraph_text(paragraph: Node<'_, '_>, id: u32) -> Result<String, St
             | "bookmarkStart" | "bookmarkEnd" => {}
             "commentRangeStart" | "commentRangeEnd" | "commentReference" => {
                 return Err(format!("DOCX comment {id} contains nested comment markup"));
-            }
-            "b" | "bCs" | "i" | "iCs" | "u" | "strike" | "color" | "sz" | "szCs" | "rFonts"
-            | "vertAlign" => {
-                return Err(format!(
-                    "DOCX comment {id} has unsupported rich text formatting"
-                ));
             }
             name => {
                 return Err(format!("DOCX comment {id} contains unsupported w:{name}"));

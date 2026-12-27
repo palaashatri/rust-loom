@@ -15,11 +15,14 @@ pub use charts::{
 };
 
 pub mod annotations;
+mod xls;
+pub use xls::import_xls_sheets;
 pub mod autofill;
 pub mod banded;
 pub mod categories;
 pub mod cell_controls;
 pub mod conditional_format;
+mod cycles;
 pub mod data_tools;
 pub mod dates;
 mod eval;
@@ -46,6 +49,7 @@ pub mod pdf_export;
 pub mod persistence;
 pub mod pivot_builder;
 pub mod pivots;
+pub mod ref_delete;
 pub mod refs;
 pub mod row_order;
 pub mod sheet_tables;
@@ -391,6 +395,8 @@ pub enum CalcError {
     Spill,
     /// Parse error.
     Parse,
+    /// Empty range intersection, as saved by Excel.
+    Null,
     /// Invalid numeric argument.
     Num,
     /// An array calculation produced an empty array.
@@ -409,6 +415,7 @@ impl CalcError {
             Self::Circular => "REF!",
             Self::Spill => "SPILL!",
             Self::Parse => "PARSE!",
+            Self::Null => "NULL!",
             Self::Num => "NUM!",
             Self::Calc => "CALC!",
         }
@@ -438,6 +445,7 @@ impl CachedFormulaValue {
                 "#NAME?" => Value::Error(CalcError::Name),
                 "#REF!" => Value::Error(CalcError::Ref),
                 "#NUM!" => Value::Error(CalcError::Num),
+                "#NULL!" => Value::Error(CalcError::Null),
                 "#SPILL!" => Value::Error(CalcError::Spill),
                 "#CALC!" => Value::Error(CalcError::Calc),
                 _ => Value::Text(code.clone()),
@@ -827,24 +835,22 @@ impl Sheet {
         self.merged_ranges
             .retain(|existing| !existing.intersects(range));
         let anchor = range.start;
-        let mut kept_raw = self.raw(anchor).unwrap_or_default().to_string();
+        // The whole cell moves, so literal text stays literal.
+        let has_content = |cell: &Cell| !cell.raw.is_empty();
+        let mut kept = self.cells.get(&anchor).filter(|c| has_content(c)).cloned();
         let covered: Vec<CellRef> = self
             .cells
             .iter()
             .filter_map(|(&cell, _)| (cell != anchor && range.contains(cell)).then_some(cell))
             .collect();
         for cell in covered {
-            if kept_raw.is_empty() {
-                if let Some(raw) = self.raw(cell) {
-                    if !raw.is_empty() {
-                        kept_raw = raw.to_string();
-                    }
-                }
+            let removed = self.cells.remove(&cell);
+            if kept.is_none() {
+                kept = removed.filter(has_content);
             }
-            self.cells.remove(&cell);
         }
-        if !kept_raw.is_empty() && self.raw(anchor) != Some(kept_raw.as_str()) {
-            self.set_raw(anchor, &kept_raw);
+        if let Some(cell) = kept {
+            self.cells.insert(anchor, cell);
         }
         self.merged_ranges.push(range);
         self.merged_ranges
@@ -1563,6 +1569,17 @@ impl Sheet {
         self.cells.insert(r, Cell::new(raw));
     }
 
+    /// The cell that replacing `r`'s text with `raw` should store: literal
+    /// text stays literal instead of turning into a formula.
+    pub fn replaced_cell(&self, r: CellRef, raw: impl Into<String>) -> Cell {
+        let raw = raw.into();
+        match self.cells.get(&r) {
+            Some(cell) if cell.raw == raw => cell.clone(),
+            Some(cell) if cell.text => Cell::literal(raw),
+            _ => Cell::new(raw),
+        }
+    }
+
     /// Set a cell's contents from typed user input, recognizing percentages,
     /// currency, dates, times, fractions, and leading-apostrophe literals.
     pub fn set_user_input(&mut self, r: CellRef, input: &str) {
@@ -1573,13 +1590,11 @@ impl Sheet {
             self.set_raw(r, parsed.raw);
         }
         if let Some(fmt) = parsed.number_format {
-            let mut st = self.cell_style(r);
-            if st.number_format == NumberFormat::General {
-                st.number_format = fmt;
-                if let Some(dec) = parsed.decimal_places {
-                    st.decimal_places = Some(dec);
-                }
-                self.set_cell_style(r, st);
+            let current = self.cell_style(r);
+            if let Some(style) =
+                input_parse::style_for_typed_format(&current, fmt, parsed.decimal_places)
+            {
+                self.set_cell_style(r, style);
             }
         }
     }
@@ -1628,6 +1643,21 @@ impl Sheet {
             .map(|e| (e.min_col, e.min_row, e.max_col, e.max_row))
     }
 
+    /// Extent of populated content: cell values and placed objects. Sort,
+    /// pivot and chart work bound themselves to this, so empty layout
+    /// (merges and tables) that navigation can reach never adds rows to them.
+    pub fn populated_dimensions(&self) -> SheetDimensions {
+        let (mut rows, mut cols) = self
+            .used_range()
+            .map(|(_, _, max_col, max_row)| (max_row.saturating_add(1), max_col.saturating_add(1)))
+            .unwrap_or((1, 1));
+        for object in &self.objects {
+            rows = rows.max(object.anchor.row.saturating_add(1));
+            cols = cols.max(object.anchor.col.saturating_add(1));
+        }
+        SheetDimensions::new(rows, cols)
+    }
+
     /// Return the sparse worksheet's addressable dimensions.
     ///
     /// A sheet with no content still exposes one editable cell (`A1`).  The
@@ -1636,13 +1666,15 @@ impl Sheet {
     /// 1,000-row by 52-column workbook without allocating the intervening
     /// cells.
     pub fn dimensions(&self) -> SheetDimensions {
-        let (mut rows, mut cols) = self
-            .used_range()
-            .map(|(_, _, max_col, max_row)| (max_row.saturating_add(1), max_col.saturating_add(1)))
-            .unwrap_or((1, 1));
-        for object in &self.objects {
-            rows = rows.max(object.anchor.row.saturating_add(1));
-            cols = cols.max(object.anchor.col.saturating_add(1));
+        let populated = self.populated_dimensions();
+        let (mut rows, mut cols) = (populated.rows, populated.cols);
+        for range in &self.merged_ranges {
+            rows = rows.max(range.start.row.max(range.end.row).saturating_add(1));
+            cols = cols.max(range.start.col.max(range.end.col).saturating_add(1));
+        }
+        for table in &self.tables {
+            rows = rows.max(table.start_row.saturating_add(table.rows));
+            cols = cols.max(table.start_col.saturating_add(table.cols));
         }
         SheetDimensions::new(rows, cols)
     }

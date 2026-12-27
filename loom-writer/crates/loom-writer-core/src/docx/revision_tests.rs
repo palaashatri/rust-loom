@@ -771,3 +771,70 @@ fn docx_revision_import_installs_validated_paragraph_formats_atomically() {
     assert!(!document.tracked_changes.recording());
     assert!(document.tracked_changes.revisions().is_empty());
 }
+
+#[test]
+fn a_bad_color_in_a_tracked_run_fails_the_export_instead_of_panicking() {
+    let mut doc = WriterDocument::new("tracked-color", "Tracked color");
+    doc.blocks = vec![RichBlock::new(1, "paragraph", "")];
+    doc.tracked_changes.set_recording(true);
+    let mut removed = payload("gone");
+    removed.runs.push(StyleRun {
+        start: 0,
+        end: 4,
+        style: CharacterStyle {
+            color: Some("#ff000080".into()),
+            ..CharacterStyle::default()
+        },
+    });
+    doc.record_revision(RevisionKind::Deletion, 1, 0..0, Some(removed), None)
+        .expect("revision records");
+
+    let Err(error) = export_docx(&doc) else {
+        panic!("a translucent tracked color was exported");
+    };
+    assert!(error.to_string().contains("color"), "{error}");
+}
+
+#[test]
+fn colored_runs_inside_tracked_insertion_and_deletion_import_and_keep_color() {
+    let w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+    let body = "<w:p>\
+           <w:ins w:id=\"1\" w:author=\"Reviewer\" w:date=\"2026-01-01T00:00:00Z\">\
+             <w:r><w:rPr><w:color w:val=\"FF0000\"/></w:rPr><w:t>added</w:t></w:r>\
+           </w:ins>\
+           <w:del w:id=\"2\" w:author=\"Reviewer\" w:date=\"2026-01-01T00:00:00Z\">\
+             <w:r><w:rPr><w:color w:val=\"00AA00\"/></w:rPr><w:delText>gone</w:delText></w:r>\
+           </w:del>\
+         </w:p>";
+    let xml = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
+         <w:document xmlns:w=\"{w}\"><w:body>{body}</w:body></w:document>"
+    );
+
+    let imported = import_document_xml(&xml).expect("colored tracked runs import");
+    let revisions = imported.tracked_changes.revisions();
+    let insertion = revisions
+        .iter()
+        .find(|revision| revision.kind == RevisionKind::Insertion)
+        .expect("insertion imported");
+    let deletion = revisions
+        .iter()
+        .find(|revision| revision.kind == RevisionKind::Deletion)
+        .expect("deletion imported");
+    let inserted_color = insertion
+        .after
+        .as_ref()
+        .and_then(|payload| payload.runs.first())
+        .and_then(|run| run.style.color.as_deref());
+    assert_eq!(inserted_color, Some("#FF0000FF"));
+    let deleted_color = deletion
+        .before
+        .as_ref()
+        .and_then(|payload| payload.runs.first())
+        .and_then(|run| run.style.color.as_deref());
+    assert_eq!(deleted_color, Some("#00AA00FF"));
+
+    let exported = export_docx(&imported).expect("colored tracked runs export");
+    let reopened = import_docx(&exported.bytes).expect("exported tracked runs reopen");
+    assert_revisions_round_trip(&imported, &reopened);
+}
