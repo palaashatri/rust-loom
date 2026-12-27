@@ -148,6 +148,7 @@ fn count_workdays(args: &[Expr], lookup: Lookup, intl: bool) -> Calc {
     } else {
         (end, start, -1.0)
     };
+    crate::eval_context::consume_ops((high - low) as usize)?;
     let count = (low..=high).filter(|day| calendar.is_workday(*day)).count();
     Ok(sign * count as f64)
 }
@@ -172,6 +173,8 @@ fn workday(args: &[Expr], lookup: Lookup, intl: bool) -> Calc {
     if days == 0 {
         return Ok(start as f64);
     }
+    // Each working day costs at least one step.
+    crate::eval_context::consume_ops(days.unsigned_abs().min(MAX_SERIAL as u64) as usize)?;
     let step = days.signum();
     let mut remaining = days.abs();
     let mut day = start;

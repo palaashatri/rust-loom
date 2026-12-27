@@ -62,6 +62,11 @@ pub(crate) fn collect_dep_targets(
                 collect_dep_targets(a, cells, ranges);
             }
         }
+        Expr::ArrayConst { rows } => {
+            for element in rows.iter().flatten() {
+                collect_dep_targets(element, cells, ranges);
+            }
+        }
         _ => {}
     }
 }
@@ -761,6 +766,27 @@ impl CalculationCache {
 
     /// Recalculates changed cells and their transitive dependents.
     pub fn recalculate(&mut self, sheet: &Sheet, changed: &[CellRef]) -> HashSet<CellRef> {
+        // INDIRECT and computed OFFSET targets are not in the static graph, so
+        // a sheet using them is recalculated whole.
+        let dynamic = sheet.cells.iter().any(|(_, cell)| {
+            cell.is_formula() && {
+                let upper = cell.raw.to_ascii_uppercase();
+                upper.contains("INDIRECT(") || upper.contains("OFFSET(")
+            }
+        });
+        if dynamic {
+            let before = std::mem::take(&mut self.values);
+            self.rebuild(sheet);
+            let mut affected: HashSet<CellRef> = changed.iter().copied().collect();
+            affected.extend(
+                before
+                    .keys()
+                    .chain(self.values.keys())
+                    .filter(|cell| before.get(cell) != self.values.get(cell))
+                    .copied(),
+            );
+            return affected;
+        }
         let _guard = eval_context::enter_session(std::slice::from_ref(sheet), 0);
         // Incremental ordering is dependency-driven; a session-wide
         // COUNTIF histogram could go stale between affected batches.

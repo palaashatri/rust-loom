@@ -166,10 +166,19 @@ fn try_currency(s: &str) -> Option<ParsedUserInput> {
     } else {
         (rest, false)
     };
+    // One negative marker only, and grouping only in threes.
+    let markers = usize::from(neg) + usize::from(sign_neg) + usize::from(post_neg);
+    if markers > 1 || rest.starts_with(['-', '+']) {
+        return None;
+    }
     let cleaned = rest.replace(',', "");
-    let val = parse_finite_number(&cleaned)?;
-    let final_val = if neg ^ sign_neg ^ post_neg { -val } else { val };
-    let dec = decimal_count(&cleaned);
+    let val = if rest.contains(',') {
+        parse_grouped_number(rest)?
+    } else {
+        parse_finite_number(&cleaned)?
+    };
+    let final_val = if markers == 1 { -val } else { val };
+    let dec = decimal_count(cleaned.split(['e', 'E']).next().unwrap_or_default());
     Some(ParsedUserInput {
         raw: final_val.to_string(),
         text: false,
@@ -178,9 +187,18 @@ fn try_currency(s: &str) -> Option<ParsedUserInput> {
     })
 }
 
+/// Unsigned ASCII digits; Rust's integer parsing also takes a leading `+`.
+fn digits(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
+}
+
 fn try_date(s: &str) -> Option<ParsedUserInput> {
     fn as_date(y: i64, m: i64, d: i64) -> Option<ParsedUserInput> {
-        if (1..=12).contains(&m) && (1..=31).contains(&d) {
+        // 1900-02-29 is Excel's phantom leap day; it has a serial.
+        if (1..=12).contains(&m)
+            && d >= 1
+            && (d <= crate::dates::days_in_month(y, m) || (y, m, d) == (1900, 2, 29))
+        {
             if let Some(serial) = ymd_to_serial(y, m, d) {
                 return Some(ParsedUserInput {
                     raw: serial.to_string(),
@@ -194,7 +212,7 @@ fn try_date(s: &str) -> Option<ParsedUserInput> {
     }
     // ISO: YYYY-MM-DD
     let parts: Vec<&str> = s.split('-').collect();
-    if parts.len() == 3 && parts[0].len() == 4 {
+    if parts.len() == 3 && parts[0].len() == 4 && parts.iter().all(|p| digits(p)) {
         if let (Ok(y), Ok(m), Ok(d)) = (
             parts[0].parse::<i64>(),
             parts[1].parse::<i64>(),
@@ -209,7 +227,7 @@ fn try_date(s: &str) -> Option<ParsedUserInput> {
     // 4-digit year so plain fractions (`1/2`) stay fractions, and a valid
     // month/day so invalid dates stay text.
     let parts: Vec<&str> = s.split('/').collect();
-    if parts.len() == 3 && parts[2].len() == 4 {
+    if parts.len() == 3 && parts[2].len() == 4 && parts.iter().all(|p| digits(p)) {
         if let (Ok(m), Ok(d), Ok(y)) = (
             parts[0].parse::<i64>(),
             parts[1].parse::<i64>(),
@@ -233,7 +251,7 @@ fn try_time(s: &str) -> Option<ParsedUserInput> {
         (false, false, upper.as_str())
     };
     let parts: Vec<&str> = body.split(':').collect();
-    if parts.len() != 2 && parts.len() != 3 {
+    if (parts.len() != 2 && parts.len() != 3) || !parts.iter().all(|p| digits(p)) {
         return None;
     }
     let mut h: u32 = parts[0].parse().ok()?;
@@ -268,21 +286,26 @@ fn try_time(s: &str) -> Option<ParsedUserInput> {
 }
 
 fn try_fraction(s: &str) -> Option<ParsedUserInput> {
-    let (whole, frac_part) = match s.split_once(' ') {
-        Some((w, f)) => (parse_finite_number(w.trim())?, f.trim()),
-        None => (0.0, s),
+    // One leading sign covers the whole value: `-0 1/2` is -0.5.
+    let (sign, body) = match s.strip_prefix('-') {
+        Some(body) => (-1.0, body),
+        None => (1.0, s.strip_prefix('+').unwrap_or(s)),
     };
-    if whole.fract() != 0.0 {
-        return None;
-    }
+    let (whole, frac_part) = match body.split_once(' ') {
+        Some((w, f)) => (w.trim(), f.trim()),
+        None => ("0", body),
+    };
     let (num_s, den_s) = frac_part.split_once('/')?;
-    let num: i64 = num_s.trim().parse().ok()?;
-    let den: i64 = den_s.trim().parse().ok()?;
-    if den <= 0 {
+    let (num_s, den_s) = (num_s.trim(), den_s.trim());
+    if !(digits(whole) && digits(num_s) && digits(den_s)) {
         return None;
     }
-    let sign = if whole < 0.0 { -1.0 } else { 1.0 };
-    let val = whole + sign * (num as f64 / den as f64);
+    let num: i64 = num_s.parse().ok()?;
+    let den: i64 = den_s.parse().ok()?;
+    if den == 0 {
+        return None;
+    }
+    let val = sign * (parse_finite_number(whole)? + num as f64 / den as f64);
     Some(ParsedUserInput::plain(val.to_string()))
 }
 

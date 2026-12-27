@@ -177,23 +177,26 @@ fn lex(input: &str) -> Result<Vec<Token>, CalcError> {
             // carries no evaluation semantics, so only a `$` directly
             // attached to a cell coordinate is accepted here.
             '$' => {
-                if i + 1 < bytes.len()
-                    && ((bytes[i + 1] as char).is_ascii_alphabetic()
-                        || (bytes[i + 1] as char).is_ascii_digit())
-                {
+                let run = bytes[i + 1..]
+                    .iter()
+                    .take_while(|b| b.is_ascii_alphanumeric())
+                    .count();
+                let after = bytes.get(i + 1 + run);
+                // `$SUM(` is a call, and a bare `$2` only pins a row range.
+                let row_only = bytes[i + 1..i + 1 + run].iter().all(u8::is_ascii_digit);
+                let in_range = after == Some(&b':') || matches!(tokens.last(), Some(Token::Colon));
+                if run > 0 && after != Some(&b'(') && (!row_only || in_range) {
                     i += 1;
                 } else {
                     return Err(CalcError::Parse);
                 }
             }
             '=' => {
-                if i + 1 < bytes.len() && bytes[i + 1] == b'=' {
-                    tokens.push(Token::Eq);
-                    i += 2;
-                } else {
-                    tokens.push(Token::Eq);
-                    i += 1;
+                if bytes.get(i + 1) == Some(&b'=') {
+                    return Err(CalcError::Parse);
                 }
+                tokens.push(Token::Eq);
+                i += 1;
             }
             '<' => {
                 if i + 1 < bytes.len() && bytes[i + 1] == b'=' {
@@ -659,6 +662,10 @@ impl Parser {
     }
 
     fn parse_negated(&mut self) -> Result<Expr, CalcError> {
+        // Unary plus changes nothing, not even a text operand's type.
+        while let Some(Token::Plus) = self.peek() {
+            self.pos += 1;
+        }
         if let Some(Token::Minus) = self.peek() {
             self.pos += 1;
             self.enter_depth()?;

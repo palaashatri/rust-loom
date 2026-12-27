@@ -88,6 +88,26 @@ fn is_reference(expr: &Expr) -> bool {
     )
 }
 
+/// How many array elements a copy of `expr` would carry.
+fn array_cells(expr: &Expr) -> usize {
+    match expr {
+        Expr::ArrayConst { rows } => rows.iter().flatten().map(array_cells).sum(),
+        Expr::Unary(inner) => array_cells(inner),
+        Expr::Binary { lhs, rhs, .. } => array_cells(lhs) + array_cells(rhs),
+        Expr::Func { args, .. } => args.iter().map(array_cells).sum(),
+        // Evaluated bindings arrive as constants, arrays and all.
+        Expr::Constant(value) => value_cells(value),
+        _ => 1,
+    }
+}
+
+fn value_cells(value: &Value) -> usize {
+    match value {
+        Value::Array(items, ..) => items.iter().map(value_cells).sum(),
+        _ => 1,
+    }
+}
+
 /// `expr` with every bound name replaced by its binding.
 fn substitute(expr: &Expr, bindings: &Bindings) -> Expr {
     match expr {
@@ -95,7 +115,17 @@ fn substitute(expr: &Expr, bindings: &Bindings) -> Expr {
             .iter()
             .rev()
             .find(|(bound, _)| bound == name)
-            .map_or_else(|| expr.clone(), |(_, replacement)| replacement.clone()),
+            .map_or_else(
+                || expr.clone(),
+                |(_, replacement)| {
+                    // Array bindings can double at each step, so every copy is
+                    // charged to the evaluation budget before it is made.
+                    match crate::eval_context::consume_ops(array_cells(replacement)) {
+                        Ok(()) => replacement.clone(),
+                        Err(error) => Expr::Error(error),
+                    }
+                },
+            ),
         Expr::Unary(inner) => Expr::Unary(Box::new(substitute(inner, bindings))),
         Expr::Binary { lhs, op, rhs } => Expr::Binary {
             lhs: Box::new(substitute(lhs, bindings)),
@@ -109,6 +139,12 @@ fn substitute(expr: &Expr, bindings: &Bindings) -> Expr {
         Expr::Func { name, args } => Expr::Func {
             name: name.clone(),
             args: args.iter().map(|arg| substitute(arg, bindings)).collect(),
+        },
+        Expr::ArrayConst { rows } => Expr::ArrayConst {
+            rows: rows
+                .iter()
+                .map(|row| row.iter().map(|e| substitute(e, bindings)).collect())
+                .collect(),
         },
         other => other.clone(),
     }

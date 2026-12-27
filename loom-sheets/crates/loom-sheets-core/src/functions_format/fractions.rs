@@ -147,6 +147,10 @@ fn fill_number(value: u64, width: usize, fill: Fill, denominator: bool) -> Strin
 
 /// Render a non-negative number in a fraction format. The caller adds a sign.
 pub(super) fn render(fraction: &Fraction, n: f64) -> Result<String, CalcError> {
+    // The integer and fraction parts are u64 below.
+    if n.abs() >= u64::MAX as f64 {
+        return Err(CalcError::Value);
+    }
     let numerator_width = fraction.numerator.chars().count();
     let denominator_width = fraction.denominator.chars().count();
     let fixed = fraction
