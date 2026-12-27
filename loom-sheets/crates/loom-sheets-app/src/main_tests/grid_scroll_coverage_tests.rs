@@ -250,3 +250,42 @@ fn trackpad_horizontal_and_diagonal_wheel_scrolls_keep_columns_and_rows_covered(
         assert_projected_rows_cover_the_viewport(&app, &canvas, &format!("{label} settled"));
     }
 }
+
+#[test]
+fn horizontal_scroll_moves_autofilter_indicators_with_their_columns() {
+    let (app, state) = scrollable_sheet();
+    {
+        let mut sheet = state.current.borrow_mut();
+        sheet.set_str("AZ1000", "far-right");
+        sheet.auto_filter.enabled = true;
+        sheet
+            .auto_filter
+            .column_filters
+            .insert(12, std::collections::BTreeSet::new());
+    }
+    // Column 12 starts outside the first window, so no indicator is shown yet.
+    project_current(&app, &state);
+    app.set_grid_scroll_x(-10.0 * GRID_COL_WIDTH);
+    scroll_projection::project_scroll(&app, &state);
+    i_slint_backend_testing::testing_backend::mock_elapsed_time(0);
+
+    let sheet = state.current.borrow();
+    let expected: Vec<bool> = app
+        .get_cols()
+        .iter()
+        .map(|col| col >= 0 && sheet.auto_filter.column_filters.contains_key(&(col as u32)))
+        .collect();
+    let shown: Vec<bool> = app
+        .global::<crate::DataToolsState>()
+        .get_col_filtered()
+        .iter()
+        .collect();
+    assert!(
+        expected.iter().any(|&filtered| filtered),
+        "filtered column 12 must be inside the scrolled window"
+    );
+    assert_eq!(
+        shown, expected,
+        "indicators must follow the visible columns"
+    );
+}

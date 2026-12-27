@@ -1,5 +1,5 @@
 import { LoomCommandPaletteItem } from "foundation.slint";
-import {LoomButton,LoomTitleBar,LocalMenu,LocalMenuBar,LocalMenuLabels,LocalMenuEntry} from "foundation.slint";
+import {LoomButton,LoomTitleBar,LocalMenu,LocalMenuBar,LocalMenuLabels,LocalMenuEntry,LoomPanelLayout} from "foundation.slint";
 import {Icon} from "icons.slint";
 import {WriterShortcutScope} from "shortcut_scope.slint";
 import {WriterFormatState} from "alignment_state.slint";
@@ -62,7 +62,8 @@ export component WriterApp inherits Window {
     /// 0 none, 1 View, 2 Zoom, 3 Insert, 4 Text, 5 Style, 6 List, 7 Export.
     in-out property <int> toolbar-menu: 0;
     property <length> toolbar-menu-x: 0px;
-    property <length> outline-width: root.show-navigator ? 220px * (1.0 + 0.7 * (max(1.0, Theme.text-scale) - 1.0)) : 0px;
+    /// Reserved outline width: the pane's resized width, or its default.
+    property <length> outline-width: root.show-navigator ? (LoomPanelLayout.left-width > 0px ? LoomPanelLayout.left-width : 220px) * (1.0 + 0.7 * (max(1.0, Theme.text-scale) - 1.0)) : 0px;
     property <int> toolbar-menu-kind: root.toolbar-overflow-open ? 8 : root.toolbar-menu;
     in-out property <bool> show-inspector: false;
     in-out property <int> inspector-tab: 0;
@@ -80,7 +81,7 @@ export component WriterApp inherits Window {
     property <bool> inspector-visible: root.show-inspector && root.inspector-available;
     property <bool> docked-inspector-visible: root.inspector-visible && !root.compact-inspector-layout;
     property <bool> compact-inspector-visible: root.inspector-visible && root.compact-inspector-layout;
-    property <length> docked-inspector-width: root.docked-inspector-visible ? 320px * (1.0 + 0.7 * (max(1.0, Theme.text-scale) - 1.0)) : 0px;
+    property <length> docked-inspector-width: root.docked-inspector-visible ? (LoomPanelLayout.right-width > 0px ? LoomPanelLayout.right-width : 320px) * (1.0 + 0.7 * (max(1.0, Theme.text-scale) - 1.0)) : 0px;
     /// Open inspector width at the reading end; zero while closed.
     property <length> inspector-width: root.inspector-visible ? inspector.width : 0px;
     callback window-resized(length);
@@ -552,7 +553,7 @@ export component WriterApp inherits Window {
         y: action-toolbar.bottom-y;
         width: root.compact-inspector-layout
             ? min(360px * (1.0 + 0.7 * (max(1.0, Theme.text-scale) - 1.0)), root.width)
-            : (root.docked-inspector-visible ? 320px * (1.0 + 0.7 * (max(1.0, Theme.text-scale) - 1.0)) : 0px);
+            : root.docked-inspector-width;
         height: root.height - action-toolbar.bottom-y - status-bar.height;
         visible: root.inspector-visible;
         active: root.inspector-visible;
