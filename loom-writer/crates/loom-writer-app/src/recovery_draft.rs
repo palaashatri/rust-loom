@@ -259,13 +259,6 @@ pub(crate) fn is_retirement_busy(error: &str) -> bool {
     error.starts_with(RETIREMENT_BUSY)
 }
 
-// Test seam: after this many successful deletions, the next `remove_kept` fails.
-#[cfg(test)]
-thread_local! {
-    pub(crate) static REMOVALS_BEFORE_FAILURE: std::cell::Cell<Option<usize>> =
-        const { std::cell::Cell::new(None) };
-}
-
 const RETIREMENT_BUSY: &str =
     "another Writer window is changing protection or recovery for these drafts";
 
@@ -306,6 +299,15 @@ pub(crate) fn lock_retirements_within(
 
 /// The directory that retirements move kept drafts into while a protection change
 /// is decided. A sibling of the quarantine, so nothing in it is offered on launch.
+/// The folder a retirement's set-aside entries are renamed into at its commit point.
+fn committed_root(root: &Path) -> PathBuf {
+    let name = root.file_name().map_or_else(
+        || "quarantine".into(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    root.with_file_name(format!("{name}-retired"))
+}
+
 fn aside_root(root: &Path) -> PathBuf {
     let name = root.file_name().map_or_else(
         || "quarantine".into(),
@@ -314,9 +316,10 @@ fn aside_root(root: &Path) -> PathBuf {
     root.with_file_name(format!("{name}-retiring"))
 }
 
-/// Kept drafts moved out of the quarantine while a protection change is decided.
-/// `restore` returns them to the quarantine; `discard` deletes them once the
-/// change has succeeded. Either way nothing is lost on a failure in between.
+/// Kept drafts moved out of the quarantine by rename while a protection change is
+/// decided. `commit` makes the change final with one rename; `restore` returns the
+/// entries to the quarantine under their own names. Nothing is deleted before the
+/// commit point, so a failure or a crash in between loses nothing.
 pub(crate) struct SetAside {
     root: PathBuf,
     aside: PathBuf,
@@ -388,68 +391,50 @@ impl SetAside {
         }
     }
 
-    /// Delete the set-aside drafts. Any that cannot be deleted go back to the
-    /// quarantine, and the backup is deleted only when nothing else failed. A draft
-    /// deleted before a failure is kept again from the payload read before its deletion,
-    /// so a failed discard never loses a draft that it had already deleted.
-    pub(crate) fn discard(mut self) -> Result<usize, String> {
-        let names = std::mem::take(&mut self.moved);
-        let count = names.len();
-        let mut failures = Vec::new();
-        let mut cleared: Vec<Vec<u8>> = Vec::new();
-        let mut remaining = SetAside {
-            root: self.root.clone(),
-            aside: self.aside.clone(),
-            moved: Vec::new(),
-            backup: None,
-        };
-        for name in names {
-            let entry = self.aside.join(&name);
-            // Read first: an entry that cannot be read is not deleted.
-            let payload = match read_kept(&entry) {
-                Ok(payload) => payload,
-                Err(error) => {
-                    failures.push(error);
-                    remaining.moved.push(name);
-                    continue;
-                }
-            };
-            match remove_kept(&entry) {
-                Ok(()) => cleared.extend(payload),
-                Err(error) => {
-                    failures.push(error);
-                    remaining.moved.push(name);
-                }
+    /// Makes the retirement final, or hands every entry back. `clear` clears the live
+    /// slot, and `apply` changes the protection state; it cannot fail. Before the commit
+    /// point, a failure returns each entry to the quarantine under its own name, so
+    /// the order and contents of the drafts are kept. The commit point is one rename of
+    /// the set-aside folder to the committed name, and startup deletes that folder. A
+    /// deletion that fails after the commit point is not a refusal: the change has
+    /// happened, and the next launch deletes what is left.
+    pub(crate) fn commit(
+        self,
+        clear: impl FnOnce() -> Result<(), String>,
+        apply: impl FnOnce(),
+    ) -> Result<(), String> {
+        if let Err(error) = clear() {
+            return Err(self.hand_back(error));
+        }
+        let committed = committed_root(&self.root);
+        if self.aside.exists() {
+            if let Err(error) = std::fs::rename(&self.aside, &committed) {
+                return Err(self.hand_back(format!("could not commit the retirement: {error}")));
             }
         }
-        if let Some(backup) = self.backup.take() {
-            if failures.is_empty() {
-                if let Err(error) = remove_kept(&self.aside.join(&backup)) {
-                    failures.push(error);
-                    remaining.backup = Some(backup);
-                }
-            } else {
-                remaining.backup = Some(backup);
+        apply();
+        if committed.exists() {
+            if let Err(error) = std::fs::remove_dir_all(&committed) {
+                eprintln!(
+                    "Writer could not delete retired drafts in {}; the next launch deletes them: {error}",
+                    committed.display()
+                );
             }
         }
-        if failures.is_empty() {
-            return Ok(count);
+        Ok(())
+    }
+
+    /// Returns every entry to the quarantine and names the failure, and any failure of that.
+    fn hand_back(self, error: String) -> String {
+        match self.restore() {
+            Ok(()) => error,
+            Err(restore) => format!("{error}; {restore}"),
         }
-        let message = failures.join("; ");
-        let mut problems = Vec::new();
-        if let Err(restore) = remaining.restore() {
-            problems.push(restore);
-        }
-        for payload in &cleared {
-            if let Err(error) = keep(&self.root, payload) {
-                problems.push(error);
-            }
-        }
-        if problems.is_empty() {
-            Err(message)
-        } else {
-            Err(format!("{message}; {}", problems.join("; ")))
-        }
+    }
+
+    /// Number of kept entries set aside, the backup included.
+    pub(crate) fn len(&self) -> usize {
+        self.moved.len() + usize::from(self.backup.is_some())
     }
 }
 
@@ -505,6 +490,16 @@ pub(crate) fn set_aside_kept_of(root: &Path, file: &Path) -> Result<SetAside, St
 /// so nothing is deleted or overwritten here. A failure is returned, and the
 /// caller must then refuse to continue.
 pub(crate) fn recover_interrupted(root: &Path, _lock: &RetirementLock) -> Result<usize, String> {
+    // A retirement that passed its commit point is complete: its drafts are deleted.
+    let committed = committed_root(root);
+    if committed.exists() {
+        std::fs::remove_dir_all(&committed).map_err(|error| {
+            format!(
+                "could not delete retired drafts in {}: {error}",
+                committed.display()
+            )
+        })?;
+    }
     let aside = aside_root(root);
     let listing = match std::fs::read_dir(&aside) {
         Ok(listing) => listing,
@@ -551,17 +546,6 @@ fn free_name(root: &Path, name: &str) -> PathBuf {
 
 /// Remove one kept entry: its draft is live again, or the user discarded it.
 pub(crate) fn remove_kept(entry: &Path) -> Result<(), String> {
-    #[cfg(test)]
-    if REMOVALS_BEFORE_FAILURE.with(|removals| match removals.get() {
-        Some(0) => true,
-        Some(remaining) => {
-            removals.set(Some(remaining - 1));
-            false
-        }
-        None => false,
-    }) {
-        return Err(format!("could not remove {} (injected)", entry.display()));
-    }
     let store = SnapshotRecovery::open_at(entry).map_err(|error| error.to_string())?;
     store.clear().map_err(|error| error.to_string())?;
     let _ = std::fs::remove_dir_all(entry);

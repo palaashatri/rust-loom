@@ -153,20 +153,21 @@ std::thread_local! {
 pub(super) fn record_document(
     document: &WriterDocument,
     source: Option<&Path>,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     #[cfg(test)]
     if INJECT_FAILURE.with(std::cell::Cell::get) {
         return Err("injected recovery failure".into());
     }
     DEFERRED.with(DeferredWrite::settled);
     if crate::protection::suppresses_recovery() {
-        return Ok(());
+        return Ok(false);
     }
     #[cfg(test)]
     WRITES.with(|writes| writes.set(writes.get() + 1));
     let package = loom_writer_core::save_document(document)
         .map_err(|error| format!("could not prepare recovery data: {error}"))?;
-    record_live("writer state", recovery_draft::encode(source, &package))
+    record_live("writer state", recovery_draft::encode(source, &package))?;
+    Ok(true)
 }
 
 /// Write the draft from the timer without blocking the window: the document is
@@ -565,15 +566,12 @@ pub(super) fn begin_retirement_in(
 }
 
 impl Retirement {
-    /// Clear the live slot, then delete the set-aside drafts. A failure returns
-    /// every draft to the quarantine and leaves the pending recovery write armed,
-    /// so the protection change is refused without losing any copy.
-    pub(super) fn commit(self) -> Result<(), String> {
+    /// Clear the live slot, commit the set-aside drafts, then `apply` the protection
+    /// change. A failure before the commit point returns every draft to the quarantine
+    /// and refuses the change; see `SetAside::commit`.
+    pub(super) fn commit(self, apply: impl FnOnce()) -> Result<(), String> {
         let Retirement { set_aside, _lock } = self;
-        if let Err(error) = clear_live_slot() {
-            return Err(restore_after(set_aside, error));
-        }
-        set_aside.discard()?;
+        set_aside.commit(clear_live_slot, apply)?;
         DEFERRED.with(DeferredWrite::settled);
         Ok(())
     }
@@ -885,7 +883,7 @@ mod tests {
 
         let clean = dir.join("nothing-kept");
         let retirement = begin_retirement_in(&clean, Some(&protected), None).expect("begin");
-        retirement.commit().expect("commit");
+        retirement.commit(|| {}).expect("commit");
         assert!(
             !DEFERRED.with(|deferred| deferred.is_stale()),
             "a committed change supersedes the pending write"

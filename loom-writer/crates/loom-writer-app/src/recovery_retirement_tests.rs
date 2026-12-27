@@ -190,32 +190,91 @@ fn a_retirement_lock_wait_is_bounded() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// The kept drafts' payloads, newest first, as startup would read them.
+fn kept_payloads(root: &Path) -> Vec<Vec<u8>> {
+    kept_entries(root)
+        .iter()
+        .filter_map(|entry| read_kept(entry).ok().flatten())
+        .collect()
+}
+
 #[test]
-fn a_failed_discard_keeps_the_drafts_it_had_already_deleted() {
-    let dir = scratch("discard-rollback");
+fn a_refused_retirement_returns_each_draft_in_its_order_and_contents() {
+    let dir = scratch("refused-order");
     let root = dir.join("org.loom.writer-quarantine");
     let source = dir.join("letter.docx");
-    let first = keep_draft_of(&root, &source, b"first draft");
-    let second = keep_draft_of(&root, &source, b"second draft");
-    let aside = super::set_aside_kept_of(&root, &source).expect("set aside");
-    // The first deletion succeeds, and the second fails.
-    super::REMOVALS_BEFORE_FAILURE.with(|removals| removals.set(Some(1)));
-    let error = aside.discard().expect_err("the second deletion fails");
-    super::REMOVALS_BEFORE_FAILURE.with(|removals| removals.set(None));
-    assert!(error.contains("injected"), "{error}");
+    let older = keep_draft_of(&root, &source, b"older kept version");
+    let newer = keep_draft_of(&root, &source, b"newer kept version");
+    let newest = encode(Some(&source), b"newest state of the open document");
+    let mut set_aside = set_aside_kept_of(&root, &source).expect("set aside");
+    set_aside.add_backup(&newest).expect("backup");
+    let error = set_aside
+        .commit(|| Err("the live slot refused".to_string()), || {})
+        .expect_err("the refused clear refuses the change");
+    assert!(error.contains("refused"), "{error}");
 
-    let mut kept: Vec<Vec<u8>> = super::try_kept_entries(&root)
-        .expect("list the quarantine")
-        .iter()
-        .filter_map(|entry| super::read_kept(entry).ok().flatten())
-        .collect();
-    kept.sort();
-    let mut expected = vec![first, second];
-    expected.sort();
-    assert_eq!(
-        kept, expected,
-        "both drafts are kept after the failed discard"
+    // Newest first: the backup of the newest state is what startup restores.
+    assert_eq!(kept_payloads(&root), vec![newest, newer, older]);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn a_crash_before_the_commit_point_hands_the_drafts_back() {
+    let dir = scratch("crash-before-commit");
+    let root = dir.join("org.loom.writer-quarantine");
+    let source = dir.join("letter.docx");
+    let kept = keep_draft_of(&root, &source, b"kept version");
+    let set_aside = set_aside_kept_of(&root, &source).expect("set aside");
+    // The process stops here: nothing is committed and nothing is handed back.
+    drop(set_aside);
+    assert!(kept_payloads(&root).is_empty(), "the draft is set aside");
+
+    let lock = lock_retirements(&root).expect("lock");
+    recover_interrupted(&root, &lock).expect("startup");
+    drop(lock);
+    assert_eq!(kept_payloads(&root), vec![kept]);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn a_crash_after_the_commit_point_is_completed_by_the_next_startup() {
+    let dir = scratch("crash-after-commit");
+    let root = dir.join("org.loom.writer-quarantine");
+    let source = dir.join("letter.docx");
+    keep_draft_of(&root, &source, b"kept version");
+    let set_aside = set_aside_kept_of(&root, &source).expect("set aside");
+    drop(set_aside);
+    // The commit point is the rename to the committed name; the process stops after it.
+    std::fs::rename(aside_root(&root), committed_root(&root)).expect("commit point");
+
+    let lock = lock_retirements(&root).expect("lock");
+    recover_interrupted(&root, &lock).expect("startup");
+    drop(lock);
+    assert!(
+        kept_payloads(&root).is_empty(),
+        "a committed draft is not restored"
     );
+    assert!(
+        !committed_root(&root).exists(),
+        "the committed folder is deleted"
+    );
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn a_committed_retirement_applies_the_change_and_deletes_its_drafts() {
+    let dir = scratch("committed");
+    let root = dir.join("org.loom.writer-quarantine");
+    let source = dir.join("letter.docx");
+    keep_draft_of(&root, &source, b"kept version");
+    let set_aside = set_aside_kept_of(&root, &source).expect("set aside");
+    let mut applied = false;
+    set_aside
+        .commit(|| Ok(()), || applied = true)
+        .expect("commit");
+    assert!(applied, "the change is applied");
+    assert!(kept_payloads(&root).is_empty());
+    assert!(!aside_root(&root).exists() && !committed_root(&root).exists());
     std::fs::remove_dir_all(dir).ok();
 }
 

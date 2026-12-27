@@ -1638,11 +1638,20 @@ fn clear_recovery_failed(app: &WriterApp) {
     if app.get_status_left() == RECOVERY_FAILED_STATUS {
         app.set_status_left(SharedString::default());
     }
-    // A startup that was unavailable (for example, busy) is resumed by this write.
-    if status_notice::clear_recovery_unavailable()
-        && app.get_status_left() == status_notice::RECOVERY_UNAVAILABLE
-    {
+    clear_recovery_unavailable_status(app);
+}
+
+/// A startup that was unavailable (for example, busy) is resumed by a write that
+/// succeeds. The stored notice and the projected status both drop it; other text stays.
+fn clear_recovery_unavailable_status(app: &WriterApp) {
+    if !status_notice::clear_recovery_unavailable() {
+        return;
+    }
+    let status = app.get_status_left();
+    if status == status_notice::RECOVERY_UNAVAILABLE {
         app.set_status_left(SharedString::default());
+    } else if let Some(rest) = status_notice::without_recovery_unavailable(status.as_str()) {
+        app.set_status_left(SharedString::from(rest));
     }
 }
 
@@ -1666,9 +1675,11 @@ fn apply_state_with(app: &WriterApp, state: &GuiState, recovery_write: RecoveryW
     state.last_projected_view_width.set(app.get_view_width());
     apply_document_with_viewport(app, &current, viewport);
     if recovery_write == RecoveryWrite::Now && document_is_dirty(state) {
-        if let Err(error) = recovery::record_document(&current, state.save_path.borrow().as_deref())
-        {
-            warn_recovery_failed(app, &error);
+        match recovery::record_document(&current, state.save_path.borrow().as_deref()) {
+            // Only a draft that was written resumes recovery; a suppressed write does not.
+            Ok(true) => clear_recovery_unavailable_status(app),
+            Ok(false) => {}
+            Err(error) => warn_recovery_failed(app, &error),
         }
     }
     drop(current);

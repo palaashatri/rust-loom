@@ -88,7 +88,10 @@ fn exports_discards_and_recovered_drafts_respect_protection() {
 
 /// Retire the kept drafts of `file`, as a protection change does.
 fn retire_kept_of(root: &std::path::Path, file: &std::path::Path) -> Result<usize, String> {
-    recovery_draft::set_aside_kept_of(root, file)?.discard()
+    let set_aside = recovery_draft::set_aside_kept_of(root, file)?;
+    let count = set_aside.len();
+    set_aside.commit(|| Ok(()), || {})?;
+    Ok(count)
 }
 
 #[test]
