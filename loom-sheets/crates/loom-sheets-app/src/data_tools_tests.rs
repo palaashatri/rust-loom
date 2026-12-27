@@ -259,3 +259,150 @@ fn bug_s1_to_s4_regression_tests() {
     assert!(!app.get_welcome_open());
     assert!(app.global::<crate::PivotBuilderState>().get_open());
 }
+
+#[test]
+fn form_view_saves_a_record_as_one_undo_step() {
+    let (app, state, _menu) = test_app_and_state();
+    let raw = |a1: &str| {
+        let cell = CellRef::parse(a1).expect("a1");
+        state.current.borrow().raw(cell).map(str::to_string)
+    };
+    dispatch_command(&app, "data.form_view");
+    let form = app.global::<crate::FormViewState>();
+    assert!(form.get_open());
+    assert_eq!((form.get_record(), form.get_total()), (0, 3));
+    assert_eq!(
+        i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app, "Form view").count(),
+        1
+    );
+
+    form.invoke_edit(0, "Gamma".into());
+    form.invoke_edit(1, "11".into());
+    form.invoke_next();
+    assert_eq!(
+        (raw("A2"), raw("B2")),
+        (Some("Gamma".into()), Some("11".into()))
+    );
+    assert_eq!(form.get_record(), 1);
+    assert_eq!(state.undo_stack.borrow().len(), 1);
+
+    form.invoke_add();
+    form.invoke_edit(0, "Delta".into());
+    form.invoke_done();
+    assert_eq!(raw("A5"), Some("Delta".into()));
+    assert!(!form.get_open());
+
+    // Escape from the focused field discards the draft.
+    dispatch_command(&app, "data.form_view");
+    form.invoke_edit(0, "Discarded".into());
+    let escape: slint::SharedString = slint::platform::Key::Escape.into();
+    app.window()
+        .dispatch_event(slint::platform::WindowEvent::KeyPressed { text: escape });
+    assert!(!form.get_open());
+    assert_eq!(raw("A2"), Some("Gamma".into()));
+}
+
+#[test]
+fn form_view_blocks_commands_and_closes_when_the_workbook_is_replaced() {
+    let (app, state, menu) = test_app_and_state();
+    dispatch_command(&app, "data.form_view");
+    let form = app.global::<crate::FormViewState>();
+    form.invoke_edit(0, "Draft".into());
+
+    // A repeat from the native menu must not reset the drafts or act on the sheet.
+    assert!(!dispatch_command(&app, "data.form_view"));
+    assert!(!dispatch_command(&app, "file.new"));
+    assert_eq!(form.get_fields().row_data(0).unwrap().value, "Draft");
+
+    crate::open_operations::begin_new_workbook(&app, &state, &menu);
+    assert!(!form.get_open());
+}
+
+#[test]
+fn form_view_keeps_a_newer_cell_and_closing_finishes_the_record() {
+    let (app, state, _menu) = test_app_and_state();
+    let a2 = CellRef { row: 1, col: 0 };
+    let form = app.global::<crate::FormViewState>();
+    dispatch_command(&app, "data.form_view");
+    // The cell changes under the form, as a Save committing a draft does.
+    state.current.borrow_mut().set_raw(a2, "Bea");
+    form.invoke_done();
+    assert_eq!(state.current.borrow().raw(a2), Some("Bea"));
+
+    dispatch_command(&app, "data.form_view");
+    form.invoke_edit(0, "Cy".into());
+    crate::close_operations::wire_window_close_handler(&app, &state);
+    app.window()
+        .dispatch_event(slint::platform::WindowEvent::CloseRequested);
+    assert!(!form.get_open());
+    assert_eq!(state.current.borrow().raw(a2), Some("Cy"));
+}
+
+/// A2 must be one of the values in B2:B4, and B2 currently offers it.
+fn listed_a2(state: &GuiState) {
+    let mut sheet = state.current.borrow_mut();
+    sheet.set_str("B2", "Alpha");
+    let list =
+        loom_sheets_core::CellRange::new(CellRef { row: 1, col: 1 }, CellRef { row: 3, col: 1 });
+    let rule = loom_sheets_core::DataValidationRule::new(
+        loom_sheets_core::ValidationCriteria::RangeList(list),
+        "not in the list",
+    );
+    let a2 = CellRef { row: 1, col: 0 };
+    sheet.set_validation(loom_sheets_core::CellRange::new(a2, a2), rule);
+}
+
+#[test]
+fn form_view_refuses_a_record_that_breaks_its_own_list_rule() {
+    let (app, state, _menu) = test_app_and_state();
+    listed_a2(&state);
+    let raw = |a1: &str| {
+        let cell = CellRef::parse(a1).expect("a1");
+        state.current.borrow().raw(cell).map(str::to_string)
+    };
+    let form = app.global::<crate::FormViewState>();
+    // "alpha" passes against the sheet as it is; only the whole record fails.
+    // Then the same with A2 left untouched.
+    for typed in [Some("alpha"), None] {
+        dispatch_command(&app, "data.form_view");
+        if let Some(typed) = typed {
+            form.invoke_edit(0, typed.into());
+        }
+        form.invoke_edit(1, "Gamma".into());
+        form.invoke_done();
+        assert!(form.get_open(), "{typed:?} is no longer listed");
+        assert_eq!(
+            (raw("A2"), raw("B2")),
+            (Some("Alpha".into()), Some("Alpha".into()))
+        );
+        assert!(state.undo_stack.borrow().is_empty());
+        form.set_open(false);
+    }
+}
+
+#[test]
+fn form_view_accepts_a_list_read_from_another_sheet() {
+    let (app, state, _menu) = test_app_and_state();
+    listed_a2(&state);
+    let mut lookup = Sheet::new("Lookup");
+    lookup.set_str("A1", "Delta");
+    state.current.borrow_mut().set_str("B3", "=Lookup!A1");
+    let current = state.current.borrow().clone();
+    *state.sheets.borrow_mut() = vec![current, lookup];
+
+    let form = app.global::<crate::FormViewState>();
+    dispatch_command(&app, "data.form_view");
+    form.invoke_edit(0, "Delta".into());
+    form.invoke_done();
+    assert!(!form.get_open(), "{}", form.get_message());
+}
+
+#[test]
+fn form_view_waits_for_an_unfinished_cell_edit() {
+    let (app, state, _menu) = test_app_and_state();
+    crate::project_current(&app, &state);
+    app.set_formula_edit_buffer("half typed".into());
+    dispatch_command(&app, "data.form_view");
+    assert!(!app.global::<crate::FormViewState>().get_open());
+    assert_eq!(app.get_formula_edit_buffer(), "half typed");
+}

@@ -564,22 +564,6 @@ pub(super) fn normalize_paragraph_mark_revisions(
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::parse_table;
-
-    #[test]
-    fn paragraph_format_revisions_in_table_cells_fail_closed() {
-        let xml = r#"<w:tbl><w:tr><w:tc><w:p><w:pPr><w:jc w:val="right"/><w:pPrChange w:id="1" w:author="Reviewer"><w:pPr><w:jc w:val="center"/></w:pPr></w:pPrChange></w:pPr><w:r><w:t>cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#;
-        let root_tag = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#;
-        let error = match parse_table(xml, 0, 1, root_tag) {
-            Err(error) => error,
-            Ok(_) => panic!("table-cell paragraph-format revisions must fail closed"),
-        };
-        assert!(error.contains("paragraph-format revisions in table cells are not supported"));
-    }
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum VMerge {
     None,
@@ -716,4 +700,20 @@ fn live_row_has_tbl_header(tr_xml: &str) -> bool {
         }
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_table;
+
+    #[test]
+    fn paragraph_format_revisions_in_table_cells_fail_closed() {
+        let xml = r#"<w:tbl><w:tr><w:tc><w:p><w:pPr><w:jc w:val="right"/><w:pPrChange w:id="1" w:author="Reviewer"><w:pPr><w:jc w:val="center"/></w:pPr></w:pPrChange></w:pPr><w:r><w:t>cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#;
+        let root_tag = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#;
+        let error = match parse_table(xml, 0, 1, root_tag) {
+            Err(error) => error,
+            Ok(_) => panic!("table-cell paragraph-format revisions must fail closed"),
+        };
+        assert!(error.contains("paragraph-format revisions in table cells are not supported"));
+    }
 }

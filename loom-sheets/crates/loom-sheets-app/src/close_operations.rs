@@ -262,6 +262,15 @@ fn request_close(app: &SheetsApp, state: &GuiState) -> CloseRequestResponse {
         return CloseRequestResponse::KeepWindowShown;
     }
     crate::object_actions::cancel_active_gesture(app, state);
+    // A record typed in Form View is finished first, so the unsaved-changes
+    // question below covers it.
+    let form = app.global::<crate::FormViewState>();
+    if form.get_open() {
+        form.invoke_done();
+        if form.get_open() {
+            return CloseRequestResponse::KeepWindowShown;
+        }
+    }
     if app.get_save_changes_open() || app.get_xlsx_import_warning_open() {
         app.set_status_left("Resolve the open workbook dialog before closing.".into());
         return CloseRequestResponse::KeepWindowShown;

@@ -40,6 +40,7 @@ pub(crate) const SUPPORTED_COMMANDS: &[&str] = &[
     "data.clear_filter",
     "data.named_ranges",
     "data.validation",
+    "data.form_view",
     "app.palette",
     "help.shortcuts",
     "help.welcome",
@@ -212,6 +213,7 @@ pub(crate) fn sheets_menu_bar() -> loom_desktop::MenuBar {
                     MenuItem::Separator,
                     MenuItem::action("data.named_ranges", "Named Ranges..."),
                     MenuItem::action("data.validation", "Data Validation..."),
+                    MenuItem::action("data.form_view", "Form View..."),
                 ],
             ),
             Menu::new(

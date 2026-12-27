@@ -3,9 +3,11 @@ import { ConditionalFormatModal } from "conditional_format_modal.slint";
 import { CellRichFormat } from "rich_format.slint";
 import { PivotBuilderModal, PivotBuilderState, PivotFieldItem, PivotPreviewRow } from "pivot_builder_modal.slint";
 import { PrintPreviewModal, PrintPreviewState } from "print_preview_modal.slint";
+import { FormViewModal, FormViewState, FormField } from "form_view.slint";
 import { StartHubModal, StartHubState, StartHubRecentItem } from "start_hub.slint";
 
 export { PivotBuilderState, PivotFieldItem, PivotPreviewRow }
+export { FormViewState, FormField }
 export { PrintPreviewState } from "print_preview_modal.slint";
 export { StartHubState, StartHubRecentItem } from "start_hub.slint";
 
@@ -16,7 +18,7 @@ export component SheetModals inherits Rectangle {
     in property <bool> focus-request: false;
     // Any sheet-level modal that owns the keyboard while it is open. The window
     // consults this so background navigation commands cannot run behind one.
-    out property <bool> modal-open: PivotBuilderState.open || PrintPreviewState.open || CellRichFormat.cf-modal-open;
+    out property <bool> modal-open: PivotBuilderState.open || PrintPreviewState.open || CellRichFormat.cf-modal-open || FormViewState.open;
     callback close-guide();
     callback try-action(string);
 
@@ -47,6 +49,11 @@ export component SheetModals inherits Rectangle {
         width: 100%;
         height: 100%;
         open: true;
+    }
+
+    if FormViewState.open : FormViewModal {
+        width: 100%;
+        height: 100%;
     }
 
     if StartHubState.open : StartHubModal {
