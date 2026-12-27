@@ -1509,6 +1509,7 @@ impl crate::workbook_worker::WorkbookWorker {
         if out_of_range
             || self.shared.journal_gate_revision.load(Ordering::SeqCst) != 0
             || !self.shared.mirror_recoverable.load(Ordering::SeqCst)
+            || self.shared.protection_queued.load(Ordering::SeqCst)
         {
             self.mark_journal_gap(revision);
             return crate::workbook_worker::SubmitDurability::DeferredToWorker;

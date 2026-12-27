@@ -17,6 +17,9 @@ use crate::{GuiState, SheetsApp};
 pub(crate) const MUTATING: &[&str] = &[
     "add_row",
     "add_sheet",
+    // Password set, change or remove: discards or restarts the recovery draft.
+    "remove",
+    "submit",
     "select_validation_item",
     "toggle_bool",
     "add_table_col",
@@ -223,6 +226,10 @@ pub(crate) const ALLOWED: &[&str] = &[
     "open_sheet",
     "xlsx_import_cancel",
     "xlsx_import_continue",
+    // Password prompt: only shows or closes the dialog. Submit and remove
+    // are guarded in their handlers.
+    "begin_set",
+    "cancel",
     // Menu, toolbar, and palette routing. They only dispatch to the callbacks
     // above, so the guard applies to whatever they invoke.
     "local_menu_action",
@@ -286,6 +293,9 @@ pub(crate) const ALLOWED: &[&str] = &[
 /// refused because recovery cannot keep it safe. Call before touching the
 /// workbook so a refused change leaves no trace.
 pub(crate) fn refused(app: &SheetsApp, state: &GuiState) -> bool {
+    if crate::password_prompt::reject_while_protecting(app) {
+        return true;
+    }
     crate::recovery_pause::reject_edit(app, state)
 }
 

@@ -20,6 +20,7 @@ fn wire_everything(session: &Session) {
     crate::cell_actions::register_quick_edit_actions(app, state, &menu_service);
     crate::ink_actions::wire(app, state, &menu_service);
     crate::sheet_tables::wire(app, state, &menu_service);
+    crate::password_prompt::wire(app, state);
 }
 
 fn fingerprint(state: &GuiState) -> String {
@@ -41,6 +42,13 @@ fn table() -> Vec<(&'static str, Action)> {
     }
     vec![
         a("add_row", |app| app.invoke_add_row()),
+        a("remove", |app| {
+            app.global::<crate::PasswordState>().invoke_remove()
+        }),
+        a("submit", |app| {
+            app.global::<crate::PasswordState>()
+                .invoke_submit("pass".into(), "pass".into())
+        }),
         a("add_sheet", |app| app.invoke_add_sheet()),
         a("select_validation_item", |app| {
             app.global::<crate::CellControls>()

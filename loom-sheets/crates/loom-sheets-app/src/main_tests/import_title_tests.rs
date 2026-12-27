@@ -18,7 +18,9 @@ fn an_imported_csv_is_unsaved_and_titled_by_its_file_name() {
         path.clone(),
         loaded.workbook.sheets,
         loaded.workbook.active,
-    );
+        None,
+    )
+    .expect("replace workbook");
     assert_eq!(state.sheets.borrow()[0].name, "Sheet 1");
     assert!(
         state.is_dirty(),

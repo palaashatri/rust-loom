@@ -173,6 +173,72 @@ fn active_fail_point() -> Option<FailPoint> {
 /// destination fails, if the destination is read-only, if it is not a regular
 /// file, or if symlink resolution loops.
 pub fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {
+    write_atomic(path, data, None)
+}
+
+/// Like `atomic_write`, but `guard` sees an open handle to the file the
+/// replacement would replace (`None` when there is none), immediately before
+/// the replacement and after the new contents are on disk. The handle is opened
+/// without blocking and checked to be a regular file. The guard reads only what
+/// it needs from it: the storage layer never loads the file. A refusal leaves
+/// the destination untouched.
+///
+/// The guard and the rename are two steps. Another process can still replace
+/// the file between them; the guard narrows that window to its own step but
+/// does not close it, because POSIX has no compare-and-swap on a path.
+pub fn atomic_write_guarded_file(
+    path: &Path,
+    data: &[u8],
+    mut guard: impl FnMut(Option<&mut File>) -> std::result::Result<(), String>,
+) -> Result<()> {
+    write_atomic(path, data, Some(&mut guard))
+}
+
+/// `atomic_write_guarded_file` for tests: the guard sees the destination's bytes.
+#[cfg(test)]
+pub fn atomic_write_guarded(
+    path: &Path,
+    data: &[u8],
+    mut guard: impl FnMut(Option<&[u8]>) -> std::result::Result<(), String>,
+) -> Result<()> {
+    atomic_write_guarded_file(path, data, |current| {
+        let bytes = match current {
+            Some(file) => {
+                let mut bytes = Vec::new();
+                file.read_to_end(&mut bytes)
+                    .map_err(|error| error.to_string())?;
+                Some(bytes)
+            }
+            None => None,
+        };
+        guard(bytes.as_deref())
+    })
+}
+
+#[cfg(test)]
+thread_local! {
+    static BEFORE_HARD_LINK_CHECK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        std::cell::RefCell::new(None);
+}
+
+/// Test seam: run `action` once, between the hard-link inspection and the
+/// destination check, to simulate the path being replaced in that window.
+#[cfg(all(test, unix))]
+pub(crate) fn set_before_hard_link_check(action: Box<dyn FnOnce()>) {
+    BEFORE_HARD_LINK_CHECK.with(|cell| *cell.borrow_mut() = Some(action));
+}
+
+#[cfg(test)]
+fn run_before_hard_link_check() {
+    if let Some(action) = BEFORE_HARD_LINK_CHECK.with(|cell| cell.borrow_mut().take()) {
+        action();
+    }
+}
+
+/// The guard type `write_atomic` accepts.
+type DestinationGuard<'a> = &'a mut dyn FnMut(Option<&mut File>) -> std::result::Result<(), String>;
+
+fn write_atomic(path: &Path, data: &[u8], mut guard: Option<DestinationGuard<'_>>) -> Result<()> {
     // The destination must name a file, but the staging name stays short
     // and independent of it: a 240-byte destination basename would push a
     // derived staging name past the 255-byte component limit.
@@ -197,6 +263,26 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {
     // crash-safety trade-off in the crate docs).
     if let Some(existing) = &existing {
         if existing.hard_links > 1 {
+            #[cfg(test)]
+            run_before_hard_link_check();
+            // The guard approves one inode; the in-place write must target
+            // that same inode, not whichever file the name points at later.
+            match check_destination(&final_path, &mut guard)? {
+                Approval::Unguarded => {}
+                Approval::Absent => {
+                    return Err(StorageError::UnsafePath(format!(
+                        "destination '{}' disappeared before the guarded in-place write",
+                        final_path.display()
+                    )));
+                }
+                Approval::Present(approved) if !approved_matches(existing, approved) => {
+                    return Err(StorageError::UnsafePath(format!(
+                        "destination '{}' changed identity between the check and the in-place write",
+                        final_path.display()
+                    )));
+                }
+                Approval::Present(_) => {}
+            }
             return in_place::write_in_place(&final_path, parent, data, existing);
         }
     }
@@ -245,6 +331,11 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {
                 final_path.display()
             )));
         }
+    }
+    // The guard sees the file that the rename is about to replace.
+    if let Err(error) = check_destination(&final_path, &mut guard) {
+        stage.discard();
+        return Err(error);
     }
 
     #[cfg(windows)]
@@ -299,6 +390,118 @@ const MAX_SYMLINK_HOPS: usize = 40;
 /// for the caller (and the OS) to handle. Symlinked *parent* components are
 /// not resolved — the OS collapses those identically for the staged sibling
 /// and the rename, which is all correctness here needs.
+/// Open the destination without waiting for a writer, check that the opened
+/// handle is a regular file, and give `guard` that same handle, so the file the
+/// guard parses is the file that was checked. A named pipe or device is refused
+/// here without blocking the caller.
+/// What a guard approved: nothing (no guard), an absent destination, or the
+/// inode behind the handle it was given.
+enum Approval {
+    Unguarded,
+    Absent,
+    Present(HandleId),
+}
+
+fn check_destination(
+    final_path: &Path,
+    guard: &mut Option<DestinationGuard<'_>>,
+) -> Result<Approval> {
+    let Some(guard) = guard.as_mut() else {
+        return Ok(Approval::Unguarded);
+    };
+    let mut current = match open_nonblocking(final_path) {
+        Ok(file) => {
+            if !file.metadata()?.is_file() {
+                return Err(StorageError::UnsafePath(format!(
+                    "destination '{}' is not a regular file",
+                    final_path.display()
+                )));
+            }
+            Some(file)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => {
+            return Err(StorageError::UnsafePath(format!(
+                "destination '{}' cannot be opened for reading, so it cannot be checked before replacement: {error}",
+                final_path.display()
+            )))
+        }
+    };
+    let approval = match current.as_ref() {
+        Some(file) => Approval::Present(handle_id(file)?),
+        None => Approval::Absent,
+    };
+    guard(current.as_mut()).map_err(StorageError::UnsafePath)?;
+    Ok(approval)
+}
+
+/// The identity of the inode a handle refers to.
+#[cfg(unix)]
+type HandleId = (u64, u64);
+#[cfg(windows)]
+type HandleId = (u32, u32, u32);
+#[cfg(not(any(unix, windows)))]
+type HandleId = ();
+
+#[cfg(unix)]
+fn handle_id(file: &File) -> std::io::Result<HandleId> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = file.metadata()?;
+    Ok((meta.dev(), meta.ino()))
+}
+
+#[cfg(windows)]
+fn handle_id(file: &File) -> std::io::Result<HandleId> {
+    let id = windows_replace::handle_identity(file)?;
+    Ok((id.volume_serial, id.file_index_high, id.file_index_low))
+}
+
+#[cfg(not(any(unix, windows)))]
+fn handle_id(_file: &File) -> std::io::Result<HandleId> {
+    Ok(())
+}
+
+/// Whether the inode the guard approved is the one recorded for the write.
+#[cfg(unix)]
+fn approved_matches(existing: &ExistingDest, approved: HandleId) -> bool {
+    (existing.dev, existing.ino) == approved
+}
+
+/// Compare the approved handle's volume and file id with the identity recorded
+/// before the guard. `open_pinned_destination` then checks the reopened file.
+#[cfg(windows)]
+fn approved_matches(existing: &ExistingDest, approved: HandleId) -> bool {
+    let id = existing.win_id;
+    (id.volume_serial, id.file_index_high, id.file_index_low) == approved
+}
+
+#[cfg(not(any(unix, windows)))]
+fn approved_matches(_existing: &ExistingDest, _approved: HandleId) -> bool {
+    true
+}
+
+#[cfg(target_os = "linux")]
+const O_NONBLOCK: i32 = 0o4000;
+#[cfg(all(unix, not(target_os = "linux")))]
+const O_NONBLOCK: i32 = 0x0004;
+
+/// Open for reading without waiting for a writer, so a named pipe at the
+/// destination cannot stall the caller.
+fn open_nonblocking(path: &Path) -> std::io::Result<File> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        OpenOptions::new()
+            .read(true)
+            .custom_flags(O_NONBLOCK)
+            .open(path)
+    }
+    #[cfg(not(unix))]
+    {
+        File::open(path)
+    }
+}
+
 fn resolve_final_path(path: &Path) -> Result<PathBuf> {
     let mut current = path.to_path_buf();
     let mut hops = 0_usize;

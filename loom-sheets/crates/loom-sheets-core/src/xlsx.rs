@@ -15,6 +15,7 @@ mod import_features;
 mod import_tests;
 mod number_formats;
 mod package_parts;
+mod protected;
 mod sheet_reader;
 mod style_import;
 mod styles;
@@ -25,6 +26,7 @@ mod xml;
 pub use export::{export_xlsx_sheets, export_xlsx_sheets_with_warnings};
 pub use export_warnings::XlsxExportWarning;
 pub use import::{extract_xlsx_sheets, import_xlsx_sheets, XlsxImport};
+pub use protected::{export_protected_xlsx, import_protected_xlsx, is_protected_xlsx};
 pub use warnings::{XlsxChartType, XlsxImportWarning};
 
 const MAIN_NS: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";

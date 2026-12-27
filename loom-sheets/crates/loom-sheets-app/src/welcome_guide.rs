@@ -133,9 +133,14 @@ fn load_practice_sheet(app: &SheetsApp, state: &GuiState, menu_service: &Arc<Nat
         app.invoke_focus_grid();
         return;
     }
+    if crate::password_prompt::protection_pending() {
+        app.set_status_left("Finish the password change first".into());
+        return;
+    }
     crate::object_actions::cancel_active_gesture(app, state);
     state.open_operations.borrow_mut().document_replaced();
     let sheet = crate::starter_workbook();
+    let protection_changed = crate::password_prompt::unprotect();
     state.install_workbook(vec![sheet], 0);
     *state.save_path.borrow_mut() = None;
     *state.import_stem.borrow_mut() = None;
@@ -144,6 +149,14 @@ fn load_practice_sheet(app: &SheetsApp, state: &GuiState, menu_service: &Arc<Nat
     state.mark_saved();
     sync_window_title(app, state);
     sync_menu_state(menu_service, app, state);
+    if protection_changed {
+        if let Err(error) = crate::record_workbook_snapshot(state) {
+            app.set_status_left(SharedString::from(format!(
+                "Workbook update unavailable: {error}"
+            )));
+            return;
+        }
+    }
     app.set_status_left(
         "Loaded practice sheet — try editing B2:B4 or inspecting formulas in B5:B6".into(),
     );

@@ -23,6 +23,7 @@ pub(crate) const SUPPORTED_COMMANDS: &[&str] = &[
     "file.save_as",
     "file.export_csv",
     "file.export_xlsx",
+    "file.set_password",
     "file.export_pdf",
     "file.print",
     "edit.undo",
@@ -158,6 +159,7 @@ pub(crate) fn sheets_menu_bar() -> loom_desktop::MenuBar {
                 "Export to Excel (.xlsx)...",
                 MenuShortcut::primary_shift("E"),
             ),
+            MenuItem::action("file.set_password", "Set Password..."),
             MenuItem::action_with_shortcut(
                 "file.export_pdf",
                 "Export to PDF...",

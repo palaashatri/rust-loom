@@ -77,6 +77,7 @@ fn export_operation(
         format,
         path,
         source_name: "Test workbook".into(),
+        require_encryption: false,
     }
 }
 
@@ -348,7 +349,7 @@ fn export_completions_keep_fifo_order_across_success_and_atomic_write_failure() 
         .result
         .as_ref()
         .expect_err("regular-file parent must fail")
-        .contains("CSV write failed"));
+        .contains("could not be inspected before a plain export"));
     assert!(completions[2].result.is_ok());
     assert!(first.exists());
     assert!(!failed.exists());

@@ -114,6 +114,12 @@ pub(super) fn open_pinned_regular_file(
     Ok(file)
 }
 
+/// The identity of the file a handle refers to, for checking that a handle the
+/// guard approved is the file recorded before the guard ran.
+pub(super) fn handle_identity(file: &File) -> io::Result<WindowsFileIdentity> {
+    file_identity(file)
+}
+
 fn file_identity(file: &File) -> io::Result<WindowsFileIdentity> {
     let mut information = ByHandleFileInformation::default();
     // SAFETY: `file` is alive for the call and its raw handle is a valid file

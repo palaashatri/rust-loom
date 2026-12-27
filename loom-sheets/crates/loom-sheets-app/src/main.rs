@@ -50,6 +50,7 @@ mod grid_pointer;
 mod ink_actions;
 mod inspector_search;
 mod parity_actions;
+mod password_prompt;
 mod pivot_builder;
 mod rich_format_actions;
 mod sheet_tables;
@@ -425,6 +426,11 @@ pub(crate) fn record_workbook_snapshot(state: &GuiState) -> Result<(), String> {
     if close_operations::blocks_admission(state) {
         return Err("workbook edits are paused while the window is closing".into());
     }
+    // A snapshot queued behind a Set Password would carry the protection in
+    // force before it, and the worker would then apply the Set.
+    if password_prompt::protection_pending() {
+        return Err("the password change is still being applied".into());
+    }
     let worker = state.workbook_worker.borrow();
     let Some(worker) = worker.as_ref() else {
         return Ok(());
@@ -435,7 +441,10 @@ pub(crate) fn record_workbook_snapshot(state: &GuiState) -> Result<(), String> {
     // The store records the file the workbook saves to, so a restart can return
     // an unsaved draft to it.
     let source = state.save_path.borrow().clone();
-    if let Err(error) = worker.submit_replacement(revision, active, sheets, source) {
+    let password = password_prompt::current_password();
+    if let Err(error) =
+        worker.submit_replacement_protected(revision, active, sheets, source, password)
+    {
         state.mark_worker_submission_failure(revision, error.clone());
         return Err(error);
     }
@@ -1087,6 +1096,9 @@ pub(crate) struct GuiState {
     pub(crate) applied_worker_result_revision: Cell<u64>,
     pub(crate) close_state: Cell<close_operations::CloseState>,
     pub(crate) deferred_close_recovery_error: RefCell<Option<(u64, String)>>,
+    /// The revision whose lossy encrypted export the user saw warnings for. A
+    /// second Save of that same revision is the explicit choice to close.
+    pub(crate) lossy_export_acknowledged: Cell<Option<u64>>,
     pub(crate) worker_saved_baseline_generation: Cell<Option<u64>>,
     pub(crate) worker_saved_baseline_revision: Cell<Option<u64>>,
     pub(crate) pending_cell_commit: Cell<Option<(u64, CellRef)>>,
@@ -1149,6 +1161,7 @@ impl GuiState {
             applied_worker_result_revision: Cell::new(0),
             close_state: Cell::new(close_operations::CloseState::Idle),
             deferred_close_recovery_error: RefCell::new(None),
+            lossy_export_acknowledged: Cell::new(None),
             worker_saved_baseline_generation: Cell::new(None),
             worker_saved_baseline_revision: Cell::new(None),
             pending_cell_commit: Cell::new(None),
@@ -1991,6 +2004,7 @@ fn run_gui_with_dialogs(args: &Args, dialogs: Rc<dyn FileDialogService>) -> Resu
     }
     close_operations::wire_save_changes_callbacks(&app, &state, &menu_service);
     wire_export_callbacks(&app, &state);
+    password_prompt::wire(&app, &state);
     close_operations::wire_window_close_handler(&app, &state);
     register_history_actions(&app, &state, &menu_service);
     {

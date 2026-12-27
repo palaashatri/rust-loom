@@ -833,3 +833,166 @@ fn new_target_keeps_the_umask_default_mode() {
     assert_eq!(fs::metadata(&target).unwrap().mode() & 0o7777, expected);
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn guarded_write_refuses_the_file_it_is_about_to_replace_and_leaves_it_alone() {
+    let dir = temp_dir("guarded-refuse");
+    let p = dir.join("book.xlsx");
+    fs::write(&p, b"sealed-by-someone-else").unwrap();
+
+    let mut seen = Vec::new();
+    let result = atomic_write_guarded(&p, b"plain", |current| {
+        seen.push(current.map(<[u8]>::to_vec));
+        Err("destination is protected".to_string())
+    });
+    assert!(result.is_err(), "a refusing guard must stop the write");
+    assert_eq!(
+        seen,
+        vec![Some(b"sealed-by-someone-else".to_vec())],
+        "the guard sees the bytes of the file being replaced"
+    );
+    assert_eq!(read_file(&p).unwrap(), b"sealed-by-someone-else");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn guarded_write_sees_no_destination_for_a_new_file() {
+    let dir = temp_dir("guarded-new");
+    let p = dir.join("new.csv");
+    let mut seen = Vec::new();
+    atomic_write_guarded(&p, b"a,b", |current| {
+        seen.push(current.is_none());
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(seen, vec![true]);
+    assert_eq!(read_file(&p).unwrap(), b"a,b");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn guarded_write_does_not_block_on_a_named_pipe_at_the_destination() {
+    let dir = temp_dir("guarded-fifo");
+    let p = dir.join("pipe.xlsx");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&p)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let result = atomic_write_guarded(&p, b"data", |_| Ok(()));
+    assert!(
+        result.is_err(),
+        "a named pipe is not replaced by a workbook"
+    );
+    let _ = fs::remove_file(&p);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn hardlinked_write_is_refused_when_the_approved_file_is_not_the_written_one() {
+    let dir = temp_dir("hardlink-approved-identity");
+    let dest = dir.join("dest.txt");
+    let alias = dir.join("alias.txt");
+    let other = dir.join("other.txt");
+    fs::write(&dest, b"original").unwrap();
+    fs::hard_link(&dest, &alias).unwrap();
+    fs::write(&other, b"approved").unwrap();
+
+    // Before the check the name points at another inode whose bytes the guard
+    // approves; inside the guard the original inode is put back under the name.
+    let (swap_in, dest_for_hook) = (other.clone(), dest.clone());
+    set_before_hard_link_check(Box::new(move || {
+        fs::rename(&swap_in, &dest_for_hook).unwrap();
+    }));
+    let mut approved = false;
+    let (alias_for_guard, dest_for_guard) = (alias.clone(), dest.clone());
+    let result = atomic_write_guarded_file(&dest, b"new-content", |file| {
+        assert!(file.is_some(), "the guard receives the approved handle");
+        approved = true;
+        fs::rename(&alias_for_guard, &dest_for_guard).unwrap();
+        Ok(())
+    });
+
+    assert!(approved, "the guard must have run");
+    assert!(
+        result.is_err(),
+        "the write must not land in the original inode the guard never approved"
+    );
+    assert_eq!(
+        read_file(&dest).unwrap(),
+        b"original",
+        "the original bytes must survive a refused write"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn guarded_in_place_write_refuses_an_absence_the_guard_approved() {
+    let dir = temp_dir("hardlink-absent-approval");
+    let dest = dir.join("dest.txt");
+    let alias = dir.join("alias.txt");
+    fs::write(&dest, b"original").unwrap();
+    fs::hard_link(&dest, &alias).unwrap();
+
+    // The name is gone when the guard looks. The guard approves that absence
+    // and puts the original inode back under the name before the write.
+    let dest_for_hook = dest.clone();
+    set_before_hard_link_check(Box::new(move || {
+        fs::remove_file(&dest_for_hook).unwrap();
+    }));
+    let (alias_for_guard, dest_for_guard) = (alias.clone(), dest.clone());
+    let mut saw_absence = false;
+    let result = atomic_write_guarded_file(&dest, b"new-content", |file| {
+        if file.is_none() {
+            saw_absence = true;
+            fs::rename(&alias_for_guard, &dest_for_guard).unwrap();
+        }
+        Ok(())
+    });
+
+    assert!(saw_absence, "the guard must have seen the absence");
+    assert!(
+        result.is_err(),
+        "an in-place write must not follow a guard that approved an absent destination"
+    );
+    assert_eq!(read_file(&dest).unwrap(), b"original");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn guarded_write_refuses_a_fifo_swapped_in_before_the_guard_opens() {
+    let dir = temp_dir("guarded-fifo-swap");
+    let dest = dir.join("dest.xlsx");
+    let alias = dir.join("alias.xlsx");
+    let fifo = dir.join("pipe.xlsx");
+    fs::write(&dest, b"original").unwrap();
+    fs::hard_link(&dest, &alias).unwrap();
+    assert!(std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .unwrap()
+        .success());
+
+    // The FIFO appears after the hard-link inspection, so the guard's open
+    // reaches it. The open must not block, and the write must be refused.
+    let (swap_in, dest_for_hook) = (fifo.clone(), dest.clone());
+    set_before_hard_link_check(Box::new(move || {
+        fs::rename(&swap_in, &dest_for_hook).unwrap();
+    }));
+    let result = atomic_write_guarded_file(&dest, b"new-content", |_| Ok(()));
+
+    assert!(
+        result.is_err(),
+        "a FIFO swapped in before the guard must be refused"
+    );
+    assert_eq!(
+        fs::symlink_metadata(&alias).unwrap().len(),
+        8,
+        "the original inode must keep its bytes"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}

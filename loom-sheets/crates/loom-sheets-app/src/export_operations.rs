@@ -16,7 +16,7 @@ pub(crate) enum ExportFormat {
 }
 
 impl ExportFormat {
-    fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Csv => "CSV",
             Self::Xlsx => "Excel",
@@ -33,6 +33,9 @@ pub(crate) struct ExportOperation {
     pub(crate) format: ExportFormat,
     pub(crate) path: PathBuf,
     pub(crate) source_name: String,
+    /// The export must be sealed with the workbook's password. The worker
+    /// rejects it rather than write the contents unencrypted.
+    pub(crate) require_encryption: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -113,6 +116,7 @@ impl ExportOperations {
             format,
             path,
             source_name,
+            require_encryption: false,
         }
     }
 
@@ -174,7 +178,28 @@ pub(crate) fn export_with_picker(app: &SheetsApp, state: &GuiState, format: Expo
 }
 
 pub(crate) fn queue_export(app: &SheetsApp, state: &GuiState, format: ExportFormat, path: PathBuf) {
-    if crate::close_operations::reject_admission(app, state)
+    queue_export_checked(app, state, format, path, false);
+}
+
+/// Queue the encrypted export that Save for a close waits on. The close state
+/// is `ExportingForClose`, which refuses ordinary admission.
+pub(crate) fn queue_export_for_close(
+    app: &SheetsApp,
+    state: &GuiState,
+    format: ExportFormat,
+    path: PathBuf,
+) {
+    queue_export_checked(app, state, format, path, true);
+}
+
+fn queue_export_checked(
+    app: &SheetsApp,
+    state: &GuiState,
+    format: ExportFormat,
+    path: PathBuf,
+    for_close: bool,
+) {
+    if (!for_close && crate::close_operations::reject_admission(app, state))
         || reject_unaccepted_worker_revision(app, state)
     {
         return;
@@ -189,13 +214,14 @@ pub(crate) fn queue_export(app: &SheetsApp, state: &GuiState, format: ExportForm
     let document_generation = state.open_operations.borrow().document_generation();
     let target_revision = state.last_queued_worker_revision.get();
     let source_name = super::workbook_display_name(state);
-    let operation = state.export_operations.borrow_mut().begin(
+    let mut operation = state.export_operations.borrow_mut().begin(
         document_generation,
         target_revision,
         format,
         path,
         source_name,
     );
+    operation.require_encryption = for_close;
     let result = state
         .workbook_worker
         .borrow()

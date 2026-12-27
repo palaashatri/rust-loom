@@ -39,6 +39,32 @@ pub fn is_encrypted(bytes: &[u8]) -> bool {
             .is_ok_and(|file| file.exists("/EncryptionInfo"))
 }
 
+/// Whether the container read from `reader` is an encrypted OOXML container.
+/// The container is parsed through the reader, so the whole file is never
+/// loaded. A file without the compound-file signature is plain (`Ok(false)`);
+/// a file with that signature that cannot be parsed, or an I/O error while
+/// parsing it, is an error, never a plain classification, because the caller
+/// may replace the file only when it knows the file is not sealed.
+pub fn is_encrypted_reader<R: std::io::Read + std::io::Seek>(
+    mut reader: R,
+) -> std::io::Result<bool> {
+    use std::io::{ErrorKind, SeekFrom};
+    let mut magic = [0_u8; 4];
+    if let Err(error) = reader.read_exact(&mut magic) {
+        return if error.kind() == ErrorKind::UnexpectedEof {
+            Ok(false)
+        } else {
+            Err(error)
+        };
+    }
+    if magic != [0xD0, 0xCF, 0x11, 0xE0] {
+        return Ok(false);
+    }
+    reader.seek(SeekFrom::Start(0))?;
+    let container = cfb::CompoundFile::open(reader)?;
+    Ok(container.exists("/EncryptionInfo"))
+}
+
 /// Real `EncryptionInfo` streams are a few kilobytes; the XML inside is parsed
 /// by `office-crypto`, whose XML dependency is not patched to a fixed release.
 const MAX_ENCRYPTION_INFO_BYTES: u64 = 64 * 1024;
@@ -101,6 +127,38 @@ pub fn encrypt(package: &[u8], password: &str) -> std::io::Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_container_is_classified_from_a_reader_and_a_damaged_one_is_an_error() {
+        let dir = std::env::temp_dir().join(format!(
+            "loom-package-encrypted-reader-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("scratch directory");
+        let mut archive = crate::PackageArchive::new();
+        archive.add("a.txt", b"plain text".to_vec()).expect("add");
+        let package = archive.to_bytes().expect("zip");
+        let sealed = encrypt(&package, "pässword").expect("encrypt");
+        let open = |name: &str| std::fs::File::open(dir.join(name)).expect("open fixture");
+        std::fs::write(dir.join("sealed.xlsx"), &sealed).expect("write sealed");
+        std::fs::write(dir.join("plain.xlsx"), &package).expect("write plain");
+        std::fs::write(dir.join("short.xlsx"), b"abc").expect("write short");
+        // The compound-file signature followed by garbage: the container cannot
+        // be parsed, so the file must not be classified as plain.
+        let mut damaged = vec![0xD0, 0xCF, 0x11, 0xE0];
+        damaged.extend(std::iter::repeat_n(0x5A, 4096));
+        std::fs::write(dir.join("damaged.xlsx"), &damaged).expect("write damaged");
+
+        assert!(is_encrypted_reader(open("sealed.xlsx")).expect("sealed readable"));
+        assert!(!is_encrypted_reader(open("plain.xlsx")).expect("plain readable"));
+        assert!(!is_encrypted_reader(open("short.xlsx")).expect("short readable"));
+        assert!(
+            is_encrypted_reader(open("damaged.xlsx")).is_err(),
+            "a damaged container must be an error, not a plain file"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn round_trip_and_refusal_of_wrong_password_and_damage() {
