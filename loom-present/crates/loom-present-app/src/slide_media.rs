@@ -432,11 +432,6 @@ fn decoders_stopping_at_limit() -> bool {
 /// Decodes on its own thread, so a slow source never stalls the show. The
 /// thread ends when the receiver is dropped or the decoder is stopped. Fails when
 /// the decoder cannot be started, so the caller can report it.
-fn decode(element: usize, source: PathBuf, size: (u32, u32)) -> Result<Video, String> {
-    decode_with(ffmpeg_path(), element, source, size)
-}
-
-/// `decode`, with the FFmpeg program given.
 fn decode_with(
     ffmpeg: PathBuf,
     element: usize,
@@ -545,6 +540,8 @@ struct Show {
     /// The first thing that went wrong, reported when the show ends.
     failure: Option<String>,
     player: PathBuf,
+    /// The FFmpeg program that decodes the videos of this show.
+    decoder: PathBuf,
 }
 
 thread_local! {
@@ -653,7 +650,12 @@ fn start_held(show: &mut Show) -> Result<(), String> {
         });
     } else {
         for video in held.videos {
-            match decode(video.element, video.file.clone(), video.size) {
+            match decode_with(
+                show.decoder.clone(),
+                video.element,
+                video.file.clone(),
+                video.size,
+            ) {
                 Ok(decoded) => {
                     show.playing.videos.push(decoded);
                     play_sound(show, &video.file, &mut first_error);
@@ -944,6 +946,7 @@ pub(crate) fn start(app: &PresentApp, state: &std::rc::Rc<GuiState>) {
             saved: 0,
             failure,
             player,
+            decoder: ffmpeg_path(),
         })
     });
     let weak = slint::ComponentHandle::as_weak(app);
@@ -1058,6 +1061,7 @@ mod tests {
             saved: 0,
             failure: None,
             player: PathBuf::new(),
+            decoder: PathBuf::new(),
         };
         SHOW.with(|cell| *cell.borrow_mut() = Some(show));
         std::thread::sleep(Duration::from_millis(50));
@@ -1129,6 +1133,7 @@ mod tests {
             saved: 0,
             failure: None,
             player: PathBuf::new(),
+            decoder: fake.clone(),
         };
 
         // The sound of the next clip may fail here (no player is installed in the
@@ -1230,6 +1235,7 @@ mod tests {
             saved: 0,
             failure: None,
             player: PathBuf::new(),
+            decoder: PathBuf::new(),
         };
         SHOW.with(|cell| *cell.borrow_mut() = Some(show));
         stop();
@@ -1268,6 +1274,7 @@ mod tests {
         let clip = MediaAsset::from_bytes("refused.mp4", vec![9; 16]).unwrap();
         let poster = ImageAsset::from_bytes("refused.png", png).unwrap();
         session.insert_media(clip, poster).unwrap();
+        let decoder = fake_decoder(&show_dir);
         let mut show = Show {
             dir: show_dir,
             playing: Playing::default(),
@@ -1278,6 +1285,7 @@ mod tests {
             saved: 0,
             failure: None,
             player: PathBuf::new(),
+            decoder,
         };
 
         start_slide(&mut show, &session.document)
@@ -1339,6 +1347,16 @@ mod tests {
         });
     }
 
+    /// A stand-in FFmpeg that ends at once, so the tests do not need FFmpeg installed.
+    #[cfg(unix)]
+    fn fake_decoder(dir: &TempDir) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let fake = dir.0.join("fake-ffmpeg");
+        std::fs::write(&fake, "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        fake
+    }
+
     #[cfg(unix)]
     /// A show whose slide has one video, played with `player`.
     fn show_with_video(
@@ -1354,8 +1372,10 @@ mod tests {
         let clip = MediaAsset::from_bytes(name, vec![9; 16]).unwrap();
         let poster = ImageAsset::from_bytes("poster.png", png).unwrap();
         session.insert_media(clip, poster).unwrap();
+        let dir = TempDir::new("held-video").unwrap();
+        let decoder = fake_decoder(&dir);
         let show = Show {
-            dir: TempDir::new("held-video").unwrap(),
+            dir,
             playing: Playing::default(),
             soundtrack: None,
             microphone: None,
@@ -1364,6 +1384,7 @@ mod tests {
             saved: 0,
             failure: None,
             player,
+            decoder,
         };
         (show, session)
     }
@@ -1463,7 +1484,7 @@ mod tests {
         assert!(media.is_video());
         assert_eq!((poster.width, poster.height), (64, 48));
         assert!(load(&file, false).is_err(), "a video is not an audio file");
-        let video = decode(0, file, (32, 24)).unwrap();
+        let video = decode_with(ffmpeg_path(), 0, file, (32, 24)).unwrap();
         let frame = video
             .frames
             .as_ref()
@@ -1538,6 +1559,7 @@ mod tests {
             saved: 0,
             failure: None,
             player: PathBuf::from("no-such-ffplay"),
+            decoder: PathBuf::new(),
         };
         let error = start_slide(&mut show, &session.document).unwrap_err();
         assert!(error.contains("ffplay"), "{error}");
