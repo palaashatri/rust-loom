@@ -26,6 +26,63 @@ pub(crate) fn get_recovery_notice() -> Option<String> {
     RECOVERY_NOTICE.with(|cell| cell.borrow().clone())
 }
 
+/// The notice for a startup that could not start crash recovery.
+pub(crate) const RECOVERY_UNAVAILABLE: &str =
+    "Recovery unavailable. Save regularly; crash recovery may be out of date.";
+
+/// The projected status without the recovery-unavailable notice that leads it, or
+/// `None` when the notice is not there. Other notices and the counts are kept.
+pub(crate) fn without_recovery_unavailable(projected: &str) -> Option<String> {
+    projected
+        .strip_prefix(&format!("{RECOVERY_UNAVAILABLE} · "))
+        .map(str::to_string)
+}
+
+/// A recovery write that succeeds has resumed recovery, so the unavailable notice no
+/// longer holds and is dropped. Other notices, such as a restored draft, are kept.
+/// Returns whether the notice was dropped.
+pub(crate) fn clear_recovery_unavailable() -> bool {
+    RECOVERY_NOTICE.with(|cell| {
+        let mut notice = cell.borrow_mut();
+        if notice.as_deref() == Some(RECOVERY_UNAVAILABLE) {
+            *notice = None;
+            true
+        } else {
+            false
+        }
+    })
+}
+
+#[cfg(test)]
+mod recovery_notice_tests {
+    use super::*;
+
+    #[test]
+    fn a_successful_recovery_write_clears_only_the_unavailable_notice() {
+        set_recovery_notice(Some(RECOVERY_UNAVAILABLE.to_string()));
+        assert!(clear_recovery_unavailable());
+        assert_eq!(get_recovery_notice(), None);
+
+        set_recovery_notice(Some("Restored your unsaved draft.".to_string()));
+        assert!(!clear_recovery_unavailable());
+        assert_eq!(
+            get_recovery_notice().as_deref(),
+            Some("Restored your unsaved draft.")
+        );
+        set_recovery_notice(None);
+    }
+
+    #[test]
+    fn the_unavailable_notice_is_removed_from_the_projected_status() {
+        let projected = format!("{RECOVERY_UNAVAILABLE} · 3 words · 15 chars");
+        assert_eq!(
+            without_recovery_unavailable(&projected).as_deref(),
+            Some("3 words · 15 chars")
+        );
+        assert_eq!(without_recovery_unavailable("3 words · 15 chars"), None);
+    }
+}
+
 /// The left status text: the document's counts, with paragraphs named as
 /// writers name them (the model's block is an implementation term). Text that
 /// has words also says how long it takes to read, so the estimate stays on

@@ -254,6 +254,19 @@ fn docx_footnote_import_rejects_duplicate_definitions_and_oversized_bodies() {
         .unwrap_err()
         .contains("footnote ID 51 is duplicated"));
 
+    // A separator may not reuse the ID of a normal note, in either order.
+    let note_then_separator = rewrite_part(&exported, "word/footnotes.xml", |xml| {
+        xml.replacen(
+            "</w:footnotes>",
+            "<w:footnote w:id=\"52\"><w:p><w:r><w:t>normal</w:t></w:r></w:p></w:footnote>\
+             <w:footnote w:type=\"separator\" w:id=\"52\"><w:p><w:r><w:separator/></w:r></w:p></w:footnote></w:footnotes>",
+            1,
+        )
+    });
+    assert!(import_docx(&note_then_separator)
+        .unwrap_err()
+        .contains("footnote ID 52 is duplicated"));
+
     let oversized_body = "x".repeat(crate::footnotes::MAX_FOOTNOTE_BODY_BYTES + 1);
     let oversized = rewrite_part(&exported, "word/footnotes.xml", |_| {
         format!(

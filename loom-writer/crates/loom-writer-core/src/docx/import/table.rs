@@ -14,9 +14,29 @@ fn matching_close(xml: &str, start: usize, name: &str) -> Option<usize> {
     let close = format!("</{name}>");
     let mut depth = 0usize;
     let mut cursor = start;
+    // The next opening and closing tags at or after the cursor. Each is searched
+    // for again only once the cursor has passed it, so a run of self-closing
+    // elements does not rescan the same distant closing tag every time.
+    let mut next_open: Option<Option<usize>> = None;
+    let mut next_close: Option<usize> = None;
     loop {
-        let open_at = find_tag_start(&xml[cursor..], name).map(|at| cursor + at);
-        let close_at = xml[cursor..].find(&close).map(|at| cursor + at)?;
+        let open_at = match next_open {
+            Some(Some(open)) if open >= cursor => Some(open),
+            Some(None) => None,
+            _ => {
+                let found = find_tag_start(&xml[cursor..], name).map(|at| cursor + at);
+                next_open = Some(found);
+                found
+            }
+        };
+        let close_at = match next_close {
+            Some(close) if close >= cursor => close,
+            _ => {
+                let close = xml[cursor..].find(&close).map(|at| cursor + at)?;
+                next_close = Some(close);
+                close
+            }
+        };
         match open_at {
             Some(open) if open < close_at => {
                 let end = open + xml[open..].find('>')?;
@@ -122,6 +142,7 @@ pub(super) fn parse_table(
                         paragraph_formats: &mut paragraph_formats,
                         comment_anchors: &mut paragraph_comments,
                         hyperlinks: &mut paragraph_hyperlinks,
+                        extract_objects: false,
                     },
                 )? {
                     if !paragraph_comments.is_empty() {

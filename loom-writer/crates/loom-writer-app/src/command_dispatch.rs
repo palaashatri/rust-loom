@@ -9,8 +9,8 @@ use slint::ComponentHandle;
 
 use crate::{
     appearance, formatting_actions, list_level_actions, local_menu, picture_actions,
-    toolbar_commands, view_state, window_chrome, FindBar, PrintPreviewState, WordCountState,
-    WriterApp, WriterFootnoteState, WriterHeaderFooterState, WriterReviewState,
+    toolbar_commands, view_state, window_chrome, FindBar, PasswordState, PrintPreviewState,
+    WordCountState, WriterApp, WriterFootnoteState, WriterHeaderFooterState, WriterReviewState,
 };
 
 pub(crate) const PRIMARY_MOD: &str = if cfg!(target_os = "macos") {
@@ -160,7 +160,13 @@ pub(crate) fn dispatch_command(app: &WriterApp, id: &str) -> bool {
         "file.open" | "writer.open" => app.invoke_open_doc(),
         "file.save" | "writer.save" => app.invoke_save_doc(),
         "file.save_as" | "writer.save-as" => app.invoke_save_as_doc(),
-        "file.password" => crate::protection::open_settings(app),
+        // A pending password prompt owns the dialog; the settings view must not
+        // replace it while the encrypted file still waits for its password.
+        "file.password" => {
+            if !app.global::<PasswordState>().get_open() {
+                crate::protection::open_settings(app);
+            }
+        }
         "file.print_preview" => app.global::<PrintPreviewState>().invoke_open_preview(),
         "file.export_pdf" | "writer.export-pdf" => app.invoke_export_pdf(),
         "file.export_docx" | "writer.export-docx" => app.invoke_export_docx(),

@@ -220,7 +220,17 @@ pub fn inspect_docx_unsupported(docx_bytes: &[u8]) -> Result<Vec<String>, String
         }
     }
 
-    inspect_warnings::degradation_warnings(&archive, document.as_ref(), &mut warnings);
+    // When the section cannot be read the importer imports no header or footer
+    // text either, so there is no part whose deletions could be lost.
+    let header_footer_parts = document_xml
+        .and_then(|xml| header_footer::resolved_part_paths(xml, &archive).ok())
+        .unwrap_or_default();
+    inspect_warnings::degradation_warnings(
+        &archive,
+        document.as_ref(),
+        &header_footer_parts,
+        &mut warnings,
+    );
 
     Ok(warnings)
 }
@@ -425,6 +435,7 @@ fn parse_document_body_and_references(
                         paragraph_formats: &mut local_paragraph_formats,
                         comment_anchors: &mut comment_anchors,
                         hyperlinks: &mut local_hyperlinks,
+                        extract_objects: true,
                     },
                 )? {
                     if let Some(block) = block_opt {
@@ -529,7 +540,7 @@ fn parse_document_body_and_references(
                                 body_xml,
                                 p_abs,
                                 next_id,
-                                None,
+                                archive,
                                 &hyperlink_rels,
                                 root_tag,
                                 ParagraphOutput {
@@ -538,6 +549,7 @@ fn parse_document_body_and_references(
                                     paragraph_formats: &mut Vec::new(),
                                     comment_anchors: &mut Vec::new(),
                                     hyperlinks: &mut text_hyperlinks,
+                                    extract_objects: false,
                                 },
                             )?
                             .and_then(|(block, _)| block)
@@ -1223,6 +1235,10 @@ struct ParagraphOutput<'a> {
     paragraph_formats: &'a mut Vec<LocalParagraphFormatChange>,
     comment_anchors: &'a mut Vec<super::comments_import::CommentAnchor>,
     hyperlinks: &'a mut Vec<crate::hyperlinks::HyperlinkSpan>,
+    /// Whether a paragraph holding a picture or chart becomes that object.
+    /// The text pass over an object paragraph turns this off, and keeps the
+    /// archive so numbering still resolves.
+    extract_objects: bool,
 }
 
 /// Parses a single `<w:p>...</w:p>` block.
@@ -1241,6 +1257,7 @@ fn parse_paragraph(
         paragraph_formats,
         comment_anchors,
         hyperlinks,
+        extract_objects,
     } = output;
     let Some(tag_open_end) = namespace::scan_tag_end(xml, start) else {
         return Ok(None);
@@ -1274,7 +1291,7 @@ fn parse_paragraph(
     let local_comment_anchors = super::comments_import::paragraph_anchors(p_xml, root_tag, id)?;
 
     // A picture: `<a:blip r:embed>` in a drawing, bytes from the package.
-    if let Some(archive) = archive {
+    if let Some(archive) = archive.filter(|_| extract_objects) {
         if let Some(mut block) = parse_picture(p_xml, id, archive) {
             block.style = paragraph_style.clone();
             if !local_comment_anchors.is_empty() {
@@ -1291,7 +1308,7 @@ fn parse_paragraph(
     }
 
     // Check for DrawingML chart in <w:drawing>
-    if let Some(archive) = archive {
+    if let Some(archive) = archive.filter(|_| extract_objects) {
         if let Some(drawing_pos) = p_xml.find("<w:drawing") {
             let drawing_xml = &p_xml[drawing_pos..];
             if drawing_xml.contains("<c:chart") {

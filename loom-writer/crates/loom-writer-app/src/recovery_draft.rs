@@ -7,6 +7,7 @@
 
 use loom_production::snapshot::SnapshotRecovery;
 use loom_writer_core::WriterDocument;
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -163,6 +164,10 @@ mod m3_persistence_tests;
 #[path = "recovery_docx_tests.rs"]
 mod recovery_docx_tests;
 
+#[cfg(test)]
+#[path = "recovery_retirement_tests.rs"]
+mod recovery_retirement_tests;
+
 /// The payload one kept entry holds, if it holds one.
 pub(crate) fn read_kept(entry: &Path) -> Result<Option<Vec<u8>>, String> {
     let mut store = SnapshotRecovery::open_at(entry).map_err(|error| error.to_string())?;
@@ -183,6 +188,360 @@ pub(crate) fn keep(root: &Path, payload: &[u8]) -> Result<(), String> {
     store
         .checkpoint(PACKAGE_SCHEMA, payload.to_vec())
         .map_err(|error| error.to_string())
+}
+
+/// Entries of the kept root, newest first. A missing root holds none. Any other
+/// failure to list it, or to inspect an entry, is an error: a caller must never
+/// mistake an unreadable quarantine for an empty one.
+pub(crate) fn try_kept_entries(root: &Path) -> Result<Vec<PathBuf>, String> {
+    let listing = match std::fs::read_dir(root) {
+        Ok(listing) => listing,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => {
+            return Err(format!(
+                "could not list kept drafts in {}: {error}",
+                root.display()
+            ))
+        }
+    };
+    let mut entries = Vec::new();
+    for entry in listing {
+        let path = entry
+            .map_err(|error| format!("could not list kept drafts in {}: {error}", root.display()))?
+            .path();
+        let metadata = std::fs::metadata(&path)
+            .map_err(|error| format!("could not inspect {}: {error}", path.display()))?;
+        if metadata.is_dir() {
+            entries.push(path);
+        }
+    }
+    entries.sort_by(|left, right| right.file_name().cmp(&left.file_name()));
+    Ok(entries)
+}
+
+/// The lock file that serializes retirements, and the startup sweep, between Writer
+/// processes that share a quarantine. It sits beside the quarantine, as the
+/// retiring directory does.
+fn retirement_lock_path(root: &Path) -> PathBuf {
+    let name = root.file_name().map_or_else(
+        || "quarantine".into(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    root.with_file_name(format!("{name}-retirement.lock"))
+}
+
+/// Exclusive, cross-process ownership of the kept drafts of one quarantine. It is
+/// held from the moment a retirement sets drafts aside until it commits or is
+/// abandoned, and by the startup sweep while it returns interrupted entries. The
+/// lock is released when the value is dropped, including when a process exits.
+pub(crate) struct RetirementLock {
+    /// Keeps the file open, and so the lock, for the value's lifetime.
+    _file: File,
+}
+
+/// Waits for the retirement lock of `root`, then holds it.
+pub(crate) fn lock_retirements(root: &Path) -> Result<RetirementLock, String> {
+    lock_retirements_within(root, RETIREMENT_LOCK_WAIT)
+}
+
+/// The refusal for a retirement lock held by another window past the wait.
+pub(crate) fn retirement_busy_message(path: &Path) -> String {
+    format!(
+        "{RETIREMENT_BUSY}; try again in a moment ({})",
+        path.display()
+    )
+}
+
+/// Whether a startup or write error was the transient busy refusal above.
+/// Whether `error` is the busy refusal itself. The message is produced at the start of
+/// the text, so a path or other error that merely contains the sentence is not busy.
+pub(crate) fn is_retirement_busy(error: &str) -> bool {
+    error.starts_with(RETIREMENT_BUSY)
+}
+
+const RETIREMENT_BUSY: &str =
+    "another Writer window is changing protection or recovery for these drafts";
+
+/// How long a retirement waits for another process's lock before it is refused.
+const RETIREMENT_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Holds the retirement lock of `root`, waiting at most `wait` for another process.
+pub(crate) fn lock_retirements_within(
+    root: &Path,
+    wait: std::time::Duration,
+) -> Result<RetirementLock, String> {
+    let path = retirement_lock_path(root);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("create {}: {error}", parent.display()))?;
+    }
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(&path)
+        .map_err(|error| format!("could not open {}: {error}", path.display()))?;
+    let deadline = std::time::Instant::now() + wait;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(RetirementLock { _file: file }),
+            Err(std::fs::TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            Err(std::fs::TryLockError::WouldBlock) => return Err(retirement_busy_message(&path)),
+            Err(std::fs::TryLockError::Error(error)) => {
+                return Err(format!("could not lock {}: {error}", path.display()))
+            }
+        }
+    }
+}
+
+/// The directory that retirements move kept drafts into while a protection change
+/// is decided. A sibling of the quarantine, so nothing in it is offered on launch.
+/// The folder a retirement's set-aside entries are renamed into at its commit point.
+fn committed_root(root: &Path) -> PathBuf {
+    let name = root.file_name().map_or_else(
+        || "quarantine".into(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    root.with_file_name(format!("{name}-retired"))
+}
+
+fn aside_root(root: &Path) -> PathBuf {
+    let name = root.file_name().map_or_else(
+        || "quarantine".into(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    root.with_file_name(format!("{name}-retiring"))
+}
+
+/// Kept drafts moved out of the quarantine by rename while a protection change is
+/// decided. `commit` makes the change final with one rename; `restore` returns the
+/// entries to the quarantine under their own names. Nothing is deleted before the
+/// commit point, so a failure or a crash in between loses nothing.
+pub(crate) struct SetAside {
+    root: PathBuf,
+    aside: PathBuf,
+    /// Names of the kept entries now in `aside`.
+    moved: Vec<String>,
+    /// A copy of the open document, kept so a refused change still has its
+    /// newest state in the quarantine. It is discarded last.
+    backup: Option<String>,
+}
+
+impl SetAside {
+    /// Nothing set aside yet, for a document that has no source file to match.
+    pub(crate) fn new(root: &Path) -> Self {
+        Self {
+            root: root.to_path_buf(),
+            aside: aside_root(root),
+            moved: Vec::new(),
+            backup: None,
+        }
+    }
+
+    /// Store `payload` beside the set-aside drafts as a backup of the open document.
+    pub(crate) fn add_backup(&mut self, payload: &[u8]) -> Result<(), String> {
+        std::fs::create_dir_all(&self.aside)
+            .map_err(|error| format!("create {}: {error}", self.aside.display()))?;
+        let entry = new_entry(&self.aside)?;
+        let stored = SnapshotRecovery::open_at(&entry)
+            .map_err(|error| error.to_string())
+            .and_then(|mut store| {
+                store
+                    .checkpoint(PACKAGE_SCHEMA, payload.to_vec())
+                    .map_err(|error| error.to_string())
+            });
+        if let Err(error) = stored {
+            let _ = std::fs::remove_dir_all(&entry);
+            return Err(error);
+        }
+        self.backup = entry
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned());
+        Ok(())
+    }
+
+    /// Return every set-aside entry to the quarantine, under a free name. The
+    /// quarantine is created first when it does not exist yet: a retirement can
+    /// fail before anything was kept there.
+    pub(crate) fn restore(self) -> Result<(), String> {
+        if self.moved.is_empty() && self.backup.is_none() {
+            return Ok(());
+        }
+        std::fs::create_dir_all(&self.root)
+            .map_err(|error| format!("create {}: {error}", self.root.display()))?;
+        let mut failures = Vec::new();
+        for name in self.moved.iter().chain(self.backup.iter()) {
+            let from = self.aside.join(name);
+            let to = free_name(&self.root, name);
+            if let Err(error) = std::fs::rename(&from, &to) {
+                failures.push(format!("{}: {error}", from.display()));
+            }
+        }
+        if failures.is_empty() {
+            Ok(())
+        } else {
+            Err(format!(
+                "could not return kept drafts to {}: {}",
+                self.root.display(),
+                failures.join("; ")
+            ))
+        }
+    }
+
+    /// Makes the retirement final, or hands every entry back. `clear` clears the live
+    /// slot, and `apply` changes the protection state; it cannot fail. Before the commit
+    /// point, a failure returns each entry to the quarantine under its own name, so
+    /// the order and contents of the drafts are kept. The commit point is one rename of
+    /// the set-aside folder to the committed name, and startup deletes that folder. A
+    /// deletion that fails after the commit point is not a refusal: the change has
+    /// happened, and the next launch deletes what is left.
+    pub(crate) fn commit(
+        self,
+        clear: impl FnOnce() -> Result<(), String>,
+        apply: impl FnOnce(),
+    ) -> Result<(), String> {
+        if let Err(error) = clear() {
+            return Err(self.hand_back(error));
+        }
+        let committed = committed_root(&self.root);
+        if self.aside.exists() {
+            if let Err(error) = std::fs::rename(&self.aside, &committed) {
+                return Err(self.hand_back(format!("could not commit the retirement: {error}")));
+            }
+        }
+        apply();
+        if committed.exists() {
+            if let Err(error) = std::fs::remove_dir_all(&committed) {
+                eprintln!(
+                    "Writer could not delete retired drafts in {}; the next launch deletes them: {error}",
+                    committed.display()
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// Returns every entry to the quarantine and names the failure, and any failure of that.
+    fn hand_back(self, error: String) -> String {
+        match self.restore() {
+            Ok(()) => error,
+            Err(restore) => format!("{error}; {restore}"),
+        }
+    }
+
+    /// Number of kept entries set aside, the backup included.
+    pub(crate) fn len(&self) -> usize {
+        self.moved.len() + usize::from(self.backup.is_some())
+    }
+}
+
+/// Move every kept entry whose draft was edited from `file` out of the quarantine.
+/// Drafts of other files stay. A listing or inspection failure is an error, and
+/// nothing is moved when one occurs.
+pub(crate) fn set_aside_kept_of(root: &Path, file: &Path) -> Result<SetAside, String> {
+    let mut matching = Vec::new();
+    for entry in try_kept_entries(root)? {
+        let Some(payload) = read_kept(&entry)? else {
+            continue;
+        };
+        let (source, _) = decode(&payload).ok_or_else(|| {
+            format!(
+                "kept draft {} cannot be read; its file is unknown",
+                entry.display()
+            )
+        })?;
+        if source.is_some_and(|source| same_file(&source, file)) {
+            matching.push(entry);
+        }
+    }
+    let mut set_aside = SetAside::new(root);
+    if matching.is_empty() {
+        return Ok(set_aside);
+    }
+    std::fs::create_dir_all(&set_aside.aside)
+        .map_err(|error| format!("create {}: {error}", set_aside.aside.display()))?;
+    for entry in matching {
+        let Some(name) = entry
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+        else {
+            continue;
+        };
+        let to = set_aside.aside.join(&name);
+        if let Err(error) = std::fs::rename(&entry, &to) {
+            let message = format!("could not retire {}: {error}", entry.display());
+            return Err(match set_aside.restore() {
+                Ok(()) => message,
+                Err(restore) => format!("{message}; {restore}"),
+            });
+        }
+        set_aside.moved.push(name);
+    }
+    Ok(set_aside)
+}
+
+/// Return the entries of an interrupted retirement to the quarantine. A retirement
+/// that stopped after it moved drafts aside, and before it deleted them, leaves
+/// them in the sibling directory, which startup and later retirements do not
+/// otherwise read. Each entry keeps its contents, under a free name when needed,
+/// so nothing is deleted or overwritten here. A failure is returned, and the
+/// caller must then refuse to continue.
+pub(crate) fn recover_interrupted(root: &Path, _lock: &RetirementLock) -> Result<usize, String> {
+    // A retirement that passed its commit point is complete: its drafts are deleted.
+    let committed = committed_root(root);
+    if committed.exists() {
+        std::fs::remove_dir_all(&committed).map_err(|error| {
+            format!(
+                "could not delete retired drafts in {}: {error}",
+                committed.display()
+            )
+        })?;
+    }
+    let aside = aside_root(root);
+    let listing = match std::fs::read_dir(&aside) {
+        Ok(listing) => listing,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(error) => {
+            return Err(format!(
+                "could not list interrupted retirements in {}: {error}",
+                aside.display()
+            ))
+        }
+    };
+    let mut moved = Vec::new();
+    for entry in listing {
+        let entry = entry.map_err(|error| {
+            format!(
+                "could not list interrupted retirements in {}: {error}",
+                aside.display()
+            )
+        })?;
+        moved.push(entry.file_name().to_string_lossy().into_owned());
+    }
+    let count = moved.len();
+    SetAside {
+        root: root.to_path_buf(),
+        aside,
+        moved,
+        backup: None,
+    }
+    .restore()?;
+    Ok(count)
+}
+
+/// A name under `root` that is not taken, based on `name`.
+fn free_name(root: &Path, name: &str) -> PathBuf {
+    let first = root.join(name);
+    if !first.exists() {
+        return first;
+    }
+    (1..)
+        .map(|index| root.join(format!("{name}-{index}")))
+        .find(|candidate| !candidate.exists())
+        .unwrap_or(first)
 }
 
 /// Remove one kept entry: its draft is live again, or the user discarded it.

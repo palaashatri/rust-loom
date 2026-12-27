@@ -498,6 +498,7 @@ fn write_and_commit(
     bytes: Vec<u8>,
     format: SaveFormat,
 ) -> Result<bool, String> {
+    crate::protection::check_destination(&path)?;
     let bytes = crate::protection::seal(bytes)?;
     loom_storage::atomic_write(&path, &bytes)
         .map_err(|error| format!("atomic write {}: {error}", path.display()))?;

@@ -1613,6 +1613,8 @@ fn refresh_writer_registry(app: &WriterApp, state: &GuiState) {
     // Keep Slint's can_undo/redo in sync with the same source-of-truth.
     app.set_can_undo(history.can_undo());
     app.set_can_redo(history.can_redo());
+    // The export rows of the toolbar menu follow the same content rule as the registry.
+    app.set_has_export_content(!doc.is_empty());
 }
 
 pub(crate) fn apply_state(app: &WriterApp, state: &GuiState) {
@@ -1636,6 +1638,21 @@ fn clear_recovery_failed(app: &WriterApp) {
     if app.get_status_left() == RECOVERY_FAILED_STATUS {
         app.set_status_left(SharedString::default());
     }
+    clear_recovery_unavailable_status(app);
+}
+
+/// A startup that was unavailable (for example, busy) is resumed by a write that
+/// succeeds. The stored notice and the projected status both drop it; other text stays.
+fn clear_recovery_unavailable_status(app: &WriterApp) {
+    if !status_notice::clear_recovery_unavailable() {
+        return;
+    }
+    let status = app.get_status_left();
+    if status == status_notice::RECOVERY_UNAVAILABLE {
+        app.set_status_left(SharedString::default());
+    } else if let Some(rest) = status_notice::without_recovery_unavailable(status.as_str()) {
+        app.set_status_left(SharedString::from(rest));
+    }
 }
 
 fn warn_recovery_failed(app: &WriterApp, error: &str) {
@@ -1658,9 +1675,11 @@ fn apply_state_with(app: &WriterApp, state: &GuiState, recovery_write: RecoveryW
     state.last_projected_view_width.set(app.get_view_width());
     apply_document_with_viewport(app, &current, viewport);
     if recovery_write == RecoveryWrite::Now && document_is_dirty(state) {
-        if let Err(error) = recovery::record_document(&current, state.save_path.borrow().as_deref())
-        {
-            warn_recovery_failed(app, &error);
+        match recovery::record_document(&current, state.save_path.borrow().as_deref()) {
+            // Only a draft that was written resumes recovery; a suppressed write does not.
+            Ok(true) => clear_recovery_unavailable_status(app),
+            Ok(false) => {}
+            Err(error) => warn_recovery_failed(app, &error),
         }
     }
     drop(current);
@@ -3500,7 +3519,7 @@ fn initialize_recovery_for_gui(
         }
         Err(error) => {
             eprintln!("Writer recovery initialization failed: {error}");
-            let msg = "Recovery unavailable. Save regularly; crash recovery may be out of date.";
+            let msg = status_notice::RECOVERY_UNAVAILABLE;
             status_notice::set_recovery_notice(Some(msg.to_string()));
             app.set_status_left(SharedString::from(msg));
             None

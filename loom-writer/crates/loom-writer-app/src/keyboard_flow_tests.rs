@@ -42,6 +42,7 @@ impl Stop {
 pub(super) struct Session {
     pub(super) app: WriterApp,
     pub(super) state: Rc<GuiState>,
+    pub(super) menu: Arc<NativeMenuBar>,
     actions: Rc<RefCell<Vec<String>>>,
 }
 
@@ -78,6 +79,7 @@ fn launched_with(document: WriterDocument, dialogs: Rc<dyn FileDialogService>) -
     Session {
         app,
         state,
+        menu,
         actions,
     }
 }
@@ -591,6 +593,52 @@ fn ctrl_u_with_no_selection_underlines_the_next_typed_text_from_the_keyboard() {
             .iter()
             .any(|run| run.start <= 5 && 5 < run.end && run.style.underline),
         "the typed ! is underlined"
+    );
+}
+
+/// On an empty document the export rows are disabled. Keyboard movement must
+/// not land on them: Down from Print Preview skips the four disabled rows and
+/// wraps to the enabled Print Preview row, so Enter runs it and closes the menu.
+/// Landing on a disabled row would leave the menu open with nothing run.
+#[test]
+fn toolbar_export_menu_keyboard_movement_skips_disabled_rows() {
+    let s = launched("");
+    assert!(!s.app.get_has_export_content(), "the document is empty");
+    open_toolbar_menu(&s, "Export");
+    assert_eq!(s.app.get_toolbar_menu(), 7, "Enter opened the Export menu");
+    press(&s.app, Key::DownArrow);
+    press(&s.app, Key::Return);
+    assert_eq!(
+        s.app.get_toolbar_menu(),
+        0,
+        "Enter ran an enabled row and closed the menu"
+    );
+}
+
+/// The local File menu shows the same export availability as the toolbar.
+#[test]
+fn local_menu_export_commands_follow_export_availability() {
+    let empty = launched("");
+    let projection = local_menu::menu_projection(&empty.menu, &empty.app).expect("project");
+    for id in [
+        "file.export_pdf",
+        "file.export_docx",
+        "file.export_md",
+        "file.export_epub",
+    ] {
+        assert!(
+            !projection.get(id).expect("export state").enabled,
+            "{id} is disabled for an empty document"
+        );
+    }
+
+    let filled = launched("Hello");
+    let projection = local_menu::menu_projection(&filled.menu, &filled.app).expect("project");
+    assert!(
+        projection
+            .get("file.export_pdf")
+            .expect("export state")
+            .enabled
     );
 }
 

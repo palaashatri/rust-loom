@@ -199,6 +199,9 @@ pub(super) fn import_document(
 
     let mut definitions = BTreeMap::new();
     let mut special_ids = HashSet::new();
+    // Every note, of every type, shares one ID space: a duplicate is refused
+    // whichever type comes first.
+    let mut note_ids = HashSet::new();
     let mut total_body_bytes = 0usize;
     for note in root.children().filter(|node| node.is_element()) {
         if !note.has_tag_name((W_NS, "footnote")) {
@@ -210,6 +213,9 @@ pub(super) fn import_document(
         let id = raw_id
             .parse::<i32>()
             .map_err(|_| format!("DOCX footnote has invalid w:id {raw_id:?}"))?;
+        if !note_ids.insert(id) {
+            return Err(format!("DOCX footnote ID {id} is duplicated"));
+        }
         let note_type = note.attribute((W_NS, "type")).unwrap_or("normal");
         match (note_type, id) {
             // Producers number the separators as they like (LibreOffice

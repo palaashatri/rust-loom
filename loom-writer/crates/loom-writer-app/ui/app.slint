@@ -145,6 +145,8 @@ export component WriterApp inherits Window {
     in-out property <length> page-stack-height: 842px;
     in-out property <float> page-gap-pt: 24.0;
     in property <bool> can-undo: false;
+    // Whether the document has content to export; drives the export menu rows.
+    in property <bool> has-export-content: false;
     in property <bool> can-redo: false;
     in-out property <bool> document-dirty: false;
     in-out property <bool> save-changes-open: false;
@@ -623,6 +625,7 @@ export component WriterApp inherits Window {
         width: root.width;
         height: root.height;
         kind: root.toolbar-menu-kind;
+        has-export-content: root.has-export-content;
         menu-x: root.toolbar-menu-x;
         menu-y: action-toolbar.bottom-y;
         inspector-visible: root.inspector-visible;
