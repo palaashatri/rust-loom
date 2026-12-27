@@ -228,6 +228,7 @@ pub(crate) fn preserve_media_beside(
 /// only from it. Nothing is deleted unless every kept draft could be read, because
 /// a draft that cannot be read may name any clip.
 pub(crate) fn prune_media(media: &Path, session: &PresentationSession, kept_drafts: &Path) {
+    remove_orphan_sidecars(kept_drafts);
     let used = session.document.used_media();
     let Ok(entries) = std::fs::read_dir(media) else {
         return;
@@ -256,6 +257,40 @@ pub(crate) fn prune_media(media: &Path, session: &PresentationSession, kept_draf
             let _ = std::fs::remove_file(path);
         }
     }
+}
+
+/// Removes each `<draft>.media` folder in `kept_drafts` whose kept draft is gone.
+/// A folder is kept only beside the draft it was written for, so once that draft
+/// has been removed nothing can name its clips. Failures are ignored: the folder
+/// is only retried on a later prune.
+pub(crate) fn remove_orphan_sidecars(kept_drafts: &Path) {
+    let Ok(entries) = std::fs::read_dir(kept_drafts) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(draft) = path
+            .to_str()
+            .and_then(|text| text.strip_suffix(".media"))
+            .map(PathBuf::from)
+        else {
+            continue;
+        };
+        // Only a confirmed absence counts: an error leaves the clips in place.
+        if path.is_dir() && matches!(draft.try_exists(), Ok(false)) {
+            let _ = std::fs::remove_dir_all(&path);
+        }
+    }
+}
+
+/// Reads a kept draft from its bytes. Its clips were copied into `sidecar`, the
+/// `<draft>.media` folder beside it, when the draft was kept, so the store's own
+/// folders are not needed to read it.
+pub(crate) fn read_kept(
+    bytes: &[u8],
+    sidecar: &Path,
+) -> Result<(Draft, PresentationSession), String> {
+    read_from(&[sidecar.to_path_buf()], bytes)
 }
 
 /// The ids among `ids` that occur in the raw bytes of a kept draft. A missing folder

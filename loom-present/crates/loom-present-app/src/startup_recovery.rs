@@ -8,7 +8,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use loom_present_core::PresentationSession;
+use loom_present_core::{save_presentation_session, PresentationSession};
 
 use crate::{deck_guard, empty_session, file_title, load_session, recovery_draft};
 
@@ -257,6 +257,51 @@ pub(crate) fn write_kept_draft(
     loom_storage::atomic_write(&path, &kept.bytes)
         .map_err(|error| format!("could not write '{}': {error}", path.display()))?;
     Ok(path)
+}
+
+/// Writes each kept unreadable draft that this build can read as a deck file
+/// beside it, with its clips, so that it can be opened. Such a draft is kept by an
+/// older build that could not read it, and it is offered on the next start with a
+/// newer build. A draft that still cannot be read stays as it was, and a deck file
+/// already written for a draft is never written again. Returns the deck files
+/// written by this call.
+pub(crate) fn offer_readable_kept_drafts(directory: &Path) -> Result<Vec<PathBuf>, String> {
+    let entries = match std::fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(format!("could not read '{}': {error}", directory.display())),
+    };
+    let mut drafts = Vec::new();
+    for entry in entries {
+        let path = entry.map_err(|error| error.to_string())?.path();
+        if path.extension().and_then(|extension| extension.to_str()) == Some("recovered")
+            && path.is_file()
+        {
+            drafts.push(path);
+        }
+    }
+    drafts.sort();
+
+    let mut offered = Vec::new();
+    for path in drafts {
+        let deck = path.with_extension("loomdeck");
+        if deck.exists() {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue;
+        };
+        let sidecar = PathBuf::from(format!("{}.media", path.display()));
+        // An entry this build cannot read is not offered; it stays kept as it was.
+        let Ok((_, session)) = recovery_draft::read_kept(&bytes, &sidecar) else {
+            continue;
+        };
+        let package = save_presentation_session(&session)?;
+        loom_storage::atomic_write(&deck, &package)
+            .map_err(|error| format!("could not write '{}': {error}", deck.display()))?;
+        offered.push(deck);
+    }
+    Ok(offered)
 }
 
 /// Makes sure a recovered draft has been durably written before its recovery

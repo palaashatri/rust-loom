@@ -12,8 +12,8 @@ use loom_present_core::{
 use crate::recovery_draft;
 use crate::sample_session;
 use crate::startup_recovery::{
-    ensure_kept_draft_is_preserved, kept_drafts_directory, startup_sessions, write_kept_draft,
-    KeptDraft,
+    ensure_kept_draft_is_preserved, kept_drafts_directory, offer_readable_kept_drafts,
+    startup_sessions, write_kept_draft, KeptDraft,
 };
 
 /// A fresh scratch folder for one test. The caller removes it.
@@ -458,6 +458,84 @@ fn an_unedited_draft_is_not_kept_as_unsaved_when_another_file_opens() {
     assert!(
         plan.kept.is_none(),
         "an unedited draft is not kept as an unsaved file when opening another file"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_kept_draft_this_build_can_read_is_offered_as_a_deck_with_its_clips() {
+    // An older build keeps the draft it cannot read, with the clips beside it.
+    // A build that reads that format offers the draft as a deck file with clips.
+    let _state_directory = crate::test_environment::StateDirectoryScratch::new();
+    let dir = scratch("offer-readable");
+    let mut session = edited_sample();
+    let clip = loom_present_core::MediaAsset::from_bytes("a.mp3", vec![7; 64]).expect("clip");
+    session.set_soundtrack(Some(clip.clone()));
+    let bytes = recovery_draft::payload(&session, None).expect("draft with a clip");
+    let kept = dir.join("Unreadable recovered draft (unsaved 1).recovered");
+    std::fs::write(&kept, &bytes).expect("kept draft");
+    recovery_draft::preserve_media_beside(
+        &kept,
+        &[recovery_draft::media_directory().expect("clip folder")],
+        &bytes,
+    )
+    .expect("clips beside the kept draft");
+
+    let offered = offer_readable_kept_drafts(&dir).expect("offer");
+
+    let deck = dir.join("Unreadable recovered draft (unsaved 1).loomdeck");
+    assert_eq!(offered, vec![deck.clone()]);
+    let opened = load_presentation_session(&std::fs::read(&deck).expect("deck file"))
+        .expect("the offered deck opens");
+    assert_eq!(slide_count(&opened), 4);
+    assert!(
+        opened.document.media.contains_key(&clip.id),
+        "the offered deck carries its clip"
+    );
+    assert!(
+        offer_readable_kept_drafts(&dir)
+            .expect("second offer")
+            .is_empty(),
+        "a deck already written is not written again"
+    );
+    assert!(kept.is_file(), "the kept draft is left as it was");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_kept_draft_this_build_cannot_read_is_not_offered() {
+    let dir = scratch("offer-unreadable");
+    let kept = dir.join("Unreadable recovered draft (unsaved 1).recovered");
+    std::fs::write(&kept, b"damaged bytes").expect("kept draft");
+
+    let offered = offer_readable_kept_drafts(&dir).expect("offer");
+
+    assert!(offered.is_empty());
+    assert_eq!(
+        std::fs::read(&kept).expect("kept"),
+        b"damaged bytes".to_vec()
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn clip_folders_of_removed_kept_drafts_are_removed_and_others_are_kept() {
+    let dir = scratch("orphan-sidecars");
+    let live = dir.join("Draft A (unsaved 1).recovered");
+    std::fs::write(&live, b"draft").expect("kept draft");
+    let live_sidecar = PathBuf::from(format!("{}.media", live.display()));
+    let orphan_sidecar = dir.join("Draft B (unsaved 2).recovered.media");
+    for folder in [&live_sidecar, &orphan_sidecar] {
+        std::fs::create_dir_all(folder).expect("clip folder");
+        std::fs::write(folder.join("audio-0000000000000001.mp3"), b"clip").expect("clip");
+    }
+
+    recovery_draft::remove_orphan_sidecars(&dir);
+
+    assert!(live_sidecar.is_dir(), "a folder beside a kept draft stays");
+    assert!(
+        !orphan_sidecar.exists(),
+        "a folder with no kept draft is removed"
     );
     let _ = std::fs::remove_dir_all(dir);
 }
