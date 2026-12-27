@@ -210,7 +210,7 @@ pub(super) fn normalize_xml_prefixes(xml: &str) -> Result<String, String> {
     let mut frames: Vec<Frame> = Vec::new();
     let mut next_reloc_id = 1usize;
     let mut cursor = 0usize;
-    let spells_reserved = xml.contains("loom_ns_");
+    let reserved = reserved_relocation_ids(xml);
     while cursor < xml.len() {
         let Some(relative) = xml[cursor..].find('<') else {
             out.push_str(&xml[cursor..]);
@@ -245,10 +245,9 @@ pub(super) fn normalize_xml_prefixes(xml: &str) -> Result<String, String> {
         let tag = &xml[start..=tag_end];
         out.push_str(&rewrite_tag(
             tag,
-            xml,
             &mut frames,
             &mut next_reloc_id,
-            &spells_reserved,
+            &reserved,
         )?);
         cursor = tag_end + 1;
     }
@@ -274,15 +273,45 @@ fn lookup_binding<'a>(
         })
 }
 
+/// The relocation numbers `N` for which `loom_ns_N` occurs somewhere in
+/// `xml`, counting a number that is only a leading part of a longer digit
+/// run (`loom_ns_12` occupies `1` and `12`), matching a substring search.
+/// Collected once per part: searching the whole part for every relocated
+/// prefix was quadratic on a part that shadows a prefix on each element.
+fn reserved_relocation_ids(xml: &str) -> std::collections::HashSet<usize> {
+    const MARK: &str = "loom_ns_";
+    // Candidates count up from 1 and never start with `0`; 19 digits is
+    // beyond any part that could be imported.
+    const MAX_DIGITS: usize = 19;
+    let mut reserved = std::collections::HashSet::new();
+    let mut rest = xml;
+    while let Some(at) = rest.find(MARK) {
+        let after = &rest[at + MARK.len()..];
+        let digits = after.bytes().take_while(u8::is_ascii_digit).count();
+        let run = &after.as_bytes()[..digits];
+        if run.first().is_some_and(|byte| *byte != b'0') {
+            let mut value = 0usize;
+            for byte in run.iter().take(MAX_DIGITS) {
+                value = value
+                    .saturating_mul(10)
+                    .saturating_add(usize::from(byte - b'0'));
+                reserved.insert(value);
+            }
+        }
+        rest = &after[digits..];
+    }
+    reserved
+}
+
 fn fresh_relocated_prefix(
-    xml: &str,
     frames: &[Frame],
     own: &[Binding],
     next_reloc_id: &mut usize,
-    spells_reserved: &bool,
+    reserved: &std::collections::HashSet<usize>,
 ) -> String {
     loop {
-        let candidate = format!("loom_ns_{}", *next_reloc_id);
+        let id = *next_reloc_id;
+        let candidate = format!("loom_ns_{id}");
         *next_reloc_id += 1;
         let used_in_frames = frames.iter().any(|f| {
             f.bindings
@@ -292,10 +321,7 @@ fn fresh_relocated_prefix(
         let used_in_own = own
             .iter()
             .any(|b| b.output_prefix == candidate || b.source_prefix == candidate);
-        // Scanning for every candidate would be quadratic on a part that
-        // shadows a prefix on each element; the generated name only needs the
-        // scan when the part spells the reserved prefix at all.
-        if !used_in_frames && !used_in_own && !(*spells_reserved && xml.contains(&candidate)) {
+        if !used_in_frames && !used_in_own && !reserved.contains(&id) {
             return candidate;
         }
     }
@@ -359,10 +385,9 @@ fn rewrite_ignorable_rest(rest: &str, frames: &[Frame], own: &[Binding]) -> Stri
 
 fn rewrite_tag(
     tag: &str,
-    xml: &str,
     frames: &mut Vec<Frame>,
     next_reloc_id: &mut usize,
-    spells_reserved: &bool,
+    reserved: &std::collections::HashSet<usize>,
 ) -> Result<String, String> {
     if let Some(after_slash) = tag.strip_prefix("</") {
         let name_len = after_slash
@@ -459,7 +484,7 @@ fn rewrite_tag(
             let output_prefix = if let Some(canon) = canonical_prefix(&uri) {
                 canon.to_string()
             } else if is_canonical_prefix(prefix) {
-                fresh_relocated_prefix(xml, frames, &own, next_reloc_id, spells_reserved)
+                fresh_relocated_prefix(frames, &own, next_reloc_id, reserved)
             } else {
                 prefix.to_string()
             };

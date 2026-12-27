@@ -294,7 +294,16 @@ fn collect_revision_runs_at_depth<'a, 'input>(
             if has_paragraph_properties_ancestor(node) {
                 return Ok(());
             }
-            if context.is_some() {
+            // Word writes a deletion inside an insertion when a second
+            // reviewer removes text the first one inserted. The text is
+            // deleted now, so the inner deletion is the state that imports
+            // and the outer insertion mark is dropped. Any other nesting
+            // still fails.
+            let deletes_inserted_text = kind == RevisionKind::Deletion
+                && context
+                    .as_ref()
+                    .is_some_and(|outer| outer.kind == RevisionKind::Insertion);
+            if context.is_some() && !deletes_inserted_text {
                 return Err("nested DOCX insertion/deletion revisions are unsupported".into());
             }
             let markup = revision_markup(node, kind)?;
