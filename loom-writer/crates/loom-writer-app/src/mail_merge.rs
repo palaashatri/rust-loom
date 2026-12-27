@@ -141,9 +141,12 @@ const STAGING_PREFIX: &str = ".loom-merge-";
 /// so nothing already in the folder is followed or reused.
 struct Staging {
     dir: PathBuf,
-    /// The device and inode of the folder this merge created. A path that names any
-    /// other folder is never written to or removed from.
-    identity: (u64, u64),
+    /// Held for the merge's whole life. On Windows it is opened without delete sharing,
+    /// so the folder cannot be renamed or removed while the merge runs.
+    folder: File,
+    /// The identity of the folder this merge created. A path that names any other
+    /// folder is never written to or removed from.
+    identity: FolderId,
     files: Vec<PathBuf>,
     /// The mode of an ordinary new file, or `None` where modes do not apply. It is
     /// applied to each staged file through the handle that created it.
@@ -158,16 +161,18 @@ impl Staging {
             let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
             let dir = parent.join(format!("{STAGING_PREFIX}{process}-{sequence}"));
             match create_private_dir(&dir) {
-                Ok(identity) => {
+                Ok((folder, identity)) => {
                     let mode = match ordinary_mode(&dir) {
                         Ok(mode) => mode,
                         Err(error) => {
+                            drop(folder);
                             let _ = std::fs::remove_dir(&dir);
                             return Err(error);
                         }
                     };
                     return Ok(Self {
                         dir,
+                        folder,
                         identity,
                         files: Vec::new(),
                         mode,
@@ -203,8 +208,8 @@ impl Staging {
     /// Refuses to continue when the staging path no longer names the folder this merge
     /// created, so nothing is written to or removed from a replacement.
     fn verify(&self) -> Result<(), String> {
-        match std::fs::symlink_metadata(&self.dir) {
-            Ok(now) if now.is_dir() && identity(&now) == self.identity => Ok(()),
+        match open_folder(&self.dir) {
+            Ok((_, identity)) if identity == self.identity => Ok(()),
             _ => Err(format!(
                 "{} was replaced during the merge; nothing more is written there",
                 self.dir.display()
@@ -227,9 +232,13 @@ impl Staging {
                 }
             }
         }
+        // The folder handle is closed first: Windows refuses to remove a folder that a
+        // handle without delete sharing still holds.
+        let Self { dir, folder, .. } = self;
+        drop(folder);
         if leftovers.is_empty() {
-            if let Err(error) = std::fs::remove_dir(&self.dir) {
-                leftovers.push(format!("{} ({error})", self.dir.display()));
+            if let Err(error) = std::fs::remove_dir(&dir) {
+                leftovers.push(format!("{} ({error})", dir.display()));
             }
         }
         leftovers
@@ -290,22 +299,16 @@ fn is_digits(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-/// The device and inode of a folder, which name it whatever its path is.
+/// The identity of a folder: its volume and file index. Two handles name the same
+/// folder exactly when these match.
+type FolderId = (u64, u64);
+
+/// Opens the folder at `path` without following a symbolic link or reparse point, and
+/// checks that it is a plain folder. Unix: the handle must name the folder the path
+/// named before it was opened.
 #[cfg(unix)]
-fn identity(metadata: &std::fs::Metadata) -> (u64, u64) {
+fn open_folder(path: &Path) -> std::io::Result<(File, FolderId)> {
     use std::os::unix::fs::MetadataExt;
-    (metadata.dev(), metadata.ino())
-}
-
-#[cfg(not(unix))]
-fn identity(_metadata: &std::fs::Metadata) -> (u64, u64) {
-    (0, 0)
-}
-
-/// Opens the folder at `path` without following a symbolic link, and checks that the
-/// handle is the folder the path names. A link or a replaced folder is an error.
-#[cfg(unix)]
-fn open_folder(path: &Path) -> std::io::Result<File> {
     let named = std::fs::symlink_metadata(path)?;
     if !named.is_dir() {
         return Err(std::io::Error::other(format!(
@@ -315,25 +318,95 @@ fn open_folder(path: &Path) -> std::io::Result<File> {
     }
     let folder = File::open(path)?;
     let opened = folder.metadata()?;
-    if !opened.is_dir() || identity(&opened) != identity(&named) {
+    if !opened.is_dir() || (opened.dev(), opened.ino()) != (named.dev(), named.ino()) {
         return Err(std::io::Error::other(format!(
             "{} was replaced while it was opened",
             path.display()
         )));
     }
-    Ok(folder)
+    Ok((folder, (opened.dev(), opened.ino())))
 }
 
-/// Creates the staging folder owner-only and returns its identity.
+/// Windows: the folder is opened without following a reparse point, and with delete
+/// sharing withheld, so no rename or removal of it can succeed while the handle lives.
+#[cfg(windows)]
+fn open_folder(path: &Path) -> std::io::Result<(File, FolderId)> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    const FILE_SHARE_READ: u32 = 0x0000_0001;
+    const FILE_SHARE_WRITE: u32 = 0x0000_0002;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x0000_0010;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
+    let folder = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    let information = windows_folder_info::by_handle(folder.as_raw_handle())?;
+    if information.attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0
+        || information.attributes & FILE_ATTRIBUTE_DIRECTORY == 0
+    {
+        return Err(std::io::Error::other(format!(
+            "{} is not a plain folder",
+            path.display()
+        )));
+    }
+    let index = (u64::from(information.index_high) << 32) | u64::from(information.index_low);
+    Ok((folder, (u64::from(information.volume_serial), index)))
+}
+
+#[cfg(windows)]
+mod windows_folder_info {
+    use std::os::windows::io::RawHandle;
+
+    /// `BY_HANDLE_FILE_INFORMATION`, laid out as documented. Only some fields are read.
+    #[repr(C)]
+    #[derive(Default)]
+    pub(super) struct ByHandleInformation {
+        pub(super) attributes: u32,
+        _times: [u32; 6],
+        pub(super) volume_serial: u32,
+        _size: [u32; 2],
+        _links: u32,
+        pub(super) index_high: u32,
+        pub(super) index_low: u32,
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        #[link_name = "GetFileInformationByHandle"]
+        fn get_file_information_by_handle(
+            file: RawHandle,
+            information: *mut ByHandleInformation,
+        ) -> i32;
+    }
+
+    pub(super) fn by_handle(file: RawHandle) -> std::io::Result<ByHandleInformation> {
+        let mut information = ByHandleInformation::default();
+        // SAFETY: `file` is an open handle that outlives the call, and `information` is a
+        // valid, zero-initialised buffer of the documented layout.
+        let ok = unsafe { get_file_information_by_handle(file, &mut information) };
+        if ok == 0 {
+            Err(std::io::Error::last_os_error())
+        } else {
+            Ok(information)
+        }
+    }
+}
+
+/// Creates the staging folder, owner-only where modes apply, and returns it open with
+/// its identity.
 #[cfg(unix)]
-fn create_private_dir(dir: &Path) -> std::io::Result<(u64, u64)> {
+fn create_private_dir(dir: &Path) -> std::io::Result<(File, FolderId)> {
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     std::fs::DirBuilder::new().mode(0o700).create(dir)?;
     // The umask can remove owner access from a new folder. Owner access is restored
     // through a handle to this folder, never by a path that might name another.
-    let made = open_folder(dir).and_then(|folder| {
+    let made = open_folder(dir).and_then(|(folder, id)| {
         folder.set_permissions(std::fs::Permissions::from_mode(0o700))?;
-        Ok(identity(&folder.metadata()?))
+        Ok((folder, id))
     });
     if made.is_err() {
         let _ = std::fs::remove_dir(dir);
@@ -341,10 +414,14 @@ fn create_private_dir(dir: &Path) -> std::io::Result<(u64, u64)> {
     made
 }
 
-#[cfg(not(unix))]
-fn create_private_dir(dir: &Path) -> std::io::Result<(u64, u64)> {
+#[cfg(windows)]
+fn create_private_dir(dir: &Path) -> std::io::Result<(File, FolderId)> {
     std::fs::create_dir(dir)?;
-    Ok((0, 0))
+    let made = open_folder(dir);
+    if made.is_err() {
+        let _ = std::fs::remove_dir(dir);
+    }
+    made
 }
 
 /// Creates `path` only if nothing is there. Symbolic links are not followed: an
@@ -847,51 +924,78 @@ mod tests {
         let mut staging = Staging::create(&dir).expect("staging folder");
         let folder = staging.dir.clone();
         staging.stage(0, b"first").expect("stage");
-        // Another participant renames the folder away and puts their own at the name.
-        std::fs::rename(&folder, dir.join("moved-away")).expect("rename");
-        std::fs::create_dir(&folder).expect("replacement");
-        std::fs::write(folder.join("0.tmp"), b"not ours").expect("planted");
-
-        assert!(
-            staging.stage(1, b"second").is_err(),
-            "no output is staged into a replaced folder"
-        );
-        assert!(!folder.join("1.tmp").exists());
-        let leftovers = staging.finish();
-        assert_eq!(leftovers.len(), 1, "{leftovers:?}");
-        assert_eq!(
-            std::fs::read(folder.join("0.tmp")).expect("unrelated file"),
-            b"not ours",
-            "an unrelated file in the replacement is untouched"
-        );
+        // Another participant tries to rename the folder away and put their own at the name.
+        let moved = std::fs::rename(&folder, dir.join("moved-away"));
+        if moved.is_ok() {
+            std::fs::create_dir(&folder).expect("replacement");
+            std::fs::write(folder.join("0.tmp"), b"not ours").expect("planted");
+            assert!(
+                staging.stage(1, b"second").is_err(),
+                "no output is staged into a replaced folder"
+            );
+            assert!(!folder.join("1.tmp").exists());
+            let leftovers = staging.finish();
+            assert_eq!(leftovers.len(), 1, "{leftovers:?}");
+            assert_eq!(
+                std::fs::read(folder.join("0.tmp")).expect("unrelated file"),
+                b"not ours",
+                "an unrelated file in the replacement is untouched"
+            );
+        } else {
+            // Windows: the open folder cannot be renamed away, so the path keeps naming
+            // the merge's own folder for as long as the merge runs.
+            if !cfg!(windows) {
+                panic!("rename refused where it should succeed: {moved:?}");
+            }
+            staging
+                .stage(1, b"second")
+                .expect("the held folder is still the merge's own");
+            assert!(staging.finish().is_empty());
+            assert!(!folder.exists(), "the merge removes its own folder");
+        }
         std::fs::remove_dir_all(dir).ok();
     }
 
-    #[cfg(unix)]
     #[test]
     fn opening_a_staging_folder_never_follows_a_symbolic_link() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = scratch("loom-merge-symlink-folder");
         let target = dir.join("unrelated.txt");
         std::fs::write(&target, b"x").expect("unrelated file");
-        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o640)).expect("mode");
         let link = dir.join(".loom-merge-9-9");
-        std::os::unix::fs::symlink(&target, &link).expect("symlink");
+        make_file_link(&target, &link);
 
         assert!(
             open_folder(&link).is_err(),
             "a link is never opened as a folder"
         );
-        assert_eq!(
-            std::fs::metadata(&target)
-                .expect("metadata")
-                .permissions()
-                .mode()
-                & 0o777,
-            0o640,
-            "the link's target is not changed"
-        );
+        assert_eq!(std::fs::read(&target).expect("target"), b"x");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o640))
+                .expect("mode");
+            assert!(open_folder(&link).is_err());
+            assert_eq!(
+                std::fs::metadata(&target)
+                    .expect("metadata")
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o640,
+                "the link's target is not changed"
+            );
+        }
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[cfg(unix)]
+    fn make_file_link(target: &Path, link: &Path) {
+        std::os::unix::fs::symlink(target, link).expect("symlink");
+    }
+
+    #[cfg(windows)]
+    fn make_file_link(target: &Path, link: &Path) {
+        std::os::windows::fs::symlink_file(target, link).expect("symlink");
     }
 
     #[test]
