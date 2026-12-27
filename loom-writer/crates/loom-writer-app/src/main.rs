@@ -304,6 +304,11 @@ fn writer_command_catalog() -> Vec<CommandSpec> {
             .with_description("Export the current document as Markdown text")
             .with_category("file")
             .with_order(54),
+        CommandSpec::new("file.export_epub", "Export EPUB (.epub)")
+            .with_undo_label("Export EPUB")
+            .with_description("Export the current document as an e-book")
+            .with_category("file")
+            .with_order(55),
         // Edit — undo/redo
         CommandSpec::new("edit.undo", "Undo")
             .with_undo_label("Undo")
@@ -912,6 +917,7 @@ fn sync_writer_registry_enablement(
         "file.export_docx",
         "writer.export-docx",
         "file.export_md",
+        "file.export_epub",
     ] {
         registry.set_enabled(&CommandId::new(id), has_blocks);
     }
@@ -3088,15 +3094,7 @@ fn wire_writer_shared_callbacks(
             }
         });
     }
-    {
-        let state = state.clone();
-        let app_ref = app.as_weak();
-        app.on_export_markdown(move || {
-            if let Some(app) = app_ref.upgrade() {
-                markdown_export::run(&app, &state);
-            }
-        });
-    }
+    markdown_export::wire(app, state);
     {
         let state = state.clone();
         let app_ref = app.as_weak();

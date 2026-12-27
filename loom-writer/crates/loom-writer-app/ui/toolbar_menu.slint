@@ -140,6 +140,7 @@ export component WriterToolbarMenu inherits Rectangle {
             { id: "file.export_pdf", label: "PDF", shortcut: root.primary-mod + "+E", checked: false, checkable: false, enabled: true },
             { id: "file.export_docx", label: "Word (.docx)", shortcut: root.primary-mod + "+Shift+D", checked: false, checkable: false, enabled: true },
             { id: "file.export_md", label: "Markdown", shortcut: "", checked: false, checkable: false, enabled: true },
+            { id: "file.export_epub", label: "EPUB", shortcut: "", checked: false, checkable: false, enabled: true },
         ]
         : root.kind == 8 ? [
             { id: "edit.undo", label: "Undo", shortcut: root.primary-mod + "+Z", checked: false, checkable: false, enabled: root.can-undo },

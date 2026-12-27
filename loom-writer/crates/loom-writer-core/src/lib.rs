@@ -25,6 +25,7 @@ pub use docx::{import_docx, inspect_docx_unsupported};
 mod alignment_start_tests;
 #[cfg(test)]
 mod direction_tests;
+mod epub;
 mod export;
 mod export_flow;
 mod export_table;
@@ -58,6 +59,7 @@ pub use caret_move::{visual_caret_move, CaretTarget, VisualMove};
 pub use charts::*;
 pub use doc_layout_types::*;
 pub use docx::{export_docx, DocxExport};
+pub use epub::export_epub;
 pub use equations::{render_latex_math, EQUATION_BLOCK_KIND};
 pub use export::{export_document_as_docx, export_pdf};
 pub use export_table::editor_column_widths;
