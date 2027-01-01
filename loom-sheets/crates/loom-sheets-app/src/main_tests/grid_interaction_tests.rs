@@ -890,6 +890,9 @@ fn typing_is_mirrored_inside_the_active_cell() {
 #[test]
 fn grid_edit_caret_sits_at_the_mirrored_formula_bar_cursor_position() {
     set_platform();
+    // The caret blink is a wall-clock timer otherwise; freeze the UI clock so
+    // the blink phase only changes when the test advances it.
+    loom_test_support::capture::freeze_clock();
     let app = SheetsApp::new().expect("create SheetsApp");
     app.window().set_size(PhysicalSize::new(1280, 800));
     apply_layout_breakpoints(&app, 1280);
@@ -971,6 +974,9 @@ fn grid_edit_caret_follows_the_native_formula_bar_cursor() {
     use slint::platform::{PointerEventButton, WindowEvent};
 
     set_platform();
+    // The caret blink is a wall-clock timer otherwise; freeze the UI clock so
+    // the blink phase only changes when the test advances it.
+    loom_test_support::capture::freeze_clock();
     let app = SheetsApp::new().expect("create SheetsApp");
     app.window().set_size(PhysicalSize::new(1280, 800));
     apply_layout_breakpoints(&app, 1280);
@@ -1050,6 +1056,9 @@ fn grid_edit_caret_follows_the_native_formula_bar_cursor() {
 #[test]
 fn grid_edit_caret_sits_in_the_merged_cell_mirror_at_the_scaled_cursor_position() {
     set_platform();
+    // The caret blink is a wall-clock timer otherwise; freeze the UI clock so
+    // the blink phase only changes when the test advances it.
+    loom_test_support::capture::freeze_clock();
     let app = SheetsApp::new().expect("create SheetsApp");
     app.window().set_size(PhysicalSize::new(1280, 800));
     apply_layout_breakpoints(&app, 1280);
