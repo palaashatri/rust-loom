@@ -597,3 +597,109 @@ fn a_kept_draft_whose_clips_sit_beside_the_store_is_offered_without_a_sidecar() 
     );
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn a_clip_folder_of_a_kept_draft_removed_by_hand_is_removed_at_the_next_startup() {
+    // The user deleted a kept draft by hand. Nothing saves or resets before the next
+    // start, so its clip folder must not wait for one: startup removes it.
+    let _state_directory = crate::test_environment::StateDirectoryScratch::new();
+    let dir = scratch("startup-orphan");
+    let kept = dir.join("Draft A (unsaved 1).recovered");
+    std::fs::write(&kept, b"draft bytes").expect("kept draft");
+    let kept_sidecar = PathBuf::from(format!("{}.media", kept.display()));
+    let gone_sidecar = dir.join("Draft B (unsaved 2).recovered.media");
+    for folder in [&kept_sidecar, &gone_sidecar] {
+        std::fs::create_dir_all(folder).expect("clip folder");
+        std::fs::write(folder.join("audio-0000000000000001.mp3"), b"clip").expect("clip");
+    }
+
+    crate::startup_recovery::tidy_kept_drafts(&dir, None).expect("startup tidy");
+
+    assert!(
+        kept_sidecar.is_dir(),
+        "a clip folder beside a kept draft stays"
+    );
+    assert!(
+        !gone_sidecar.exists(),
+        "a clip folder whose kept draft was removed stayed until a save or reset"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn startup_keeps_a_clip_the_live_journal_names_even_in_a_clip_folder_of_a_removed_draft() {
+    // The only copy of the clip the live journal names sits in a folder whose kept
+    // draft is gone. The journal is the current draft, so the clip must stay.
+    let _state_directory = crate::test_environment::StateDirectoryScratch::new();
+    let dir = scratch("startup-live-journal");
+    let named = "audio-0000000000000001.mp3";
+    let unnamed = "audio-0000000000000002.mp3";
+    let orphan = dir.join("Draft B (unsaved 2).recovered.media");
+    std::fs::create_dir_all(&orphan).expect("clip folder");
+    std::fs::write(orphan.join(named), b"clip").expect("named clip");
+    std::fs::write(orphan.join(unnamed), b"clip").expect("unnamed clip");
+    let live = format!("journal naming {named}");
+
+    crate::startup_recovery::tidy_kept_drafts(&dir, Some(live.as_bytes())).expect("startup tidy");
+
+    assert_eq!(
+        std::fs::read(orphan.join(named)).expect("named clip kept"),
+        b"clip".to_vec(),
+        "a clip the live journal names was removed at startup"
+    );
+    assert!(
+        !orphan.join(unnamed).exists(),
+        "an unused clip of the removed draft was kept at startup"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_draft_an_older_build_kept_and_cleared_is_offered_again_after_the_upgrade() {
+    // Simulates the build before the draft 2 header (commit ebcfefc^): it reads only
+    // the draft 1 header, cannot read a media draft, keeps the raw entry as an
+    // unreadable `.recovered` file beside the store and clears the journal. The
+    // clip folder beside the store is not part of that store, so it survives.
+    use loom_production::snapshot::SnapshotRecovery;
+    let _state_directory = crate::test_environment::StateDirectoryScratch::new();
+    let store = loom_production::snapshot::application_state_directory("org.loom.present")
+        .expect("recovery directory");
+    let mut session = edited_sample();
+    let clip = loom_present_core::MediaAsset::from_bytes("a.mp3", vec![7; 64]).expect("clip");
+    session.set_soundtrack(Some(clip.clone()));
+    let entry = recovery_draft::payload(&session, None).expect("draft 2 entry");
+    SnapshotRecovery::open_at(&store)
+        .expect("journal")
+        .record("edit", entry.clone())
+        .expect("record draft");
+
+    // The older build's reader: only the draft 1 header is known.
+    assert!(
+        load_presentation_session(&entry).is_err(),
+        "an older reader must not read a media draft"
+    );
+    let kept_dir = kept_drafts_directory().expect("kept drafts directory");
+    std::fs::create_dir_all(&kept_dir).expect("kept folder");
+    let kept = kept_dir.join("Unreadable recovered draft (unsaved 1).recovered");
+    std::fs::write(&kept, &entry).expect("older build keeps the entry");
+    SnapshotRecovery::open_at(&store)
+        .expect("journal")
+        .clear()
+        .expect("older build clears the journal");
+
+    // The upgrade: nothing is in the live journal, but the kept draft is offered.
+    let journal = SnapshotRecovery::open_at(&store).expect("journal");
+    assert!(
+        journal.restored_payload().is_none(),
+        "the journal still holds the draft"
+    );
+    let offered = offer_readable_kept_drafts(&kept_dir).expect("offer");
+    let deck = kept_dir.join("Unreadable recovered draft (unsaved 1).loomdeck");
+    assert_eq!(offered, vec![deck.clone()]);
+    let opened = load_presentation_session(&std::fs::read(&deck).expect("deck")).expect("opens");
+    assert!(
+        opened.document.media.contains_key(&clip.id),
+        "the offered draft lost its clip"
+    );
+    let _ = std::fs::remove_dir_all(&kept_dir);
+}

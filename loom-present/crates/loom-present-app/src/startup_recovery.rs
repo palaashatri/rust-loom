@@ -304,6 +304,18 @@ pub(crate) fn offer_readable_kept_drafts(directory: &Path) -> Result<Vec<PathBuf
     Ok(offered)
 }
 
+/// The startup pass over the kept drafts. A draft removed by hand is not followed by
+/// a save or a reset before the next start, so its clip folder is removed here, except
+/// for the clips the live journal (`live_journal`, as found at startup) names. Then
+/// the readable kept drafts are written as deck files.
+pub(crate) fn tidy_kept_drafts(
+    directory: &Path,
+    live_journal: Option<&[u8]>,
+) -> Result<Vec<PathBuf>, String> {
+    recovery_draft::remove_orphan_sidecars_keeping(directory, live_journal.unwrap_or(&[]));
+    offer_readable_kept_drafts(directory)
+}
+
 /// Makes sure a recovered draft has been durably written before its recovery
 /// entry can be replaced or cleared. The output path is retained for retries.
 ///
