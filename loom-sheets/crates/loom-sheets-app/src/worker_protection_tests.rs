@@ -2,6 +2,7 @@
 //! recovery stays off, Save As to a Loom workbook is refused, and exports are
 //! sealed with the password or refused.
 
+use super::ProtectionFault;
 use crate::workbook_worker::{CellUpdate, WorkbookWorker};
 use loom_sheets_core::xlsx::{export_protected_xlsx, import_protected_xlsx, is_protected_xlsx};
 use loom_sheets_core::{CellRef, Sheet};
@@ -35,6 +36,7 @@ impl Scratch {
         vec![
             self.0.clone(),
             self.0.with_file_name(format!("{name}.sheets-recovery-v1")),
+            self.0.with_file_name(format!("{name}.protection-copy")),
         ]
     }
 }
@@ -48,6 +50,10 @@ impl Drop for Scratch {
 }
 
 fn files_under(path: &Path, found: &mut Vec<PathBuf>) {
+    if path.is_file() {
+        found.push(path.to_path_buf());
+        return;
+    }
     let Ok(entries) = fs::read_dir(path) else {
         return;
     };
@@ -774,5 +780,182 @@ fn an_export_that_requires_encryption_is_refused_rather_than_written_plain() {
     assert!(
         !path.exists(),
         "a refused encrypted export must not write plaintext"
+    );
+}
+
+/// The plaintext copy Set Password keeps of the unsaved edits.
+fn copy_path(scratch: &Scratch) -> PathBuf {
+    let name = scratch
+        .0
+        .file_name()
+        .and_then(|n| n.to_str())
+        .expect("name");
+    scratch.0.with_file_name(format!("{name}.protection-copy"))
+}
+
+fn protected(worker: &WorkbookWorker) -> bool {
+    worker
+        .shared
+        .protection
+        .lock()
+        .expect("protection slot")
+        .is_some()
+}
+
+/// A worker whose recovery holds the earlier unprotected draft.
+fn with_earlier_draft(scratch: &Scratch) -> Channels {
+    let channels = start(scratch);
+    let worker = &channels.0;
+    worker
+        .initialize_workbook(1, 0, vec![Sheet::new("Earlier")])
+        .expect("initialize");
+    worker.wait_for_result(1).expect("initial result");
+    worker
+        .submit_cell(edit(2, "A1", EARLIER))
+        .expect("earlier edit");
+    worker.wait_for_result(2).expect("earlier result");
+    assert!(
+        recovery_holds(scratch, EARLIER),
+        "control: the draft exists"
+    );
+    channels
+}
+
+fn arm(worker: &WorkbookWorker, faults: &[ProtectionFault]) {
+    worker
+        .shared
+        .protection_fault
+        .lock()
+        .expect("fault list")
+        .extend_from_slice(faults);
+}
+
+fn set_password(worker: &WorkbookWorker) -> Result<(), String> {
+    worker.set_protection_confirmed_within(Some(PASSWORD.to_string()), Duration::from_secs(5))
+}
+
+#[test]
+fn a_set_password_that_succeeds_leaves_no_copy_or_draft_behind() {
+    let scratch = Scratch::new();
+    let (worker, _saves, _exports) = with_earlier_draft(&scratch);
+    set_password(&worker).expect("protection applies");
+    assert!(protected(&worker), "the workbook is protected");
+    assert!(
+        !copy_path(&scratch).exists(),
+        "a copy of the edits survived"
+    );
+    assert!(
+        !recovery_holds(&scratch, EARLIER),
+        "the protected workbook left its draft on disk"
+    );
+}
+
+/// Failure point 1: the copy cannot be written. Nothing has been cleared yet.
+#[test]
+fn a_refused_set_password_keeps_the_draft_when_the_copy_cannot_be_written() {
+    let scratch = Scratch::new();
+    let (worker, _saves, _exports) = with_earlier_draft(&scratch);
+    // A directory where the copy goes makes its write fail.
+    fs::create_dir_all(copy_path(&scratch)).expect("block the copy");
+    let outcome = set_password(&worker);
+    assert!(outcome.is_err(), "a change without a copy is refused");
+    assert!(
+        !protected(&worker),
+        "a refused change protected the workbook"
+    );
+    assert!(
+        recovery_holds(&scratch, EARLIER),
+        "a refused change cleared the draft"
+    );
+}
+
+/// Failure point 2: the store clear fails before it deletes anything.
+#[test]
+fn a_refused_set_password_keeps_the_draft_when_the_clear_fails_before_deleting() {
+    let scratch = Scratch::new();
+    let (worker, _saves, _exports) = with_earlier_draft(&scratch);
+    arm(&worker, &[ProtectionFault::Discard]);
+    let outcome = set_password(&worker);
+    assert!(outcome.is_err(), "a failed clear is refused");
+    assert!(
+        !protected(&worker),
+        "a refused change protected the workbook"
+    );
+    assert!(
+        recovery_holds(&scratch, EARLIER),
+        "a refused change lost the draft"
+    );
+}
+
+/// Failure point 3: the clear fails part way and writing the edits back fails
+/// too, the case the issue reports. The copy is the only complete record left.
+#[test]
+fn a_refused_set_password_keeps_a_complete_copy_when_the_clear_and_restore_both_fail() {
+    let scratch = Scratch::new();
+    let (worker, _saves, _exports) = with_earlier_draft(&scratch);
+    break_legacy_store(&scratch);
+    let error = set_password(&worker).expect_err("a part-failed clear is refused");
+    assert!(
+        !protected(&worker),
+        "a refused change protected the workbook"
+    );
+    assert!(
+        copy_path(&scratch).is_file(),
+        "the complete copy was not kept"
+    );
+    assert!(
+        recovery_holds(&scratch, EARLIER),
+        "the unsaved edits are not in the kept copy"
+    );
+    assert!(
+        error.contains("protection-copy"),
+        "the refusal does not say where the kept copy is: {error}"
+    );
+}
+
+/// Failure point 4: the commit point (removing the copy) fails after the clear.
+/// The edits are written back to the live store and the change is refused.
+#[test]
+fn a_refused_set_password_restores_the_draft_when_the_commit_point_fails() {
+    let scratch = Scratch::new();
+    let (worker, _saves, _exports) = with_earlier_draft(&scratch);
+    arm(&worker, &[ProtectionFault::RemoveCopy]);
+    assert!(set_password(&worker).is_err(), "a failed commit is refused");
+    assert!(
+        !protected(&worker),
+        "a refused change protected the workbook"
+    );
+    assert!(
+        recovery_holds(&scratch, EARLIER),
+        "the draft was not written back after a refused commit"
+    );
+}
+
+/// Failure point 5: the commit point fails and so does the write-back. The copy
+/// must stay, because it is the only complete record of the edits.
+#[test]
+fn a_refused_set_password_keeps_the_copy_when_the_write_back_also_fails() {
+    let scratch = Scratch::new();
+    let (worker, _saves, _exports) = with_earlier_draft(&scratch);
+    arm(
+        &worker,
+        &[ProtectionFault::RemoveCopy, ProtectionFault::Restore],
+    );
+    let error = set_password(&worker).expect_err("a failed commit is refused");
+    assert!(
+        !protected(&worker),
+        "a refused change protected the workbook"
+    );
+    assert!(
+        copy_path(&scratch).is_file(),
+        "the copy was removed although the edits were not written back"
+    );
+    assert!(
+        recovery_holds(&scratch, EARLIER),
+        "the kept copy does not hold the unsaved edits"
+    );
+    assert!(
+        error.contains("protection-copy"),
+        "the refusal does not say where the kept copy is: {error}"
     );
 }

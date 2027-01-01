@@ -153,6 +153,10 @@ pub(super) struct Shared {
     /// While set, edits are not journaled at submit, so no plaintext can reach
     /// the recovery journal ahead of the worker's discard.
     pub(super) protection_queued: AtomicBool,
+    /// Test-only: Set Password failure points armed for the changes that reach
+    /// them. Each fails once, then is taken from the list.
+    #[cfg(test)]
+    pub(super) protection_fault: Mutex<Vec<worker_protection::ProtectionFault>>,
     /// Sheet count of the worker's last applied model, for submit validation.
     pub(super) sheet_count: AtomicUsize,
     pub(super) journal_gap: Mutex<JournalGap>,
@@ -1494,7 +1498,7 @@ fn run_worker(
                 let _ = reply.send(result);
             }
             WorkerAction::Protection(change) => {
-                worker_protection::apply(&shared, change, &startup_error);
+                worker_protection::apply(&shared, change, &sheets, active_sheet, &startup_error);
             }
             WorkerAction::Stop => return,
         }

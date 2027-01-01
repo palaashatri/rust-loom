@@ -243,23 +243,24 @@ fn report_removal(app: &SheetsApp, message: String) {
 /// The status when a Set Password is refused and its recovery checkpoint could
 /// not be queued: the recovery copy may already be partly gone, so the user is
 /// told to keep the work another way.
-/// The status a refused Set leaves: the recovery failure, else a removal
-/// outcome that waited for this change, else the refusal itself.
+/// The status a refused Set leaves. The refusal always says what became of the
+/// unsaved edits, and a recovery failure that followed it is added. A removal
+/// outcome that waited for this change is shown in its place.
 pub(crate) fn refused_set_message(
     snapshot_error: Option<&str>,
     deferred: Option<String>,
     error: &str,
 ) -> String {
-    refused_set_status(snapshot_error)
-        .or(deferred)
-        .unwrap_or_else(|| format!("Password not set: {error}."))
+    match (refused_set_status(snapshot_error), deferred) {
+        (Some(status), _) => format!("Password not set: {error}. {status}"),
+        (None, Some(deferred)) => deferred,
+        (None, None) => format!("Password not set: {error}."),
+    }
 }
 
 pub(crate) fn refused_set_status(snapshot_error: Option<&str>) -> Option<String> {
     snapshot_error.map(|error| {
-        format!(
-            "Password not set, and crash recovery could not be restored: {error}. Save As to keep your work."
-        )
+        format!("Also, crash recovery could not be restored: {error}. Save As to keep your work.")
     })
 }
 

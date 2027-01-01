@@ -9,7 +9,9 @@
 //! every snapshot, timer checkpoint and export is judged by the protection of
 //! the data it holds.
 
-use std::path::PathBuf;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, SyncSender, TryRecvError};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -18,9 +20,10 @@ use std::time::{Duration, Instant};
 use loom_sheets_core::Sheet;
 
 use super::{
-    lock_recovery, sync_recovery_pause, with_recovery, Mailbox, PendingUpdate, Shared,
-    WorkbookWorker, WorkerMessage,
+    checkpoint_covered, lock_recovery, sync_recovery_pause, with_recovery, Mailbox, PendingUpdate,
+    Shared, WorkbookWorker, WorkerMessage,
 };
+use crate::workbook_io::workbook_package_bytes;
 
 #[cfg(test)]
 #[path = "worker_protection_tests.rs"]
@@ -95,6 +98,41 @@ impl ProtectionTicket {
     }
 }
 
+/// The points where a Set Password can fail, each injectable by a test.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ProtectionFault {
+    /// Writing the plaintext copy of the unsaved edits.
+    CopyWrite,
+    /// Clearing the live recovery store, before anything is deleted.
+    Discard,
+    /// Writing the edits back to the live store after a refusal.
+    Restore,
+    /// Removing the copy: the commit point of a change.
+    RemoveCopy,
+}
+
+/// Fails the change at `point` when a test has armed that failure.
+#[cfg(not(test))]
+fn injected(_shared: &Shared, _point: ProtectionFault) -> Result<(), String> {
+    Ok(())
+}
+
+/// Fails the change at `point` when a test has armed that failure.
+#[cfg(test)]
+fn injected(shared: &Shared, point: ProtectionFault) -> Result<(), String> {
+    let mut armed = shared
+        .protection_fault
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    match armed.iter().position(|fault| *fault == point) {
+        Some(position) => {
+            armed.remove(position);
+            Err(format!("injected fault at {point:?}"))
+        }
+        None => Ok(()),
+    }
+}
+
 /// The password of the workbook the worker holds, if it is protected.
 pub(super) fn password(shared: &Shared) -> Option<String> {
     shared.protection.lock().ok().and_then(|slot| slot.clone())
@@ -122,10 +160,17 @@ pub(super) fn discard_store(shared: &Shared, startup_error: &Option<String>) -> 
 }
 
 /// Worker side: apply one mailbox entry. Starting protection clears the
-/// recovery draft first. A confirmed change whose draft cannot be cleared is
-/// not applied; an unconfirmed one (a replacement) is still applied, so its
-/// contents stay protected while recovery reports the failure.
-pub(super) fn apply(shared: &Shared, change: ProtectionChange, startup_error: &Option<String>) {
+/// recovery draft first. A confirmed change that cannot clear it is refused
+/// and the edits stay in recovery; see `start_confirmed`. An unconfirmed one
+/// (a replacement) is still applied, so its contents stay protected while
+/// recovery reports the failure.
+pub(super) fn apply(
+    shared: &Shared,
+    change: ProtectionChange,
+    sheets: &[Sheet],
+    active_sheet: usize,
+    startup_error: &Option<String>,
+) {
     let ProtectionChange {
         password,
         transition,
@@ -144,12 +189,12 @@ pub(super) fn apply(shared: &Shared, change: ProtectionChange, startup_error: &O
         *phase = Phase::Committed;
     }
     let starting = password.is_some() && self::password(shared).is_none();
-    let discarded = if starting {
-        discard_store(shared, startup_error)
-    } else {
-        Ok(())
+    let outcome = match (starting, &transition) {
+        (false, _) => Ok(()),
+        (true, Some(_)) => start_confirmed(shared, sheets, active_sheet, startup_error),
+        (true, None) => discard_store(shared, startup_error),
     };
-    if discarded.is_ok() || transition.is_none() {
+    if outcome.is_ok() || transition.is_none() {
         if let Ok(mut slot) = shared.protection.lock() {
             *slot = password;
         }
@@ -157,7 +202,137 @@ pub(super) fn apply(shared: &Shared, change: ProtectionChange, startup_error: &O
         resync_queued_flag(shared);
     }
     if let Some(reply) = reply {
-        let _ = reply.send(discarded);
+        let _ = reply.send(outcome);
+    }
+}
+
+/// The copy Set Password keeps beside the recovery store while a change is
+/// decided. It is plaintext, so it never outlives a committed change.
+fn protection_copy_path(legacy_directory: &Path) -> PathBuf {
+    let name = legacy_directory.file_name().map_or_else(
+        || "sheets-recovery".into(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    legacy_directory.with_file_name(format!("{name}.protection-copy"))
+}
+
+/// Set Password for a change the UI waits on. The edits are copied to a second
+/// generation before the live store is cleared, and removing the copy is the
+/// commit point: protection applies only once it is gone. A failure before the
+/// commit point refuses the change and keeps the edits in recovery, in the live
+/// store again or in the copy, and the error names which one holds them.
+fn start_confirmed(
+    shared: &Shared,
+    sheets: &[Sheet],
+    active_sheet: usize,
+    startup_error: &Option<String>,
+) -> Result<(), String> {
+    let Some(copy) = with_recovery(shared, |store| {
+        protection_copy_path(store.legacy_directory())
+    }) else {
+        // No store opened, so there is no recovery copy to keep or clear.
+        return discard_store(shared, startup_error);
+    };
+    let source = with_recovery(shared, |store| store.current_source()).flatten();
+    let package = workbook_package_bytes(sheets, active_sheet).map_err(|error| {
+        format!("the unsaved edits could not be packaged ({error}); recovery was not changed")
+    })?;
+    let copied =
+        injected(shared, ProtectionFault::CopyWrite).and_then(|()| write_copy(&copy, &package));
+    if let Err(error) = copied {
+        return Err(format!(
+            "the unsaved edits could not be copied to {} ({error}); recovery was not changed",
+            copy.display()
+        ));
+    }
+    let cleared = injected(shared, ProtectionFault::Discard)
+        .and_then(|()| discard_store(shared, startup_error))
+        .and_then(|()| injected(shared, ProtectionFault::RemoveCopy))
+        .and_then(|()| remove_copy(&copy));
+    match cleared {
+        Ok(()) => Ok(()),
+        Err(error) => Err(restore_after_refusal(
+            shared,
+            startup_error,
+            &package,
+            source.as_deref(),
+            &copy,
+            error,
+        )),
+    }
+}
+
+/// Writes the edits back to the live store after a refused change, then drops
+/// the copy. The copy goes only once the checkpoint is durable, so the newest
+/// complete generation is never removed first. When the write-back fails, the
+/// copy stays and the message says where it is.
+fn restore_after_refusal(
+    shared: &Shared,
+    startup_error: &Option<String>,
+    package: &[u8],
+    source: Option<&Path>,
+    copy: &Path,
+    error: String,
+) -> String {
+    let covered = with_recovery(shared, |store| store.last_sequence()).unwrap_or(0);
+    let restored = injected(shared, ProtectionFault::Restore).and_then(|()| {
+        checkpoint_covered(
+            shared,
+            startup_error,
+            package.to_vec(),
+            false,
+            source,
+            covered,
+        )
+    });
+    sync_recovery_pause(shared, startup_error);
+    match restored {
+        Ok(_) => match remove_copy(copy) {
+            Ok(()) => format!("{error}; the unsaved edits were written back to recovery"),
+            Err(remove) => format!(
+                "{error}; the unsaved edits were written back to recovery, but the copy at {} could not be removed ({remove})",
+                copy.display()
+            ),
+        },
+        Err(restore) => format!(
+            "{error}; the unsaved edits could not be written back to recovery ({restore}), so a complete copy is kept at {}",
+            copy.display()
+        ),
+    }
+}
+
+/// Writes `bytes` to `path` through a partial file, so that `path` is either a
+/// complete copy or absent. `rename` replaces an older copy atomically.
+fn write_copy(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let mut partial_name = path.file_name().unwrap_or_default().to_os_string();
+    partial_name.push(".partial");
+    let partial = path.with_file_name(partial_name);
+    write_then_rename(&partial, path, bytes).map_err(|error| {
+        let _ = fs::remove_file(&partial);
+        error.to_string()
+    })
+}
+
+fn write_then_rename(partial: &Path, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut file = fs::File::create(partial)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    drop(file);
+    fs::rename(partial, path)?;
+    if let Some(parent) = path.parent() {
+        if let Ok(directory) = fs::File::open(parent) {
+            let _ = directory.sync_all();
+        }
+    }
+    Ok(())
+}
+
+/// Removes the copy. A copy that is already gone counts as removed.
+fn remove_copy(copy: &Path) -> Result<(), String> {
+    match fs::remove_file(copy) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("remove {}: {error}", copy.display())),
     }
 }
 
