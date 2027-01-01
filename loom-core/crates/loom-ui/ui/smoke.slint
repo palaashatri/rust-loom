@@ -12,7 +12,7 @@ import {
     SectionHeader, ToolkitStatusBar, SearchField, TextField, DirectionalLayout,
     SegmentedControl, Toggle, RangeSlider, PropertyRow, TabStrip
 } from "toolkit.slint";
-import { EmptyState, StatusPill, CommandPalette, CommandPaletteItem } from "components.slint";
+import { EmptyState, StatusPill, CollapsiblePanel, CommandPalette, CommandPaletteItem } from "components.slint";
 import { Theme } from "theme.slint";
 import { LoomOverflowButton } from "foundation/chrome.slint";
 export { Theme } from "theme.slint";
@@ -347,5 +347,47 @@ export component EmptyStateNarrowProbeWindow inherits Window {
         icon: "document";
         title: "Nothing here yet";
         description: "Chrome is compact and neutral. Actions remain readable, panels are subordinate, and the primary work surface expands first.";
+    }
+}
+
+/// Runtime probe for the disclosure chevron: the header icon must follow the
+/// `expanded` state (chevron-right collapsed, chevron-down expanded).
+export component CollapsiblePanelChevronProbeWindow inherits Window {
+    in-out property <bool> expanded: false;
+    width: 240px;
+    height: 120px;
+    background: Theme.palette().canvas;
+
+    CollapsiblePanel {
+        x: 0px;
+        y: 0px;
+        width: 240px;
+        height: 120px;
+        title: "Details";
+        expanded: root.expanded;
+    }
+}
+
+/// Runtime probe for status pill metrics: the pill's intrinsic width must be
+/// measured with the caption size and 600 weight that the label paints with.
+export component StatusPillMetricsProbeWindow inherits Window {
+    width: 320px;
+    height: 60px;
+    background: Theme.palette().canvas;
+    out property <length> pill-width: pill.preferred-width;
+    out property <length> expected-width: measure.preferred-width + 16px;
+
+    pill := StatusPill {
+        x: 16px;
+        y: 16px;
+        text: "Needs attention";
+        tone: 3;
+    }
+
+    measure := Text {
+        text: "Needs attention";
+        font-size: Theme.tokens.typography.caption;
+        font-weight: 600;
+        visible: false;
     }
 }
