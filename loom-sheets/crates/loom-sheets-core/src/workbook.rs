@@ -15,6 +15,8 @@ use crate::{
     Expr, Sheet, Value,
 };
 
+#[cfg(test)]
+mod evaluation_regression_tests;
 mod foreign_offset;
 pub(crate) mod indirect_rewrite;
 

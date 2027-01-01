@@ -490,3 +490,75 @@ mod currency_symbol_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod typed_edge_case_tests {
+    //! Typed-input edge cases from issue #199, checked against Excel's
+    //! en-US results. Invalid forms are kept as typed, never a signed number.
+    use super::*;
+
+    /// Not recognised as a typed number: the input is kept exactly as typed.
+    fn is_text(input: &str) -> bool {
+        let parsed = parse_user_input(input);
+        parsed.number_format.is_none() && parsed.raw == input
+    }
+
+    fn raw_of(input: &str) -> String {
+        parse_user_input(input).raw
+    }
+
+    #[test]
+    fn double_negative_currency_is_not_positive() {
+        assert!(is_text("(-$5)"), "two negative markers are text");
+        assert!(is_text("($-5)"), "two negative markers are text");
+        assert_eq!(raw_of("($5)"), "-5");
+        assert_eq!(raw_of("-$5"), "-5");
+        assert_eq!(raw_of("$-5"), "-5");
+    }
+
+    #[test]
+    fn currency_grouping_is_only_in_threes() {
+        assert!(is_text("$1,2"));
+        assert!(is_text("$12,34,5"));
+        assert_eq!(raw_of("$1,234"), "1234");
+        assert_eq!(raw_of("$1,234,567"), "1234567");
+    }
+
+    #[test]
+    fn euro_and_pound_keep_their_symbol_format() {
+        assert_eq!(
+            parse_user_input("€5").number_format,
+            Some(NumberFormat::CurrencyEuro)
+        );
+        assert_eq!(
+            parse_user_input("£5").number_format,
+            Some(NumberFormat::CurrencyPound)
+        );
+    }
+
+    #[test]
+    fn currency_decimals_ignore_the_exponent() {
+        assert_eq!(parse_user_input("$1.5e2").decimal_places, Some(1));
+    }
+
+    #[test]
+    fn impossible_calendar_dates_stay_text() {
+        assert!(is_text("2026-02-31"));
+        assert!(is_text("04/31/2026"));
+        assert!(!is_text("2024-02-29"), "leap day is a real date");
+    }
+
+    #[test]
+    fn fractions_take_one_sign_and_reject_signed_numerators() {
+        assert_eq!(raw_of("-0 1/2"), "-0.5");
+        assert_eq!(raw_of("-1 1/2"), "-1.5");
+        assert!(is_text("1 -1/2"));
+        assert!(is_text("1e3 1/2"));
+    }
+
+    #[test]
+    fn signed_time_and_date_parts_are_text() {
+        assert!(is_text("+14:+30"));
+        assert!(is_text("2026-+01-+02"));
+    }
+}
