@@ -123,8 +123,9 @@ pub(crate) fn adopt(app: &WriterApp, password: String) {
 
 /// Set or remove the password of the open document. Fails, changing nothing, when
 /// a stored recovery copy of the document cannot be retired: a plaintext draft
-/// must not outlive the protection that was asked for.
-fn change(state: &GuiState, password: Option<String>) -> Result<(), String> {
+/// must not outlive the protection that was asked for. Returns how many older
+/// plaintext drafts of the file were kept, because no identity ties them to the document.
+fn change(state: &GuiState, password: Option<String>) -> Result<usize, String> {
     let file_protected = STATE.with_borrow(|state| state.file_protected);
     let source = state.save_path.borrow().clone();
     // An unprotected document's newest state may exist only in the recovery
@@ -142,7 +143,9 @@ fn change(state: &GuiState, password: Option<String>) -> Result<(), String> {
     };
     let protected = password.is_some();
     let identity = state.current.borrow().id.clone();
-    recovery::begin_retirement(source.as_deref(), Some(&identity), backup)?
+    let retirement = recovery::begin_retirement(source.as_deref(), Some(&identity), backup)?;
+    let kept = retirement.unidentified_kept();
+    retirement
         .marking_protection(source.as_deref(), protected)
         .commit(|| {
             STATE.with_borrow_mut(|current| {
@@ -150,7 +153,22 @@ fn change(state: &GuiState, password: Option<String>) -> Result<(), String> {
                 current.file_protected = file_protected;
                 current.changed = true;
             });
-        })
+        })?;
+    Ok(kept)
+}
+
+/// The status line's note about plaintext drafts that a protection change kept.
+fn kept_drafts_note(kept: usize) -> String {
+    match kept {
+        0 => String::new(),
+        1 => " One older unsaved draft of this file was kept in crash recovery, unencrypted, \
+              because it cannot be tied to this document."
+            .into(),
+        count => format!(
+            " {count} older unsaved drafts of this file were kept in crash recovery, unencrypted, \
+             because they cannot be tied to this document."
+        ),
+    }
 }
 
 /// Show the set/remove dialog for the open document.
@@ -225,13 +243,20 @@ pub(crate) fn wire(
                 dialog.set_error("The two passwords do not match".into());
                 return;
             }
-            if let Err(error) = change(&gui, Some(password.to_string())) {
-                dialog.set_error(error.into());
-                return;
-            }
+            let kept = match change(&gui, Some(password.to_string())) {
+                Ok(kept) => kept,
+                Err(error) => {
+                    dialog.set_error(error.into());
+                    return;
+                }
+            };
             app.set_document_dirty(true);
             app.set_status_left(
-                "Password set. Save to apply it; crash recovery is off for this document.".into(),
+                format!(
+                    "Password set. Save to apply it; crash recovery is off for this document.{}",
+                    kept_drafts_note(kept)
+                )
+                .into(),
             );
         } else {
             let Some(path) = STATE.with_borrow(|state| state.opening.clone()) else {
@@ -249,12 +274,21 @@ pub(crate) fn wire(
     let gui = state.clone();
     dialog.on_remove(move || {
         let Some(app) = app_ref.upgrade() else { return };
-        if let Err(error) = change(&gui, None) {
-            app.global::<PasswordState>().set_error(error.into());
-            return;
-        }
+        let kept = match change(&gui, None) {
+            Ok(kept) => kept,
+            Err(error) => {
+                app.global::<PasswordState>().set_error(error.into());
+                return;
+            }
+        };
         app.set_document_dirty(true);
-        app.set_status_left("Password removed. Save to apply it.".into());
+        app.set_status_left(
+            format!(
+                "Password removed. Save to apply it.{}",
+                kept_drafts_note(kept)
+            )
+            .into(),
+        );
         app.global::<PasswordState>().set_open(false);
         app.invoke_focus_page();
     });

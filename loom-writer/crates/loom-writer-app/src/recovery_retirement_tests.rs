@@ -484,3 +484,83 @@ fn a_protection_change_retires_the_never_saved_drafts_of_the_same_document() {
     );
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn a_set_aside_that_fails_partway_returns_the_drafts_it_already_moved() {
+    let dir = scratch("partial-set-aside");
+    let root = dir.join("org.loom.writer-quarantine");
+    let source = dir.join("letter.docx");
+    let older = keep_draft_of(&root, &source, b"older kept version");
+    let newer = keep_draft_of(&root, &source, b"newer kept version");
+    // Entries are listed newest first, so the newer draft moves and the older one is
+    // the next move. A non-empty directory under its name makes that rename fail.
+    let listed = kept_entries(&root);
+    let aside = aside_root(&root);
+    std::fs::create_dir_all(aside.join(listed[1].file_name().expect("name")))
+        .expect("obstruct the second move");
+    std::fs::write(
+        aside
+            .join(listed[1].file_name().expect("name"))
+            .join("blocker"),
+        b"x",
+    )
+    .expect("fill the obstruction");
+
+    let refused = set_aside_kept_of(&root, Some(&source), Some("doc-1"));
+    assert!(refused.is_err(), "the second move fails");
+    assert_eq!(
+        kept_payloads(&root),
+        vec![newer, older],
+        "the draft already moved aside is returned, with every draft intact"
+    );
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn a_draft_recorded_under_the_constant_import_id_is_kept_not_retired() {
+    let dir = scratch("imported-doc-id");
+    let root = dir.join("org.loom.writer-quarantine");
+    let source = dir.join("letter.docx");
+    let kept = keep_draft_held_by(&root, &source, "imported-doc", b"unsaved import edits");
+
+    let retirement =
+        crate::recovery::begin_retirement_in(&root, Some(&source), Some("imported-doc"), None)
+            .expect("begin the retirement");
+    assert_eq!(
+        retirement.unidentified_kept(),
+        1,
+        "the draft is reported as kept"
+    );
+    retirement.commit(|| {}).expect("commit the protection");
+    assert_eq!(
+        kept_payloads(&root),
+        vec![kept],
+        "a constant id names no document, so the draft is not retired"
+    );
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn a_protection_change_reports_the_older_drafts_of_the_file_it_keeps() {
+    let dir = scratch("reports-kept-legacy");
+    let root = dir.join("org.loom.writer-quarantine");
+    let path = dir.join("report.loomdoc");
+    let legacy = older_build_draft_of(&path, b"unsaved edits from an older build");
+    keep(&root, &legacy).expect("keep the older draft");
+    keep_draft_held_by(&root, &path, "doc-2", b"another document's copy");
+
+    let retirement = crate::recovery::begin_retirement_in(&root, Some(&path), Some("doc-1"), None)
+        .expect("begin the retirement");
+    assert_eq!(
+        retirement.unidentified_kept(),
+        1,
+        "the older draft of this file is reported; another document's draft is not"
+    );
+    retirement.commit(|| {}).expect("commit the protection");
+    assert_eq!(
+        kept_payloads(&root).len(),
+        2,
+        "both drafts stay in the quarantine"
+    );
+    std::fs::remove_dir_all(dir).ok();
+}
