@@ -195,9 +195,12 @@ impl Reach {
             dependents,
         };
         for (node, formula) in parsed {
-            if super::count_indirect_calls(&formula.root) > 0
-                && has_active_pending_indirect(&formula.root, node.0, sheets, names, results)
-            {
+            if super::count_indirect_calls(&formula.root) == 0 {
+                continue;
+            }
+            // Conditions may read the formula's own position (`ROW()`).
+            crate::eval_context::set_active_cell(node.0, Some(node.1));
+            if has_active_pending_indirect(&formula.root, node.0, sheets, names, results) {
                 reach.mark(*node);
             }
         }
