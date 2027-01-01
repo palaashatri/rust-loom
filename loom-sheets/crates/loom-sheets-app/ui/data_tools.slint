@@ -380,6 +380,10 @@ export component DataToolsOverlay inherits Rectangle {
                     viewport-height: nr-list.preferred-height;
                     nr-list := VerticalLayout {
                         spacing: 6px;
+                        // The row buttons fill the row height and their focus ring is drawn
+                        // 3px outside them; the Flickable clips, so reserve that band.
+                        padding-top: 3px;
+                        padding-bottom: 3px;
                         for nr in DataToolsState.named-ranges : Rectangle {
                             height: 36px;
                             border-radius: 6px;
