@@ -628,6 +628,10 @@ def package_macos(
                 "Loom Creator Suite",
                 "-srcfolder",
                 str(volume),
+                # hdiutil's own estimate can be too small and fail with "No
+                # space left on device". UDZO compresses the spare room away.
+                "-size",
+                f"{dmg_size_mib(volume)}m",
                 "-format",
                 "UDZO",
                 "-ov",
@@ -639,6 +643,16 @@ def package_macos(
         if identity:
             run(["codesign", "--force", "--timestamp", "--sign", identity, str(dmg)])
     return [artifact(dmg, "macos", architecture, signed, "dmg")]
+
+
+def dmg_size_mib(volume: Path) -> int:
+    """Image size for the staged volume: its files plus generous headroom."""
+    total = sum(
+        path.lstat().st_size
+        for path in volume.rglob("*")
+        if path.is_file() or path.is_symlink()
+    )
+    return total * 3 // 2 // (1024 * 1024) + 128
 
 
 def write_manifest(output: Path, artifacts: Iterable[Artifact], version: str) -> Path:
