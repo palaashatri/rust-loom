@@ -454,49 +454,41 @@ fn create_staged_file(path: &Path) -> std::io::Result<File> {
 fn commit_all(pairs: &[(Staged, PathBuf)]) -> Result<Vec<PathBuf>, String> {
     let mut created = Vec::with_capacity(pairs.len());
     for (staged, target) in pairs {
-        if let Err(error) = publish(staged, target, &mut created, hard_link_at) {
+        if let Err(error) = publish(staged, target, &mut created, || {}) {
             return Err(kept_outputs(&created, &error));
         }
     }
     Ok(created)
 }
 
-/// `std::fs::hard_link` with concrete parameter types, so it can be passed as the
-/// link function of `publish`.
-fn hard_link_at(staged: &Path, target: &Path) -> std::io::Result<()> {
-    std::fs::hard_link(staged, target)
-}
-
-/// Publishes `staged` at `target`, which must not exist. A hard link fails when the
-/// name is taken, so a file created since the check is never replaced. Where hard
-/// links are unsupported (FAT and exFAT, for example) the target is created
-/// exclusively and filled from the staged file instead.
+/// Publishes `staged` at `target`, which must not exist. The staged file is opened
+/// once, its identity is checked on that handle, and its bytes are copied into the
+/// target from the same handle. A name-based link is never used: std offers no
+/// handle-relative link, so a link by name could attach whatever file another
+/// process had put at the staged name after the check. The target is created
+/// exclusively, so a file created since the check is never replaced.
 ///
-/// The staged name is checked to name the staged file before it is linked or copied.
-/// The output takes the ordinary mode the umask gave the staged file when it was created.
+/// `before_copy` runs after the check and before any byte is read. It exists so a
+/// test can replace the staged name inside that window.
 fn publish(
     staged: &Staged,
     target: &Path,
     created: &mut Vec<PathBuf>,
-    link: impl Fn(&Path, &Path) -> std::io::Result<()>,
+    before_copy: impl FnOnce(),
 ) -> Result<(), String> {
-    if open_staged(staged).is_err() {
-        return Err(format!(
+    let mut source = open_staged(staged).map_err(|_| {
+        format!(
             "{} was replaced after it was staged; {} was not written",
             staged.path.display(),
             target.display()
-        ));
-    }
-    match link(&staged.path, target) {
-        Ok(()) => {
-            created.push(target.to_path_buf());
-            Ok(())
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            Err(format!("{} already exists", target.display()))
-        }
-        Err(_) => copy_new(staged, target, created),
-    }
+        )
+    })?;
+    let perms = source
+        .metadata()
+        .map_err(|error| format!("read {}: {error}", staged.path.display()))?
+        .permissions();
+    before_copy();
+    copy_new_from(&mut source, &perms, target, created)
 }
 
 /// Opens the staged name for reading, and fails unless it names the staged file.
@@ -548,21 +540,8 @@ fn open_named_file(path: &Path) -> std::io::Result<File> {
         .open(path)
 }
 
-/// Creates `target` exclusively and copies the staged file into it, reading the staged
-/// file through a handle that is checked against its identity. The target is recorded
-/// before any byte is copied, so a partial copy is reported as an output left behind.
-fn copy_new(staged: &Staged, target: &Path, created: &mut Vec<PathBuf>) -> Result<(), String> {
-    let mut source =
-        open_staged(staged).map_err(|error| format!("read {}: {error}", staged.path.display()))?;
-    let perms = source
-        .metadata()
-        .map_err(|error| format!("read {}: {error}", staged.path.display()))?
-        .permissions();
-    copy_new_from(&mut source, &perms, target, created)
-}
-
-/// The body of `copy_new`, reading from any source. The contents go to a temporary
-/// file in the target's folder, which is published with a no-replace persist, so the
+/// Creates `target` exclusively and copies `source` into it, reading through the handle
+/// the caller checked. The contents go to a temporary file in the target's folder, which is published with a no-replace persist, so the
 /// final name never holds a partial file and an existing `target` is refused and left
 /// untouched. `perms` are the permissions the published file takes.
 fn copy_new_from(
@@ -777,8 +756,7 @@ mod tests {
         let mut staging = Staging::create(&dir).expect("staging folder");
         let staged = staging.stage(0, b"merged").expect("stage");
         let mut created = Vec::new();
-        let error =
-            publish(&staged, &taken, &mut created, hard_link_at).expect_err("no-replace publish");
+        let error = publish(&staged, &taken, &mut created, || {}).expect_err("no-replace publish");
         assert!(error.contains("already exists"), "{error}");
         assert_eq!(std::fs::read(&taken).expect("read"), b"someone else's work");
         assert!(staging.finish().is_empty(), "staging is cleaned up");
@@ -788,20 +766,17 @@ mod tests {
     }
 
     #[test]
-    fn publishing_without_hard_links_copies_exclusively() {
+    fn publishing_copies_the_checked_handle_exclusively() {
         let dir = scratch("loom-merge-copy");
         let mut staging = Staging::create(&dir).expect("staging folder");
         let staged = staging.stage(0, b"merged bytes").expect("stage");
         let target = dir.join("letter-1.docx");
-        let no_links = |_: &Path, _: &Path| -> std::io::Result<()> {
-            Err(std::io::ErrorKind::PermissionDenied.into())
-        };
         let mut created = Vec::new();
-        publish(&staged, &target, &mut created, no_links).expect("copy fallback");
+        publish(&staged, &target, &mut created, || {}).expect("publish");
         assert_eq!(std::fs::read(&target).expect("read"), b"merged bytes");
         assert_eq!(created.len(), 1, "the copy is recorded as written");
 
-        let again = publish(&staged, &target, &mut Vec::new(), no_links);
+        let again = publish(&staged, &target, &mut Vec::new(), || {});
         assert!(again.is_err_and(|error| error.contains("already exists")));
         assert_eq!(std::fs::read(&target).expect("read"), b"merged bytes");
         assert!(staging.finish().is_empty());
@@ -895,7 +870,7 @@ mod tests {
         let mut staging = Staging::create(&dir).expect("staging folder");
         let staged = staging.stage(0, b"merged").expect("stage");
 
-        let error = publish(&staged, &target, &mut Vec::new(), hard_link_at)
+        let error = publish(&staged, &target, &mut Vec::new(), || {})
             .expect_err("the planted entry blocks the output");
         assert!(error.contains("already exists"), "{error}");
         use std::os::unix::fs::PermissionsExt;
@@ -970,7 +945,7 @@ mod tests {
             .expect("reference file");
         let target = dir.join("letter-1.docx");
         let mut created = Vec::new();
-        publish(&staged, &target, &mut created, hard_link_at).expect("publish");
+        publish(&staged, &target, &mut created, || {}).expect("publish");
 
         let mode = |path: &Path| {
             std::fs::metadata(path)
@@ -1165,7 +1140,7 @@ mod tests {
         std::fs::rename(&impostor, &staged.path).expect("swap the staged name");
 
         let target = dir.join("letter-1.docx");
-        let error = publish(&staged, &target, &mut Vec::new(), hard_link_at)
+        let error = publish(&staged, &target, &mut Vec::new(), || {})
             .expect_err("a replaced staged name is not published");
         assert!(
             error.contains("was replaced after it was staged"),
@@ -1176,6 +1151,30 @@ mod tests {
         assert!(
             staging.finish().is_empty(),
             "the swapped name is removed by name"
+        );
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_staged_name_swapped_after_the_check_publishes_the_checked_bytes() {
+        let dir = scratch("loom-merge-swap-race");
+        let mut staging = Staging::create(&dir).expect("staging folder");
+        let staged = staging.stage(0, b"merged").expect("stage");
+        let impostor = staging.dir.join("impostor.tmp");
+        std::fs::write(&impostor, b"someone else's bytes").expect("impostor");
+        let target = dir.join("letter-1.docx");
+        let mut created = Vec::new();
+        // Another process replaces the staged name between the identity check and
+        // the write. The output must hold the checked bytes, not the swapped name's.
+        publish(&staged, &target, &mut created, || {
+            std::fs::rename(&impostor, &staged.path).expect("swap the staged name");
+        })
+        .expect("publish");
+        assert_eq!(
+            std::fs::read(&target).expect("read output"),
+            b"merged",
+            "the output holds the bytes that were checked, not the swapped name's"
         );
         std::fs::remove_dir_all(dir).ok();
     }
