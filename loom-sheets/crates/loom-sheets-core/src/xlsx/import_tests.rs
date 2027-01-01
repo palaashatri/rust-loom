@@ -439,3 +439,99 @@ fn spill_children_stay_suppressed_after_the_cumulative_budget_is_spent() {
     );
     assert!(has(&import, XlsxImportWarning::ArrayFormulas));
 }
+
+/// Imports a one-sheet workbook whose worksheet part is replaced by `sheet_xml`.
+#[cfg(test)]
+fn import_with_sheet_xml(sheet_xml: &str) -> XlsxImport {
+    use loom_package::zip::PackageArchive;
+
+    let mut first = Sheet::new("First");
+    first.set_str("A1", "1");
+    let bytes = super::export_xlsx_sheets(&[first]).unwrap();
+    let mut archive = PackageArchive::from_bytes(&bytes).expect("zip");
+    archive
+        .replace("xl/worksheets/sheet1.xml", sheet_xml.as_bytes().to_vec())
+        .expect("sheet replace");
+    let bytes = archive.to_bytes().expect("zip out");
+    import_xlsx_sheets(&bytes).expect("workbook imports")
+}
+
+#[test]
+fn full_grid_array_formula_is_bounded_and_warned() {
+    // A 1 KB file claiming all 17 billion cells must not be expanded.
+    let import = import_with_sheet_xml(
+        "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">\
+        <sheetData><row r=\"1\">\
+        <c r=\"A1\"><f t=\"array\" ref=\"A1:XFD1048576\">SEQUENCE(1048576,16384)</f><v>1</v></c>\
+        </row><row r=\"2\"><c r=\"A2\"><v>9</v></c></row></sheetData></worksheet>",
+    );
+    let sheet = &import.sheets[0];
+    assert!(has(&import, XlsxImportWarning::ArrayFormulas));
+    assert_eq!(
+        raw(sheet, "A2"),
+        None,
+        "over-budget children are not imported"
+    );
+    assert!(
+        sheet.cells.len() < 100,
+        "no spill expansion: {} cells",
+        sheet.cells.len()
+    );
+}
+
+#[test]
+fn every_dynamic_array_function_suppresses_its_spilled_children() {
+    for function in crate::functions::ARRAY_RESULT_FUNCTIONS {
+        let import = import_with_sheet_xml(&format!(
+            "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">\
+            <sheetData><row r=\"1\">\
+            <c r=\"A1\"><f t=\"array\" ref=\"A1:B2\">{function}(1)</f><v>1</v></c>\
+            <c r=\"B1\"><v>2</v></c></row>\
+            <row r=\"2\"><c r=\"A2\"><v>3</v></c><c r=\"B2\"><v>4</v></c></row>\
+            </sheetData></worksheet>"
+        ));
+        let sheet = &import.sheets[0];
+        assert_eq!(
+            raw(sheet, "B1"),
+            None,
+            "{function} child B1 leaked as a value"
+        );
+        assert_eq!(
+            raw(sheet, "A2"),
+            None,
+            "{function} child A2 leaked as a value"
+        );
+        assert_eq!(
+            raw(sheet, "B2"),
+            None,
+            "{function} child B2 leaked as a value"
+        );
+    }
+}
+
+#[test]
+fn cell_without_a_reference_gets_a_sequential_coordinate() {
+    let import = import_with_sheet_xml(
+        "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">\
+        <sheetData><row r=\"1\"><c><v>5</v></c><c><v>6</v></c></row></sheetData></worksheet>",
+    );
+    let sheet = &import.sheets[0];
+    assert_eq!(raw(sheet, "A1"), Some("5"));
+    assert_eq!(raw(sheet, "B1"), Some("6"));
+}
+
+#[test]
+fn extension_elements_with_spreadsheet_local_names_are_not_cells() {
+    // x14 extension markup reuses the local names `c` and `pane`; it must
+    // not create cells or freeze panes.
+    let import = import_with_sheet_xml(
+        "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" \
+        xmlns:x14=\"http://schemas.microsoft.com/office/spreadsheetml/2009/9/main\">\
+        <sheetData><row r=\"1\"><c r=\"A1\"><v>5</v></c></row>\
+        <extLst><ext uri=\"{X}\"><x14:extra><x14:c r=\"Z9\"><x14:v>99</x14:v></x14:c></x14:extra></ext></extLst>\
+        </sheetData></worksheet>",
+    );
+    let sheet = &import.sheets[0];
+    assert_eq!(raw(sheet, "A1"), Some("5"));
+    assert_eq!(raw(sheet, "Z9"), None, "extension <c> is not a cell");
+}
