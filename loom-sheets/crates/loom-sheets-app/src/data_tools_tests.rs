@@ -483,3 +483,16 @@ fn form_view_waits_for_an_unfinished_cell_edit() {
     assert!(!app.global::<crate::FormViewState>().get_open());
     assert_eq!(app.get_formula_edit_buffer(), "half typed");
 }
+
+#[test]
+fn form_view_offers_retry_recovery_when_recovery_was_already_paused_at_opening() {
+    let (app, _state, _menu) = test_app_and_state();
+    app.set_recovery_paused(true);
+    dispatch_command(&app, "data.form_view");
+    let form = app.global::<crate::FormViewState>();
+    assert!(form.get_open());
+    assert!(
+        form.get_recovery_paused(),
+        "Retry recovery must show when recovery is already paused on opening the form"
+    );
+}

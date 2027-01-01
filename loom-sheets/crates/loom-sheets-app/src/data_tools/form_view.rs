@@ -73,7 +73,8 @@ fn show_record(app: &SheetsApp, state: &GuiState, record: u32) {
     form.set_total(table(&sheet).map_or(0, |(_, _, total)| total as i32));
     form.set_record(record as i32);
     form.set_message(Default::default());
-    form.set_recovery_paused(false);
+    // Recovery may already be paused when the form opens; Retry must show then.
+    form.set_recovery_paused(app.get_recovery_paused());
     form.set_fields(ModelRc::new(VecModel::from(fields)));
 }
 
