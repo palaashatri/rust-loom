@@ -140,6 +140,17 @@ def _resource_payloads(
     return payloads
 
 
+def _normalized_frame_metadata(metadata: bytes) -> bytes:
+    """Apply the Windows resource compiler's one rewrite of an ICO entry.
+
+    ``rc.exe`` stores one colour plane in the group resource where the ICO
+    directory leaves the field as zero.
+    """
+    if metadata[4:6] == b"\x00\x00":
+        return metadata[:4] + b"\x01\x00" + metadata[6:]
+    return metadata
+
+
 def validate_application_pe_icon(path: Path, app: str) -> None:
     """Require an app's PE group icon to reference every canonical ICO frame."""
     data = path.read_bytes()
@@ -171,7 +182,7 @@ def validate_application_pe_icon(path: Path, app: str) -> None:
             raise RuntimeError("canonical application ICO frame extends beyond its payload")
         expected_frames.append(
             (
-                icon[ico_entry : ico_entry + 8],
+                _normalized_frame_metadata(icon[ico_entry : ico_entry + 8]),
                 image_size,
                 icon[image_offset : image_offset + image_size],
             )
@@ -180,7 +191,9 @@ def validate_application_pe_icon(path: Path, app: str) -> None:
     images = _resource_payloads(data, sections, resource_base, resource_size, 3)
     for index in range(count):
         group_entry = 6 + index * 14
-        frame_metadata = group[group_entry : group_entry + 8]
+        frame_metadata = _normalized_frame_metadata(
+            group[group_entry : group_entry + 8]
+        )
         frame_size = _u32(group, group_entry + 8)
         icon_id = _u16(group, group_entry + 12)
         payloads = images.get(icon_id, set())
