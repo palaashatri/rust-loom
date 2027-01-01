@@ -561,7 +561,13 @@ fn copy_new_from(
         .and_then(|_| temp.as_file().sync_all())
         .and_then(|()| temp.as_file().set_permissions(perms.clone()))
         .map_err(|error| format!("write {}: {error}", target.display()))?;
-    temp.persist_noclobber(target)
+    // Windows refuses a rename to a path past MAX_PATH unless it is in the verbatim
+    // form that canonicalize returns.
+    let destination = std::fs::canonicalize(folder)
+        .ok()
+        .zip(target.file_name())
+        .map_or_else(|| target.to_path_buf(), |(folder, name)| folder.join(name));
+    temp.persist_noclobber(&destination)
         .map_err(|error| match error.error.kind() {
             std::io::ErrorKind::AlreadyExists => format!("{} already exists", target.display()),
             _ => format!("write {}: {}", target.display(), error.error),
