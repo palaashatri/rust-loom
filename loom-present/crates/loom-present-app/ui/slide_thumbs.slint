@@ -240,7 +240,9 @@ export component PresentSlideStrip inherits FocusScope {
     in property <bool> aspect-ratio-wide: true;
 
     // Every row has one height, so row `n` sits at `n * pitch` without measuring.
-    property <length> row-height: (strip-flick.width - 24px - 3 * Theme.tokens.space.sm) * (root.aspect-ratio-wide ? 0.5625 : 0.75) + 2 * Theme.tokens.space.sm;
+    // The width taken by the number badge scales with text size (see
+    // `PresentSlideThumbnail`), so the badge width here must scale too.
+    property <length> row-height: (strip-flick.width - 24px * max(1.0, Theme.text-scale) - 3 * Theme.tokens.space.sm) * (root.aspect-ratio-wide ? 0.5625 : 0.75) + 2 * Theme.tokens.space.sm;
     property <length> pitch: max(root.row-height + Theme.tokens.space.sm, 1px);
     // Two rows of margin above and four below the visible ones.
     property <int> first-row: max(0, floor(-strip-flick.viewport-y / root.pitch) - 2);
