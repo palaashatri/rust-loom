@@ -4,7 +4,7 @@
 //! tables (DrawingML `<a:tbl>`), charts (DrawingML `<c:chart>`), and embedded pictures
 //! (`<p:pic>` with media assets).
 
-use loom_package::zip::PackageArchive;
+use loom_package::zip::{ArchiveLimits, PackageArchive};
 use std::collections::BTreeMap;
 
 use crate::list_text::{format_list_paragraphs, ListParagraph, ListStyle};
@@ -23,7 +23,10 @@ use crate::{
 const EMU_PER_UNIT: f32 = 12_192.0;
 const PPTX_SLIDE_PART_PREFIX: &str = "ppt/slides/slide";
 
-const MAX_SLIDE_XML_BYTES: usize = 32 * 1024 * 1024;
+/// Largest XML part (slide, layout, master, chart, rels) the importer reads.
+/// Enforced by the archive reader before inflation, so a crafted part cannot
+/// cost more memory than this cap before it is rejected.
+const MAX_SLIDE_XML_BYTES: u64 = 32 * 1024 * 1024;
 const OLE2_MAGIC: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
 
 /// Imports a `.pptx` presentation package archive into a complete [`PresentationDocument`].
@@ -34,23 +37,10 @@ pub fn import_pptx(pptx_bytes: &[u8]) -> Result<PresentationDocument, String> {
                 .to_string(),
         );
     }
-    let archive = PackageArchive::from_bytes(pptx_bytes)
-        .map_err(|err| format!("unreadable pptx archive: {err}"))?;
+    let archive = open_pptx_archive(pptx_bytes)?;
 
     if archive.get("ppt/presentation.xml").is_none() {
         return Err("pptx archive is missing ppt/presentation.xml".to_string());
-    }
-
-    for path in archive.paths() {
-        if path.ends_with(".xml") {
-            if let Some(bytes) = archive.get(path) {
-                if bytes.len() > MAX_SLIDE_XML_BYTES {
-                    return Err(format!(
-                        "pptx XML part '{path}' exceeds maximum supported size ({MAX_SLIDE_XML_BYTES} bytes)"
-                    ));
-                }
-            }
-        }
     }
 
     let mut slide_parts: Vec<(u64, String)> = Vec::new();
@@ -199,8 +189,7 @@ pub fn import_pptx(pptx_bytes: &[u8]) -> Result<PresentationDocument, String> {
 
 /// Inspects a `.pptx` package for unsupported constructs (SmartArt, media, macros, etc.).
 pub fn inspect_pptx_unsupported(pptx_bytes: &[u8]) -> Result<Vec<String>, String> {
-    let archive = PackageArchive::from_bytes(pptx_bytes)
-        .map_err(|err| format!("unreadable pptx archive: {err}"))?;
+    let archive = open_pptx_archive(pptx_bytes)?;
     let mut warnings = Vec::new();
 
     // A native chart's data workbook sits under ppt/embeddings/ and is
@@ -258,6 +247,16 @@ pub fn inspect_pptx_unsupported(pptx_bytes: &[u8]) -> Result<Vec<String>, String
     }
 
     Ok(warnings)
+}
+
+/// Opens a `.pptx` package under the importer's markup size cap.
+pub(crate) fn open_pptx_archive(pptx_bytes: &[u8]) -> Result<PackageArchive, String> {
+    let limits = ArchiveLimits {
+        max_markup_entry_size: MAX_SLIDE_XML_BYTES,
+        ..ArchiveLimits::default()
+    };
+    PackageArchive::from_bytes_with_limits(pptx_bytes, limits)
+        .map_err(|err| format!("unreadable pptx archive: {err}"))
 }
 
 pub(crate) fn extract_attr(tag_snippet: &str, attr_name: &str) -> Option<String> {

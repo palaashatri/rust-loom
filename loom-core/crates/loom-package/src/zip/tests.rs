@@ -406,3 +406,44 @@ fn truncated_archives_never_parse_as_half_valid() {
         }
     }
 }
+
+#[test]
+fn markup_entries_respect_their_own_declared_size_limit() {
+    let mut archive = PackageArchive::new();
+    archive
+        .add("ppt/slides/slide1.xml", vec![b' '; 64])
+        .expect("slide part");
+    archive
+        .add("ppt/slides/_rels/slide1.xml.rels", vec![b' '; 64])
+        .expect("slide rels");
+    let bytes = archive.to_bytes().expect("archive bytes");
+    let limits = ArchiveLimits {
+        max_markup_entry_size: 16,
+        ..ArchiveLimits::default()
+    };
+
+    // Rejected from the central directory's declared size, before any part
+    // is inflated: a markup part cannot cost more memory than its cap.
+    assert!(matches!(
+        PackageArchive::from_bytes_with_limits(&bytes, limits),
+        Err(ArchiveError::EntryTooLarge(path, 64))
+            if path.ends_with(".xml") || path.ends_with(".rels")
+    ));
+}
+
+#[test]
+fn markup_limit_leaves_other_entries_alone() {
+    let mut archive = PackageArchive::new();
+    archive
+        .add("ppt/media/image1.png", vec![7u8; 64])
+        .expect("media part");
+    let bytes = archive.to_bytes().expect("archive bytes");
+    let limits = ArchiveLimits {
+        max_markup_entry_size: 16,
+        ..ArchiveLimits::default()
+    };
+
+    let reopened = PackageArchive::from_bytes_with_limits(&bytes, limits)
+        .expect("media is not markup and keeps the general limit");
+    assert_eq!(reopened.get("ppt/media/image1.png"), Some(&[7u8; 64][..]));
+}

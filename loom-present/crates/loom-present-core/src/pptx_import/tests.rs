@@ -574,3 +574,23 @@ fn a_typeface_is_decoded_once() {
     let style = parse_shape_style_for_tests(sp, &ElementType::ShapeRectangle);
     assert_eq!(style.font_family.as_deref(), Some("A&amp;B"));
 }
+
+#[test]
+fn an_oversized_slide_part_is_refused_before_it_is_inflated() {
+    let oversized = " ".repeat(MAX_SLIDE_XML_BYTES as usize + 1);
+    let bytes = pptx_archive(&[
+        ("ppt/presentation.xml", PRESENTATION_4X3),
+        ("ppt/slides/slide1.xml", oversized.as_str()),
+    ]);
+    let error = import_pptx(&bytes).expect_err("an oversized slide part is refused");
+    assert!(error.contains("ppt/slides/slide1.xml"), "{error}");
+}
+
+#[test]
+fn single_quoted_and_line_broken_attributes_are_read() {
+    let sp = "<p:sp><p:txBody><a:p><a:r><a:rPr>\n  <a:latin\n    typeface='Georgia'/>\n</a:rPr><a:t xml:space='preserve'>x</a:t></a:r></a:p></p:txBody></p:sp>";
+    // The importer normalizes each part before any scanner reads it.
+    let normalized = normalize_pptx_prefixes(sp);
+    let style = parse_shape_style_for_tests(&normalized, &ElementType::ShapeRectangle);
+    assert_eq!(style.font_family.as_deref(), Some("Georgia"));
+}
