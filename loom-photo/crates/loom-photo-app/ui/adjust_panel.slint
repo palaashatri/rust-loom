@@ -122,7 +122,7 @@ export component PhotoAdjustPanel inherits VerticalLayout {
         }
     }
 
-    LoomSectionHeader { title: "Color Adjustments"; }
+    LoomSectionHeader { inset: false; title: "Color Adjustments"; }
     // Three columns at standard text; one column once text is enlarged, so
     // full labels such as "Temperature" fit at the 2.0 maximum text scale.
     if Theme.text-scale <= 1.25 : HorizontalLayout {
@@ -273,7 +273,7 @@ export component PhotoAdjustPanel inherits VerticalLayout {
         LoomButton { label: "Revert Original"; size: "sm"; clicked => { PhotoStudioState.revert-to-original(); } }
     }
 
-    LoomSectionHeader { title: "Tone Curve"; }
+    LoomSectionHeader { inset: false; title: "Tone Curve"; }
     ToneCurveEditor { enabled: root.active-layer-transform-enabled; }
     PhotoPropertyRow {
         label: "S-Curve";
@@ -290,13 +290,13 @@ export component PhotoAdjustPanel inherits VerticalLayout {
         LoomButton { label: "Invert"; size: "sm"; enabled: root.active-layer-transform-enabled; clicked => { root.apply-invert-curve(); } }
     }
 
-    LoomSectionHeader { title: "Levels"; }
+    LoomSectionHeader { inset: false; title: "Levels"; }
     PhotoPropertyRow { label: "Black Point"; unit: ""; minimum: 0; maximum: 240; enabled: root.active-layer-transform-enabled; value <=> root.levels-black; }
     PhotoPropertyRow { label: "Midtone Gamma"; unit: "%"; minimum: 20; maximum: 300; enabled: root.active-layer-transform-enabled; value <=> root.levels-gamma; }
     PhotoPropertyRow { label: "White Point"; unit: ""; minimum: 15; maximum: 255; enabled: root.active-layer-transform-enabled; value <=> root.levels-white; }
     LoomButton { label: "Apply Levels"; size: "sm"; enabled: root.active-layer-transform-enabled; clicked => { root.apply-levels(root.levels-black, root.levels-gamma, root.levels-white); } }
 
-    LoomSectionHeader { title: "3-Way Color Grading"; }
+    LoomSectionHeader { inset: false; title: "3-Way Color Grading"; }
     PhotoPropertyRow { label: "Shadows (Lift)"; unit: "%"; minimum: -50; maximum: 50; enabled: root.active-layer-transform-enabled; value <=> root.grade-lift; }
     PhotoPropertyRow { label: "Midtones (Gamma)"; unit: "%"; minimum: 50; maximum: 180; enabled: root.active-layer-transform-enabled; value <=> root.grade-gamma; }
     PhotoPropertyRow { label: "Highlights (Gain)"; unit: "%"; minimum: 50; maximum: 180; enabled: root.active-layer-transform-enabled; value <=> root.grade-gain; }
