@@ -539,3 +539,61 @@ fn clip_folders_of_removed_kept_drafts_are_removed_and_others_are_kept() {
     );
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn an_orphan_clip_folder_keeps_the_clips_a_surviving_kept_draft_names() {
+    // Draft A survives without a copy of the clip; the copy beside draft B, which
+    // is gone, is the only one left. Removing B's folder would strand draft A.
+    let dir = scratch("orphan-shared-clip");
+    let shared = "audio-0000000000000001.mp3";
+    let surviving = dir.join("Draft A (unsaved 1).recovered");
+    std::fs::write(&surviving, format!("journal naming {shared}")).expect("kept draft");
+    let orphan_sidecar = dir.join("Draft B (unsaved 2).recovered.media");
+    std::fs::create_dir_all(&orphan_sidecar).expect("clip folder");
+    std::fs::write(orphan_sidecar.join(shared), b"clip").expect("shared clip");
+    std::fs::write(
+        orphan_sidecar.join("audio-0000000000000002.mp3"),
+        b"unused clip",
+    )
+    .expect("unused clip");
+
+    recovery_draft::remove_orphan_sidecars(&dir);
+
+    assert_eq!(
+        std::fs::read(orphan_sidecar.join(shared)).expect("shared clip kept"),
+        b"clip".to_vec(),
+        "a clip a surviving kept draft names was removed with its folder"
+    );
+    assert!(
+        !orphan_sidecar.join("audio-0000000000000002.mp3").exists(),
+        "an unused clip of the removed draft was kept"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_kept_draft_whose_clips_sit_beside_the_store_is_offered_without_a_sidecar() {
+    // A build that predates clip sidecars keeps a draft in the media format and
+    // leaves its clips in the clip folder beside the store. This build reads that
+    // folder, so the draft is offered with its clip instead of staying unreadable.
+    let _state_directory = crate::test_environment::StateDirectoryScratch::new();
+    let dir = scratch("offer-without-sidecar");
+    let mut session = edited_sample();
+    let clip = loom_present_core::MediaAsset::from_bytes("a.mp3", vec![7; 64]).expect("clip");
+    session.set_soundtrack(Some(clip.clone()));
+    let bytes = recovery_draft::payload(&session, None).expect("draft with a clip");
+    let kept = dir.join("Unreadable recovered draft (unsaved 1).recovered");
+    std::fs::write(&kept, &bytes).expect("kept draft");
+
+    let offered = offer_readable_kept_drafts(&dir).expect("offer");
+
+    let deck = dir.join("Unreadable recovered draft (unsaved 1).loomdeck");
+    assert_eq!(offered, vec![deck.clone()]);
+    let opened = load_presentation_session(&std::fs::read(&deck).expect("deck file"))
+        .expect("the offered deck opens");
+    assert!(
+        opened.document.media.contains_key(&clip.id),
+        "the offered deck carries its clip"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
