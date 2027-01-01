@@ -83,6 +83,8 @@ pub(super) struct ParsedSheet {
     pub(super) frozen_rows: u32,
     pub(super) frozen_columns: u32,
     pub(super) default_row_height: Option<f32>,
+    /// `<c>` elements with no readable position inside the sheet grid.
+    pub(super) unplaced_cells: usize,
 }
 
 fn local(name: &[u8]) -> String {
@@ -386,15 +388,15 @@ pub(super) fn parse_worksheet(
             match name.as_str() {
                 _ if foreign => {}
                 "c" if stack.last().is_some_and(|(parent, _)| parent == "row") => {
-                    let at =
-                        match find(&attrs, "r") {
-                            Some(reference) => parse_cell_ref(reference),
-                            None => (next_col < 16_384 && (1..=1_048_576).contains(&next_row))
-                                .then(|| CellRef {
-                                    row: next_row - 1,
-                                    col: next_col,
-                                }),
-                        };
+                    let at = match find(&attrs, "r") {
+                        Some(reference) => parse_cell_ref(reference),
+                        None => (next_col < crate::MAX_COLUMNS
+                            && (1..=crate::MAX_ROWS).contains(&next_row))
+                        .then(|| CellRef {
+                            row: next_row - 1,
+                            col: next_col,
+                        }),
+                    };
                     if let Some(at) = at {
                         next_col = at.col + 1;
                     }
@@ -572,6 +574,7 @@ fn finish_cell(
 ) -> Result<(), String> {
     // A cell without a usable coordinate cannot be placed.
     let Some(at) = builder.at else {
+        sheet.unplaced_cells += 1;
         return Ok(());
     };
     if sheet.cells.len() >= MAX_CELLS_PER_SHEET {
