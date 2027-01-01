@@ -582,8 +582,8 @@ fn read_layers(
     for _ in 0..count {
         records.push(parse_record(r, warnings, is_psb)?);
     }
-    // Size every allocation before making any: each layer costs its channel
-    // planes or its RGBA image, whichever is larger.
+    // Size every allocation before making any: each layer holds its channel
+    // planes and its RGBA image at the same time, so both are charged.
     let mut total = 0u64;
     for record in records.iter() {
         let (lw, lh) = plane_size(record, 0)?;
@@ -592,7 +592,7 @@ fn read_layers(
             let (w, h) = plane_size(record, cid)?;
             planes = planes.saturating_add(w as u64 * h as u64);
         }
-        if let Err(error) = charge(&mut total, planes.max(4 * lw as u64 * lh as u64)) {
+        if let Err(error) = charge(&mut total, planes.saturating_add(4 * lw as u64 * lh as u64)) {
             return Ok(Some(error));
         }
     }

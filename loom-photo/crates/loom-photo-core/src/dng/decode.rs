@@ -109,3 +109,25 @@ pub(super) fn decode_chunk(
         )),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hostile_offsets_and_counts_error_instead_of_overflowing() {
+        let data = [0u8; 8];
+        let mut out = Vec::new();
+        // offset + count would wrap; the slice lookups must refuse, not panic.
+        assert!(decode_sample_bytes(&data, true, usize::MAX, 4, 8, &mut out, "t").is_err());
+        assert!(decode_sample_bytes(&data, true, 0, usize::MAX, 16, &mut out, "t").is_err());
+        assert!(
+            decode_sample_bytes(&data, false, 2, usize::MAX / 2 + 1, 16, &mut out, "t").is_err()
+        );
+        assert!(decode_chunk(&data, true, usize::MAX, 4, 2, 16, 1, 1, 2, 1, "t", false).is_err());
+        assert!(decode_chunk(&data, true, 7, 4, 2, 16, 1, 1, 2, 1, "t", false).is_err());
+        assert!(decode_chunk(&data, true, usize::MAX, 4, 2, 8, 8, 1, 2, 1, "t", false).is_err());
+        assert!(decode_chunk(&data, true, 0, usize::MAX, 2, 8, 7, 1, 2, 1, "t", false).is_err());
+        assert!(out.is_empty());
+    }
+}

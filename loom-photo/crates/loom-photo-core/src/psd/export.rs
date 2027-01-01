@@ -1,6 +1,7 @@
 //! Writing a canvas as a PSD file.
 
 use super::*;
+use std::borrow::Cow;
 
 fn push_u16(out: &mut Vec<u8>, v: u16) {
     out.extend_from_slice(&v.to_be_bytes());
@@ -15,18 +16,30 @@ fn push_i32(out: &mut Vec<u8>, v: i32) {
     push_u32(out, v as u32);
 }
 
-struct ExportLayer {
+struct ExportLayer<'a> {
     name: String,
     blend_key: [u8; 4],
     opacity: u8,
     visible: bool,
-    planes: Vec<(i16, Vec<u8>)>,
-    mask: Option<Vec<u8>>,
+    image: Cow<'a, RgbaImage>,
+    mask: Option<&'a [u8]>,
 }
 
 /// A v1 PSD section length; layers past 4 GiB would be silently truncated.
 fn psd_len(len: usize) -> Result<u32, String> {
     u32::try_from(len).map_err(|_| "PSD export layers exceed the 4 GiB format limit".to_string())
+}
+
+/// The most an export's buffers may take: the PSD format's own 4 GiB section
+/// limit. It is looser than the import budget so that large layered documents
+/// can still be exported.
+const MAX_EXPORT_BYTES: u64 = 4 << 30;
+
+/// Bytes an export holds at its peak, per pixel: the composite and the merged
+/// section cost 8, each layer's channel data and mask cost 5, and a
+/// rasterized text or vector layer also keeps its own 4-byte image.
+fn export_budget_bytes(pixels: u64, layers: u64, rasterized: u64) -> u64 {
+    pixels.saturating_mul(8 + 5 * layers + 4 * rasterized)
 }
 
 /// Exports a canvas as an 8-bit RGB PSD (raw channel compression).
@@ -38,6 +51,28 @@ pub fn export_psd_reported(canvas: &PhotoCanvas) -> Result<PsdExport, String> {
         return Err(format!(
             "PSD export is limited to 30,000 pixels a side; this document is {}x{}",
             doc.width, doc.height
+        ));
+    }
+    // Refuse before any buffer is built. Counting every pixel, text and vector
+    // layer is an upper bound: some are skipped below.
+    let (mut layer_count, mut raster_count) = (0u64, 0u64);
+    for layer in &doc.layers {
+        match layer.kind {
+            LayerKind::Pixel => layer_count += 1,
+            LayerKind::Text | LayerKind::Vector => {
+                layer_count += 1;
+                raster_count += 1;
+            }
+            _ => {}
+        }
+    }
+    let pixel_total = u64::from(doc.width) * u64::from(doc.height);
+    let needed = export_budget_bytes(pixel_total, layer_count, raster_count);
+    if needed > MAX_EXPORT_BYTES {
+        return Err(format!(
+            "PSD export needs about {} MiB of memory; the limit is {} MiB. Export fewer layers or a smaller document",
+            needed >> 20,
+            MAX_EXPORT_BYTES >> 20
         ));
     }
     let mut warnings: Vec<String> = Vec::new();
@@ -62,9 +97,9 @@ pub fn export_psd_reported(canvas: &PhotoCanvas) -> Result<PsdExport, String> {
             ));
             continue;
         }
-        let image: RgbaImage = if is_pixel {
+        let image: Cow<RgbaImage> = if is_pixel {
             match canvas.layer_image(&layer.id) {
-                Some(img) => img.clone(),
+                Some(img) => Cow::Borrowed(img),
                 None => {
                     warnings.push(format!(
                         "layer '{0}': no pixel payload attached; layer omitted from PSD export",
@@ -79,7 +114,7 @@ pub fn export_psd_reported(canvas: &PhotoCanvas) -> Result<PsdExport, String> {
                     match crate::vector_text::rasterize_text_layer_cached(
                         spec, doc.width, doc.height,
                     ) {
-                        Ok(img) => (*img).clone(),
+                        Ok(img) => Cow::Owned((*img).clone()),
                         Err(e) => {
                             warnings.push(format!(
                                 "layer '{}': text rasterization failed ({e}); layer omitted from PSD export",
@@ -97,7 +132,7 @@ pub fn export_psd_reported(canvas: &PhotoCanvas) -> Result<PsdExport, String> {
                     match crate::vector_text::rasterize_vector_layer_cached(
                         spec, doc.width, doc.height,
                     ) {
-                        Ok(img) => (*img).clone(),
+                        Ok(img) => Cow::Owned((*img).clone()),
                         Err(e) => {
                             warnings.push(format!(
                                 "layer '{}': vector rasterization failed ({e}); layer omitted from PSD export",
@@ -116,52 +151,40 @@ pub fn export_psd_reported(canvas: &PhotoCanvas) -> Result<PsdExport, String> {
                 layer.name
             ));
         }
-        let pixels = (doc.width * doc.height) as usize;
-        let mut planes: Vec<(i16, Vec<u8>)> = Vec::with_capacity(5);
-        for (cid, channel) in [(0i16, 0usize), (1, 1), (2, 2), (-1, 3)] {
-            let mut plane = vec![0u8; pixels];
-            for (dst, px) in plane.iter_mut().zip(image.pixels.as_chunks::<4>().0.iter()) {
-                *dst = px[channel];
-            }
-            planes.push((cid, plane));
-        }
-        let mask = canvas.layer_mask(&layer.id).map(|m| m.to_vec());
         export_layers.push(ExportLayer {
             name: layer.name.clone(),
             blend_key: blend_mode_to_key(&layer.blend_mode),
             opacity: (layer.opacity.clamp(0.0, 1.0) * 255.0).round() as u8,
             visible: layer.visible,
-            planes,
-            mask,
+            image,
+            mask: canvas.layer_mask(&layer.id),
         });
     }
 
-    // Build layer records and channel data (raw compression).
+    // Layer records come first; their channel lengths are known up front, so
+    // the channel data is written straight into the output buffer.
+    let pixels = doc.width as usize * doc.height as usize;
     let mut records: Vec<u8> = Vec::new();
-    let mut channel_data: Vec<u8> = Vec::new();
+    let mut channel_bytes = 0usize;
     for layer in &export_layers {
-        let channel_count = layer.planes.len() + usize::from(layer.mask.is_some());
+        let channel_count = 4 + usize::from(layer.mask.is_some());
         push_i32(&mut records, 0);
         push_i32(&mut records, 0);
         push_i32(&mut records, doc.height as i32);
         push_i32(&mut records, doc.width as i32);
         push_u16(&mut records, channel_count as u16);
-        let mut blocks: Vec<(i16, Vec<u8>)> = Vec::new();
-        for (cid, plane) in &layer.planes {
-            let mut block = Vec::with_capacity(plane.len() + 2);
-            push_u16(&mut block, 0);
-            block.extend_from_slice(plane);
-            blocks.push((*cid, block));
+        // Each block is a 2-byte compression field plus its raw samples.
+        let mut blocks: Vec<(i16, usize)> = [0i16, 1, 2, -1]
+            .iter()
+            .map(|&cid| (cid, pixels + 2))
+            .collect();
+        if let Some(mask) = layer.mask {
+            blocks.push((-2, mask.len() + 2));
         }
-        if let Some(mask) = &layer.mask {
-            let mut block = Vec::with_capacity(mask.len() + 2);
-            push_u16(&mut block, 0);
-            block.extend_from_slice(mask);
-            blocks.push((-2, block));
-        }
-        for (cid, block) in &blocks {
-            push_i16(&mut records, *cid);
-            push_u32(&mut records, psd_len(block.len())?);
+        for &(cid, len) in &blocks {
+            push_i16(&mut records, cid);
+            push_u32(&mut records, psd_len(len)?);
+            channel_bytes += len;
         }
         records.extend_from_slice(b"8BIM");
         records.extend_from_slice(&layer.blend_key);
@@ -219,15 +242,8 @@ pub fn export_psd_reported(canvas: &PhotoCanvas) -> Result<PsdExport, String> {
         }
         push_u32(&mut records, psd_len(extra.len())?);
         records.extend_from_slice(&extra);
-        for (_, block) in &blocks {
-            channel_data.extend_from_slice(block);
-        }
     }
 
-    let mut out: Vec<u8> = Vec::new();
-    out.extend_from_slice(b"8BPS");
-    push_u16(&mut out, 1);
-    out.extend_from_slice(&[0u8; 6]);
     let composite_opaque = composite
         .pixels
         .as_chunks::<4>()
@@ -235,6 +251,23 @@ pub fn export_psd_reported(canvas: &PhotoCanvas) -> Result<PsdExport, String> {
         .iter()
         .all(|p| p[3] == 255);
     let header_channels: u16 = if composite_opaque { 3 } else { 4 };
+    // Layer info: count, records, channel data, then a pad byte if odd.
+    let count = i16::try_from(export_layers.len())
+        .map_err(|_| "PSD export is limited to 32,767 layers".to_string())?;
+    let info_len = 2 + records.len() + channel_bytes;
+    let info_padded = info_len + info_len % 2;
+    // Header (34 bytes), the layer section with its length field, the merged
+    // image's compression field and its planes.
+    let section_total = if export_layers.is_empty() {
+        4
+    } else {
+        4 + 4 + info_padded + 4
+    };
+    let capacity = 34 + section_total + 2 + usize::from(header_channels) * pixels;
+    let mut out: Vec<u8> = Vec::with_capacity(capacity);
+    out.extend_from_slice(b"8BPS");
+    push_u16(&mut out, 1);
+    out.extend_from_slice(&[0u8; 6]);
     push_u16(&mut out, header_channels);
     push_u32(&mut out, doc.height);
     push_u32(&mut out, doc.width);
@@ -246,30 +279,45 @@ pub fn export_psd_reported(canvas: &PhotoCanvas) -> Result<PsdExport, String> {
     if export_layers.is_empty() {
         push_u32(&mut out, 0); // no layer and mask section
     } else {
-        let mut info_body: Vec<u8> = Vec::new();
-        let count = i16::try_from(export_layers.len())
-            .map_err(|_| "PSD export is limited to 32,767 layers".to_string())?;
-        push_i16(&mut info_body, count);
-        info_body.extend_from_slice(&records);
-        info_body.extend_from_slice(&channel_data);
-        if info_body.len() % 2 == 1 {
-            info_body.push(0);
+        push_u32(&mut out, psd_len(section_total - 4)?);
+        push_u32(&mut out, psd_len(info_padded)?);
+        push_i16(&mut out, count);
+        out.extend_from_slice(&records);
+        for layer in &export_layers {
+            for channel in 0..4usize {
+                push_u16(&mut out, 0);
+                out.extend(
+                    layer
+                        .image
+                        .pixels
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .map(|px| px[channel]),
+                );
+            }
+            if let Some(mask) = layer.mask {
+                push_u16(&mut out, 0);
+                out.extend_from_slice(mask);
+            }
         }
-        let mut section_body: Vec<u8> = Vec::new();
-        push_u32(&mut section_body, psd_len(info_body.len())?);
-        section_body.extend_from_slice(&info_body);
-        push_u32(&mut section_body, 0); // global layer mask info: none
-        push_u32(&mut out, psd_len(section_body.len())?);
-        out.extend_from_slice(&section_body);
+        if info_len % 2 == 1 {
+            out.push(0);
+        }
+        push_u32(&mut out, 0); // global layer mask info: none
     }
 
     // Merged image data (raw).
     push_u16(&mut out, 0);
-    let pixels = (doc.width * doc.height) as usize;
     for channel in 0..usize::from(header_channels) {
-        for i in 0..pixels {
-            out.push(composite.pixels[i * 4 + channel]);
-        }
+        out.extend(
+            composite
+                .pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|px| px[channel]),
+        );
     }
     Ok(PsdExport {
         bytes: out,
