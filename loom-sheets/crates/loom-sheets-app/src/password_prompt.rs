@@ -372,6 +372,18 @@ pub(crate) fn prepare_replacement(path: &Path, operation: Option<OpenOperation>)
     }
 }
 
+/// Whether `path`, as `operation`, is the protected file whose password the
+/// prompt holds: its open replaces the workbook with a protected one.
+pub(crate) fn opens_protected(path: &Path, operation: Option<OpenOperation>) -> bool {
+    STATE.with_borrow(|state_| match &state_.candidate {
+        Some((candidate_operation, candidate_path, _)) => {
+            candidate_path == path
+                && operation.is_some_and(|op| op.is_same_operation(*candidate_operation))
+        }
+        None => false,
+    })
+}
+
 /// Drop the password of an open that was cancelled or is no longer wanted.
 pub(crate) fn forget_candidate() {
     STATE.with_borrow_mut(|state_| state_.candidate = None);

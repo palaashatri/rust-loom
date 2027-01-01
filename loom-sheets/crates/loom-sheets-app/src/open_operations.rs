@@ -283,6 +283,9 @@ pub(crate) struct OpenOperations {
     /// Loaded while Form View was open; delivered once it closes.
     deferred: Vec<OpenFileCompletion>,
     native_write_epoch: u64,
+    /// A protected workbook's Save for New or Open is exporting its encrypted
+    /// copy; the replacement resumes only when that copy is written (#271).
+    replacement_export: bool,
 }
 
 impl Default for OpenCompletionQueue {
@@ -502,6 +505,19 @@ pub(super) fn replace_opened_workbook(
     active: usize,
     operation: Option<OpenOperation>,
 ) -> Result<(), String> {
+    // A protected file becomes current only after the unprotected draft of the
+    // workbook it replaces is confirmed discarded (#261). A failed discard keeps
+    // the current workbook open, with its failure shown and recovery paused.
+    if crate::password_prompt::opens_protected(&path, operation)
+        && !crate::password_prompt::is_protected_now()
+    {
+        if let Err(error) = discard_unprotected_draft(state) {
+            crate::password_prompt::forget_candidate();
+            return Err(format!(
+                "the earlier unprotected draft was not discarded, so the workbook stays open: {error}"
+            ));
+        }
+    }
     // The password of a protected file is taken only by the open that asked for
     // it; any other replacement ends protection of the workbook on screen.
     let protection_changed = crate::password_prompt::prepare_replacement(&path, operation);
@@ -921,7 +937,141 @@ pub(crate) fn save_changes_and_resume(
     state: &GuiState,
     _menu_service: &Arc<loom_desktop::NativeMenuBar>,
 ) -> Result<bool, String> {
+    // A protected workbook cannot be saved natively: its Save is the encrypted
+    // copy that the replacement waits for (#271).
+    if crate::password_prompt::is_protected_now() {
+        return save_protected_for_replacement(app, state);
+    }
     super::save_current_sheet(app, state, false)
+}
+
+/// Save for New or Open over a dirty protected workbook writes its encrypted
+/// XLSX copy first, as Save for a close does. The Save/Discard/Cancel question
+/// stays open until the export is queued, and reappears if it cannot be written.
+fn save_protected_for_replacement(app: &SheetsApp, state: &GuiState) -> Result<bool, String> {
+    if state.save_operations.borrow().is_active() {
+        return Err("a Save operation is already in progress".into());
+    }
+    // The open formula-bar entry is part of the work being saved: commit it as
+    // native Save does, and keep the question open unless the entry is accepted.
+    let draft = app.get_formula_edit_buffer();
+    if draft != app.get_selection_formula() {
+        let queued_before = state.last_queued_worker_revision.get();
+        app.invoke_commit_selected_cell(draft.clone());
+        if state.last_queued_worker_revision.get() == queued_before {
+            app.set_status_left(
+                "The cell entry was not accepted, so the replacement waits. Fix it, then choose Save again."
+                    .into(),
+            );
+            return Ok(false);
+        }
+        app.set_selection_formula(draft);
+    }
+    if state.unaccepted_worker_revision_message().is_some() {
+        app.set_status_left(
+            "The cell entry is still being applied. Choose Save again to export the workbook."
+                .into(),
+        );
+        return Ok(false);
+    }
+    if crate::password_prompt::protection_pending() {
+        app.set_status_left(
+            "Finish the password change first, then export the protected workbook.".into(),
+        );
+        return Ok(false);
+    }
+    let picked = state
+        .dialogs
+        .save_file(&crate::export_xlsx_request(state))
+        .map_err(|error| error.to_string())?;
+    let Some(path) = picked else {
+        app.set_status_left("Export cancelled; the workbook remains open.".into());
+        return Ok(false);
+    };
+    app.set_save_changes_open(false);
+    crate::export_operations::queue_export_for_close(
+        app,
+        state,
+        crate::export_operations::ExportFormat::Xlsx,
+        path,
+    );
+    if state.export_operations.borrow().has_pending() {
+        state.open_operations.borrow_mut().replacement_export = true;
+        return Ok(true);
+    }
+    // The queue refused the export and its status says why: ask again.
+    reopen_replacement_question(app);
+    Ok(false)
+}
+
+fn reopen_replacement_question(app: &SheetsApp) {
+    app.set_save_changes_open(true);
+    app.invoke_focus_save_changes();
+}
+
+/// Worker tick: once the encrypted copy of the protected workbook is written for
+/// the current revision, the waiting New or Open resumes. A failed or stale
+/// export keeps the workbook open and asks again.
+pub(crate) fn process_replacement_export(
+    app: &SheetsApp,
+    state: &GuiState,
+    menu_service: &Arc<loom_desktop::NativeMenuBar>,
+    completions: &crate::file_operation_completions::CompletionDrain,
+) {
+    if !state.open_operations.borrow().replacement_export {
+        return;
+    }
+    if state.export_operations.borrow().has_pending()
+        || state.applied_worker_result_revision.get() < state.last_queued_worker_revision.get()
+    {
+        return;
+    }
+    state.open_operations.borrow_mut().replacement_export = false;
+    let failed = completions.outcomes.iter().any(|outcome| {
+        matches!(
+            outcome,
+            crate::file_operation_completions::FileOperationStatus::Failure(_)
+        )
+    });
+    let current = state.last_queued_worker_revision.get();
+    let exported = completions
+        .successful_xlsx_exports
+        .iter()
+        .find(|(revision, _)| *revision >= current);
+    let Some((_, warnings)) = exported.cloned().filter(|_| !failed) else {
+        app.set_status_left(
+            "The encrypted copy was not written for the current workbook, so the workbook stays open. Choose Save again, Discard, or Cancel."
+                .into(),
+        );
+        reopen_replacement_question(app);
+        return;
+    };
+    // A copy that left something out is not the only durable copy until the
+    // user accepts that: the second Save of the same revision is that choice.
+    if !warnings.is_empty() && state.lossy_export_acknowledged.get() != Some(current) {
+        state.lossy_export_acknowledged.set(Some(current));
+        app.set_status_left(
+            format!(
+                "The encrypted copy was written with warnings: {}. Choose Save again to replace the workbook with this copy, or Cancel to keep working.",
+                warnings.join("; ")
+            )
+            .into(),
+        );
+        reopen_replacement_question(app);
+        return;
+    }
+    state.lossy_export_acknowledged.set(None);
+    let authorized_dirty_revision = state.worker_revision.get();
+    continue_pending_replacement(app, state, menu_service, Some(authorized_dirty_revision));
+}
+
+/// Confirm the unprotected draft of the outgoing workbook is gone before the
+/// protected file replaces it. Waits for the worker's answer (#261).
+fn discard_unprotected_draft(state: &GuiState) -> Result<(), String> {
+    match state.workbook_worker.borrow().as_ref() {
+        Some(worker) => worker.discard_recovery(),
+        None => Ok(()),
+    }
 }
 
 pub(crate) fn discard_changes_and_resume(
@@ -1025,6 +1175,8 @@ pub(super) fn cancel_pending_replacement(app: &SheetsApp, state: &GuiState) {
             app.set_xlsx_import_warning_message(SharedString::new());
         }
     }
+    state.open_operations.borrow_mut().replacement_export = false;
+    state.lossy_export_acknowledged.set(None);
     if state.pending_replacement.take().is_some() {
         state.advance_pending_replacement_token();
     }

@@ -72,7 +72,7 @@ fn attach_worker(app: &SheetsApp, state: &GuiState, recovery: &Path) {
     *state.workbook_worker.borrow_mut() = Some(worker);
 }
 
-fn hold_worker(state: &GuiState) -> mpsc::Sender<()> {
+pub(super) fn hold_worker(state: &GuiState) -> mpsc::Sender<()> {
     let (entered, release) = state
         .workbook_worker
         .borrow()
