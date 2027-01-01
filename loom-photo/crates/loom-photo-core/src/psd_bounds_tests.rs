@@ -307,10 +307,10 @@ fn extreme_layer_origins_import_without_overflow() {
 
 #[test]
 fn export_refuses_layers_past_the_memory_budget_before_allocating() {
-    // 10000x10000 is the largest document. Three pixel layers need about
-    // 23 bytes per pixel of export buffers: over the 2 GiB budget.
+    // 10000x10000 is the largest document. Nine pixel layers need about
+    // 53 bytes per pixel of export buffers: over the 4 GiB budget.
     let mut doc = crate::PhotoDocument::new("big", "Big", 10_000, 10_000);
-    for i in 0..2 {
+    for i in 0..8 {
         doc.add_layer(crate::Layer::new_pixel(
             format!("extra-{i}"),
             format!("Extra {i}"),

@@ -1,7 +1,6 @@
 //! Writing a canvas as a PSD file.
 
 use super::*;
-use crate::psd_channels::MAX_PSD_BYTES;
 use std::borrow::Cow;
 
 fn push_u16(out: &mut Vec<u8>, v: u16) {
@@ -30,6 +29,11 @@ struct ExportLayer<'a> {
 fn psd_len(len: usize) -> Result<u32, String> {
     u32::try_from(len).map_err(|_| "PSD export layers exceed the 4 GiB format limit".to_string())
 }
+
+/// The most an export's buffers may take: the PSD format's own 4 GiB section
+/// limit. It is looser than the import budget so that large layered documents
+/// can still be exported.
+const MAX_EXPORT_BYTES: u64 = 4 << 30;
 
 /// Bytes an export holds at its peak, per pixel: the composite and the merged
 /// section cost 8, each layer's channel data and mask cost 5, and a
@@ -64,11 +68,11 @@ pub fn export_psd_reported(canvas: &PhotoCanvas) -> Result<PsdExport, String> {
     }
     let pixel_total = u64::from(doc.width) * u64::from(doc.height);
     let needed = export_budget_bytes(pixel_total, layer_count, raster_count);
-    if needed > MAX_PSD_BYTES {
+    if needed > MAX_EXPORT_BYTES {
         return Err(format!(
             "PSD export needs about {} MiB of memory; the limit is {} MiB. Export fewer layers or a smaller document",
             needed >> 20,
-            MAX_PSD_BYTES >> 20
+            MAX_EXPORT_BYTES >> 20
         ));
     }
     let mut warnings: Vec<String> = Vec::new();
