@@ -226,3 +226,137 @@ fn latin1_and_unicode_layer_names_survive_export_and_reimport() {
     assert_eq!(decoded.layers[0].name, "Caf\u{e9} \u{fc}ber");
     assert_eq!(decoded.layers[1].name, "Sign \u{2713} \u{6f22}\u{5b57}");
 }
+
+/// A PSD of `width` x `height` whose layer-info block is `info_body`, with no
+/// merged image. Layer channels declared with zero length decode as blank planes.
+fn psd_sized_with_info(width: u32, height: u32, info_body: &[u8]) -> Vec<u8> {
+    let mut section = Vec::new();
+    section.extend_from_slice(&(info_body.len() as u32).to_be_bytes());
+    section.extend_from_slice(info_body);
+    section.extend_from_slice(&0u32.to_be_bytes()); // global layer mask: none
+    let mut bytes = b"8BPS".to_vec();
+    bytes.extend_from_slice(&1u16.to_be_bytes());
+    bytes.extend_from_slice(&[0; 6]);
+    bytes.extend_from_slice(&3u16.to_be_bytes()); // header channels
+    bytes.extend_from_slice(&height.to_be_bytes());
+    bytes.extend_from_slice(&width.to_be_bytes());
+    bytes.extend_from_slice(&8u16.to_be_bytes()); // depth
+    bytes.extend_from_slice(&3u16.to_be_bytes()); // RGB
+    bytes.extend_from_slice(&[0; 8]); // colour mode data and resources
+    bytes.extend_from_slice(&(section.len() as u32).to_be_bytes());
+    bytes.extend_from_slice(&section);
+    bytes
+}
+
+/// One layer record at `rect` (top, left, bottom, right) whose channels `ids`
+/// are all declared with zero length, so no channel bytes follow the records.
+fn zero_length_record(rect: (i32, i32, i32, i32), ids: &[i16]) -> Vec<u8> {
+    let (top, left, bottom, right) = rect;
+    let mut info = Vec::new();
+    for v in [top, left, bottom, right] {
+        info.extend_from_slice(&v.to_be_bytes());
+    }
+    info.extend_from_slice(&(ids.len() as u16).to_be_bytes());
+    for &id in ids {
+        info.extend_from_slice(&id.to_be_bytes());
+        info.extend_from_slice(&0u32.to_be_bytes()); // channel length 0
+    }
+    info.extend_from_slice(b"8BIMnorm");
+    info.extend_from_slice(&[255, 0, 0, 0]); // opacity, clipping, flags, filler
+    info.extend_from_slice(&12u32.to_be_bytes()); // extra data: mask, ranges, name
+    info.extend_from_slice(&[0; 12]);
+    info
+}
+
+/// Layer info for `count` identical zero-length layers covering `w` x `h`.
+fn zero_length_layers(count: usize, w: i32, h: i32, ids: &[i16]) -> Vec<u8> {
+    let mut info = (count as i16).to_be_bytes().to_vec();
+    for _ in 0..count {
+        info.extend(zero_length_record((0, 0, h, w), ids));
+    }
+    info
+}
+
+#[test]
+fn layer_budget_counts_each_layers_planes_and_image_together() {
+    // 80 layers of 2000x2000 with three channels. Each layer holds three 4 MB
+    // planes and a 16 MB RGBA image at once: 80 x 28 MB is over the 2 GiB
+    // budget, while the planes or the image alone would fit.
+    let info = zero_length_layers(80, 2000, 2000, &[0, 1, 2]);
+    let err = decode_psd(&psd_sized_with_info(2000, 2000, &info)).unwrap_err();
+    assert!(err.contains("memory"), "{err}");
+}
+
+#[test]
+fn extreme_layer_origins_import_without_overflow() {
+    // Origins at the i32 limits: offsets must saturate, never wrap or panic.
+    let ids = [0, 1, 2, -1];
+    let mut info = 2i16.to_be_bytes().to_vec();
+    info.extend(zero_length_record(
+        (i32::MAX - 1, i32::MAX - 1, i32::MAX, i32::MAX),
+        &ids,
+    ));
+    info.extend(zero_length_record(
+        (i32::MIN, i32::MIN, i32::MIN + 1, i32::MIN + 1),
+        &ids,
+    ));
+    let bytes = psd_sized_with_info(4, 4, &info);
+    let imported = import_psd(&bytes).expect("extreme origins are off canvas, not fatal");
+    assert_eq!(imported.canvas.document.layers.len(), 2);
+}
+
+#[test]
+fn export_refuses_layers_past_the_memory_budget_before_allocating() {
+    // 10000x10000 is the largest document. Three pixel layers need about
+    // 23 bytes per pixel of export buffers: over the 2 GiB budget.
+    let mut doc = crate::PhotoDocument::new("big", "Big", 10_000, 10_000);
+    for i in 0..2 {
+        doc.add_layer(crate::Layer::new_pixel(
+            format!("extra-{i}"),
+            format!("Extra {i}"),
+        ));
+    }
+    let canvas = crate::PhotoCanvas::new(doc).unwrap();
+    let Err(err) = export_psd_reported(&canvas) else {
+        panic!("export past the budget must be refused");
+    };
+    assert!(err.contains("memory"), "{err}");
+}
+
+#[test]
+fn layer_mask_density_parameters_are_skipped_before_the_real_mask() {
+    // User-mask density (flag bit 4, present bit 1) sits ahead of the real
+    // mask's rectangle and must be skipped, not read as part of it.
+    let mut mask = Vec::new();
+    for v in [0i32, 0, 0, 0] {
+        mask.extend_from_slice(&v.to_be_bytes()); // user rectangle: empty
+    }
+    mask.extend_from_slice(&[255, 0x10, 0x01, 0x80]); // default, flags, present, density
+    mask.extend_from_slice(&[0, 255]); // real mask: flags, default colour
+    for v in [1i32, 1, 3, 3] {
+        mask.extend_from_slice(&v.to_be_bytes()); // real rectangle: 2x2 at (1,1)
+    }
+    let mut extra = (mask.len() as u32).to_be_bytes().to_vec();
+    extra.extend_from_slice(&mask);
+    extra.extend_from_slice(&[0, 0, 0, 0]); // blending ranges: none
+    extra.extend_from_slice(&[0, 0, 0, 0]); // name: empty, padded
+    let mut record = Vec::new();
+    for v in [0i32, 0, 4, 4] {
+        record.extend_from_slice(&v.to_be_bytes());
+    }
+    record.extend_from_slice(&4u16.to_be_bytes());
+    for id in [0i16, 1, 2, -3] {
+        record.extend_from_slice(&id.to_be_bytes());
+        record.extend_from_slice(&0u32.to_be_bytes()); // zero-length channels
+    }
+    record.extend_from_slice(b"8BIMnorm");
+    record.extend_from_slice(&[255, 0, 0, 0]);
+    record.extend_from_slice(&(extra.len() as u32).to_be_bytes());
+    record.extend_from_slice(&extra);
+    let mut info = 1i16.to_be_bytes().to_vec();
+    info.extend_from_slice(&record);
+    let decoded = decode_psd(&psd_sized_with_info(4, 4, &info)).unwrap();
+    let mask = decoded.layers[0].mask.as_ref().expect("real mask read");
+    assert_eq!((mask.left, mask.top, mask.right, mask.bottom), (1, 1, 3, 3));
+    assert_eq!(mask.data.len(), 4);
+}
