@@ -127,6 +127,7 @@ export component MotionApp inherits Window {
     callback toggle-loop;
     callback select-layer(int);
     callback transform-changed(string, float);
+    callback transform-commit;
     callback transform-begin;
     callback transform-end;
     callback scrub-time(float);
@@ -317,6 +318,7 @@ export component MotionApp inherits Window {
                     time-remap-mode <=> root.time-remap-mode;
                     toggle-expanded => { root.inspector-expanded = !root.inspector-expanded; }
                     transform-changed(property, value) => { root.transform-changed(property, value); }
+                    transform-commit => { root.transform-commit(); }
                     edit-keyframe-time(property, value) => { root.edit-keyframe-time(property, value); }
                     wiggle-changed(property, value) => { root.wiggle-changed(property, value); }
                     wiggle-toggled(value) => { root.wiggle-toggled(value); }
@@ -411,6 +413,7 @@ export component MotionApp inherits Window {
                     time-remap-mode <=> root.time-remap-mode;
                     toggle-expanded => { root.inspector-expanded = !root.inspector-expanded; }
                     transform-changed(property, value) => { root.transform-changed(property, value); }
+                    transform-commit => { root.transform-commit(); }
                     edit-keyframe-time(property, value) => { root.edit-keyframe-time(property, value); }
                     wiggle-changed(property, value) => { root.wiggle-changed(property, value); }
                     wiggle-toggled(value) => { root.wiggle-toggled(value); }

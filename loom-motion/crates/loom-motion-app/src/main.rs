@@ -1070,6 +1070,82 @@ fn save_current_motion(
     Ok(true)
 }
 
+/// Wires the inspector and stage transform gestures, typed commits and
+/// rejected edits to the shared controller state.
+fn wire_transform_edits(app: &MotionApp, state: &Rc<GuiState>) {
+    {
+        let state = state.clone();
+        app.on_transform_begin(move || {
+            *state.transform_gesture_active.borrow_mut() = true;
+            *state.transform_gesture_checkpointed.borrow_mut() = false;
+            state.history.borrow_mut().break_coalescing();
+        });
+    }
+
+    {
+        let state = state.clone();
+        app.on_transform_end(move || {
+            *state.transform_gesture_active.borrow_mut() = false;
+            *state.transform_gesture_checkpointed.borrow_mut() = false;
+            state.history.borrow_mut().break_coalescing();
+        });
+    }
+
+    {
+        let state = state.clone();
+        app.on_transform_commit(move || {
+            // Each typed commit is its own undo step, even when the next one
+            // edits the same property of the same layer.
+            state.history.borrow_mut().break_coalescing();
+        });
+    }
+
+    {
+        let state = state.clone();
+        let app_ref = app.as_weak();
+        app.on_transform_changed(move |prop, val| {
+            if let Some(app) = app_ref.upgrade() {
+                let property = match prop.as_str() {
+                    "pos-x" => "x",
+                    "pos-y" => "y",
+                    "scale" => "scale",
+                    "rotation" => "rotation",
+                    "opacity" => "opacity",
+                    _ => {
+                        app.set_status_left(SharedString::from(format!(
+                            "Unsupported transform property: {prop}"
+                        )));
+                        return;
+                    }
+                };
+                let stored_value = match property {
+                    "scale" | "opacity" => val / 100.0,
+                    _ => val,
+                };
+                let frame = state.clock.borrow().current_frame;
+                match apply_transform_edit(&state, frame, property, stored_value) {
+                    Ok(layer_name) => {
+                        refresh_motion(&app, &state);
+                        report_recovery(
+                            &app,
+                            &state,
+                            format!("Updated {layer_name} {property} to {val:.1}"),
+                        );
+                    }
+                    Err(error) => {
+                        // The inspector wrote the typed value into its host
+                        // property before the document checked it; read the
+                        // authoritative sampled value back so the field shows
+                        // what the document holds.
+                        refresh_motion(&app, &state);
+                        set_status(&app, error);
+                    }
+                }
+            }
+        });
+    }
+}
+
 fn main() -> Result<(), String> {
     let args = parse_args()?;
     if let Some(out) = &args.screenshot {
@@ -1338,61 +1414,7 @@ fn main() -> Result<(), String> {
         });
     }
 
-    {
-        let state = state.clone();
-        app.on_transform_begin(move || {
-            *state.transform_gesture_active.borrow_mut() = true;
-            *state.transform_gesture_checkpointed.borrow_mut() = false;
-            state.history.borrow_mut().break_coalescing();
-        });
-    }
-
-    {
-        let state = state.clone();
-        app.on_transform_end(move || {
-            *state.transform_gesture_active.borrow_mut() = false;
-            *state.transform_gesture_checkpointed.borrow_mut() = false;
-            state.history.borrow_mut().break_coalescing();
-        });
-    }
-
-    {
-        let state = state.clone();
-        let app_ref = app.as_weak();
-        app.on_transform_changed(move |prop, val| {
-            if let Some(app) = app_ref.upgrade() {
-                let property = match prop.as_str() {
-                    "pos-x" => "x",
-                    "pos-y" => "y",
-                    "scale" => "scale",
-                    "rotation" => "rotation",
-                    "opacity" => "opacity",
-                    _ => {
-                        app.set_status_left(SharedString::from(format!(
-                            "Unsupported transform property: {prop}"
-                        )));
-                        return;
-                    }
-                };
-                let stored_value = match property {
-                    "scale" | "opacity" => val / 100.0,
-                    _ => val,
-                };
-                let frame = state.clock.borrow().current_frame;
-                match apply_transform_edit(&state, frame, property, stored_value) {
-                    Ok(layer_name) => {
-                        refresh_motion(&app, &state);
-                        report_recovery(
-                            &app,
-                            &state,
-                            format!("Updated {layer_name} {property} to {val:.1}"),
-                        );
-                    }
-                    Err(error) => set_status(&app, error),
-                }
-            }
-        });
-    }
+    wire_transform_edits(&app, &state);
 
     {
         let state = state.clone();

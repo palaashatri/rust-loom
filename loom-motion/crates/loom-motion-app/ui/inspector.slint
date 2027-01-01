@@ -54,6 +54,8 @@ export component MotionInspector inherits LoomPanel {
 
     callback toggle-expanded;
     callback transform-changed(string, float);
+    // A typed transform commit ends its own undo coalescing run.
+    callback transform-commit;
     callback edit-keyframe-time(string, float);
     callback wiggle-changed(string, float);
     callback wiggle-toggled(bool);
@@ -137,6 +139,8 @@ export component MotionInspector inherits LoomPanel {
 
             inspector-content := VerticalLayout {
                 width: parent.width;
+                // Keeps the rows clear of the scrollbar drawn over the right edge.
+                padding-right: Theme.tokens.space.md;
                 spacing: Theme.tokens.space.md;
 
         // Tab 0: Transform
@@ -153,6 +157,7 @@ export component MotionInspector inherits LoomPanel {
                 maximum: 2 * root.composition-width;
                 context: root.layer-context;
                 changed(val) => { root.transform-changed("pos-x", val); }
+                typed-committed => { root.transform-commit(); }
             }
 
             MotionSliderRow {
@@ -163,6 +168,7 @@ export component MotionInspector inherits LoomPanel {
                 maximum: 2 * root.composition-height;
                 context: root.layer-context;
                 changed(val) => { root.transform-changed("pos-y", val); }
+                typed-committed => { root.transform-commit(); }
             }
 
             LoomSectionHeader { inset: false; title: "Appearance"; }
@@ -175,6 +181,7 @@ export component MotionInspector inherits LoomPanel {
                 maximum: 200.0;
                 context: root.layer-context;
                 changed(val) => { root.transform-changed("scale", val); }
+                typed-committed => { root.transform-commit(); }
             }
 
             MotionSliderRow {
@@ -185,6 +192,7 @@ export component MotionInspector inherits LoomPanel {
                 maximum: 180.0;
                 context: root.layer-context;
                 changed(val) => { root.transform-changed("rotation", val); }
+                typed-committed => { root.transform-commit(); }
             }
 
             MotionSliderRow {
@@ -195,6 +203,7 @@ export component MotionInspector inherits LoomPanel {
                 maximum: 100.0;
                 context: root.layer-context;
                 changed(val) => { root.transform-changed("opacity", val); }
+                typed-committed => { root.transform-commit(); }
             }
 
             LoomSectionHeader { inset: false; title: "Wiggle"; }

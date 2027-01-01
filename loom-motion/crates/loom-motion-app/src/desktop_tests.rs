@@ -28,7 +28,7 @@ fn test_state_with_dialogs(
     }
 }
 
-fn test_state() -> GuiState {
+pub(crate) fn test_state() -> GuiState {
     test_state_with_dialogs(
         Rc::new(ScriptedFileDialogs::default()),
         Some(PathBuf::from("projects/demo.loommotion")),

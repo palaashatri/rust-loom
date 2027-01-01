@@ -28,6 +28,9 @@ export component MotionSliderRow inherits VerticalLayout {
     in property <float> maximum: 100.0;
     in property <bool> enabled: true;
     callback changed(float);
+    // Fires after `changed` when a typed value is committed with Enter. Each
+    // typed commit is its own undo step; slider drags never fire it.
+    callback typed-committed;
 
     // Typed entry paired with the slider: the draft follows the host value
     // only while the field is unfocused, so slider drags and refreshes
@@ -72,6 +75,7 @@ export component MotionSliderRow inherits VerticalLayout {
                     if (root.typed-edited) {
                         root.value = clamp(t.to-float(), root.minimum, root.maximum);
                         root.changed(root.value);
+                        root.typed-committed();
                     }
                     root.typed-invalid = false;
                 } else {
