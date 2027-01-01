@@ -142,7 +142,12 @@ def _application_pe_icon_fixture(app: str, fault: str | None = None) -> bytes:
             payload = b"substituted image resource"
         icon_resources[icon_id] = {0: payload}
         reference_id = 255 if fault == "misreferenced" and index == 0 else icon_id
-        group.extend(entry[:12] + struct.pack("<H", reference_id))
+        metadata = entry[:12]
+        if fault == "rc_planes":
+            metadata = entry[:4] + struct.pack("<H", 1) + entry[6:12]
+        elif fault == "wrong_planes":
+            metadata = entry[:4] + struct.pack("<H", 2) + entry[6:12]
+        group.extend(metadata + struct.pack("<H", reference_id))
     resources: dict[int, dict[int, dict[int, bytes]]] = {3: icon_resources}
     if fault != "missing_group":
         resources[14] = {1: {0: bytes(group)}}
@@ -157,6 +162,9 @@ def _application_pe_icon_fixture(app: str, fault: str | None = None) -> bytes:
         ("missing_group", "group resource"),
         ("misreferenced", "referenced"),
         ("substituted", "substituted"),
+        # Windows rc.exe writes one plane where the ICO says zero.
+        ("rc_planes", None),
+        ("wrong_planes", "substituted"),
     ],
 )
 def test_application_pe_icon_validator_checks_group_reference_and_payload(
