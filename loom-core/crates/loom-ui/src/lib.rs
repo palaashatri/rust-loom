@@ -958,6 +958,9 @@ mod visual_tests {
         use std::time::Duration;
 
         loom_test_support::capture::set_platform();
+        // Wall-clock time must not add extra blink intervals between the
+        // explicit advance_time() steps below.
+        loom_test_support::capture::freeze_clock();
         let window = CaretProbeWindow::new().expect("create caret probe");
         window.set_probe_blink_enabled(true);
         window.set_probe_blink_active(true);

@@ -76,7 +76,7 @@ struct CapturePlatform;
 
 impl Platform for CapturePlatform {
     fn duration_since_start(&self) -> Duration {
-        CLOCK_START.with(Instant::elapsed) + CLOCK_OFFSET.with(Cell::get)
+        CLOCK.with(ClockState::now)
     }
 
     fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, PlatformError> {
@@ -84,15 +84,56 @@ impl Platform for CapturePlatform {
     }
 }
 
+/// This thread's UI clock. By default it follows wall time plus the offsets
+/// added by [`advance_time`]. Once [`freeze_clock`] is called it stops
+/// following wall time, so timers (such as a caret blink) fire only when a
+/// test advances the clock, regardless of how loaded the machine is.
+struct ClockState {
+    start: Instant,
+    offset: Cell<Duration>,
+    /// `Some(t)` once frozen: the clock then reads `t + offset`.
+    frozen_at: Cell<Option<Duration>>,
+}
+
+impl ClockState {
+    fn now(&self) -> Duration {
+        match self.frozen_at.get() {
+            Some(base) => base + self.offset.get(),
+            None => self.start.elapsed() + self.offset.get(),
+        }
+    }
+}
+
 thread_local! {
-    static CLOCK_START: Instant = Instant::now();
-    static CLOCK_OFFSET: Cell<Duration> = const { Cell::new(Duration::ZERO) };
+    static CLOCK: ClockState = ClockState {
+        start: Instant::now(),
+        offset: Cell::new(Duration::ZERO),
+        frozen_at: Cell::new(None),
+    };
 }
 
 /// Move this thread's UI clock forward, so timer tests need not sleep.
 pub fn advance_time(by: Duration) {
-    CLOCK_OFFSET.with(|offset| offset.set(offset.get() + by));
+    CLOCK.with(|clock| clock.offset.set(clock.offset.get() + by));
     slint::platform::update_timers_and_animations();
+}
+
+/// Stop this thread's UI clock from following wall time.
+///
+/// Timers and animations then run only on [`advance_time`]. Use it in tests
+/// that depend on a timer's phase, such as a caret blink: with the real clock,
+/// a slow render under parallel load can let a 530 ms blink interval elapse
+/// between two updates, flipping the phase at an arbitrary point. The clock
+/// keeps its current reading, so time never jumps backwards. Call it before the
+/// component under test is created. Idempotent.
+pub fn freeze_clock() {
+    CLOCK.with(|clock| {
+        if clock.frozen_at.get().is_none() {
+            clock
+                .frozen_at
+                .set(Some(clock.start.elapsed() + clock.offset.get()));
+        }
+    });
 }
 
 /// Install the capture platform on the calling thread.
