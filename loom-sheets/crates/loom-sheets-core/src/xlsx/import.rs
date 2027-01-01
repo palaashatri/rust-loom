@@ -271,7 +271,7 @@ fn fill_sheet(
     for column in &parsed.columns {
         if column.hidden {
             warnings.insert(XlsxImportWarning::HiddenContent);
-            let hidden_last = column.last.min(16_383);
+            let hidden_last = column.last.min(crate::MAX_COLUMNS - 1);
             for col in column.first..=hidden_last {
                 sheet.hidden_cols.insert(col);
             }
@@ -279,7 +279,8 @@ fn fill_sheet(
         if let (true, Some(width)) = (column.custom, column.width) {
             let last = column
                 .last
-                .min(column.first.saturating_add(MAX_COLUMNS_PER_SIZE_RANGE - 1));
+                .min(column.first.saturating_add(MAX_COLUMNS_PER_SIZE_RANGE - 1))
+                .min(crate::MAX_COLUMNS - 1);
             for col in column.first..=last {
                 sheet.set_col_width(col, width * PIXELS_PER_CHARACTER);
             }
@@ -302,6 +303,9 @@ fn fill_sheet(
     sheet.freeze_panes(parsed.frozen_rows, parsed.frozen_columns);
     if parsed.merged_ranges > 0 {
         warnings.insert(XlsxImportWarning::MergedCells);
+    }
+    if parsed.unplaced_cells > 0 {
+        warnings.insert(XlsxImportWarning::UnplacedCells);
     }
     calculated
 }

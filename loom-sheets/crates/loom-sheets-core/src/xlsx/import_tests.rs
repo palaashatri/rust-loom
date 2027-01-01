@@ -595,3 +595,99 @@ fn iso_date_cells_import_as_date_serials() {
         "an impossible ISO date stays text"
     );
 }
+
+#[test]
+fn columns_past_the_last_grid_column_are_neither_sized_nor_hidden() {
+    let import = import_with_sheet_xml(
+        "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">\
+        <cols><col min=\"16385\" max=\"16390\" width=\"12\" customWidth=\"1\"/>\
+        <col min=\"16384\" max=\"16400\" hidden=\"1\"/></cols>\
+        <sheetData><row r=\"1\"><c r=\"A1\"><v>1</v></c></row></sheetData></worksheet>",
+    );
+    let sheet = &import.sheets[0];
+    let last = crate::MAX_COLUMNS - 1;
+    let widths_past_grid: Vec<u32> = sheet
+        .col_widths
+        .keys()
+        .copied()
+        .filter(|col| *col > last)
+        .collect();
+    assert!(
+        widths_past_grid.is_empty(),
+        "widths stored past the grid: {widths_past_grid:?}"
+    );
+    assert_eq!(
+        sheet.hidden_cols.iter().copied().collect::<Vec<_>>(),
+        vec![last],
+        "hidden range must clamp to the last grid column"
+    );
+}
+
+#[test]
+fn cells_without_a_usable_position_are_reported_not_silently_dropped() {
+    let import = import_with_sheet_xml(
+        "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">\
+        <sheetData><row r=\"1\"><c r=\"A1\"><v>1</v></c><c r=\"XFE1\"><v>2</v></c>\
+        <c r=\"B1\"><v>3</v></c></row>\
+        <row r=\"2\"><c r=\"XFD2\"><v>4</v></c><c><v>5</v></c></row></sheetData></worksheet>",
+    );
+    let sheet = &import.sheets[0];
+    assert_eq!(raw(sheet, "A1"), Some("1"));
+    assert_eq!(raw(sheet, "B1"), Some("3"));
+    assert!(
+        has(&import, XlsxImportWarning::UnplacedCells),
+        "dropped cells must be reported: {:?}",
+        import.warnings
+    );
+}
+
+#[test]
+fn shape_label_keeps_every_paragraph_and_run() {
+    use loom_package::zip::PackageArchive;
+
+    let mut first = Sheet::new("First");
+    first.set_str("A1", "1");
+    let bytes = super::export_xlsx_sheets(&[first]).unwrap();
+    let mut archive = PackageArchive::from_bytes(&bytes).expect("zip");
+    archive
+        .replace(
+            "xl/worksheets/sheet1.xml",
+            b"<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" \
+            xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">\
+            <sheetData><row r=\"1\"><c r=\"A1\"><v>1</v></c></row></sheetData>\
+            <drawing r:id=\"rId1\"/></worksheet>"
+                .to_vec(),
+        )
+        .expect("sheet replace");
+    archive
+        .add(
+            "xl/worksheets/_rels/sheet1.xml.rels",
+            b"<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
+            <Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing\" \
+            Target=\"../drawings/drawing1.xml\"/></Relationships>"
+                .to_vec(),
+        )
+        .expect("sheet rels");
+    archive
+        .add(
+            "xl/drawings/drawing1.xml",
+            b"<xdr:wsDr xmlns:xdr=\"http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing\" \
+            xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\">\
+            <xdr:twoCellAnchor><xdr:from><xdr:col>1</xdr:col><xdr:row>1</xdr:row></xdr:from>\
+            <xdr:to><xdr:col>3</xdr:col><xdr:row>4</xdr:row></xdr:to>\
+            <xdr:sp><xdr:txBody><a:bodyPr/>\
+            <a:p><a:r><a:t>First</a:t></a:r><a:r><a:t> run</a:t></a:r></a:p>\
+            <a:p><a:r><a:t>Second</a:t></a:r></a:p>\
+            </xdr:txBody></xdr:sp></xdr:twoCellAnchor></xdr:wsDr>"
+                .to_vec(),
+        )
+        .expect("drawing");
+    let bytes = archive.to_bytes().expect("zip out");
+    let import = super::import_xlsx_sheets(&bytes).expect("workbook imports");
+    let labels: Vec<&str> = import.sheets[0]
+        .objects
+        .iter()
+        .map(|object| object.label.as_str())
+        .collect();
+    assert_eq!(labels, vec!["First run\nSecond"]);
+}

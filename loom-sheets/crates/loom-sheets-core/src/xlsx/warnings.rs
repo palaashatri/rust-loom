@@ -169,6 +169,8 @@ pub enum XlsxImportWarning {
     XlsUnreadContent,
     /// `.xls` formulas Loom computes differently, kept as their saved values.
     XlsFormulasAsValues,
+    /// Cells whose position is unreadable or outside the sheet grid.
+    UnplacedCells,
 }
 
 impl XlsxImportWarning {
@@ -208,6 +210,7 @@ impl XlsxImportWarning {
             Self::XlsUnreadContent => {
                 "formatting other than dates, column widths, merged cells, charts, images, comments, defined names and macros"
             }
+            Self::UnplacedCells => "cells with no usable position in the sheet grid (they are not imported)",
             Self::XlsFormulasAsValues => {
                 "some formulas Loom cannot reproduce (their saved results are imported as values)"
             }
