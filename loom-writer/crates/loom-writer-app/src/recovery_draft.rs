@@ -494,6 +494,9 @@ pub(crate) struct SetAside {
     /// A copy of the open document, kept so a refused change still has its
     /// newest state in the quarantine. It is discarded last.
     backup: Option<String>,
+    /// Kept drafts of the same file that were not set aside because they carry no
+    /// document identity. They stay in the quarantine unencrypted, so they are reported.
+    pub(crate) kept_unidentified: usize,
 }
 
 impl SetAside {
@@ -504,6 +507,7 @@ impl SetAside {
             aside: aside_root(root),
             moved: Vec::new(),
             backup: None,
+            kept_unidentified: 0,
         }
     }
 
@@ -615,6 +619,7 @@ pub(crate) fn set_aside_kept_of(
     identity: Option<&str>,
 ) -> Result<SetAside, String> {
     let mut matching = Vec::new();
+    let mut unidentified = 0;
     for entry in try_kept_entries(root)? {
         let Some(payload) = read_kept(&entry)? else {
             continue;
@@ -635,9 +640,12 @@ pub(crate) fn set_aside_kept_of(
         };
         if held_by_document && same_place {
             matching.push(entry);
+        } else if kept_identity.is_none() && same_place {
+            unidentified += 1;
         }
     }
     let mut set_aside = SetAside::new(root);
+    set_aside.kept_unidentified = unidentified;
     if matching.is_empty() {
         return Ok(set_aside);
     }
@@ -707,6 +715,7 @@ pub(crate) fn recover_interrupted(root: &Path, _lock: &RetirementLock) -> Result
         aside,
         moved,
         backup: None,
+        kept_unidentified: 0,
     }
     .restore()?;
     Ok(count)

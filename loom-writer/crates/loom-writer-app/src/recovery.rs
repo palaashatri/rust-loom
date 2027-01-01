@@ -584,6 +584,12 @@ pub(super) fn begin_retirement_in(
 }
 
 impl Retirement {
+    /// Kept drafts of the same file that stay in the quarantine unencrypted, because
+    /// they carry no document identity. The caller reports them to the user.
+    pub(super) fn unidentified_kept(&self) -> usize {
+        self.set_aside.kept_unidentified
+    }
+
     /// Records in the store whether the document at `source` is protected, as part of
     /// this retirement. A document without a file is not recorded: no other window can
     /// hold it open.
