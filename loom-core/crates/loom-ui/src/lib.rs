@@ -912,6 +912,51 @@ mod visual_tests {
     }
 
     #[test]
+    fn collapsible_panel_chevron_follows_the_expanded_state() {
+        use super::smoke_window::CollapsiblePanelChevronProbeWindow;
+
+        loom_test_support::capture::set_platform();
+        let window = CollapsiblePanelChevronProbeWindow::new().expect("create chevron probe");
+        window.set_expanded(false);
+        let collapsed = loom_test_support::capture::snapshot_component(&window, 240.0, 120.0, 1.0)
+            .expect("capture collapsed panel");
+        window.set_expanded(true);
+        slint::platform::update_timers_and_animations();
+        let expanded = loom_test_support::capture::snapshot_component(&window, 240.0, 120.0, 1.0)
+            .expect("capture expanded panel");
+
+        // The header icon sits at x = 12..28, centred in the 36px header row.
+        // chevron-right and chevron-down paint different pixels there.
+        let changed = (8..30)
+            .flat_map(|y| (10..30).map(move |x| (x, y)))
+            .filter(|&(x, y)| collapsed.get_pixel(x, y) != expanded.get_pixel(x, y))
+            .count();
+        assert!(
+            changed > 0,
+            "the chevron must change when the panel expands"
+        );
+    }
+
+    #[test]
+    fn status_pill_width_uses_the_label_metrics() {
+        use super::smoke_window::StatusPillMetricsProbeWindow;
+
+        loom_test_support::capture::set_platform();
+        let window = StatusPillMetricsProbeWindow::new().expect("create pill probe");
+        loom_test_support::capture::snapshot_component(&window, 320.0, 60.0, 1.0)
+            .expect("capture pill probe");
+
+        // The hidden measuring label must use the caption size and 600 weight
+        // of the painted label, so the pill is sized for the text it shows.
+        let pill = window.get_pill_width();
+        let expected = window.get_expected_width();
+        assert!(
+            (pill - expected).abs() < 0.5,
+            "pill width {pill} must equal the caption-600 label width {expected}"
+        );
+    }
+
+    #[test]
     fn command_palette_clips_long_lists_to_modal_surface() {
         use std::rc::Rc;
 
