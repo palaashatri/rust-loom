@@ -316,6 +316,32 @@ pub(crate) fn tidy_kept_drafts(
     offer_readable_kept_drafts(directory)
 }
 
+/// The one startup status line. Deck files are written from kept drafts only
+/// once, so their notice is added to any other recovery notice instead of being
+/// dropped behind it.
+pub(crate) fn startup_notice(
+    recovery: Option<String>,
+    offered: Result<Vec<PathBuf>, String>,
+) -> Option<String> {
+    let offered = match offered {
+        Ok(paths) => paths.first().map(|path| {
+            let more = match paths.len() - 1 {
+                0 => String::new(),
+                count => format!(" (and {count} more beside it)"),
+            };
+            format!(
+                "A recovered draft was saved as {}{more}; open it to continue",
+                crate::display_file_name(path)
+            )
+        }),
+        Err(error) => Some(format!("Could not offer kept drafts: {error}")),
+    };
+    match (recovery, offered) {
+        (Some(recovery), Some(offered)) => Some(format!("{recovery}. {offered}")),
+        (recovery, offered) => recovery.or(offered),
+    }
+}
+
 /// Makes sure a recovered draft has been durably written before its recovery
 /// entry can be replaced or cleared. The output path is retained for retries.
 ///

@@ -703,3 +703,24 @@ fn a_draft_an_older_build_kept_and_cleared_is_offered_again_after_the_upgrade() 
     );
     let _ = std::fs::remove_dir_all(&kept_dir);
 }
+
+#[test]
+fn the_offered_draft_notice_is_not_dropped_behind_another_recovery_notice() {
+    use crate::startup_recovery::startup_notice;
+    let decks = vec![
+        PathBuf::from("/kept/a.loomdeck"),
+        PathBuf::from("/kept/b.loomdeck"),
+    ];
+    let both = startup_notice(Some("Restored unsaved changes to Talk".into()), Ok(decks))
+        .expect("a notice");
+    assert!(
+        both.starts_with("Restored unsaved changes to Talk. "),
+        "{both}"
+    );
+    assert!(both.contains("a.loomdeck (and 1 more beside it)"), "{both}");
+    assert_eq!(startup_notice(None, Ok(Vec::new())), None);
+    assert_eq!(
+        startup_notice(Some("Kept".into()), Ok(Vec::new())).as_deref(),
+        Some("Kept")
+    );
+}

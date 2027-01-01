@@ -1150,29 +1150,16 @@ fn run_gui_with_dialogs(args: &Args, dialogs: Rc<dyn FileDialogService>) -> Resu
         .map_err(|error| error.to_string())?;
 
     wire_palette(&app);
-    match (kept, startup.restored) {
-        (Some((name, path)), _) => set_status(
-            &app,
-            format!(
-                "Unsaved changes to {name} were kept in {}",
-                display_file_name(&path)
-            ),
-        ),
-        (None, Some(name)) => set_status(&app, format!("Restored unsaved changes to {name}")),
-        (None, None) => match offered_kept {
-            Ok(paths) => {
-                if let Some(path) = paths.first() {
-                    set_status(
-                        &app,
-                        format!(
-                            "A recovered draft was saved as {}; open it to continue",
-                            display_file_name(path)
-                        ),
-                    );
-                }
-            }
-            Err(error) => set_status(&app, format!("Could not offer kept drafts: {error}")),
-        },
+    let kept_notice = match (kept, startup.restored) {
+        (Some((name, path)), _) => Some(format!(
+            "Unsaved changes to {name} were kept in {}",
+            display_file_name(&path)
+        )),
+        (None, Some(name)) => Some(format!("Restored unsaved changes to {name}")),
+        (None, None) => None,
+    };
+    if let Some(notice) = startup_recovery::startup_notice(kept_notice, offered_kept) {
+        set_status(&app, notice);
     }
     if args.perf_hud {
         element_style_ui::parity_ui::enable_perf_hud(&app);
