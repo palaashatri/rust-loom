@@ -502,11 +502,15 @@ fn write_and_commit(
     let bytes = crate::protection::seal(bytes)?;
     loom_storage::atomic_write(&path, &bytes)
         .map_err(|error| format!("atomic write {}: {error}", path.display()))?;
+    let protected = crate::protection::is_protected();
     crate::protection::saved();
 
     *state.save_path.borrow_mut() = Some(path.clone());
     state.compatibility_save.set(format == SaveFormat::Loomdoc);
-    let checkpoint_result = recovery::checkpoint_document(&document, Some(path.as_path()));
+    // The save is on disk. Its mark update must precede the checkpoint: a stale mark
+    // for this path would refuse the checkpoint of the document just saved there.
+    let checkpoint_result = recovery::record_saved_path(&path, protected)
+        .and_then(|()| recovery::checkpoint_document(&document, Some(path.as_path())));
     *state.last_saved.borrow_mut() = document;
     crate::start_hub::record_recent_document(&path);
     crate::status_notice::set_recovery_notice(None);
