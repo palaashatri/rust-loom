@@ -278,19 +278,58 @@ pub(crate) fn remove_orphan_sidecars(kept_drafts: &Path) {
         };
         // Only a confirmed absence counts: an error leaves the clips in place.
         if path.is_dir() && matches!(draft.try_exists(), Ok(false)) {
-            let _ = std::fs::remove_dir_all(&path);
+            remove_unnamed_clips(&path, kept_drafts);
         }
     }
 }
 
+/// Removes the clips in an orphaned `folder` that no kept draft still names, then the
+/// folder once it is empty. A clip a surviving draft names stays, even when it is
+/// the only copy that draft has. Any listing failure or a name that is not text
+/// keeps everything, because the folder's clips cannot then be matched to drafts.
+fn remove_unnamed_clips(folder: &Path, kept_drafts: &Path) {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return;
+    };
+    let mut items = Vec::new();
+    for entry in entries {
+        let Ok(entry) = entry else {
+            return;
+        };
+        items.push(entry.path());
+    }
+    let mut ids = Vec::new();
+    for item in &items {
+        let Some(name) = item.file_name().and_then(|name| name.to_str()) else {
+            return;
+        };
+        ids.push(name);
+    }
+    let Ok(named) = named_by_kept_drafts(kept_drafts, &ids) else {
+        return;
+    };
+    for item in &items {
+        let name = item.file_name().and_then(|name| name.to_str());
+        if !name.is_some_and(|name| named.contains(name)) {
+            // A folder inside the clip folder is not a clip and is left in place.
+            let _ = std::fs::remove_file(item);
+        }
+    }
+    // Removes the folder only when nothing in it is left.
+    let _ = std::fs::remove_dir(folder);
+}
+
 /// Reads a kept draft from its bytes. Its clips were copied into `sidecar`, the
-/// `<draft>.media` folder beside it, when the draft was kept, so the store's own
-/// folders are not needed to read it.
+/// `<draft>.media` folder beside it, when this build kept the draft. A draft kept
+/// by a build without sidecars still names clips in the clip folders of the store,
+/// which stay on disk after a rollback, so those are searched too.
 pub(crate) fn read_kept(
     bytes: &[u8],
     sidecar: &Path,
 ) -> Result<(Draft, PresentationSession), String> {
-    read_from(&[sidecar.to_path_buf()], bytes)
+    let mut sources = vec![sidecar.to_path_buf()];
+    sources.extend(media_sources()?);
+    read_from(&sources, bytes)
 }
 
 /// The ids among `ids` that occur in the raw bytes of a kept draft. A missing folder
