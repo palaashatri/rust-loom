@@ -1089,7 +1089,7 @@ fn run_gui_with_dialogs(args: &Args, dialogs: Rc<dyn FileDialogService>) -> Resu
     // Kept drafts this build can read are written out as deck files, so an older
     // build's kept draft can still be opened. Live recovery is not touched.
     let offered_kept = startup_recovery::kept_drafts_directory()
-        .and_then(|directory| startup_recovery::offer_readable_kept_drafts(&directory));
+        .and_then(|directory| startup_recovery::tidy_kept_drafts(&directory, recovered.as_deref()));
     let (initial, saved_baseline) = (startup.session, startup.baseline);
     let deck_filter =
         FileFilter::new("Loom Present deck", ["loomdeck"]).map_err(|error| error.to_string())?;

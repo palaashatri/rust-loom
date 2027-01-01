@@ -249,7 +249,7 @@ pub(crate) fn prune_media(media: &Path, session: &PresentationSession, kept_draf
         return;
     }
     let ids: Vec<&str> = unused.iter().map(|(id, _)| id.as_str()).collect();
-    let Ok(named) = named_by_kept_drafts(kept_drafts, &ids) else {
+    let Ok(named) = named_by_kept_drafts(kept_drafts, &ids, &[]) else {
         return;
     };
     for (id, path) in &unused {
@@ -264,6 +264,14 @@ pub(crate) fn prune_media(media: &Path, session: &PresentationSession, kept_draf
 /// has been removed nothing can name its clips. Failures are ignored: the folder
 /// is only retried on a later prune.
 pub(crate) fn remove_orphan_sidecars(kept_drafts: &Path) {
+    remove_orphan_sidecars_keeping(kept_drafts, &[]);
+}
+
+/// `remove_orphan_sidecars`, also keeping the clips that the live journal entry
+/// `live` names. At startup the journal is the current draft and may not have been
+/// copied into the clip folder yet, so a copy beside a removed draft can be its only
+/// copy.
+pub(crate) fn remove_orphan_sidecars_keeping(kept_drafts: &Path, live: &[u8]) {
     let Ok(entries) = std::fs::read_dir(kept_drafts) else {
         return;
     };
@@ -278,7 +286,7 @@ pub(crate) fn remove_orphan_sidecars(kept_drafts: &Path) {
         };
         // Only a confirmed absence counts: an error leaves the clips in place.
         if path.is_dir() && matches!(draft.try_exists(), Ok(false)) {
-            remove_unnamed_clips(&path, kept_drafts);
+            remove_unnamed_clips(&path, kept_drafts, live);
         }
     }
 }
@@ -287,7 +295,7 @@ pub(crate) fn remove_orphan_sidecars(kept_drafts: &Path) {
 /// folder once it is empty. A clip a surviving draft names stays, even when it is
 /// the only copy that draft has. Any listing failure or a name that is not text
 /// keeps everything, because the folder's clips cannot then be matched to drafts.
-fn remove_unnamed_clips(folder: &Path, kept_drafts: &Path) {
+fn remove_unnamed_clips(folder: &Path, kept_drafts: &Path, live: &[u8]) {
     let Ok(entries) = std::fs::read_dir(folder) else {
         return;
     };
@@ -305,7 +313,7 @@ fn remove_unnamed_clips(folder: &Path, kept_drafts: &Path) {
         };
         ids.push(name);
     }
-    let Ok(named) = named_by_kept_drafts(kept_drafts, &ids) else {
+    let Ok(named) = named_by_kept_drafts(kept_drafts, &ids, live) else {
         return;
     };
     for item in &items {
@@ -332,14 +340,21 @@ pub(crate) fn read_kept(
     read_from(&sources, bytes)
 }
 
-/// The ids among `ids` that occur in the raw bytes of a kept draft. A missing folder
-/// holds no kept drafts. Every kept file is read, one at a time, and its bytes are
-/// released before the next is read; any listing or read failure is an error.
+/// The ids among `ids` that occur in the raw bytes of a kept draft, or in `live`.
+/// A missing folder holds no kept drafts. Every kept file is read, one at a time, and
+/// its bytes are released before the next is read; any listing or read failure is an
+/// error.
 fn named_by_kept_drafts(
     kept_drafts: &Path,
     ids: &[&str],
+    live: &[u8],
 ) -> Result<std::collections::HashSet<String>, std::io::Error> {
     let mut found = std::collections::HashSet::new();
+    for id in ids {
+        if !id.is_empty() && contains_bytes(live, id.as_bytes()) {
+            found.insert((*id).to_string());
+        }
+    }
     let entries = match std::fs::read_dir(kept_drafts) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(found),
