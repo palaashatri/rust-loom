@@ -57,7 +57,8 @@ export component PhotoExportPanel inherits VerticalLayout {
     }
     LoomButton {
         icon: "export";
-        label: "Export WebP (lossless)...";
+        label: Theme.text-scale > 1.25 ? "Export WebP..." : "Export WebP (lossless)...";
+        accessible-name: "Export WebP (lossless)...";
         enabled: root.has-preview;
         clicked => { PhotoStudioState.export-webp(); }
     }
@@ -69,7 +70,8 @@ export component PhotoExportPanel inherits VerticalLayout {
     }
     LoomButton {
         icon: "package";
-        label: "Export OpenRaster (.ora)...";
+        label: Theme.text-scale > 1.25 ? "Export ORA..." : "Export OpenRaster (.ora)...";
+        accessible-name: "Export OpenRaster (.ora)...";
         enabled: root.has-preview;
         clicked => { root.export-ora(); }
     }

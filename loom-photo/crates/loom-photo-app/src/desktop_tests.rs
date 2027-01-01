@@ -92,6 +92,90 @@ fn headless_layout_applies_text_scale_before_the_breakpoints() {
     Theme::get(&app).set_text_scale(1.0);
 }
 
+/// Buttons and switches in the Format inspector column (its 300 px strip at
+/// the window's right edge), including content scrolled out of view.
+fn inspector_controls(
+    app: &PhotoApp,
+    window_width: f32,
+    inspector_width: f32,
+) -> Vec<ElementHandle> {
+    let inspector_left = window_width - inspector_width;
+    photo_window_root(app)
+        .query_descendants()
+        .find_all()
+        .into_iter()
+        .filter(|el| {
+            matches!(
+                el.accessible_role(),
+                Some(AccessibleRole::Button | AccessibleRole::Switch)
+            )
+        })
+        .filter(|el| el.absolute_position().x >= inspector_left - 1.0)
+        .collect()
+}
+
+fn accessible_name_of(el: &ElementHandle) -> String {
+    el.accessible_label()
+        .map(|label| label.to_string())
+        .unwrap_or_default()
+}
+
+/// Regression for issue #256 and its follow-up: at enlarged text every button
+/// and switch in the Format inspector must end inside a 1400 px window on all four tabs,
+/// and each tab button must report whether it is the selected tab.
+#[test]
+fn format_inspector_buttons_stay_inside_window_at_enlarged_text() {
+    set_platform();
+    const WIDTH: f32 = 1400.0;
+    const HEIGHT: f32 = 800.0;
+    const INSPECTOR_WIDTH: f32 = 300.0;
+    const TABS: [&str; 4] = ["Color", "Arrange", "Export", "Effects"];
+    let app = PhotoApp::new().expect("create PhotoApp");
+    let state = Rc::new(scripted_state());
+
+    for scale in [1.5_f32, 2.0] {
+        configure_scaled_layout(&app, Some(scale), (WIDTH as u32, HEIGHT as u32));
+        refresh_photo_with_state(&app, &state).expect("initial refresh");
+        for tab in 0..TABS.len() {
+            app.set_inspector_tab(tab as i32);
+            snapshot_component(&app, WIDTH, HEIGHT, 1.0).expect("render Format inspector");
+
+            let buttons = inspector_controls(&app, WIDTH, INSPECTOR_WIDTH);
+            assert!(
+                buttons.len() > 8,
+                "scale {scale}, tab {tab}: walk must reach the inspector buttons, saw {}",
+                buttons.len()
+            );
+            for button in &buttons {
+                let right = button.absolute_position().x + button.size().width;
+                assert!(
+                    right <= WIDTH,
+                    "scale {scale}, tab {tab}: {:?} runs past the window edge: right={right}",
+                    accessible_name_of(button)
+                );
+            }
+
+            for (index, name) in TABS.iter().enumerate() {
+                let matches: Vec<_> = buttons
+                    .iter()
+                    .filter(|button| accessible_name_of(button) == *name)
+                    .collect();
+                assert_eq!(
+                    matches.len(),
+                    1,
+                    "scale {scale}: expected one {name:?} tab button"
+                );
+                assert_eq!(
+                    matches[0].accessible_checked(),
+                    Some(index == tab),
+                    "scale {scale}: {name:?} tab checked state while tab {tab} is selected"
+                );
+            }
+        }
+    }
+    Theme::get(&app).set_text_scale(1.0);
+}
+
 #[test]
 fn dialog_requests_keep_projects_imports_and_exports_separate() {
     let state = scripted_state();

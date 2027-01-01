@@ -3,7 +3,7 @@ import {
 } from "foundation.slint";
 import { Theme } from "theme.slint";
 import { PhotoStudioState } from "studio_state.slint";
-import { PhotoPropertyRow } from "inspector_rows.slint";
+import { PhotoPropertyRow, PhotoInspectorTab } from "inspector_rows.slint";
 
 export component PhotoEffectsPanel inherits VerticalLayout {
     in property <bool> active-is-pixel: true;
@@ -77,7 +77,9 @@ export component PhotoEffectsPanel inherits VerticalLayout {
         changed(v) => { root.brush-settings-changed(root.brush-size, root.brush-hardness, v); }
     }
     LoomToggle {
-        label: "Paint on Layer Mask";
+        // At enlarged text the label is shortened so the switch stays inside the
+        // 300 px inspector (issue #256 follow-up).
+        label: Theme.text-scale > 1.25 ? "Paint Mask" : "Paint on Layer Mask";
         enabled: root.active-has-mask;
         checked <=> root.edit-mask;
     }
@@ -103,9 +105,23 @@ export component PhotoEffectsPanel inherits VerticalLayout {
         LoomButton { label: "+ Text"; size: "sm"; variant: "primary"; clicked => { root.add-text-layer(PhotoStudioState.text-draft, PhotoStudioState.text-size, PhotoStudioState.text-bold, PhotoStudioState.text-italic); } }
         LoomButton { label: "Update"; size: "sm"; clicked => { PhotoStudioState.update-selected-text(PhotoStudioState.text-draft, PhotoStudioState.text-size, PhotoStudioState.text-bold, PhotoStudioState.text-italic); } }
     }
-    LoomSegmentedControl {
+    if Theme.text-scale <= 1.25 : LoomSegmentedControl {
         items: ["Rect", "Round", "Ellipse", "Line"];
         current <=> PhotoStudioState.shape-kind;
+    }
+    // Four shapes wrap into two rows of tab buttons at enlarged text (issue #256 follow-up).
+    if Theme.text-scale > 1.25 : VerticalLayout {
+        spacing: 4px;
+        HorizontalLayout {
+            spacing: 4px;
+            PhotoInspectorTab { label: "Rect"; selected: PhotoStudioState.shape-kind == 0; clicked => { PhotoStudioState.shape-kind = 0; } }
+            PhotoInspectorTab { label: "Round"; selected: PhotoStudioState.shape-kind == 1; clicked => { PhotoStudioState.shape-kind = 1; } }
+        }
+        HorizontalLayout {
+            spacing: 4px;
+            PhotoInspectorTab { label: "Ellipse"; selected: PhotoStudioState.shape-kind == 2; clicked => { PhotoStudioState.shape-kind = 2; } }
+            PhotoInspectorTab { label: "Line"; selected: PhotoStudioState.shape-kind == 3; clicked => { PhotoStudioState.shape-kind = 3; } }
+        }
     }
     PhotoPropertyRow { label: "Stroke"; unit: " px"; minimum: 0; maximum: 16; value <=> PhotoStudioState.shape-stroke; }
     HorizontalLayout {

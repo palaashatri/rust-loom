@@ -3,6 +3,7 @@ import { Theme } from "theme.slint";
 import { PhotoAdjustPanel } from "adjust_panel.slint";
 import { PhotoLayersTab } from "layers_tab.slint";
 import { PhotoExportPanel } from "export_panel.slint";
+import { PhotoInspectorTab } from "inspector_rows.slint";
 import { PhotoEffectsPanel } from "effects_panel.slint";
 
 export component PhotoInspector inherits LoomPanel {
@@ -141,9 +142,25 @@ export component PhotoInspector inherits LoomPanel {
         spacing: Theme.tokens.space.md;
         padding: Theme.tokens.space.md;
 
-        LoomSegmentedControl {
+        if Theme.text-scale <= 1.25 : LoomSegmentedControl {
             items: ["Color", "Arrange", "Export", "Effects"];
             current <=> root.inspector-tab;
+        }
+        // Four tabs cannot share one row of the 300 px inspector at enlarged
+        // text, so they wrap into two rows of tab buttons (issue #256). The
+        // buttons expose their selected state to assistive technology.
+        if Theme.text-scale > 1.25 : VerticalLayout {
+            spacing: 4px;
+            HorizontalLayout {
+                spacing: 4px;
+                PhotoInspectorTab { label: "Color"; selected: root.inspector-tab == 0; clicked => { root.inspector-tab = 0; } }
+                PhotoInspectorTab { label: "Arrange"; selected: root.inspector-tab == 1; clicked => { root.inspector-tab = 1; } }
+            }
+            HorizontalLayout {
+                spacing: 4px;
+                PhotoInspectorTab { label: "Export"; selected: root.inspector-tab == 2; clicked => { root.inspector-tab = 2; } }
+                PhotoInspectorTab { label: "Effects"; selected: root.inspector-tab == 3; clicked => { root.inspector-tab = 3; } }
+            }
         }
 
         Flickable {

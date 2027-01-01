@@ -96,7 +96,9 @@ export component PhotoAdjustPanel inherits VerticalLayout {
                 image-fit: fill;
             }
         }
-        HorizontalLayout {
+        // Side by side at standard text; stacked once text is enlarged so
+        // "Auto Levels" stays inside the 300 px inspector (issue #256).
+        if Theme.text-scale <= 1.25 : HorizontalLayout {
             spacing: Theme.tokens.space.xs;
             LoomButton {
                 label: "Auto Enhance";
@@ -110,6 +112,22 @@ export component PhotoAdjustPanel inherits VerticalLayout {
                 label: "Auto Levels";
                 size: "sm";
                 horizontal-stretch: 1;
+                enabled: root.active-layer-transform-enabled;
+                clicked => { root.auto-levels(); }
+            }
+        }
+        if Theme.text-scale > 1.25 : VerticalLayout {
+            spacing: Theme.tokens.space.xs;
+            LoomButton {
+                label: "Auto Enhance";
+                size: "sm";
+                variant: "primary";
+                enabled: root.active-layer-transform-enabled;
+                clicked => { root.auto-enhance(); }
+            }
+            LoomButton {
+                label: "Auto Levels";
+                size: "sm";
                 enabled: root.active-layer-transform-enabled;
                 clicked => { root.auto-levels(); }
             }
@@ -254,19 +272,45 @@ export component PhotoAdjustPanel inherits VerticalLayout {
         drag-ended => { root.slider-drag-ended(); }
         changed(v) => { PhotoStudioState.named-adjustment-changed("monochrome", v); }
     }
-    HorizontalLayout {
+    // Enlarged text (issue #256 follow-up): each row is stacked or split into
+    // rows of two so no button runs past the 300 px inspector.
+    if Theme.text-scale <= 1.25 : HorizontalLayout {
         spacing: 4px;
         LoomButton { label: "Vivid"; size: "sm"; clicked => { PhotoStudioState.apply-photo-preset("vivid"); } }
         LoomButton { label: "Cine"; size: "sm"; clicked => { PhotoStudioState.apply-photo-preset("cinematic"); } }
         LoomButton { label: "Matte"; size: "sm"; clicked => { PhotoStudioState.apply-photo-preset("matte"); } }
         LoomButton { label: "B&W"; size: "sm"; clicked => { PhotoStudioState.apply-photo-preset("bw"); } }
     }
-    HorizontalLayout {
+    if Theme.text-scale > 1.25 : VerticalLayout {
+        spacing: 4px;
+        HorizontalLayout {
+            spacing: 4px;
+            LoomButton { label: "Vivid"; size: "sm"; horizontal-stretch: 1; clicked => { PhotoStudioState.apply-photo-preset("vivid"); } }
+            LoomButton { label: "Cine"; size: "sm"; horizontal-stretch: 1; clicked => { PhotoStudioState.apply-photo-preset("cinematic"); } }
+        }
+        HorizontalLayout {
+            spacing: 4px;
+            LoomButton { label: "Matte"; size: "sm"; horizontal-stretch: 1; clicked => { PhotoStudioState.apply-photo-preset("matte"); } }
+            LoomButton { label: "B&W"; size: "sm"; horizontal-stretch: 1; clicked => { PhotoStudioState.apply-photo-preset("bw"); } }
+        }
+    }
+    if Theme.text-scale <= 1.25 : HorizontalLayout {
         spacing: 4px;
         LoomButton { label: "Split Compare"; size: "sm"; selected: PhotoStudioState.split-compare; clicked => { PhotoStudioState.toggle-split-compare(); } }
         LoomButton { label: "Reset All"; size: "sm"; clicked => { PhotoStudioState.reset-all-adjustments(); } }
     }
-    HorizontalLayout {
+    if Theme.text-scale > 1.25 : VerticalLayout {
+        spacing: 4px;
+        LoomButton { label: "Split Compare"; size: "sm"; selected: PhotoStudioState.split-compare; clicked => { PhotoStudioState.toggle-split-compare(); } }
+        LoomButton { label: "Reset All"; size: "sm"; clicked => { PhotoStudioState.reset-all-adjustments(); } }
+    }
+    if Theme.text-scale <= 1.25 : HorizontalLayout {
+        spacing: 4px;
+        LoomButton { label: "Copy Adj."; size: "sm"; clicked => { PhotoStudioState.copy-adjustments(); } }
+        LoomButton { label: "Paste Adj."; size: "sm"; enabled: PhotoStudioState.has-copied-adjustments; clicked => { PhotoStudioState.paste-adjustments(); } }
+        LoomButton { label: "Revert Original"; size: "sm"; clicked => { PhotoStudioState.revert-to-original(); } }
+    }
+    if Theme.text-scale > 1.25 : VerticalLayout {
         spacing: 4px;
         LoomButton { label: "Copy Adj."; size: "sm"; clicked => { PhotoStudioState.copy-adjustments(); } }
         LoomButton { label: "Paste Adj."; size: "sm"; enabled: PhotoStudioState.has-copied-adjustments; clicked => { PhotoStudioState.paste-adjustments(); } }
@@ -284,7 +328,12 @@ export component PhotoAdjustPanel inherits VerticalLayout {
         value <=> root.curve-strength;
         changed(v) => { root.curve-preview-changed(v); }
     }
-    HorizontalLayout {
+    if Theme.text-scale <= 1.25 : HorizontalLayout {
+        spacing: Theme.tokens.space.xs;
+        LoomButton { label: "Apply Curve"; size: "sm"; variant: "primary"; enabled: root.active-layer-transform-enabled; clicked => { root.apply-tone-curve(root.curve-strength); } }
+        LoomButton { label: "Invert"; size: "sm"; enabled: root.active-layer-transform-enabled; clicked => { root.apply-invert-curve(); } }
+    }
+    if Theme.text-scale > 1.25 : VerticalLayout {
         spacing: Theme.tokens.space.xs;
         LoomButton { label: "Apply Curve"; size: "sm"; variant: "primary"; enabled: root.active-layer-transform-enabled; clicked => { root.apply-tone-curve(root.curve-strength); } }
         LoomButton { label: "Invert"; size: "sm"; enabled: root.active-layer-transform-enabled; clicked => { root.apply-invert-curve(); } }
@@ -300,7 +349,13 @@ export component PhotoAdjustPanel inherits VerticalLayout {
     PhotoPropertyRow { label: "Shadows (Lift)"; unit: "%"; minimum: -50; maximum: 50; enabled: root.active-layer-transform-enabled; value <=> root.grade-lift; }
     PhotoPropertyRow { label: "Midtones (Gamma)"; unit: "%"; minimum: 50; maximum: 180; enabled: root.active-layer-transform-enabled; value <=> root.grade-gamma; }
     PhotoPropertyRow { label: "Highlights (Gain)"; unit: "%"; minimum: 50; maximum: 180; enabled: root.active-layer-transform-enabled; value <=> root.grade-gain; }
-    HorizontalLayout {
+    if Theme.text-scale <= 1.25 : HorizontalLayout {
+        spacing: Theme.tokens.space.xs;
+        LoomButton { label: "Apply Grade"; size: "sm"; enabled: root.active-layer-transform-enabled; clicked => { root.apply-color-grade(root.grade-lift, root.grade-gamma, root.grade-gain); } }
+        LoomButton { label: "Warm"; size: "sm"; enabled: root.active-layer-transform-enabled; clicked => { root.apply-grade-preset("warm"); } }
+        LoomButton { label: "Cool"; size: "sm"; enabled: root.active-layer-transform-enabled; clicked => { root.apply-grade-preset("cool"); } }
+    }
+    if Theme.text-scale > 1.25 : VerticalLayout {
         spacing: Theme.tokens.space.xs;
         LoomButton { label: "Apply Grade"; size: "sm"; enabled: root.active-layer-transform-enabled; clicked => { root.apply-color-grade(root.grade-lift, root.grade-gamma, root.grade-gain); } }
         LoomButton { label: "Warm"; size: "sm"; enabled: root.active-layer-transform-enabled; clicked => { root.apply-grade-preset("warm"); } }

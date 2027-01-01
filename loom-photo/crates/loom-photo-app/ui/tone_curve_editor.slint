@@ -54,11 +54,19 @@ export component ToneCurveEditor inherits VerticalLayout {
             }
         }
     }
-    HorizontalLayout {
+    // At enlarged text the readout sits above the two buttons, which stack
+    // so "Apply Points" and "Reset" both stay inside the 300 px inspector.
+    if Theme.text-scale <= 1.25 : HorizontalLayout {
         spacing: 4px;
         Text { text: "S " + Math.round(root.shadows) + "  M " + Math.round(root.mids) + "  H " + Math.round(root.highlights); font-size: Theme.tokens.typography.caption; color: Theme.palette().ink-secondary; vertical-alignment: center; horizontal-stretch: 1; }
         LoomButton { label: "Reset"; size: "sm"; clicked => { root.shadows = 64.0; root.mids = 128.0; root.highlights = 192.0; } }
         LoomButton { label: "Apply Points"; size: "sm"; variant: "primary"; enabled: root.enabled; clicked => { PhotoStudioState.apply-tone-points(root.shadows, root.mids, root.highlights); } }
+    }
+    if Theme.text-scale > 1.25 : VerticalLayout {
+        spacing: 4px;
+        Text { text: "S " + Math.round(root.shadows) + "  M " + Math.round(root.mids) + "  H " + Math.round(root.highlights); font-size: Theme.tokens.typography.caption; color: Theme.palette().ink-secondary; wrap: word-wrap; }
+        LoomButton { label: "Apply Points"; size: "sm"; variant: "primary"; enabled: root.enabled; clicked => { PhotoStudioState.apply-tone-points(root.shadows, root.mids, root.highlights); } }
+        LoomButton { label: "Reset"; size: "sm"; clicked => { root.shadows = 64.0; root.mids = 128.0; root.highlights = 192.0; } }
     }
     function set-point(i: int, py: length) {
         // Converts plot-relative y into a 0..255 output level and updates the point.
