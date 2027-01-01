@@ -153,6 +153,8 @@ pub(super) struct Shared {
     /// While set, edits are not journaled at submit, so no plaintext can reach
     /// the recovery journal ahead of the worker's discard.
     pub(super) protection_queued: AtomicBool,
+    /// Set Password's copies and test failure points.
+    pub(super) protection_state: worker_protection::ProtectionState,
     /// Sheet count of the worker's last applied model, for submit validation.
     pub(super) sheet_count: AtomicUsize,
     pub(super) journal_gap: Mutex<JournalGap>,
@@ -210,9 +212,8 @@ impl WorkbookWorker {
             .name("loom-sheets-workbook".into())
             .spawn(move || {
                 let (recovery, startup) = open_recovery(open_location(&location));
-                if let Ok(mut slot) = worker_shared.recovery.lock() {
-                    *slot = recovery;
-                }
+                let startup =
+                    worker_protection::install_recovery(&worker_shared, recovery, startup);
                 let startup_error = startup.recovery_error.clone();
                 if startup_tx.send(startup).is_ok() {
                     run_worker(
@@ -876,17 +877,21 @@ fn run_worker(
                         #[cfg(test)]
                         let journal_started = Instant::now();
                         match package {
-                            // A fresh store starts from the blank or example
-                            // workbook, which has no file.
+                            // Only a recovered copy can have a file here.
                             Ok(payload) => {
                                 if let Err(error) = checkpoint_covered(
                                     &shared,
                                     &startup_error,
                                     payload,
                                     false,
-                                    None,
+                                    worker_protection::offered_source(&shared).as_deref(),
                                     init_covered,
                                 ) {
+                                    recovery_error = Some(error);
+                                } else if let Err(error) =
+                                    worker_protection::resolve_offered_copy(&shared)
+                                {
+                                    // The draft is stored; its copy stays offered and unresolved.
                                     recovery_error = Some(error);
                                 }
                             }
@@ -1494,7 +1499,14 @@ fn run_worker(
                 let _ = reply.send(result);
             }
             WorkerAction::Protection(change) => {
-                worker_protection::apply(&shared, change, &startup_error);
+                worker_protection::apply(
+                    &shared,
+                    change,
+                    &sheets,
+                    active_sheet,
+                    &startup_error,
+                    location,
+                );
             }
             WorkerAction::Stop => return,
         }

@@ -621,6 +621,11 @@ impl CellEditRecovery {
         self.checkpoint_package(package, false, source.as_deref())
     }
 
+    /// The legacy recovery directory; the versioned store sits beside it.
+    pub(crate) fn legacy_directory(&self) -> &Path {
+        &self.legacy_directory
+    }
+
     /// The file the current checkpoint belongs to, or `None` while untitled.
     pub(crate) fn current_source(&self) -> Option<PathBuf> {
         self.identity

@@ -133,6 +133,7 @@ use open_operations::{
     start_file_timer_after_show, start_startup_open, OpenOperations, PendingReplacement,
     StartupOpenOptions,
 };
+mod protection_copies;
 mod workbook_worker;
 
 mod palette;

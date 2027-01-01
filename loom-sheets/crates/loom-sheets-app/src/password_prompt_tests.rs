@@ -91,3 +91,16 @@ fn a_refused_set_always_leaves_a_status_even_when_its_checkpoint_succeeded() {
         "Password removed."
     );
 }
+
+#[test]
+fn a_refused_set_keeps_the_worker_account_when_its_checkpoint_also_failed() {
+    let copy = "the unsaved edits were not written back to recovery, so a complete copy is kept at /x/sheets.protection-copy";
+    let status = refused_set_message(Some("the worker is stopping"), None, copy);
+    assert!(status.starts_with("Password not set: "), "{status}");
+    assert!(status.contains("protection-copy"), "{status}");
+    assert!(
+        status.contains("crash recovery could not be restored")
+            && status.contains("the worker is stopping"),
+        "{status}"
+    );
+}
