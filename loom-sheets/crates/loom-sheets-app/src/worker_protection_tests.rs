@@ -36,7 +36,6 @@ impl Scratch {
         vec![
             self.0.clone(),
             self.0.with_file_name(format!("{name}.sheets-recovery-v1")),
-            self.0.with_file_name(format!("{name}.protection-copy")),
         ]
     }
 }
@@ -45,6 +44,9 @@ impl Drop for Scratch {
     fn drop(&mut self) {
         for path in self.recovery_paths() {
             let _ = fs::remove_dir_all(&path).or_else(|_| fs::remove_file(&path));
+        }
+        for path in copy_entries(self) {
+            let _ = fs::remove_file(path);
         }
     }
 }
@@ -91,6 +93,7 @@ fn recovery_holds(scratch: &Scratch, needle: &str) -> bool {
     for path in scratch.recovery_paths() {
         files_under(&path, &mut files);
     }
+    files.extend(kept_copies(scratch));
     files
         .iter()
         .any(|file| fs::read(file).is_ok_and(|bytes| holds(&bytes, needle)))
@@ -783,14 +786,64 @@ fn an_export_that_requires_encryption_is_refused_rather_than_written_plain() {
     );
 }
 
-/// The plaintext copy Set Password keeps of the unsaved edits.
-fn copy_path(scratch: &Scratch) -> PathBuf {
+/// Every file Set Password keeps beside the recovery store, partial files
+/// included. Copies carry the store's name, a time and a counter.
+fn copy_entries(scratch: &Scratch) -> Vec<PathBuf> {
     let name = scratch
         .0
         .file_name()
         .and_then(|n| n.to_str())
         .expect("name");
-    scratch.0.with_file_name(format!("{name}.protection-copy"))
+    let prefix = format!("{name}.protection-copy-");
+    let parent = scratch.0.parent().expect("parent");
+    let Ok(entries) = fs::read_dir(parent) else {
+        return Vec::new();
+    };
+    let mut found: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with(&prefix))
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+/// The kept copies that are complete, oldest first.
+fn kept_copies(scratch: &Scratch) -> Vec<PathBuf> {
+    copy_entries(scratch)
+        .into_iter()
+        .filter(|path| {
+            !path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.ends_with(".partial"))
+        })
+        .collect()
+}
+
+/// A worker that also reports what it found on startup.
+fn start_with_startup(
+    scratch: &Scratch,
+) -> (
+    WorkbookWorker,
+    crate::workbook_worker::WorkerStartup,
+    mpsc::Receiver<crate::save_operations::SaveCompletion>,
+    mpsc::Receiver<crate::export_operations::ExportCompletion>,
+) {
+    let (save_tx, save_rx) = mpsc::channel();
+    let (export_tx, export_rx) = mpsc::channel();
+    let (worker, startup) = WorkbookWorker::start_at_with_file_completions(
+        scratch.0.clone(),
+        "loom.sheets/1",
+        save_tx,
+        export_tx,
+    )
+    .expect("start worker");
+    (worker, startup, save_rx, export_rx)
 }
 
 fn protected(worker: &WorkbookWorker) -> bool {
@@ -824,7 +877,8 @@ fn with_earlier_draft(scratch: &Scratch) -> Channels {
 fn arm(worker: &WorkbookWorker, faults: &[ProtectionFault]) {
     worker
         .shared
-        .protection_fault
+        .protection_state
+        .faults
         .lock()
         .expect("fault list")
         .extend_from_slice(faults);
@@ -841,7 +895,7 @@ fn a_set_password_that_succeeds_leaves_no_copy_or_draft_behind() {
     set_password(&worker).expect("protection applies");
     assert!(protected(&worker), "the workbook is protected");
     assert!(
-        !copy_path(&scratch).exists(),
+        kept_copies(&scratch).is_empty(),
         "a copy of the edits survived"
     );
     assert!(
@@ -855,8 +909,7 @@ fn a_set_password_that_succeeds_leaves_no_copy_or_draft_behind() {
 fn a_refused_set_password_keeps_the_draft_when_the_copy_cannot_be_written() {
     let scratch = Scratch::new();
     let (worker, _saves, _exports) = with_earlier_draft(&scratch);
-    // A directory where the copy goes makes its write fail.
-    fs::create_dir_all(copy_path(&scratch)).expect("block the copy");
+    arm(&worker, &[ProtectionFault::CopyWrite]);
     let outcome = set_password(&worker);
     assert!(outcome.is_err(), "a change without a copy is refused");
     assert!(
@@ -900,7 +953,7 @@ fn a_refused_set_password_keeps_a_complete_copy_when_the_clear_and_restore_both_
         "a refused change protected the workbook"
     );
     assert!(
-        copy_path(&scratch).is_file(),
+        kept_copies(&scratch).len() == 1,
         "the complete copy was not kept"
     );
     assert!(
@@ -929,6 +982,10 @@ fn a_refused_set_password_restores_the_draft_when_the_commit_point_fails() {
         recovery_holds(&scratch, EARLIER),
         "the draft was not written back after a refused commit"
     );
+    assert!(
+        kept_copies(&scratch).is_empty(),
+        "the refused change left its own copy behind"
+    );
 }
 
 /// Failure point 5: the commit point fails and so does the write-back. The copy
@@ -947,7 +1004,7 @@ fn a_refused_set_password_keeps_the_copy_when_the_write_back_also_fails() {
         "a refused change protected the workbook"
     );
     assert!(
-        copy_path(&scratch).is_file(),
+        kept_copies(&scratch).len() == 1,
         "the copy was removed although the edits were not written back"
     );
     assert!(
@@ -957,5 +1014,128 @@ fn a_refused_set_password_keeps_the_copy_when_the_write_back_also_fails() {
     assert!(
         error.contains("protection-copy"),
         "the refusal does not say where the kept copy is: {error}"
+    );
+}
+
+/// Failure point 6: a copy is kept by a refused change. Another change in the
+/// same session must not overwrite or remove that copy, and it is refused
+/// while the copy stands: the copy is the only record of unsaved edits.
+#[test]
+fn a_kept_copy_is_never_overwritten_and_a_later_change_is_refused_while_it_stands() {
+    let scratch = Scratch::new();
+    let (worker, _saves, _exports) = with_earlier_draft(&scratch);
+    arm(
+        &worker,
+        &[ProtectionFault::RemoveCopy, ProtectionFault::Restore],
+    );
+    set_password(&worker).expect_err("a change whose copy is kept is refused");
+    let kept = kept_copies(&scratch);
+    assert_eq!(kept.len(), 1, "one kept copy: {kept:?}");
+    let bytes = fs::read(&kept[0]).expect("read the kept copy");
+
+    let refusal = set_password(&worker).expect_err("a later change is refused while a copy stands");
+    assert!(!protected(&worker), "a later change protected the workbook");
+    assert_eq!(
+        kept_copies(&scratch),
+        kept,
+        "a later change changed the kept copies"
+    );
+    assert_eq!(
+        fs::read(&kept[0]).expect("the kept copy is still there"),
+        bytes,
+        "the kept copy was overwritten"
+    );
+    assert!(
+        refusal.contains(&kept[0].display().to_string()),
+        "the refusal does not name the kept copy: {refusal}"
+    );
+}
+
+/// A kept copy holds unsaved plaintext, so only its owner may read it.
+#[cfg(unix)]
+#[test]
+fn a_kept_copy_is_readable_by_its_owner_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let scratch = Scratch::new();
+    let (worker, _saves, _exports) = with_earlier_draft(&scratch);
+    arm(
+        &worker,
+        &[ProtectionFault::RemoveCopy, ProtectionFault::Restore],
+    );
+    set_password(&worker).expect_err("a change whose copy is kept is refused");
+    let kept = kept_copies(&scratch);
+    assert_eq!(kept.len(), 1, "one kept copy: {kept:?}");
+    let mode = fs::metadata(&kept[0])
+        .expect("metadata")
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o600, "the kept copy is not owner-only");
+}
+
+/// Startup offers a kept copy as the recovered draft, and the copy goes only
+/// once its checkpoint is in the recovery store.
+#[test]
+fn a_kept_copy_is_offered_as_the_recovered_draft_at_startup_and_removed_once_stored() {
+    let scratch = Scratch::new();
+    {
+        let (worker, _saves, _exports) = with_earlier_draft(&scratch);
+        arm(
+            &worker,
+            &[ProtectionFault::RemoveCopy, ProtectionFault::Restore],
+        );
+        set_password(&worker).expect_err("a change whose copy is kept is refused");
+    }
+    let (worker, startup, _saves, _exports) = start_with_startup(&scratch);
+    let payload = startup
+        .restored_payload
+        .expect("the kept copy is offered as the recovered draft");
+    assert!(
+        holds(&payload, EARLIER),
+        "the offered draft is not the kept edits"
+    );
+    let recovered = crate::workbook_io::restore_workbook_from_snapshot(&payload)
+        .expect("the offered draft opens");
+    worker
+        .initialize_workbook(1, recovered.active, recovered.sheets)
+        .expect("initialize");
+    worker.wait_for_result(1).expect("initial result");
+    assert!(
+        kept_copies(&scratch).is_empty(),
+        "the copy outlived its checkpoint"
+    );
+    assert!(
+        recovery_holds(&scratch, EARLIER),
+        "the offered draft is not in the recovery store"
+    );
+}
+
+/// Two kept copies: the oldest is offered, and the newer one is kept on disk.
+#[test]
+fn startup_offers_the_oldest_kept_copy_and_keeps_the_others() {
+    let scratch = Scratch::new();
+    let legacy = scratch.0.clone();
+    let mut older = Sheet::new("Older");
+    older.set_raw(cell("A1"), "OLDEST draft");
+    let mut newer = Sheet::new("Newer");
+    newer.set_raw(cell("A1"), "NEWER draft");
+    let older_package = crate::workbook_io::workbook_package_bytes(&[older], 0).expect("package");
+    let newer_package = crate::workbook_io::workbook_package_bytes(&[newer], 0).expect("package");
+    crate::protection_copies::write_new(&legacy, None, &older_package).expect("older copy");
+    crate::protection_copies::write_new(&legacy, None, &newer_package).expect("newer copy");
+
+    let (_worker, startup, _saves, _exports) = start_with_startup(&scratch);
+    let payload = startup.restored_payload.expect("a kept copy is offered");
+    assert!(
+        holds(&payload, "OLDEST draft"),
+        "the oldest copy was not offered"
+    );
+    assert!(
+        !holds(&payload, "NEWER draft"),
+        "the newer copy was offered first"
+    );
+    assert_eq!(
+        kept_copies(&scratch).len(),
+        2,
+        "no copy may be discarded at startup"
     );
 }
