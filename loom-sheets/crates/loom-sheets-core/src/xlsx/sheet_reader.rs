@@ -5,7 +5,7 @@
 
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
-use quick_xml::{NsReader, Reader};
+use quick_xml::NsReader;
 
 use crate::CellRef;
 
@@ -17,8 +17,8 @@ const MAX_CELLS_PER_SHEET: usize = 10_000_000;
 
 /// Shared-string table plus whether any entry carries per-run formatting.
 #[derive(Debug, Default)]
-pub(super) struct SharedStrings {
-    pub(super) items: Vec<String>,
+pub(crate) struct SharedStrings {
+    pub(crate) items: Vec<String>,
     /// Some entry formats part of its text (bold, colour, ...).
     pub(super) rich: bool,
 }
@@ -166,18 +166,21 @@ fn push_reference(
     Ok(())
 }
 
-/// Read `xl/sharedStrings.xml`. Phonetic guides (`rPh`) are not cell text.
-pub(super) fn parse_shared_strings(xml: &str) -> Result<SharedStrings, String> {
+/// Read `xl/sharedStrings.xml`. Phonetic guides (`rPh`) are not cell text, and
+/// neither is anything inside a foreign-namespace element (extension lists
+/// reuse names such as `t`, so matching by local name alone is not enough).
+pub(crate) fn parse_shared_strings(xml: &str) -> Result<SharedStrings, String> {
     let path = "xl/sharedStrings.xml";
-    let mut reader = Reader::from_str(xml);
+    let mut reader = NsReader::from_str(xml);
     let mut table = SharedStrings::default();
-    let mut stack: Vec<String> = Vec::new();
+    // Open elements as (local name, inside a foreign subtree).
+    let mut stack: Vec<(String, bool)> = Vec::new();
     let mut current: Option<String> = None;
     let mut in_text = false;
     let mut formatted_run = false;
     loop {
-        let event = reader
-            .read_event()
+        let (namespace, event) = reader
+            .read_resolved_event()
             .map_err(|error| format!("parse {path}: {error}"))?;
         let (start, opens) = match &event {
             Event::Start(start) => (Some(start), true),
@@ -186,29 +189,36 @@ pub(super) fn parse_shared_strings(xml: &str) -> Result<SharedStrings, String> {
         };
         if let Some(start) = start {
             let name = local(start.name().as_ref());
-            let under_phonetic = stack.iter().any(|open| open == "rPh");
-            match name.as_str() {
-                "si" => {
-                    current = Some(String::new());
-                    if !opens {
-                        table.items.push(String::new());
-                        current = None;
+            let foreign =
+                stack.last().is_some_and(|(_, inside)| *inside) || !is_spreadsheet_ns(&namespace);
+            let under_phonetic = stack.iter().any(|(open, inside)| !inside && open == "rPh");
+            if !foreign {
+                match name.as_str() {
+                    "si" => {
+                        current = Some(String::new());
+                        if !opens {
+                            table.items.push(String::new());
+                            current = None;
+                        }
                     }
+                    "t" if current.is_some() && !under_phonetic => in_text = opens,
+                    "b" | "i" | "u" | "strike" | "color" | "vertAlign"
+                        if stack.iter().any(|(open, _)| open == "rPr") && !under_phonetic =>
+                    {
+                        formatted_run = true;
+                    }
+                    _ => {}
                 }
-                "t" if current.is_some() && !under_phonetic => in_text = opens,
-                "b" | "i" | "u" | "strike" | "color" | "vertAlign"
-                    if stack.iter().any(|open| open == "rPr") && !under_phonetic =>
-                {
-                    formatted_run = true;
-                }
-                _ => {}
             }
             if opens {
-                stack.push(name);
+                stack.push((name, foreign));
             }
         }
         match event {
-            Event::Text(text) if in_text => {
+            // Text counts only when its direct parent is a spreadsheet `<t>`.
+            Event::Text(text)
+                if in_text && stack.last().is_some_and(|(n, inside)| n == "t" && !inside) =>
+            {
                 if let Some(buffer) = current.as_mut() {
                     buffer.push_str(
                         &text
@@ -217,27 +227,32 @@ pub(super) fn parse_shared_strings(xml: &str) -> Result<SharedStrings, String> {
                     );
                 }
             }
-            Event::CData(text) if in_text => {
+            Event::CData(text)
+                if in_text && stack.last().is_some_and(|(n, inside)| n == "t" && !inside) =>
+            {
                 if let Some(buffer) = current.as_mut() {
                     buffer.push_str(&String::from_utf8_lossy(&text.into_inner()));
                 }
             }
-            Event::GeneralRef(reference) if in_text => {
+            Event::GeneralRef(reference)
+                if in_text && stack.last().is_some_and(|(n, inside)| n == "t" && !inside) =>
+            {
                 if let Some(buffer) = current.as_mut() {
                     push_reference(buffer, &reference, path)?;
                 }
             }
-            Event::End(end) => {
-                let name = local(end.name().as_ref());
-                stack.pop();
-                match name.as_str() {
-                    "t" => in_text = false,
-                    "si" => {
-                        if let Some(text) = current.take() {
-                            table.items.push(decode_text(&text));
+            Event::End(_) => {
+                let (name, foreign) = stack.pop().unwrap_or_default();
+                if !foreign {
+                    match name.as_str() {
+                        "t" => in_text = false,
+                        "si" => {
+                            if let Some(text) = current.take() {
+                                table.items.push(decode_text(&text));
+                            }
                         }
+                        _ => {}
                     }
-                    _ => {}
                 }
             }
             Event::Eof => break,
@@ -589,7 +604,7 @@ mod tests {
 
     #[test]
     fn shared_strings_skip_phonetic_runs_and_flag_formatting() {
-        let xml = "<sst xmlns=\"x\"><si><t>plain</t></si>\
+        let xml = "<sst xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><si><t>plain</t></si>\
             <si><r><t>he</t></r><r><rPr><b/></rPr><t>llo</t></r><rPh sb=\"0\" eb=\"1\"><t>ZZ</t></rPh></si>\
             <si><t xml:space=\"preserve\"> a &amp; b </t></si><si/></sst>";
         let table = parse_shared_strings(xml).unwrap();
@@ -597,6 +612,19 @@ mod tests {
         assert!(table.rich);
         let plain = parse_shared_strings("<sst><si><t>x</t></si></sst>").unwrap();
         assert!(!plain.rich);
+    }
+
+    #[test]
+    fn shared_strings_ignore_extension_namespace_text() {
+        // A `<t>` in an extension namespace (or a foreign subtree) must not
+        // be read as cell text, even when its local name is `t`.
+        let xml = "<sst xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" \
+            xmlns:x14=\"urn:ext\" xmlns:o=\"urn:other\">\
+            <si><t>plain</t><x14:t>ext-run</x14:t></si>\
+            <si><r><t>A</t></r><o:extLst><o:t>junk</o:t><t>nested</t></o:extLst><r><t>B</t></r></si>\
+            <si><t>C</t><o:ext><x14:t>deep</x14:t></o:ext></si></sst>";
+        let table = parse_shared_strings(xml).unwrap();
+        assert_eq!(table.items, ["plain", "AB", "C"]);
     }
 
     #[test]

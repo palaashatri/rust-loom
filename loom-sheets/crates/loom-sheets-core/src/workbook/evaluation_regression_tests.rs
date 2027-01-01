@@ -188,3 +188,110 @@ fn mutual_indirect_cycle_is_circular_like_a_direct_cycle() {
     assert_eq!(cell(&values, 0, "A1"), Value::Error(CalcError::Circular));
     assert_eq!(cell(&values, 0, "B1"), Value::Error(CalcError::Circular));
 }
+
+// Verification of the open items in issue #191 (sparse AVERAGEIF, error
+// propagation in LEFT, parity of large ISEVEN/ISODD, UNIQUE identity, LET
+// with array constants, INDIRECT in lazy IF-family calls, accented sheet
+// names and unary plus).
+
+#[test]
+fn sparse_averageif_uses_numeric_count_as_denominator() {
+    let mut sheet = Sheet::new("Sparse");
+    sheet.set_str("A1", "10");
+    sheet.set_str("A2", "20");
+    sheet.set_str("B1", "=AVERAGEIF(A:A,\"<>foo\")");
+    let values = evaluate_workbook(&[sheet]);
+
+    assert_eq!(number(&values, 0, "B1"), 15.0);
+}
+
+#[test]
+fn left_propagates_argument_errors() {
+    let mut sheet = Sheet::new("Left");
+    sheet.set_str("A1", "=LEFT(\"abc\",1/0)");
+    sheet.set_str("A2", "=RIGHT(\"abc\",1/0)");
+    sheet.set_str("A3", "=MID(\"abc\",1/0,1)");
+    let values = evaluate_workbook(&[sheet]);
+
+    assert_eq!(cell(&values, 0, "A1"), Value::Error(CalcError::DivZero));
+    assert_eq!(cell(&values, 0, "A2"), Value::Error(CalcError::DivZero));
+    assert_eq!(cell(&values, 0, "A3"), Value::Error(CalcError::DivZero));
+}
+
+#[test]
+fn iseven_and_isodd_are_exact_beyond_i64() {
+    let mut sheet = Sheet::new("Parity");
+    sheet.set_str("A1", "=ISEVEN(1E20)");
+    sheet.set_str("A2", "=ISODD(1E20)");
+    let values = evaluate_workbook(&[sheet]);
+
+    assert_eq!(cell(&values, 0, "A1"), Value::Bool(true));
+    assert_eq!(cell(&values, 0, "A2"), Value::Bool(false));
+}
+
+#[test]
+fn unique_distinguishes_number_from_text_and_folds_case() {
+    let mut sheet = Sheet::new("Unique");
+    sheet.set_str("A1", "1");
+    sheet.set_str("A2", "1");
+    sheet.set_str("A3", "=\"1\"");
+    sheet.set_str("C1", "=ROWS(UNIQUE(A1:A3))");
+    sheet.set_str("B1", "a");
+    sheet.set_str("B2", "A");
+    sheet.set_str("D1", "=ROWS(UNIQUE(B1:B2))");
+    let values = evaluate_workbook(&[sheet]);
+
+    assert_eq!(
+        number(&values, 0, "C1"),
+        2.0,
+        "number 1 and text \"1\" differ"
+    );
+    assert_eq!(number(&values, 0, "D1"), 1.0, "UNIQUE is case-insensitive");
+}
+
+#[test]
+fn indirect_in_lazy_if_family_does_not_create_false_cycle() {
+    let mut sheet = Sheet::new("Lazy");
+    sheet.set_str("A1", "=IFNA(1,INDIRECT(\"A1\"))");
+    sheet.set_str("A2", "=IF(TRUE,1,INDIRECT(\"A2\"))");
+    let values = evaluate_workbook(&[sheet]);
+
+    assert_eq!(number(&values, 0, "A1"), 1.0);
+    assert_eq!(number(&values, 0, "A2"), 1.0);
+}
+
+#[test]
+fn let_substitutes_inside_array_constants() {
+    let mut sheet = Sheet::new("LetArr");
+    sheet.set_str("A1", "=LET(x,5,SUM({x,2}))");
+    let values = evaluate_workbook(&[sheet]);
+
+    assert_eq!(number(&values, 0, "A1"), 7.0);
+}
+
+#[test]
+fn accented_sheet_names_resolve_case_insensitively() {
+    let mut data = Sheet::new("Données");
+    data.set_str("A1", "3");
+    let mut report = Sheet::new("Report");
+    report.set_str("A1", "=DONNÉES!A1");
+    report.set_str("A2", "=données!A1");
+    let values = evaluate_workbook(&[data, report]);
+
+    assert_eq!(number(&values, 1, "A1"), 3.0);
+    assert_eq!(number(&values, 1, "A2"), 3.0);
+}
+
+#[test]
+fn unary_plus_is_accepted_as_a_no_op() {
+    let mut sheet = Sheet::new("Plus");
+    sheet.set_str("A1", "4");
+    sheet.set_str("B1", "=+A1");
+    sheet.set_str("B2", "=+1+2");
+    sheet.set_str("B3", "=1*+2");
+    let values = evaluate_workbook(&[sheet]);
+
+    assert_eq!(number(&values, 0, "B1"), 4.0);
+    assert_eq!(number(&values, 0, "B2"), 3.0);
+    assert_eq!(number(&values, 0, "B3"), 2.0);
+}
