@@ -279,3 +279,24 @@ fn inspector_section_headers_align_with_panel_content() {
         );
     }
 }
+
+/// The stage chrome around the composition follows the theme. The only literal
+/// fill left is the composition's own background, which the SVG export paints as
+/// document pixels (FRAME_BACKGROUND), so it stays dark in both themes.
+#[test]
+fn stage_backdrop_uses_theme_tokens_and_document_background_literal_only() {
+    let source = include_str!("../ui/stage.slint");
+    assert!(source.contains("background: Theme.palette().canvas-alt;"));
+    assert!(source.contains("background: Theme.palette().surface-sunken;"));
+    let literals: Vec<String> = source
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("background: #"))
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(
+        literals,
+        vec![format!("background: {FRAME_BACKGROUND};")],
+        "stage chrome must not hard-code fills beyond the document background"
+    );
+}

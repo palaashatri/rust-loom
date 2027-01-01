@@ -3676,4 +3676,6 @@ fn wire_palette(app: &VideoApp) {
 }
 
 #[cfg(test)]
+mod light_theme_tests;
+#[cfg(test)]
 mod main_tests;

@@ -183,3 +183,75 @@ pub(crate) fn preview_with_checkerboard(image: &RgbaImage, dark_theme: bool) -> 
     }
     Image::from_rgba8(buf)
 }
+
+#[cfg(test)]
+mod light_theme_tests {
+    use super::*;
+    use loom_photo_core::ImageHistogram;
+
+    fn empty_histogram() -> ImageHistogram {
+        ImageHistogram {
+            r: [0; 256],
+            g: [0; 256],
+            b: [0; 256],
+            luma: [0; 256],
+        }
+    }
+
+    /// Returns the RGB of one pixel of a histogram well rendered by this module.
+    fn well_pixel(image: &Image, x: usize, y: usize) -> [u8; 3] {
+        let buffer = image.to_rgba8().expect("histogram image is CPU-backed");
+        let pixel = buffer.as_slice()[y * buffer.width() as usize + x];
+        [pixel.r, pixel.g, pixel.b]
+    }
+
+    fn mean_luma(rgb: [u8; 3]) -> u32 {
+        (u32::from(rgb[0]) + u32::from(rgb[1]) + u32::from(rgb[2])) / 3
+    }
+
+    #[test]
+    fn histogram_well_background_follows_the_active_theme() {
+        // (1, 1) is never a grid line, so it shows the panel background.
+        let light = render_histogram_from_bins(&empty_histogram(), None, false);
+        let dark = render_histogram_from_bins(&empty_histogram(), None, true);
+        assert!(
+            mean_luma(well_pixel(&light, 1, 1)) > 200,
+            "light theme histogram well must be light"
+        );
+        assert!(
+            mean_luma(well_pixel(&dark, 1, 1)) < 60,
+            "dark theme histogram well must stay dark"
+        );
+    }
+
+    #[test]
+    fn adjustment_layer_thumbnail_well_follows_the_active_theme() {
+        use loom_photo_core::Layer;
+        let layer = Layer::new_adjustment("adj-sat", "Saturation", "saturation", 0.0);
+        // (0, 0) is the border of the 36x28 well; (1, 1) is its plain background.
+        let light = crate::layer_ops::render_layer_thumbnail(&layer, None, 960, 600, false);
+        let dark = crate::layer_ops::render_layer_thumbnail(&layer, None, 960, 600, true);
+        assert!(
+            mean_luma(well_pixel(&light, 1, 1)) > 200,
+            "light theme adjustment thumbnail well must be light"
+        );
+        assert!(
+            mean_luma(well_pixel(&dark, 1, 1)) < 60,
+            "dark theme adjustment thumbnail well must stay dark"
+        );
+    }
+
+    #[test]
+    fn histogram_panel_and_layer_wells_use_theme_palette_tokens() {
+        let adjust = include_str!("../ui/adjust_panel.slint");
+        let layers = include_str!("../ui/layers_sidebar.slint");
+        assert!(
+            adjust.contains("background: Theme.palette().surface-sunken;"),
+            "histogram panel must use the sunken surface token"
+        );
+        assert!(
+            layers.contains("background: Theme.palette().surface-sunken;"),
+            "layer thumbnail wells must use the sunken surface token"
+        );
+    }
+}
