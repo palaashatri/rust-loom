@@ -472,8 +472,11 @@ pub(super) fn checkpoint_document(
     }
     let package = loom_writer_core::save_document(document)
         .map_err(|error| format!("could not prepare recovery checkpoint: {error}"))?;
-    live_slot_ready()?;
-    checkpoint_snapshot_recovery(recovery_draft::encode(source, &package))
+    let root = recovery_draft::quarantine_root()?;
+    let payload = recovery_draft::encode(source, &package);
+    let _lock = recovery_draft::checkpoint_guard(&root, &payload)?;
+    live_slot_ready_under(&root)?;
+    checkpoint_snapshot_recovery(payload)
 }
 
 /// Forget the recovery data when the user deliberately closes the document
@@ -520,6 +523,11 @@ pub(super) struct Retirement {
     /// Held until the retirement commits or is abandoned, so another process cannot
     /// return or discard the same kept drafts in between.
     _lock: recovery_draft::RetirementLock,
+    /// The store the protection marker is kept in.
+    root: PathBuf,
+    /// The document's file and whether the change protects it. Recorded under the lock
+    /// at the commit point, so another window cannot checkpoint it in the clear.
+    marker: Option<(PathBuf, bool)>,
 }
 
 /// Set aside the kept drafts of `source` and, when given, a backup of the open
@@ -562,16 +570,54 @@ pub(super) fn begin_retirement_in(
     Ok(Retirement {
         set_aside,
         _lock: lock,
+        root: root.to_path_buf(),
+        marker: None,
     })
 }
 
 impl Retirement {
+    /// Records in the store whether the document at `source` is protected, as part of
+    /// this retirement. A document without a file is not recorded: no other window can
+    /// hold it open.
+    pub(super) fn marking_protection(mut self, source: Option<&Path>, protected: bool) -> Self {
+        self.marker = source.map(|path| (path.to_path_buf(), protected));
+        self
+    }
+
     /// Clear the live slot, commit the set-aside drafts, then `apply` the protection
     /// change. A failure before the commit point returns every draft to the quarantine
-    /// and refuses the change; see `SetAside::commit`.
+    /// and refuses the change; see `SetAside::commit`. A protection marker is set before
+    /// the clear and removed after the commit point, so it never names a change that
+    /// was refused.
     pub(super) fn commit(self, apply: impl FnOnce()) -> Result<(), String> {
-        let Retirement { set_aside, _lock } = self;
-        set_aside.commit(clear_live_slot, apply)?;
+        let Retirement {
+            set_aside,
+            _lock,
+            root,
+            marker,
+        } = self;
+        let protect = marker.as_ref().filter(|(_, protected)| *protected);
+        let unprotect = marker.as_ref().filter(|(_, protected)| !*protected);
+        set_aside.commit(
+            || {
+                if let Some((source, _)) = protect {
+                    recovery_draft::mark_protection(&root, source, true)?;
+                }
+                let cleared = clear_live_slot();
+                if let (Err(_), Some((source, _))) = (&cleared, protect) {
+                    let _ = recovery_draft::mark_protection(&root, source, false);
+                }
+                cleared
+            },
+            || {
+                if let Some((source, _)) = unprotect {
+                    if let Err(error) = recovery_draft::mark_protection(&root, source, false) {
+                        eprintln!("Writer could not clear a protection record: {error}");
+                    }
+                }
+                apply();
+            },
+        )?;
         DEFERRED.with(DeferredWrite::settled);
         Ok(())
     }
@@ -644,22 +690,18 @@ std::thread_local! {
 /// Writes to the live slot. A slot that failed to reopen earlier is reopened
 /// here, so recovery resumes on the next write instead of silently storing nothing.
 fn record_live(label: &str, payload: Vec<u8>) -> Result<(), String> {
-    live_slot_ready()?;
+    let root = recovery_draft::quarantine_root()?;
+    // Every write holds the retirement lock from the protection check to the write, so
+    // a protection change in another window cannot land in between.
+    let _lock = recovery_draft::checkpoint_guard(&root, &payload)?;
+    live_slot_ready_under(&root)?;
     record_snapshot_recovery(label, payload)
 }
 
-fn live_slot_ready() -> Result<(), String> {
-    let root = recovery_draft::quarantine_root()?;
-    // A reopen reads the shared store, so it waits for a retirement in another process
-    // and holds the lock through the keep and the clear.
-    let reopening = RECOVERY_STARTED.with(std::cell::Cell::get)
-        && LOOM_SNAPSHOT_RECOVERY.with(|slot| slot.borrow().is_none());
-    let _lock = if reopening {
-        Some(recovery_draft::lock_retirements(&root)?)
-    } else {
-        None
-    };
-    ensure_live_slot_with(&root, initialize_snapshot_recovery, reset_live_slot)
+/// Reopens the live slot if this session has none. The caller holds the retirement
+/// lock of `root`, which a reopen needs to keep and clear a draft safely.
+fn live_slot_ready_under(root: &Path) -> Result<(), String> {
+    ensure_live_slot_with(root, initialize_snapshot_recovery, reset_live_slot)
 }
 
 /// Reopen the live slot when a started session has none. A draft that the reopened

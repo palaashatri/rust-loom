@@ -285,3 +285,36 @@ fn only_the_busy_refusal_itself_is_a_busy_refusal() {
     let embedded = format!("could not inspect {busy}");
     assert!(!super::is_retirement_busy(&embedded), "{embedded}");
 }
+
+#[test]
+fn a_checkpoint_from_another_window_is_refused_once_the_document_is_protected() {
+    let dir = scratch("protected-elsewhere");
+    let root = dir.join("org.loom.writer-quarantine");
+    let document = dir.join("letter.docx");
+    // This window protects the document. Its retirement records the protection in the store.
+    crate::recovery::begin_retirement_in(&root, Some(&document), None)
+        .expect("begin the protection")
+        .marking_protection(Some(&document), true)
+        .commit(|| {})
+        .expect("protect");
+
+    // A second window still has the document open unprotected. Its checkpoint would
+    // write the plaintext draft back into the shared store, so it is refused.
+    let payload = encode(Some(&document), b"plaintext edits");
+    assert!(
+        checkpoint_guard(&root, &payload).is_err(),
+        "a checkpoint of a protected document must be refused in every window"
+    );
+    // Other documents keep their recovery.
+    let other = encode(Some(&dir.join("other.docx")), b"other edits");
+    assert!(checkpoint_guard(&root, &other).is_ok());
+
+    // Removing the protection lifts the refusal.
+    crate::recovery::begin_retirement_in(&root, Some(&document), None)
+        .expect("begin the removal")
+        .marking_protection(Some(&document), false)
+        .commit(|| {})
+        .expect("unprotect");
+    assert!(checkpoint_guard(&root, &payload).is_ok());
+    let _ = std::fs::remove_dir_all(dir);
+}

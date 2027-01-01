@@ -297,6 +297,84 @@ pub(crate) fn lock_retirements_within(
     }
 }
 
+/// The file beside the quarantine that names the documents a window has protected.
+/// A window that still holds one of them unprotected reads it under the retirement
+/// lock before each checkpoint, so the plaintext draft never reaches the shared store.
+fn protection_marker_path(root: &Path) -> PathBuf {
+    let name = root.file_name().map_or_else(
+        || "quarantine".into(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    root.with_file_name(format!("{name}-protected"))
+}
+
+/// The documents recorded as protected. A missing file records none.
+fn marked_sources(root: &Path) -> Result<Vec<PathBuf>, String> {
+    let path = protection_marker_path(root);
+    match std::fs::read(&path) {
+        Ok(bytes) => Ok(String::from_utf8_lossy(&bytes)
+            .lines()
+            .filter(|line| !line.is_empty())
+            .map(PathBuf::from)
+            .collect()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => Err(format!("could not read {}: {error}", path.display())),
+    }
+}
+
+/// Records, or forgets, that the document at `source` is protected. The caller holds
+/// the retirement lock. A path that cannot be written to a draft's source field is not
+/// recorded, since no draft of it could be matched.
+pub(crate) fn mark_protection(root: &Path, source: &Path, protected: bool) -> Result<(), String> {
+    let Some(line) = source.to_str().filter(|line| !line.contains(['\n', '\r'])) else {
+        return Ok(());
+    };
+    let mut marked = marked_sources(root)?;
+    marked.retain(|entry| !same_file(entry, source));
+    if protected {
+        marked.push(PathBuf::from(line));
+    }
+    let path = protection_marker_path(root);
+    if marked.is_empty() {
+        return match std::fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(format!("could not update {}: {error}", path.display())),
+        };
+    }
+    let mut text = String::new();
+    for entry in &marked {
+        text.push_str(&entry.to_string_lossy());
+        text.push('\n');
+    }
+    // Written beside the marker and renamed over it, so a reader never sees half a list.
+    let temporary = PathBuf::from(format!("{}.tmp", path.display()));
+    std::fs::write(&temporary, text.as_bytes())
+        .and_then(|()| std::fs::rename(&temporary, &path))
+        .map_err(|error| format!("could not update {}: {error}", path.display()))
+}
+
+/// The refusal for a checkpoint of a document another window protected.
+const PROTECTED_ELSEWHERE: &str =
+    "the document was password-protected in another Writer window, so its unsaved changes are \
+     not written to crash recovery in the clear. Save As to keep your work";
+
+/// Takes the retirement lock of `root` and refuses the checkpoint `payload` when its
+/// document was protected. The caller holds the returned lock through the write, so a
+/// protection change in another window cannot land between the check and the write.
+pub(crate) fn checkpoint_guard(root: &Path, payload: &[u8]) -> Result<RetirementLock, String> {
+    let lock = lock_retirements(root)?;
+    if let Some((Some(source), _)) = decode(payload) {
+        if marked_sources(root)?
+            .iter()
+            .any(|marked| same_file(marked, &source))
+        {
+            return Err(PROTECTED_ELSEWHERE.into());
+        }
+    }
+    Ok(lock)
+}
+
 /// The directory that retirements move kept drafts into while a protection change
 /// is decided. A sibling of the quarantine, so nothing in it is offered on launch.
 /// The folder a retirement's set-aside entries are renamed into at its commit point.

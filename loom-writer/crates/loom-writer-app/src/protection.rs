@@ -131,13 +131,16 @@ fn change(state: &GuiState, password: Option<String>) -> Result<(), String> {
             .map_err(|error| format!("could not prepare recovery data: {error}"))?;
         Some(recovery_draft::encode(source.as_deref(), &package))
     };
-    recovery::begin_retirement(source.as_deref(), backup)?.commit(|| {
-        STATE.with_borrow_mut(|current| {
-            current.password = password;
-            current.file_protected = file_protected;
-            current.changed = true;
-        });
-    })
+    let protected = password.is_some();
+    recovery::begin_retirement(source.as_deref(), backup)?
+        .marking_protection(source.as_deref(), protected)
+        .commit(|| {
+            STATE.with_borrow_mut(|current| {
+                current.password = password;
+                current.file_protected = file_protected;
+                current.changed = true;
+            });
+        })
 }
 
 /// Show the set/remove dialog for the open document.
