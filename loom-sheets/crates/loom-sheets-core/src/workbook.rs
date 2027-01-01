@@ -19,6 +19,8 @@ use crate::{
 mod evaluation_regression_tests;
 mod foreign_offset;
 pub(crate) mod indirect_rewrite;
+#[cfg(test)]
+mod indirect_spill_tests;
 
 /// A node in the combined workbook dependency graph.
 pub(crate) type Node = (usize, CellRef);
@@ -526,7 +528,7 @@ fn eval_node(
             if let Some(seen) = &seen {
                 seen.borrow_mut().insert((index, cell), value.clone());
             }
-            value
+            spill_anchor_scalar(value)
         };
         let value = formula_result(eval_expr(root, &lookup));
         return (value, seen.map(RefCell::into_inner));
@@ -605,7 +607,7 @@ fn eval_node(
             let sparse = Expr::ArrayConst {
                 rows: vec![values
                     .into_iter()
-                    .map(Expr::Constant)
+                    .map(|value| Expr::Constant(spill_anchor_scalar(value)))
                     .collect::<Vec<Expr>>()],
             };
             match substitute_sparse_range(&rewritten, &name, &start, &end, &sparse) {
@@ -634,7 +636,7 @@ fn eval_node(
                         row: block_row + dr as u32,
                         col: block_col + dc as u32,
                     },
-                    value,
+                    spill_anchor_scalar(value),
                 );
             }
         }
@@ -656,7 +658,7 @@ fn eval_node(
             seen.borrow_mut().insert((target, cell), value.clone());
         }
         let fresh = claim_cell(&mut taken);
-        overlay.insert(fresh, value);
+        overlay.insert(fresh, spill_anchor_scalar(value));
         rewritten = substitute_cell(&rewritten, &name, &cell, fresh);
     }
     let lookup = |cell: CellRef| -> Value {
@@ -667,12 +669,23 @@ fn eval_node(
         if let Some(seen) = &seen {
             seen.borrow_mut().insert((index, cell), value.clone());
         }
-        value
+        spill_anchor_scalar(value)
     };
     eval_context::set_temp_overlay(overlay.keys().copied());
     let value = formula_result(eval_expr(&rewritten, &lookup));
     eval_context::clear_temp_overlay();
     (value, seen.map(RefCell::into_inner))
+}
+
+/// The value a reader sees in a spill anchor. An anchor keeps its whole
+/// array in its own slot (its spilled siblings live in the cells beside
+/// it), so a reference or range read takes the top-left element, as Excel
+/// does. Dependency snapshots keep the raw slot value.
+fn spill_anchor_scalar(value: Value) -> Value {
+    match value {
+        Value::Array(items, ..) => items.into_iter().next().unwrap_or(Value::Empty),
+        other => other,
+    }
 }
 
 /// What a formula cell shows: a formula that only points at a blank cell
