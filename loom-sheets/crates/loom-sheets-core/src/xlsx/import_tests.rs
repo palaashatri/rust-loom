@@ -535,3 +535,63 @@ fn extension_elements_with_spreadsheet_local_names_are_not_cells() {
     assert_eq!(raw(sheet, "A1"), Some("5"));
     assert_eq!(raw(sheet, "Z9"), None, "extension <c> is not a cell");
 }
+
+#[test]
+fn commented_out_markup_is_not_read_as_cells() {
+    // #199: a comment that contains a complete cell must not create it.
+    let import = import_with_sheet_xml(
+        "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">\
+        <sheetData><!-- <row r=\"5\"><c r=\"Z9\"><v>1</v></c></row> -->\
+        <row r=\"1\"><c r=\"A1\"><v>5</v></c></row></sheetData></worksheet>",
+    );
+    let sheet = &import.sheets[0];
+    assert_eq!(raw(sheet, "A1"), Some("5"));
+    assert_eq!(raw(sheet, "Z9"), None, "a commented-out cell is not a cell");
+}
+
+#[test]
+fn inline_string_ignores_foreign_text_children() {
+    // #199: text in a foreign element inside a spreadsheet <t> is not cell text.
+    let import = import_with_sheet_xml(
+        "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">\
+        <sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is>\
+        <t>good<x:ext xmlns:x=\"urn:example:ext\">BAD</x:ext></t></is></c></row>\
+        </sheetData></worksheet>",
+    );
+    let sheet = &import.sheets[0];
+    assert_eq!(raw(sheet, "A1"), Some("good"));
+}
+
+#[test]
+fn inline_string_ignores_foreign_namespace_runs() {
+    // #199: a foreign <t> next to the spreadsheet <t> is not the cell text.
+    let import = import_with_sheet_xml(
+        "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">\
+        <sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is>\
+        <x:t xmlns:x=\"urn:example:ext\">BAD</x:t><t>good</t></is></c></row>\
+        </sheetData></worksheet>",
+    );
+    let sheet = &import.sheets[0];
+    assert_eq!(raw(sheet, "A1"), Some("good"));
+}
+
+#[test]
+fn iso_date_cells_import_as_date_serials() {
+    // #199: t="d" is an ISO 8601 date, not text.
+    let import = import_with_sheet_xml(
+        "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">\
+        <sheetData><row r=\"1\"><c r=\"A1\" t=\"d\"><v>2026-01-02T00:00:00</v></c>\
+        <c r=\"B1\" t=\"d\"><v>2026-02-31</v></c></row></sheetData></worksheet>",
+    );
+    let sheet = &import.sheets[0];
+    assert_eq!(
+        raw(sheet, "A1"),
+        Some("46024"),
+        "2026-01-02 is serial 46024"
+    );
+    assert_eq!(
+        raw(sheet, "B1"),
+        Some("2026-02-31"),
+        "an impossible ISO date stays text"
+    );
+}

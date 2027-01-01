@@ -358,7 +358,8 @@ pub(super) fn parse_worksheet(
     let mut sheet = ParsedSheet::default();
     // Position for a `<row>` or `<c>` written without its `r` attribute.
     let (mut next_row, mut next_col) = (0u32, 0u32);
-    let mut stack: Vec<String> = Vec::new();
+    // Open elements as (local name, inside a foreign subtree).
+    let mut stack: Vec<(String, bool)> = Vec::new();
     let mut capture = Capture::None;
     let mut cell: Option<CellBuilder> = None;
     loop {
@@ -366,10 +367,13 @@ pub(super) fn parse_worksheet(
             .read_resolved_event()
             .map_err(|error| format!("parse {path}: {error}"))?;
         // Extension lists and fallbacks reuse names such as `col` and `pane`.
+        // A child of a foreign element is foreign too, so its text and
+        // `<t>` runs never reach a cell.
         let foreign = !is_spreadsheet_ns(&namespace)
+            || stack.last().is_some_and(|(_, inherited)| *inherited)
             || stack
                 .iter()
-                .any(|open| open == "extLst" || open == "Fallback");
+                .any(|(open, _)| open == "extLst" || open == "Fallback");
         let (start, opens) = match &event {
             Event::Start(start) => (Some(start), true),
             Event::Empty(start) => (Some(start), false),
@@ -378,10 +382,10 @@ pub(super) fn parse_worksheet(
         if let Some(start) = start {
             let name = local(start.name().as_ref());
             let attrs = attributes(start, path)?;
-            let under_phonetic = stack.iter().any(|open| open == "rPh");
+            let under_phonetic = stack.iter().any(|(open, _)| open == "rPh");
             match name.as_str() {
                 _ if foreign => {}
-                "c" if stack.last().is_some_and(|parent| parent == "row") => {
+                "c" if stack.last().is_some_and(|(parent, _)| parent == "row") => {
                     let at =
                         match find(&attrs, "r") {
                             Some(reference) => parse_cell_ref(reference),
@@ -488,11 +492,13 @@ pub(super) fn parse_worksheet(
                 _ => {}
             }
             if opens {
-                stack.push(name);
+                stack.push((name, foreign));
             }
         }
+        // Text belongs to a cell only when its parent is a spreadsheet element.
+        let in_foreign_parent = stack.last().is_some_and(|(_, inherited)| *inherited);
         match event {
-            Event::Text(text) => {
+            Event::Text(text) if !in_foreign_parent => {
                 if let Some(builder) = cell.as_mut() {
                     let text = text
                         .decode()
@@ -500,7 +506,7 @@ pub(super) fn parse_worksheet(
                     append(builder, capture, &text);
                 }
             }
-            Event::CData(text) => {
+            Event::CData(text) if !in_foreign_parent => {
                 if let Some(builder) = cell.as_mut() {
                     append(
                         builder,
@@ -509,7 +515,7 @@ pub(super) fn parse_worksheet(
                     );
                 }
             }
-            Event::GeneralRef(reference) => {
+            Event::GeneralRef(reference) if !in_foreign_parent => {
                 if let Some(builder) = cell.as_mut() {
                     let mut resolved = String::new();
                     push_reference(&mut resolved, &reference, path)?;
@@ -518,9 +524,9 @@ pub(super) fn parse_worksheet(
             }
             Event::End(end) => {
                 let name = local(end.name().as_ref());
-                stack.pop();
+                let (_, foreign) = stack.pop().unwrap_or_default();
                 match name.as_str() {
-                    _ if !is_spreadsheet_ns(&namespace) => {}
+                    _ if foreign || !is_spreadsheet_ns(&namespace) => {}
                     "v" | "f" | "t" => capture = Capture::None,
                     "c" => {
                         if let Some(builder) = cell.take() {
