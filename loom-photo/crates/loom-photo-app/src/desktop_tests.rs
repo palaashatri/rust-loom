@@ -92,6 +92,32 @@ fn headless_layout_applies_text_scale_before_the_breakpoints() {
     Theme::get(&app).set_text_scale(1.0);
 }
 
+/// Regression for issue #256: at the 2.0 text scale the 300 px Format
+/// inspector must keep "Auto Levels" and the "Export" tab inside a 1400 px
+/// window. Both ran past the right edge in the headless render.
+#[test]
+fn format_inspector_controls_stay_inside_window_at_enlarged_text() {
+    set_platform();
+    let app = PhotoApp::new().expect("create PhotoApp");
+    configure_scaled_layout(&app, Some(2.0), (1400, 800));
+    let state = Rc::new(scripted_state());
+    refresh_photo_with_state(&app, &state).expect("initial refresh");
+    snapshot_component(&app, 1400.0, 800.0, 1.0).expect("render Format inspector");
+
+    for label in ["Auto Levels", "Export"] {
+        let handles = ElementHandle::find_by_accessible_label(&app, label).collect::<Vec<_>>();
+        assert!(!handles.is_empty(), "expected a control labelled {label:?}");
+        for handle in handles {
+            let right = handle.absolute_position().x + handle.size().width;
+            assert!(
+                right <= 1400.0,
+                "{label:?} runs past the window edge: right={right}"
+            );
+        }
+    }
+    Theme::get(&app).set_text_scale(1.0);
+}
+
 #[test]
 fn dialog_requests_keep_projects_imports_and_exports_separate() {
     let state = scripted_state();

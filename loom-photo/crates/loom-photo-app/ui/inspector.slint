@@ -1,4 +1,4 @@
-import { LoomPanel, LoomSegmentedControl } from "foundation.slint";
+import { LoomButton, LoomPanel, LoomSegmentedControl } from "foundation.slint";
 import { Theme } from "theme.slint";
 import { PhotoAdjustPanel } from "adjust_panel.slint";
 import { PhotoLayersTab } from "layers_tab.slint";
@@ -141,9 +141,24 @@ export component PhotoInspector inherits LoomPanel {
         spacing: Theme.tokens.space.md;
         padding: Theme.tokens.space.md;
 
-        LoomSegmentedControl {
+        if Theme.text-scale <= 1.25 : LoomSegmentedControl {
             items: ["Color", "Arrange", "Export", "Effects"];
             current <=> root.inspector-tab;
+        }
+        // Four tabs cannot share one row of the 300 px inspector at enlarged
+        // text, so they wrap into two rows of buttons (issue #256).
+        if Theme.text-scale > 1.25 : VerticalLayout {
+            spacing: 4px;
+            HorizontalLayout {
+                spacing: 4px;
+                LoomButton { label: "Color"; size: "sm"; horizontal-stretch: 1; selected: root.inspector-tab == 0; clicked => { root.inspector-tab = 0; } }
+                LoomButton { label: "Arrange"; size: "sm"; horizontal-stretch: 1; selected: root.inspector-tab == 1; clicked => { root.inspector-tab = 1; } }
+            }
+            HorizontalLayout {
+                spacing: 4px;
+                LoomButton { label: "Export"; size: "sm"; horizontal-stretch: 1; selected: root.inspector-tab == 2; clicked => { root.inspector-tab = 2; } }
+                LoomButton { label: "Effects"; size: "sm"; horizontal-stretch: 1; selected: root.inspector-tab == 3; clicked => { root.inspector-tab = 3; } }
+            }
         }
 
         Flickable {

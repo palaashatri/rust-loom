@@ -96,7 +96,9 @@ export component PhotoAdjustPanel inherits VerticalLayout {
                 image-fit: fill;
             }
         }
-        HorizontalLayout {
+        // Side by side at standard text; stacked once text is enlarged so
+        // "Auto Levels" stays inside the 300 px inspector (issue #256).
+        if Theme.text-scale <= 1.25 : HorizontalLayout {
             spacing: Theme.tokens.space.xs;
             LoomButton {
                 label: "Auto Enhance";
@@ -110,6 +112,22 @@ export component PhotoAdjustPanel inherits VerticalLayout {
                 label: "Auto Levels";
                 size: "sm";
                 horizontal-stretch: 1;
+                enabled: root.active-layer-transform-enabled;
+                clicked => { root.auto-levels(); }
+            }
+        }
+        if Theme.text-scale > 1.25 : VerticalLayout {
+            spacing: Theme.tokens.space.xs;
+            LoomButton {
+                label: "Auto Enhance";
+                size: "sm";
+                variant: "primary";
+                enabled: root.active-layer-transform-enabled;
+                clicked => { root.auto-enhance(); }
+            }
+            LoomButton {
+                label: "Auto Levels";
+                size: "sm";
                 enabled: root.active-layer-transform-enabled;
                 clicked => { root.auto-levels(); }
             }
