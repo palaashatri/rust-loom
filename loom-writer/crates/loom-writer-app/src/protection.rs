@@ -134,10 +134,15 @@ fn change(state: &GuiState, password: Option<String>) -> Result<(), String> {
     } else {
         let package = loom_writer_core::save_document(&state.current.borrow())
             .map_err(|error| format!("could not prepare recovery data: {error}"))?;
-        Some(recovery_draft::encode(source.as_deref(), &package))
+        Some(recovery_draft::encode(
+            source.as_deref(),
+            &state.current.borrow().id,
+            &package,
+        ))
     };
     let protected = password.is_some();
-    recovery::begin_retirement(source.as_deref(), backup)?
+    let identity = state.current.borrow().id.clone();
+    recovery::begin_retirement(source.as_deref(), Some(&identity), backup)?
         .marking_protection(source.as_deref(), protected)
         .commit(|| {
             STATE.with_borrow_mut(|current| {

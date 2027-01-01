@@ -387,10 +387,18 @@ pub struct WriterDocument {
 }
 
 impl WriterDocument {
-    /// Whether `other` holds the same content (excluding selection).
+    /// Whether `other` holds the same content. The document identity is part of
+    /// the content: a different identity is a different document.
     pub fn same_content_as(&self, other: &Self) -> bool {
+        self.id == other.id && self.same_content_ignoring_identity(other)
+    }
+
+    /// Whether `other` holds the same content as this document, whatever its
+    /// identity. The identity names the document rather than its edits, so it is
+    /// not compared when looking for unsaved changes. The selection is not compared.
+    pub fn same_content_ignoring_identity(&self, other: &Self) -> bool {
         let WriterDocument {
-            id,
+            id: _,
             title,
             page,
             header_footer,
@@ -403,8 +411,7 @@ impl WriterDocument {
             blocks,
             selection: _,
         } = self;
-        *id == other.id
-            && *title == other.title
+        *title == other.title
             && *page == other.page
             && *header_footer == other.header_footer
             && *layout_settings == other.layout_settings

@@ -833,14 +833,17 @@ fn a_draft_keeps_the_exact_path_it_was_edited_from() {
         None,
     ];
     for source in sources {
-        let payload = crate::recovery_draft::encode(source.as_deref(), &package);
-        let (decoded, bytes) = crate::recovery_draft::decode(&payload).expect("payload decodes");
+        let payload = crate::recovery_draft::encode(source.as_deref(), "doc-1", &package);
+        let (decoded, identity, bytes) =
+            crate::recovery_draft::decode(&payload).expect("payload decodes");
         assert_eq!(decoded, source);
+        assert_eq!(identity.as_deref(), Some("doc-1"));
         assert_eq!(bytes, package.as_slice());
     }
-    let (decoded, bytes) =
+    let (decoded, identity, bytes) =
         crate::recovery_draft::decode(&package).expect("a legacy payload decodes");
     assert_eq!(decoded, None);
+    assert_eq!(identity, None);
     assert_eq!(bytes, package.as_slice());
 }
 

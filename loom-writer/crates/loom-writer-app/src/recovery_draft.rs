@@ -23,6 +23,10 @@ const PACKAGE_SCHEMA: &str = "loom.writer.package/1";
 /// package written before drafts recorded their paths.
 const DRAFT_HEADER: &[u8] = b"LOOM-WRITER-DRAFT/1\n";
 
+/// First line of a draft that also records the identity of its document. The
+/// identity is what ties a draft to its document; the file path alone does not.
+const DRAFT_HEADER_V2: &[u8] = b"LOOM-WRITER-DRAFT/2\n";
+
 /// A recovered draft and the saved file it was being edited from, if any.
 #[derive(Clone)]
 pub(crate) struct RecoveredDraft {
@@ -33,8 +37,14 @@ pub(crate) struct RecoveredDraft {
 impl RecoveredDraft {
     /// Decode a stored payload. A payload that cannot be read yields `None`.
     pub(crate) fn from_payload(payload: &[u8]) -> Option<Self> {
-        let (source, package) = decode(payload)?;
-        let document = loom_writer_core::load_document(package).ok()?;
+        let (source, identity, package) = decode(payload)?;
+        let mut document = loom_writer_core::load_document(package).ok()?;
+        match identity {
+            Some(identity) => document.id = identity,
+            // A draft from an older build names no document: it restores as a
+            // document of its own, so its later drafts cannot match another's.
+            None => identify(&mut document),
+        }
         Some(Self { document, source })
     }
 
@@ -94,36 +104,102 @@ impl RecoveredDraft {
     }
 }
 
-/// Wrap a package with the file it belongs to. A path that is not valid UTF-8
-/// is recorded without a file: the draft still restores, it just has no name.
-pub(crate) fn encode(source: Option<&Path>, package: &[u8]) -> Vec<u8> {
+/// Wrap a package with the file it belongs to and the identity of its document.
+/// A path that is not valid UTF-8 is recorded without a file: the draft still
+/// restores, it just has no name.
+pub(crate) fn encode(source: Option<&Path>, identity: &str, package: &[u8]) -> Vec<u8> {
     let path = source.and_then(Path::to_str).unwrap_or("");
-    let mut payload = Vec::with_capacity(DRAFT_HEADER.len() + 24 + path.len() + package.len());
-    payload.extend_from_slice(DRAFT_HEADER);
-    payload.extend_from_slice(format!("{}\n", path.len()).as_bytes());
+    let mut payload = Vec::with_capacity(
+        DRAFT_HEADER_V2.len() + 32 + path.len() + identity.len() + package.len(),
+    );
+    payload.extend_from_slice(DRAFT_HEADER_V2);
+    payload.extend_from_slice(format!("{}\n{}\n", path.len(), identity.len()).as_bytes());
     payload.extend_from_slice(path.as_bytes());
+    payload.extend_from_slice(identity.as_bytes());
     payload.extend_from_slice(package);
     payload
 }
 
-/// Split a stored payload into its source path and its package bytes.
-pub(crate) fn decode(payload: &[u8]) -> Option<(Option<PathBuf>, &[u8])> {
+/// Split a stored payload into its source path, its document identity and its
+/// package bytes. A draft written before identities were recorded has none, and
+/// an identity that is not in the form this build issues is treated as none.
+pub(crate) fn decode(payload: &[u8]) -> Option<(Option<PathBuf>, Option<String>, &[u8])> {
+    if let Some(rest) = payload.strip_prefix(DRAFT_HEADER_V2) {
+        let (path_length, rest) = take_length(rest)?;
+        let (identity_length, rest) = take_length(rest)?;
+        if rest.len() < path_length.checked_add(identity_length)? {
+            return None;
+        }
+        let (path, rest) = rest.split_at(path_length);
+        let (identity, package) = rest.split_at(identity_length);
+        let source = path_from(path)?;
+        let identity = std::str::from_utf8(identity)
+            .ok()
+            .filter(|identity| is_identity(identity))
+            .map(str::to_owned);
+        return Some((source, identity, package));
+    }
     let Some(rest) = payload.strip_prefix(DRAFT_HEADER) else {
-        return Some((None, payload));
+        return Some((None, None, payload));
     };
-    let newline = rest.iter().position(|byte| *byte == b'\n')?;
-    let length: usize = std::str::from_utf8(&rest[..newline]).ok()?.parse().ok()?;
-    let body = &rest[newline + 1..];
-    if body.len() < length {
+    let (path_length, rest) = take_length(rest)?;
+    if rest.len() < path_length {
         return None;
     }
-    let (path, package) = body.split_at(length);
-    let source = if length == 0 {
-        None
-    } else {
-        Some(PathBuf::from(std::str::from_utf8(path).ok()?))
-    };
-    Some((source, package))
+    let (path, package) = rest.split_at(path_length);
+    Some((path_from(path)?, None, package))
+}
+
+/// Reads one decimal length line, and returns it with the bytes after it.
+fn take_length(bytes: &[u8]) -> Option<(usize, &[u8])> {
+    let newline = bytes.iter().position(|byte| *byte == b'\n')?;
+    let length = std::str::from_utf8(&bytes[..newline]).ok()?.parse().ok()?;
+    Some((length, &bytes[newline + 1..]))
+}
+
+/// The source path a header records: none for an empty field.
+fn path_from(bytes: &[u8]) -> Option<Option<PathBuf>> {
+    if bytes.is_empty() {
+        return Some(None);
+    }
+    Some(Some(PathBuf::from(std::str::from_utf8(bytes).ok()?)))
+}
+
+/// Prefix of every document identity this build issues.
+const IDENTITY_PREFIX: &str = "doc-";
+
+/// A new identity for a document. Identities are unique across launches and
+/// processes: time, a counter and the process id make each one distinct.
+pub(crate) fn fresh_identity() -> String {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos());
+    let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
+    format!(
+        "{IDENTITY_PREFIX}{nanos:x}-{sequence:x}-{:x}",
+        std::process::id()
+    )
+}
+
+/// Whether `identity` has the form `fresh_identity` issues. Ids of documents that
+/// an older build wrote (such as `untitled` or `imported-doc`) do not, and are not
+/// shared between documents, so they are never trusted to name one.
+pub(crate) fn is_identity(identity: &str) -> bool {
+    identity.strip_prefix(IDENTITY_PREFIX).is_some_and(|rest| {
+        !rest.is_empty()
+            && rest
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
+    })
+}
+
+/// Gives a document an identity of its own, unless it already carries one this
+/// build issued. Every document that becomes the open document goes through here.
+pub(crate) fn identify(document: &mut WriterDocument) {
+    if !is_identity(&document.id) {
+        document.id = fresh_identity();
+    }
 }
 
 /// Whether two paths name the same file, allowing for links and spelling.
@@ -376,7 +452,7 @@ const PROTECTED_ELSEWHERE: &str =
 /// protection change in another window cannot land between the check and the write.
 pub(crate) fn checkpoint_guard(root: &Path, payload: &[u8]) -> Result<RetirementLock, String> {
     let lock = lock_retirements(root)?;
-    if let Some((Some(source), _)) = decode(payload) {
+    if let Some((Some(source), _, _)) = decode(payload) {
         if marked_sources(root)?
             .iter()
             .any(|marked| same_file(marked, &source))
@@ -529,22 +605,35 @@ impl SetAside {
     }
 }
 
-/// Move every kept entry whose draft was edited from `file` out of the quarantine.
-/// Drafts of other files stay. A listing or inspection failure is an error, and
-/// nothing is moved when one occurs.
-pub(crate) fn set_aside_kept_of(root: &Path, file: &Path) -> Result<SetAside, String> {
+/// Move every kept entry that document `identity` kept from `file` out of the
+/// quarantine. A document that was never saved matches the drafts it kept without
+/// a file. Drafts of other files, and of other documents at the same path, stay.
+/// A listing or inspection failure is an error, and nothing is moved when one occurs.
+pub(crate) fn set_aside_kept_of(
+    root: &Path,
+    file: Option<&Path>,
+    identity: Option<&str>,
+) -> Result<SetAside, String> {
     let mut matching = Vec::new();
     for entry in try_kept_entries(root)? {
         let Some(payload) = read_kept(&entry)? else {
             continue;
         };
-        let (source, _) = decode(&payload).ok_or_else(|| {
+        let (source, kept_identity, _) = decode(&payload).ok_or_else(|| {
             format!(
                 "kept draft {} cannot be read; its file is unknown",
                 entry.display()
             )
         })?;
-        if source.is_some_and(|source| same_file(&source, file)) {
+        // A draft is the document's only when it was kept by that document. A draft
+        // with no identity, from an older build, is never matched, so it is kept.
+        let held_by_document = identity.is_some() && kept_identity.as_deref() == identity;
+        let same_place = match (&source, file) {
+            (Some(source), Some(file)) => same_file(source, file),
+            (None, None) => true,
+            _ => false,
+        };
+        if held_by_document && same_place {
             matching.push(entry);
         }
     }

@@ -279,7 +279,10 @@ mod tests {
         let replaced = load_practice_document(&app, &state, None);
         assert!(replaced);
         assert!(!app.get_save_changes_open());
-        assert_eq!(state.current.borrow().id, "quick-start");
+        assert!(state
+            .current
+            .borrow()
+            .same_content_ignoring_identity(&crate::sample_document()));
         assert!(!crate::document_is_dirty(&state));
     }
 
@@ -331,7 +334,10 @@ mod tests {
         *state.last_saved.borrow_mut() = state.current.borrow().clone();
         guide.invoke_try_action("sample-doc".into());
         assert!(!guide.get_open());
-        assert_eq!(state.current.borrow().id, "quick-start");
+        assert!(state
+            .current
+            .borrow()
+            .same_content_ignoring_identity(&crate::sample_document()));
     }
 
     #[test]

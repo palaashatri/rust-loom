@@ -159,7 +159,8 @@ fn headless_default(args: &Args) -> WriterDocument {
 
 /// Replace the current document with the Quick Start sample (explicit command).
 fn open_quick_start_sample(app: &WriterApp, state: &GuiState) {
-    let sample = sample_document();
+    let mut sample = sample_document();
+    recovery_draft::identify(&mut sample);
     *state.last_saved.borrow_mut() = sample.clone();
     *state.current.borrow_mut() = sample;
     *state.save_path.borrow_mut() = None;
@@ -1109,7 +1110,7 @@ enum PendingReplacement {
 }
 
 fn document_content_equal(left: &WriterDocument, right: &WriterDocument) -> bool {
-    left.same_content_as(right)
+    left.same_content_ignoring_identity(right)
 }
 
 fn document_is_dirty(state: &GuiState) -> bool {
@@ -1158,6 +1159,8 @@ pub(crate) fn replace_opened_document(
     path: PathBuf,
     document: WriterDocument,
 ) {
+    let mut document = document;
+    recovery_draft::identify(&mut document);
     table_actions::clear_table_cell_selection_range();
     typing_style::clear();
     *state.last_saved.borrow_mut() = document.clone();

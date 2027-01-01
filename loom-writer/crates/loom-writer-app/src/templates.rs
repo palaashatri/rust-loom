@@ -65,7 +65,8 @@ pub(crate) fn apply_template_document(
     template: TemplateId,
     menu_service: Option<&super::NativeMenuBar>,
 ) {
-    let next = template_document(template);
+    let mut next = template_document(template);
+    crate::recovery_draft::identify(&mut next);
     *state.last_saved.borrow_mut() = next.clone();
     *state.current.borrow_mut() = next;
     *state.save_path.borrow_mut() = None;

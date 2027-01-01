@@ -88,7 +88,7 @@ fn exports_discards_and_recovered_drafts_respect_protection() {
 
 /// Retire the kept drafts of `file`, as a protection change does.
 fn retire_kept_of(root: &std::path::Path, file: &std::path::Path) -> Result<usize, String> {
-    let set_aside = recovery_draft::set_aside_kept_of(root, file)?;
+    let set_aside = recovery_draft::set_aside_kept_of(root, Some(file), Some("doc-1"))?;
     let count = set_aside.len();
     set_aside.commit(|| Ok(()), || {})?;
     Ok(count)
@@ -106,11 +106,17 @@ fn retiring_drafts_removes_only_kept_copies_of_the_protected_file() {
     std::fs::write(&other, b"file").expect("write other file");
 
     let package = b"package bytes";
-    recovery_draft::keep(&root, &recovery_draft::encode(Some(&protected), package))
-        .expect("keep the protected file's draft");
-    recovery_draft::keep(&root, &recovery_draft::encode(Some(&other), package))
-        .expect("keep the other file's draft");
-    recovery_draft::keep(&root, &recovery_draft::encode(None, package))
+    recovery_draft::keep(
+        &root,
+        &recovery_draft::encode(Some(&protected), "doc-1", package),
+    )
+    .expect("keep the protected file's draft");
+    recovery_draft::keep(
+        &root,
+        &recovery_draft::encode(Some(&other), "doc-1", package),
+    )
+    .expect("keep the other file's draft");
+    recovery_draft::keep(&root, &recovery_draft::encode(None, "doc-1", package))
         .expect("keep an untitled draft");
 
     let removed = retire_kept_of(&root, &protected).expect("retire drafts");
@@ -164,11 +170,12 @@ fn a_refused_retirement_restores_every_draft_it_set_aside() {
     std::fs::write(&protected, b"file").expect("write protected file");
     recovery_draft::keep(
         &root,
-        &recovery_draft::encode(Some(&protected), b"only copy"),
+        &recovery_draft::encode(Some(&protected), "doc-1", b"only copy"),
     )
     .expect("keep the only copy");
 
-    let set_aside = recovery_draft::set_aside_kept_of(&root, &protected).expect("set aside");
+    let set_aside = recovery_draft::set_aside_kept_of(&root, Some(&protected), Some("doc-1"))
+        .expect("set aside");
     assert!(
         recovery_draft::kept_entries(&root).is_empty(),
         "the draft is out of the quarantine while the change is decided"
@@ -180,7 +187,7 @@ fn a_refused_retirement_restores_every_draft_it_set_aside() {
     let payload = recovery_draft::read_kept(&entries[0])
         .expect("read")
         .expect("payload");
-    let (source, package) = recovery_draft::decode(&payload).expect("decode");
+    let (source, _, package) = recovery_draft::decode(&payload).expect("decode");
     assert_eq!(source.as_deref(), Some(protected.as_path()));
     assert_eq!(package, b"only copy");
     let _ = std::fs::remove_dir_all(dir);
