@@ -166,7 +166,10 @@ pub(super) fn record_document(
     WRITES.with(|writes| writes.set(writes.get() + 1));
     let package = loom_writer_core::save_document(document)
         .map_err(|error| format!("could not prepare recovery data: {error}"))?;
-    record_live("writer state", recovery_draft::encode(source, &package))?;
+    record_live(
+        "writer state",
+        recovery_draft::encode(source, &document.id, &package),
+    )?;
     Ok(true)
 }
 
@@ -233,7 +236,13 @@ fn start_deferred_snapshot(snapshot: DeferredSnapshot) -> Result<(), String> {
                 worker.before_serialize();
             }
             let payload = loom_writer_core::save_document(&snapshot.document)
-                .map(|package| recovery_draft::encode(snapshot.source.as_deref(), &package))
+                .map(|package| {
+                    recovery_draft::encode(
+                        snapshot.source.as_deref(),
+                        &snapshot.document.id,
+                        &package,
+                    )
+                })
                 .map_err(|error| format!("could not prepare recovery data: {error}"));
             #[cfg(test)]
             if let Some(worker) = test_worker.as_ref() {
@@ -473,7 +482,7 @@ pub(super) fn checkpoint_document(
     let package = loom_writer_core::save_document(document)
         .map_err(|error| format!("could not prepare recovery checkpoint: {error}"))?;
     let root = recovery_draft::quarantine_root()?;
-    let payload = recovery_draft::encode(source, &package);
+    let payload = recovery_draft::encode(source, &document.id, &package);
     let _lock = recovery_draft::checkpoint_guard(&root, &payload)?;
     live_slot_ready_under(&root)?;
     checkpoint_snapshot_recovery(payload)
@@ -534,15 +543,17 @@ pub(super) struct Retirement {
 /// document. Drafts of other files stay where they are.
 pub(super) fn begin_retirement(
     source: Option<&Path>,
+    identity: Option<&str>,
     backup: Option<Vec<u8>>,
 ) -> Result<Retirement, String> {
     let root = recovery_draft::quarantine_root()?;
-    begin_retirement_in(&root, source, backup)
+    begin_retirement_in(&root, source, identity, backup)
 }
 
 pub(super) fn begin_retirement_in(
     root: &Path,
     source: Option<&Path>,
+    identity: Option<&str>,
     backup: Option<Vec<u8>>,
 ) -> Result<Retirement, String> {
     // With the live slot withheld, the stored draft cannot be cleared safely, so the
@@ -558,10 +569,7 @@ pub(super) fn begin_retirement_in(
     // An earlier retirement that stopped midway must hand its drafts back first,
     // or they would stay outside the quarantine after this change succeeds.
     recovery_draft::recover_interrupted(root, &lock)?;
-    let mut set_aside = match source {
-        Some(path) => recovery_draft::set_aside_kept_of(root, path)?,
-        None => recovery_draft::SetAside::new(root),
-    };
+    let mut set_aside = recovery_draft::set_aside_kept_of(root, source, identity)?;
     if let Some(payload) = backup {
         if let Err(error) = set_aside.add_backup(&payload) {
             return Err(restore_after(set_aside, error));
@@ -924,14 +932,15 @@ mod tests {
             deferred.note_edit();
         });
         assert!(DEFERRED.with(|deferred| deferred.is_stale()));
-        assert!(begin_retirement_in(&blocked, Some(&protected), None).is_err());
+        assert!(begin_retirement_in(&blocked, Some(&protected), Some("doc-1"), None).is_err());
         assert!(
             DEFERRED.with(|deferred| deferred.is_stale()),
             "a refused change must not drop the write it still owes"
         );
 
         let clean = dir.join("nothing-kept");
-        let retirement = begin_retirement_in(&clean, Some(&protected), None).expect("begin");
+        let retirement =
+            begin_retirement_in(&clean, Some(&protected), Some("doc-1"), None).expect("begin");
         retirement.commit(|| {}).expect("commit");
         assert!(
             !DEFERRED.with(|deferred| deferred.is_stale()),
@@ -946,6 +955,7 @@ mod tests {
         let root = dir.join("quarantine");
         let foreign = recovery_draft::encode(
             Some(Path::new("other.docx")),
+            "doc-2",
             b"unsaved work of another window",
         );
         let cleared = std::cell::Cell::new(false);
@@ -975,7 +985,8 @@ mod tests {
         // A file where the kept-draft directory should be makes keeping fail.
         let root = dir.join("quarantine");
         std::fs::write(&root, b"not a directory").expect("blocking file");
-        let foreign = recovery_draft::encode(Some(Path::new("other.docx")), b"unsaved work");
+        let foreign =
+            recovery_draft::encode(Some(Path::new("other.docx")), "doc-1", b"unsaved work");
         let cleared = std::cell::Cell::new(false);
         RECOVERY_STARTED.with(|started| started.set(true));
         let outcome = ensure_live_slot_with(
@@ -1041,7 +1052,7 @@ mod tests {
         let dir = scratch("withheld");
         let root = dir.join("quarantine");
         LIVE_SLOT_WITHHELD.with(|withheld| withheld.set(true));
-        let refused = begin_retirement_in(&root, None, None);
+        let refused = begin_retirement_in(&root, None, None, None);
         LIVE_SLOT_WITHHELD.with(|withheld| withheld.set(false));
         assert!(
             refused.is_err(),

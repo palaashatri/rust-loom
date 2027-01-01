@@ -103,6 +103,8 @@ pub(crate) fn startup_documents_with_prepared_docx(
             }
         }
     };
+    let mut fresh = fresh;
+    crate::recovery_draft::identify(&mut fresh);
     let (document, saved) = match recovered {
         Some(draft) => (draft.document, fresh),
         None => (fresh.clone(), fresh),
@@ -119,9 +121,10 @@ pub(crate) fn fallback_startup_documents(
     recovered: Option<crate::recovery_draft::RecoveredDraft>,
     template: Option<crate::TemplateId>,
 ) -> (WriterDocument, WriterDocument) {
-    let fresh = template
+    let mut fresh = template
         .map(crate::template_document)
         .unwrap_or_else(crate::blank_startup_document);
+    crate::recovery_draft::identify(&mut fresh);
     match recovered {
         Some(draft) => (draft.document, fresh),
         None => (fresh.clone(), fresh),
@@ -365,7 +368,7 @@ mod tests {
         // baseline (with any recovered draft on top) instead of exiting.
         let (document, saved) = fallback_startup_documents(None, None);
         assert_eq!(document, saved);
-        assert_eq!(document, crate::blank_startup_document());
+        assert!(document.same_content_ignoring_identity(&crate::blank_startup_document()));
 
         let mut recovered_document = WriterDocument::new("recovered", "Recovered");
         recovered_document.replace_paragraphs("Recovered draft text");
@@ -375,7 +378,7 @@ mod tests {
         };
         let (document, saved) = fallback_startup_documents(Some(recovered), None);
         assert_eq!(document, recovered_document);
-        assert_eq!(saved, crate::blank_startup_document());
+        assert!(saved.same_content_ignoring_identity(&crate::blank_startup_document()));
 
         let message = startup_open_error_message(Some("bad.docx"), "inspect docx bad.docx: junk");
         assert!(

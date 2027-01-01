@@ -203,6 +203,7 @@ fn cancelling_docx_loss_confirmation_preserves_target_document_path_history_and_
     );
     let before_history = state.history.borrow().undo_len();
     let before_saved = state.last_saved.borrow().clone();
+    let identity = state.current.borrow().id.clone();
 
     app.invoke_save_doc();
 
@@ -222,7 +223,11 @@ fn cancelling_docx_loss_confirmation_preserves_target_document_path_history_and_
         std::fs::read(&word).expect("target remains unchanged"),
         original_bytes
     );
-    assert_eq!(*state.current.borrow(), current);
+    assert!(state
+        .current
+        .borrow()
+        .same_content_ignoring_identity(&current));
+    assert_eq!(state.current.borrow().id, identity);
     assert_eq!(*state.last_saved.borrow(), before_saved);
     assert_eq!(state.save_path.borrow().as_deref(), Some(word.as_path()));
     assert_eq!(state.history.borrow().undo_len(), before_history);
@@ -255,7 +260,10 @@ fn continuing_docx_loss_confirmation_writes_only_after_confirmation() {
     assert_eq!(reopened.editor_text(), current.editor_text());
     assert!(reopened.comments.is_empty());
     assert!(!document_is_dirty(&state));
-    assert_eq!(*state.last_saved.borrow(), current);
+    assert!(state
+        .last_saved
+        .borrow()
+        .same_content_ignoring_identity(&current));
     let _ = std::fs::remove_dir_all(dir);
 }
 
