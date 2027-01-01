@@ -489,3 +489,31 @@ fn a_thumbnail_carries_element_looks_and_collapsed_slides_take_no_strip_row() {
         "a rotated object is drawn rotated in the thumbnail"
     );
 }
+
+#[test]
+fn a_thumbnail_row_holds_its_miniature_at_every_text_scale() {
+    let s = launched();
+    let count = s.state.session.borrow().document.slides.len();
+    for scale in [1.0f32, 1.5, 2.0] {
+        Theme::get(&s.app).set_text_scale(scale);
+        refresh(&s.app, &s.state);
+        render(&s.app);
+        let row = thumbnail(&s.app, 0, count);
+        let mini = row
+            .query_descendants()
+            .match_type_name("MiniSlide")
+            .find_first()
+            .expect("thumbnail miniature")
+            .size();
+        // The row pads the miniature by the space token (4 px) above and below.
+        let padding = row.size().height - mini.height;
+        assert!(
+            (padding - 8.0).abs() < 1.0,
+            "at text scale {scale} the row is {:.1} px and its miniature {:.1} px tall: \
+             {padding:.1} px around it, expected 8 px",
+            row.size().height,
+            mini.height
+        );
+    }
+    Theme::get(&s.app).set_text_scale(1.0);
+}
