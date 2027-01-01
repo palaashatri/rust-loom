@@ -165,20 +165,84 @@ pub(crate) fn literal_bool(expr: &Expr) -> Option<bool> {
     }
 }
 
+/// Formulas that can reach a pending `INDIRECT` or a node rewritten earlier
+/// in the same sweep, over the dependency edges of the sweep's start.
+///
+/// Membership is monotone within a sweep (rewriting only adds sources), so
+/// it is computed once up front and grown by reverse propagation from each
+/// newly rewritten node, instead of walking the dependency graph per check.
+struct Reach {
+    reached: std::collections::HashSet<super::Node>,
+    dependents: HashMap<super::Node, Vec<super::Node>>,
+}
+
+impl Reach {
+    fn new(
+        parsed: &HashMap<super::Node, crate::Formula>,
+        edges: &HashMap<super::Node, std::collections::HashSet<super::Node>>,
+        sheets: &[crate::Sheet],
+        names: &HashMap<String, usize>,
+        results: &[HashMap<crate::CellRef, Value>],
+    ) -> Self {
+        let mut dependents: HashMap<super::Node, Vec<super::Node>> = HashMap::new();
+        for (node, deps) in edges {
+            for dep in deps {
+                dependents.entry(*dep).or_default().push(*node);
+            }
+        }
+        let mut reach = Reach {
+            reached: std::collections::HashSet::new(),
+            dependents,
+        };
+        for (node, formula) in parsed {
+            if super::count_indirect_calls(&formula.root) == 0 {
+                continue;
+            }
+            // Conditions may read the formula's own position (`ROW()`).
+            crate::eval_context::set_active_cell(node.0, Some(node.1));
+            if has_active_pending_indirect(&formula.root, node.0, sheets, names, results) {
+                reach.mark(*node);
+            }
+        }
+        reach
+    }
+
+    /// Record that `node` was rewritten, and propagate to its dependents.
+    fn mark(&mut self, node: super::Node) {
+        let mut stack = vec![node];
+        while let Some(current) = stack.pop() {
+            if !self.reached.insert(current) {
+                continue;
+            }
+            if let Some(users) = self.dependents.get(&current) {
+                stack.extend(users.iter().copied());
+            }
+        }
+    }
+
+    fn contains(&self, node: super::Node) -> bool {
+        self.reached.contains(&node)
+    }
+}
+
 /// Rewrite every dynamic `INDIRECT` call in `parsed` whose argument now
 /// resolves (against the just-completed pass's `results`) to a
-/// sheet-qualified target, returning how many calls were rewritten.
+/// sheet-qualified target. Returns how many calls were rewritten and the
+/// formulas whose roots changed, so the caller refreshes only their edges.
+/// `edges` must hold the dependency edges of the roots as they were at the
+/// start of the sweep.
 pub(crate) fn rewrite_dynamic_indirect_targets(
     parsed: &mut HashMap<super::Node, crate::Formula>,
+    edges: &HashMap<super::Node, std::collections::HashSet<super::Node>>,
     sheets: &[crate::Sheet],
     names: &HashMap<String, usize>,
     results: &[HashMap<crate::CellRef, Value>],
-) -> usize {
+) -> (usize, Vec<super::Node>) {
     let mut nodes: Vec<super::Node> = parsed.keys().cloned().collect();
     nodes.sort();
+    let mut reach = Reach::new(parsed, edges, sheets, names, results);
     let mut rewritten = 0usize;
-    let mut rewritten_this_pass: std::collections::HashSet<super::Node> =
-        std::collections::HashSet::new();
+    let mut changed_nodes: Vec<super::Node> = Vec::new();
     for node in nodes {
         crate::eval_context::set_active_cell(node.0, Some(node.1));
         let (new_root, changed) = {
@@ -186,39 +250,27 @@ pub(crate) fn rewrite_dynamic_indirect_targets(
                 continue;
             };
             let root = formula.root.clone();
-            rewrite_dynamic_indirect_expr(
-                &root,
-                node,
-                sheets,
-                names,
-                results,
-                parsed,
-                &rewritten_this_pass,
-            )
+            rewrite_dynamic_indirect_expr(&root, node, sheets, names, results, &reach)
         };
         if changed > 0 {
             if let Some(formula) = parsed.get_mut(&node) {
                 formula.root = new_root;
             }
-            rewritten_this_pass.insert(node);
+            reach.mark(node);
+            changed_nodes.push(node);
             rewritten += changed;
         }
     }
-    rewritten
+    (rewritten, changed_nodes)
 }
 
 fn reads_depend_on_pending_indirect(
     seen: Option<&HashMap<super::Node, Value>>,
-    sheets: &[crate::Sheet],
-    names: &HashMap<String, usize>,
-    results: &[HashMap<crate::CellRef, Value>],
-    parsed: &HashMap<super::Node, crate::Formula>,
-    rewritten_this_pass: &std::collections::HashSet<super::Node>,
+    reach: &Reach,
 ) -> bool {
     seen.is_some_and(|seen| {
-        seen.keys().any(|read| {
-            depends_on_pending_indirect(*read, sheets, names, results, parsed, rewritten_this_pass)
-        })
+        seen.keys()
+            .any(|read| depends_on_pending_indirect(*read, reach))
     })
 }
 
@@ -228,23 +280,12 @@ fn rewrite_dynamic_indirect_expr(
     sheets: &[crate::Sheet],
     names: &HashMap<String, usize>,
     results: &[HashMap<crate::CellRef, Value>],
-    parsed: &HashMap<super::Node, crate::Formula>,
-    rewritten_this_pass: &std::collections::HashSet<super::Node>,
+    reach: &Reach,
 ) -> (Expr, usize) {
-    let rw = |e: &Expr| {
-        rewrite_dynamic_indirect_expr(e, node, sheets, names, results, parsed, rewritten_this_pass)
-    };
+    let rw = |e: &Expr| rewrite_dynamic_indirect_expr(e, node, sheets, names, results, reach);
     match expr {
         Expr::Func { name, args } if name == "LET" && args.len() >= 3 && args.len() % 2 == 1 => {
-            rewrite_let_indirect(
-                args,
-                node,
-                sheets,
-                names,
-                results,
-                parsed,
-                rewritten_this_pass,
-            )
+            rewrite_let_indirect(args, node, sheets, names, results, reach)
         }
         Expr::Func { name, args } if name == "IF" && (args.len() == 2 || args.len() == 3) => {
             let (cond, cond_changed) = rw(&args[0]);
@@ -252,14 +293,7 @@ fn rewrite_dynamic_indirect_expr(
                 super::eval_workbook_node(sheets, names, results, node.0, &cond, true);
             let defer = cond_changed > 0
                 || has_active_pending_indirect(&cond, node.0, sheets, names, results)
-                || reads_depend_on_pending_indirect(
-                    seen.as_ref(),
-                    sheets,
-                    names,
-                    results,
-                    parsed,
-                    rewritten_this_pass,
-                );
+                || reads_depend_on_pending_indirect(seen.as_ref(), reach);
             let selected = if defer {
                 None
             } else {
@@ -304,14 +338,7 @@ fn rewrite_dynamic_indirect_expr(
                     super::eval_workbook_node(sheets, names, results, node.0, &cond, true);
                 let defer = cond_changed > 0
                     || has_active_pending_indirect(&cond, node.0, sheets, names, results)
-                    || reads_depend_on_pending_indirect(
-                        seen.as_ref(),
-                        sheets,
-                        names,
-                        results,
-                        parsed,
-                        rewritten_this_pass,
-                    );
+                    || reads_depend_on_pending_indirect(seen.as_ref(), reach);
                 new_args.push(cond);
                 if defer {
                     new_args.push(args[index + 1].clone());
@@ -349,14 +376,7 @@ fn rewrite_dynamic_indirect_expr(
                 super::eval_workbook_node(sheets, names, results, node.0, &head, true);
             let defer = head_changed > 0
                 || has_active_pending_indirect(&head, node.0, sheets, names, results)
-                || reads_depend_on_pending_indirect(
-                    seen.as_ref(),
-                    sheets,
-                    names,
-                    results,
-                    parsed,
-                    rewritten_this_pass,
-                );
+                || reads_depend_on_pending_indirect(seen.as_ref(), reach);
             let mut changed = head_changed;
             let tail = if takes_fallback(name, &value) && !defer {
                 let (rewritten, count) = rw(&args[1]);
@@ -385,15 +405,9 @@ fn rewrite_dynamic_indirect_expr(
                 name: name.clone(),
                 args: new_args,
             };
-            if let Some(replacement) = dynamic_indirect_replacement(
-                &call,
-                node,
-                sheets,
-                names,
-                results,
-                parsed,
-                rewritten_this_pass,
-            ) {
+            if let Some(replacement) =
+                dynamic_indirect_replacement(&call, node, sheets, names, results, reach)
+            {
                 return (replacement, changed + 1);
             }
             (call, changed)
@@ -456,12 +470,9 @@ fn rewrite_let_indirect(
     sheets: &[crate::Sheet],
     names: &HashMap<String, usize>,
     results: &[HashMap<crate::CellRef, Value>],
-    parsed: &HashMap<super::Node, crate::Formula>,
-    rewritten_this_pass: &std::collections::HashSet<super::Node>,
+    reach: &Reach,
 ) -> (Expr, usize) {
-    let rw = |e: &Expr| {
-        rewrite_dynamic_indirect_expr(e, node, sheets, names, results, parsed, rewritten_this_pass)
-    };
+    let rw = |e: &Expr| rewrite_dynamic_indirect_expr(e, node, sheets, names, results, reach);
     let Some((calculation, pairs)) = args.split_last() else {
         return (
             Expr::Func {
@@ -488,14 +499,7 @@ fn rewrite_let_indirect(
             let (drawn, seen) =
                 super::eval_workbook_node(sheets, names, results, node.0, &bound, true);
             if !has_active_pending_indirect(&bound, node.0, sheets, names, results)
-                && !reads_depend_on_pending_indirect(
-                    seen.as_ref(),
-                    sheets,
-                    names,
-                    results,
-                    parsed,
-                    rewritten_this_pass,
-                )
+                && !reads_depend_on_pending_indirect(seen.as_ref(), reach)
             {
                 value = Expr::Constant(drawn);
             }
@@ -824,35 +828,8 @@ fn takes_fallback(name: &str, value: &Value) -> bool {
     }
 }
 
-fn depends_on_pending_indirect(
-    target: super::Node,
-    sheets: &[crate::Sheet],
-    names: &HashMap<String, usize>,
-    results: &[HashMap<crate::CellRef, Value>],
-    parsed: &HashMap<super::Node, crate::Formula>,
-    rewritten_this_pass: &std::collections::HashSet<super::Node>,
-) -> bool {
-    let mut visited: std::collections::HashSet<super::Node> = std::collections::HashSet::new();
-    let mut stack = vec![target];
-    let mut cache: super::RangeFormulaCache = HashMap::new();
-    while let Some(current) = stack.pop() {
-        if !visited.insert(current) {
-            continue;
-        }
-        if rewritten_this_pass.contains(&current) {
-            return true;
-        }
-        let Some(formula) = parsed.get(&current) else {
-            continue;
-        };
-        if has_active_pending_indirect(&formula.root, current.0, sheets, names, results) {
-            return true;
-        }
-        for dep in super::workbook_dep_edges(sheets, names, current.0, &formula.root, &mut cache) {
-            stack.push(dep);
-        }
-    }
-    false
+fn depends_on_pending_indirect(target: super::Node, reach: &Reach) -> bool {
+    reach.contains(target)
 }
 
 fn dynamic_indirect_replacement(
@@ -861,8 +838,7 @@ fn dynamic_indirect_replacement(
     sheets: &[crate::Sheet],
     names: &HashMap<String, usize>,
     results: &[HashMap<crate::CellRef, Value>],
-    parsed: &HashMap<super::Node, crate::Formula>,
-    rewritten_this_pass: &std::collections::HashSet<super::Node>,
+    reach: &Reach,
 ) -> Option<Expr> {
     let Expr::Func { args, .. } = call else {
         return None;
@@ -875,14 +851,7 @@ fn dynamic_indirect_replacement(
             let (value, seen) =
                 super::eval_workbook_node(sheets, names, results, node.0, second, true);
             if has_active_pending_indirect(second, node.0, sheets, names, results)
-                || reads_depend_on_pending_indirect(
-                    seen.as_ref(),
-                    sheets,
-                    names,
-                    results,
-                    parsed,
-                    rewritten_this_pass,
-                )
+                || reads_depend_on_pending_indirect(seen.as_ref(), reach)
             {
                 return None;
             }
@@ -895,14 +864,7 @@ fn dynamic_indirect_replacement(
     }
     let (value, seen) = super::eval_workbook_node(sheets, names, results, node.0, &args[0], true);
     if has_active_pending_indirect(&args[0], node.0, sheets, names, results)
-        || reads_depend_on_pending_indirect(
-            seen.as_ref(),
-            sheets,
-            names,
-            results,
-            parsed,
-            rewritten_this_pass,
-        )
+        || reads_depend_on_pending_indirect(seen.as_ref(), reach)
     {
         return None;
     }

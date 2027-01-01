@@ -131,15 +131,9 @@ pub fn evaluate_workbook(sheets: &[Sheet]) -> Vec<HashMap<CellRef, Value>> {
     };
     for pass in 0..=rewrite_pass_cap {
         if pass > 0 {
+            // Edges were refreshed for every root the previous sweep
+            // rewrote, so `deps` already matches the current roots.
             results = pre_pass_results.clone();
-            let mut rebuilt: HashMap<Node, HashSet<Node>> = HashMap::with_capacity(parsed.len());
-            for (&(index, cell), formula) in &parsed {
-                rebuilt.insert(
-                    (index, cell),
-                    workbook_dep_edges(sheets, &names, index, &formula.root, &mut range_cache),
-                );
-            }
-            deps = rebuilt;
             track_spill_dependencies = parsed
                 .values()
                 .any(|formula| expression_may_spill(&formula.root));
@@ -334,15 +328,29 @@ pub fn evaluate_workbook(sheets: &[Sheet]) -> Vec<HashMap<CellRef, Value>> {
             }
         }
         eval_context::reset_ops();
-        if !has_dynamic_indirect
-            || indirect_rewrite::rewrite_dynamic_indirect_targets(
+        let (rewritten, rewritten_nodes) = if has_dynamic_indirect {
+            indirect_rewrite::rewrite_dynamic_indirect_targets(
                 &mut parsed,
+                &deps,
                 sheets,
                 &names,
                 &results,
-            ) == 0
-        {
+            )
+        } else {
+            (0, Vec::new())
+        };
+        if rewritten == 0 {
             break;
+        }
+        for node in rewritten_nodes {
+            let edges = workbook_dep_edges(
+                sheets,
+                &names,
+                node.0,
+                &parsed[&node].root,
+                &mut range_cache,
+            );
+            deps.insert(node, edges);
         }
     }
 
@@ -610,14 +618,16 @@ fn eval_node(
         }
         dense_left = dense_left.saturating_sub(height * width);
         let (block_row, block_col) = claim_block(&mut taken, width, height);
+        // `target` is the sheet this range resolved to, so its cells are
+        // read directly; the name lookup would otherwise repeat per cell.
         for dr in 0..height {
             for dc in 0..width {
                 let row = min_row + dr as u32;
                 let col = min_col + dc as u32;
-                let value = resolve_foreign(names, results, &name, CellRef { row, col });
-                if let (Some(seen), Some(&target)) = (&seen, names.get(&name.to_lowercase())) {
-                    seen.borrow_mut()
-                        .insert((target, CellRef { row, col }), value.clone());
+                let cell = CellRef { row, col };
+                let value = results[target].get(&cell).cloned().unwrap_or(Value::Empty);
+                if let Some(seen) = &seen {
+                    seen.borrow_mut().insert((target, cell), value.clone());
                 }
                 overlay.insert(
                     CellRef {
