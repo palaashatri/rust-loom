@@ -221,3 +221,19 @@ fn test_deep_audit_macos_global_menu_bar_command_projection() {
         );
     }
 }
+
+#[test]
+fn adjust_panel_section_headers_align_with_its_rows() {
+    let panel = include_str!("../ui/adjust_panel.slint");
+    let headers: Vec<&str> = panel
+        .lines()
+        .filter(|line| line.contains("LoomSectionHeader {"))
+        .collect();
+    assert!(!headers.is_empty(), "adjust panel has section headers");
+    for line in headers {
+        assert!(
+            line.contains("inset: false;"),
+            "the panel already pads its rows, so the header must not inset again: {line}"
+        );
+    }
+}

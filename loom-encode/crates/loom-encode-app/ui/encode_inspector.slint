@@ -64,7 +64,7 @@ export component EncodeInspector inherits InspectorSurface {
                 spacing: Theme.tokens.space.sm;
                 alignment: start;
                 Text {
-                    text: "SOURCE & DESTINATION";
+                    text: "Source & Destination";
                     font-size: Theme.tokens.typography.caption;
                     font-weight: 700;
                     color: Theme.palette().ink-secondary;
@@ -171,7 +171,7 @@ export component EncodeInspector inherits InspectorSurface {
                 spacing: Theme.tokens.space.sm;
                 alignment: start;
                 Text {
-                    text: "VIDEO";
+                    text: "Video";
                     font-size: Theme.tokens.typography.caption;
                     font-weight: 700;
                     color: Theme.palette().ink-secondary;
@@ -202,7 +202,7 @@ export component EncodeInspector inherits InspectorSurface {
             if root.inspector-tab == 2 : VerticalLayout {
                 spacing: Theme.tokens.space.sm;
                 alignment: start;
-                Text { text: "AUDIO"; font-size: Theme.tokens.typography.caption; font-weight: 700; color: Theme.palette().ink-secondary; }
+                Text { text: "Audio"; font-size: Theme.tokens.typography.caption; font-weight: 700; color: Theme.palette().ink-secondary; }
                 Text { text: root.selected-audio; wrap: word-wrap; font-size: Theme.tokens.typography.body; color: Theme.palette().ink; }
                 SegmentedControl {
                     label: "Audio codec";
@@ -213,7 +213,7 @@ export component EncodeInspector inherits InspectorSurface {
                         root.audio-codec-changed(index == 1 ? "opus" : index == 2 ? "mp3" : index == 3 ? "flac" : "aac");
                     }
                 }
-                Text { text: "SUBTITLES"; font-size: Theme.tokens.typography.caption; font-weight: 700; color: Theme.palette().ink-secondary; }
+                Text { text: "Subtitles"; font-size: Theme.tokens.typography.caption; font-weight: 700; color: Theme.palette().ink-secondary; }
                 Text { text: root.selected-subtitles; wrap: word-wrap; font-size: Theme.tokens.typography.body; color: Theme.palette().ink; }
                 SegmentedControl {
                     label: "Subtitle mode";
@@ -235,7 +235,7 @@ export component EncodeInspector inherits InspectorSurface {
             if root.inspector-tab == 3 : VerticalLayout {
                 spacing: Theme.tokens.space.sm;
                 alignment: start;
-                Text { text: "DESTINATION"; font-size: Theme.tokens.typography.caption; font-weight: 700; color: Theme.palette().ink-secondary; }
+                Text { text: "Destination"; font-size: Theme.tokens.typography.caption; font-weight: 700; color: Theme.palette().ink-secondary; }
                 Text { text: root.selected-destination; wrap: word-wrap; font-size: Theme.tokens.typography.body; color: Theme.palette().ink; }
                 SegmentedControl {
                     label: "Collision policy";
@@ -245,7 +245,7 @@ export component EncodeInspector inherits InspectorSurface {
                     selected(index) => { root.collision-policy-changed(index); }
                 }
                 Text { text: "Output commits atomically; failed or cancelled encodes preserve an existing destination."; wrap: word-wrap; font-size: Theme.tokens.typography.caption; color: Theme.palette().ink-secondary; }
-                Text { text: "METADATA"; font-size: Theme.tokens.typography.caption; font-weight: 700; color: Theme.palette().ink-secondary; }
+                Text { text: "Metadata"; font-size: Theme.tokens.typography.caption; font-weight: 700; color: Theme.palette().ink-secondary; }
                 Text { text: root.selected-metadata; wrap: word-wrap; font-size: Theme.tokens.typography.body; color: Theme.palette().ink; }
                 Toggle {
                     label: "Copy source metadata";
@@ -254,7 +254,7 @@ export component EncodeInspector inherits InspectorSurface {
                     toggled(value) => { root.metadata-copy-changed(value); }
                 }
                 Text {
-                    text: "QUEUE ACTIVITY";
+                    text: "Queue Activity";
                     font-size: Theme.tokens.typography.caption;
                     font-weight: 700;
                     color: Theme.palette().ink-secondary;

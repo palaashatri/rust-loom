@@ -143,7 +143,7 @@ export component MotionInspector inherits LoomPanel {
         if root.inspector-tab == 0 : VerticalLayout {
             spacing: Theme.tokens.space.md;
 
-            LoomSectionHeader { title: "POSITION"; }
+            LoomSectionHeader { inset: false; title: "Position"; }
 
             MotionSliderRow {
                 label: "X Position";
@@ -165,7 +165,7 @@ export component MotionInspector inherits LoomPanel {
                 changed(val) => { root.transform-changed("pos-y", val); }
             }
 
-            LoomSectionHeader { title: "APPEARANCE"; }
+            LoomSectionHeader { inset: false; title: "Appearance"; }
 
             MotionSliderRow {
                 label: "Scale";
@@ -197,7 +197,7 @@ export component MotionInspector inherits LoomPanel {
                 changed(val) => { root.transform-changed("opacity", val); }
             }
 
-            LoomSectionHeader { title: "WIGGLE"; }
+            LoomSectionHeader { inset: false; title: "Wiggle"; }
 
             LoomToggle {
                 label: "Wiggle";
@@ -270,7 +270,7 @@ export component MotionInspector inherits LoomPanel {
                 }
             }
 
-            LoomSectionHeader { title: "PARTICLE EMITTER"; }
+            LoomSectionHeader { inset: false; title: "Particle Emitter"; }
 
             LoomToggle {
                 label: "Particle Emitter";
@@ -402,7 +402,7 @@ export component MotionInspector inherits LoomPanel {
         if root.inspector-tab == 1 : VerticalLayout {
             spacing: Theme.tokens.space.md;
 
-            LoomSectionHeader { title: "COMPOSITION"; }
+            LoomSectionHeader { inset: false; title: "Composition"; }
 
             Text {
                 text: root.timecode-text;
@@ -411,7 +411,7 @@ export component MotionInspector inherits LoomPanel {
                 color: Theme.palette().ink-secondary;
             }
 
-            LoomSectionHeader { title: "TIME REMAP"; }
+            LoomSectionHeader { inset: false; title: "Time Remap"; }
 
             LoomToggle {
                 label: "Time Remap";
@@ -457,7 +457,7 @@ export component MotionInspector inherits LoomPanel {
                 changed(val) => { root.time-remap-changed("time-remap-offset", val); }
             }
 
-            LoomSectionHeader { title: "HANDHELD CAMERA"; }
+            LoomSectionHeader { inset: false; title: "Handheld Camera"; }
 
             LoomToggle {
                 label: "Handheld";
@@ -487,7 +487,7 @@ export component MotionInspector inherits LoomPanel {
                 changed(val) => { root.handheld-changed("handheld-frequency", val); }
             }
 
-            LoomSectionHeader { title: "SHUTTER (MOTION BLUR)"; }
+            LoomSectionHeader { inset: false; title: "Shutter (Motion Blur)"; }
 
             MotionSliderRow {
                 label: "Shutter";
@@ -516,7 +516,7 @@ export component MotionInspector inherits LoomPanel {
                 color: Theme.palette().ink-secondary;
             }
 
-            LoomSectionHeader { title: "KEYFRAME"; }
+            LoomSectionHeader { inset: false; title: "Keyframe"; }
 
             if root.selected-keyframe-property != "" : VerticalLayout {
                 spacing: Theme.tokens.space.xs;

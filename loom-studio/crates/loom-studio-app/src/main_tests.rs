@@ -972,3 +972,33 @@ fn asset_only_change_marks_window_unsaved_and_save_clears_it() {
     assert!(!app.get_song_title().to_string().starts_with("\u{2022} "));
     assert!(!state.is_dirty());
 }
+
+/// Labels written in ALL CAPS inside the app's Slint sources, for `text:` and `title:` bindings.
+fn all_caps_ui_labels(ui_dir: &std::path::Path) -> Vec<String> {
+    let mut labels = Vec::new();
+    for entry in std::fs::read_dir(ui_dir).expect("ui directory") {
+        let path = entry.expect("ui entry").path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("slint") {
+            continue;
+        }
+        let source = std::fs::read_to_string(&path).expect("slint source");
+        for key in ["text: \"", "title: \""] {
+            for (at, _) in source.match_indices(key) {
+                let rest = &source[at + key.len()..];
+                let label = rest.split('"').next().unwrap_or_default();
+                let letters = label.chars().filter(char::is_ascii_alphabetic).count();
+                if letters >= 4 && !label.chars().any(|c| c.is_ascii_lowercase()) {
+                    labels.push(format!("{}: {label}", path.display()));
+                }
+            }
+        }
+    }
+    labels
+}
+
+#[test]
+fn ui_section_headings_use_title_case_not_all_caps() {
+    let ui = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui");
+    let labels = all_caps_ui_labels(&ui);
+    assert!(labels.is_empty(), "ALL CAPS headings remain: {labels:?}");
+}
