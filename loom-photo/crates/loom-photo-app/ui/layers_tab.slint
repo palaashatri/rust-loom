@@ -154,20 +154,35 @@ export component PhotoLayersTab inherits VerticalLayout {
         LoomButton { label: "3:2"; size: "sm"; clicked => { root.apply-aspect-preset("3:2"); } }
         LoomButton { label: "16:9"; size: "sm"; clicked => { root.apply-aspect-preset("16:9"); } }
     }
-    HorizontalLayout {
+    if Theme.text-scale <= 1.25 : HorizontalLayout {
         spacing: Theme.tokens.space.sm;
-        LoomButton { label: "Select Bounds"; enabled: root.has-selected-layer-bounds; clicked => { root.select-layer-bounds(); } }
-        LoomButton { label: "Clear"; enabled: root.has-selection; clicked => { root.clear-selection(); } }
+    LoomButton { label: "Select Bounds"; enabled: root.has-selected-layer-bounds; clicked => { root.select-layer-bounds(); } }
+    LoomButton { label: "Clear"; enabled: root.has-selection; clicked => { root.clear-selection(); } }
     }
-    HorizontalLayout {
+    if Theme.text-scale > 1.25 : VerticalLayout {
         spacing: Theme.tokens.space.sm;
-        LoomButton { label: "Crop Canvas"; variant: "primary"; enabled: root.has-selection; clicked => { root.crop-to-selection(); } }
-        LoomButton { label: "Clear Crop"; enabled: root.has-crop; clicked => { root.clear-crop(); } }
+    LoomButton { label: "Select Bounds"; enabled: root.has-selected-layer-bounds; clicked => { root.select-layer-bounds(); } }
+    LoomButton { label: "Clear"; enabled: root.has-selection; clicked => { root.clear-selection(); } }
     }
-    HorizontalLayout {
+    if Theme.text-scale <= 1.25 : HorizontalLayout {
         spacing: Theme.tokens.space.sm;
-        LoomButton { label: "Crop Layer"; enabled: root.has-selection && root.active-layer-crop-enabled; clicked => { root.crop-active-layer-to-selection(); } }
-        LoomButton { label: "Clear Layer Crop"; enabled: root.has-active-layer-crop; clicked => { root.clear-active-layer-crop(); } }
+    LoomButton { label: "Crop Canvas"; variant: "primary"; enabled: root.has-selection; clicked => { root.crop-to-selection(); } }
+    LoomButton { label: "Clear Crop"; enabled: root.has-crop; clicked => { root.clear-crop(); } }
+    }
+    if Theme.text-scale > 1.25 : VerticalLayout {
+        spacing: Theme.tokens.space.sm;
+    LoomButton { label: "Crop Canvas"; variant: "primary"; enabled: root.has-selection; clicked => { root.crop-to-selection(); } }
+    LoomButton { label: "Clear Crop"; enabled: root.has-crop; clicked => { root.clear-crop(); } }
+    }
+    if Theme.text-scale <= 1.25 : HorizontalLayout {
+        spacing: Theme.tokens.space.sm;
+    LoomButton { label: "Crop Layer"; enabled: root.has-selection && root.active-layer-crop-enabled; clicked => { root.crop-active-layer-to-selection(); } }
+    LoomButton { label: "Clear Layer Crop"; enabled: root.has-active-layer-crop; clicked => { root.clear-active-layer-crop(); } }
+    }
+    if Theme.text-scale > 1.25 : VerticalLayout {
+        spacing: Theme.tokens.space.sm;
+    LoomButton { label: "Crop Layer"; enabled: root.has-selection && root.active-layer-crop-enabled; clicked => { root.crop-active-layer-to-selection(); } }
+    LoomButton { label: "Clear Layer Crop"; enabled: root.has-active-layer-crop; clicked => { root.clear-active-layer-crop(); } }
     }
 
     LoomSectionHeader { title: "Layer Actions"; }
