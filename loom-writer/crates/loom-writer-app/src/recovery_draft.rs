@@ -354,6 +354,18 @@ pub(crate) fn mark_protection(root: &Path, source: &Path, protected: bool) -> Re
         .map_err(|error| format!("could not update {}: {error}", path.display()))
 }
 
+/// Records a successful save of the document at `path`. An unprotected save clears
+/// the protection mark for that path, under the retirement lock: the file now holds
+/// plaintext, and a new document saved there must be able to checkpoint. A protected
+/// save keeps the mark.
+pub(crate) fn record_save_in(root: &Path, path: &Path, protected: bool) -> Result<(), String> {
+    if protected {
+        return Ok(());
+    }
+    let _lock = lock_retirements(root)?;
+    mark_protection(root, path, false)
+}
+
 /// The refusal for a checkpoint of a document another window protected.
 const PROTECTED_ELSEWHERE: &str =
     "the document was password-protected in another Writer window, so its unsaved changes are \

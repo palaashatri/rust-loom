@@ -318,3 +318,32 @@ fn a_checkpoint_from_another_window_is_refused_once_the_document_is_protected() 
     assert!(checkpoint_guard(&root, &payload).is_ok());
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn an_unprotected_save_over_a_marked_path_clears_the_mark_and_a_protected_save_keeps_it() {
+    let dir = scratch("save-clears-mark");
+    let root = dir.join("org.loom.writer-quarantine");
+    let path = dir.join("letter.docx");
+    crate::recovery::begin_retirement_in(&root, Some(&path), None)
+        .expect("begin the protection")
+        .marking_protection(Some(&path), true)
+        .commit(|| {})
+        .expect("protect");
+    // A new unprotected document is saved to the same path afterwards.
+    let payload = encode(Some(&path), b"new unprotected document");
+
+    // A protected save keeps the mark: another window still must not checkpoint in the clear.
+    record_save_in(&root, &path, true).expect("protected save");
+    assert!(
+        checkpoint_guard(&root, &payload).is_err(),
+        "a protected save must keep the mark"
+    );
+
+    // An unprotected save clears it, so the document can checkpoint normally.
+    record_save_in(&root, &path, false).expect("unprotected save");
+    assert!(
+        checkpoint_guard(&root, &payload).is_ok(),
+        "an unprotected save over a marked path must clear the stale mark"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}

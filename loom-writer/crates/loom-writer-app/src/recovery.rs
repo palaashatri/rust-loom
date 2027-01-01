@@ -689,6 +689,13 @@ std::thread_local! {
 
 /// Writes to the live slot. A slot that failed to reopen earlier is reopened
 /// here, so recovery resumes on the next write instead of silently storing nothing.
+/// Records a successful native save of `path` in the protection marks. Called after the
+/// file is written, before the checkpoint, so a save over a stale mark can checkpoint.
+pub(super) fn record_saved_path(path: &Path, protected: bool) -> Result<(), String> {
+    let root = recovery_draft::quarantine_root()?;
+    recovery_draft::record_save_in(&root, path, protected)
+}
+
 fn record_live(label: &str, payload: Vec<u8>) -> Result<(), String> {
     let root = recovery_draft::quarantine_root()?;
     // Every write holds the retirement lock from the protection check to the write, so

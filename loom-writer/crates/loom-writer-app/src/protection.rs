@@ -91,6 +91,11 @@ pub(crate) fn seal(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
     })
 }
 
+/// Whether the open document is sealed with a password on its next write.
+pub(crate) fn is_protected() -> bool {
+    STATE.with_borrow(|state| state.password.is_some())
+}
+
 /// A write succeeded, so the file now matches the protection chosen.
 pub(crate) fn saved() {
     STATE.with_borrow_mut(|state| {
