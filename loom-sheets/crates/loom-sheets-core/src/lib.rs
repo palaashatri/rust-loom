@@ -3607,3 +3607,6 @@ use number_text::xml_unescape;
 #[cfg(test)]
 #[path = "lib_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod formula_audit_tests;
