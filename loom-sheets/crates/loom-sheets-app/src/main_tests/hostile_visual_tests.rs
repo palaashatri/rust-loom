@@ -122,3 +122,56 @@ fn hostile_save_dialog_focus_ring_is_visible_outside_each_button() {
         }
     }
 }
+
+#[test]
+fn named_range_go_to_focus_ring_is_fully_drawn_inside_the_list_clip() {
+    // The first row's buttons sit at the top edge of the named-ranges
+    // Flickable, which clips its content. The shared focus ring is drawn
+    // 3px outside the button, so the list must reserve that space.
+    let app = super::scale_surfaces_tests::editor(1024.0, 720.0, 1.0);
+    apply_theme(&app, "light");
+    let tools = app.global::<crate::DataToolsState>();
+    tools.set_named_ranges(slint::ModelRc::new(slint::VecModel::from(vec![
+        crate::NamedRangeItem {
+            name: "Amounts".into(),
+            range: "A1:A2".into(),
+        },
+    ])));
+    tools.set_named_ranges_open(true);
+    let go_to = control(&app, "Go To");
+    let pos = go_to.absolute_position();
+    let size = go_to.size();
+    let expected = Theme::get(&app).invoke_palette().focus;
+    let is_focus = |picture: &image::RgbaImage, x: u32, y: u32| {
+        let pixel = picture.get_pixel(x, y).0;
+        [pixel[0], pixel[1], pixel[2]] == [expected.red(), expected.green(), expected.blue()]
+    };
+    // Sanity: the ring is drawn on the unclipped left side of the button, so
+    // focus really landed on it. Walk focus with Tab until it does.
+    let mid_y = (pos.y + size.height / 2.0).round() as u32;
+    let left_x = (pos.x - 2.0).round() as u32;
+    let key: SharedString = slint::platform::Key::Tab.into();
+    let mut picture = snapshot_component(&app, 1024.0, 720.0, 1.0).unwrap();
+    for _ in 0..80 {
+        if is_focus(&picture, left_x, mid_y) {
+            break;
+        }
+        app.window()
+            .dispatch_event(slint::platform::WindowEvent::KeyPressed { text: key.clone() });
+        app.window()
+            .dispatch_event(slint::platform::WindowEvent::KeyReleased { text: key.clone() });
+        picture = snapshot_component(&app, 1024.0, 720.0, 1.0).unwrap();
+    }
+    assert!(
+        is_focus(&picture, left_x, mid_y),
+        "Go To must receive keyboard focus and show the ring on its left side at ({left_x},{mid_y})"
+    );
+    // The ring occupies the 2px band 3px to 1px above the button edge, which
+    // the first row's list clip must not cut off.
+    let x = (pos.x + size.width / 2.0).round() as u32;
+    let y = (pos.y - 2.0).round() as u32;
+    assert!(
+        is_focus(&picture, x, y),
+        "Go To focus ring must be fully drawn above the first named-range row at ({x},{y})"
+    );
+}

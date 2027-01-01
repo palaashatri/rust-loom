@@ -226,6 +226,10 @@ export component ConditionalFormatModal inherits Rectangle {
                         viewport-height: rules-list.preferred-height;
                         rules-list := VerticalLayout {
                             spacing: Theme.tokens.space.xs;
+                            // The Remove buttons fill each row; their focus ring is drawn 3px
+                            // outside them and the Flickable clips, so reserve that band.
+                            padding-top: 3px;
+                            padding-bottom: 3px;
                             for rule[idx] in CellRichFormat.cf-rules : Rectangle {
                                 height: 32px;
                                 border-radius: Theme.tokens.metrics.radius-small;
