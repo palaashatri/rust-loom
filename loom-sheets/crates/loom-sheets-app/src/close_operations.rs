@@ -134,6 +134,7 @@ pub(crate) fn process_worker_tick(
         worker_failures = state.unaccepted_worker_revision_message();
     }
     process_tick(app, state, &completions, worker_failures.as_deref());
+    crate::open_operations::process_replacement_export(app, state, menu_service, &completions);
     preserve_worker_input_failure_status(app, state, &completions);
     crate::recovery_pause::sync_with(app, state, settled || confirmed);
 }

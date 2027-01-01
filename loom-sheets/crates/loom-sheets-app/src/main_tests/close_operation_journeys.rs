@@ -56,7 +56,12 @@ fn assert_status_is_accessible(app: &SheetsApp) {
     );
 }
 
-fn attach_worker(app: &SheetsApp, state: &GuiState, recovery_path: &Path, consume_initial: bool) {
+pub(super) fn attach_worker(
+    app: &SheetsApp,
+    state: &GuiState,
+    recovery_path: &Path,
+    consume_initial: bool,
+) {
     let save_sender = state.save_operations.borrow().sender();
     let export_sender = state.export_operations.borrow().sender();
     let (worker, startup) = workbook_worker::WorkbookWorker::start_at_with_file_completions(

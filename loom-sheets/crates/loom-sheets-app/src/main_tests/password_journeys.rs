@@ -2,8 +2,9 @@
 //! removing a workbook password, and what the recovery store holds meanwhile.
 
 use super::*;
+use crate::open_operations::{self, request_replacement_after_dialog, PendingReplacement};
 use crate::password_prompt;
-use crate::{open_operations, PasswordState};
+use crate::PasswordState;
 use loom_desktop::NativeMenuBar;
 use loom_sheets_core::xlsx::export_protected_xlsx;
 use std::cell::RefCell;
@@ -777,4 +778,138 @@ fn a_removal_result_does_not_replace_a_queued_set_password_status() {
 
     settle_protection_change(&app, &state);
     assert!(password_prompt::is_protected_now());
+}
+
+/// Protect the workbook on screen through the dialog, as the user would.
+fn protect_on_screen(app: &SheetsApp, state: &Rc<GuiState>, password: &str) {
+    let dialog = app.global::<PasswordState>();
+    dialog.invoke_begin_set();
+    dialog.invoke_submit(password.into(), password.into());
+    settle_protection_change(app, state);
+    assert!(password_prompt::is_protected_now());
+}
+
+/// Process worker results and completions until `done` holds, failing after
+/// a few seconds with the status the user would see.
+fn pump_close_and_replace_until(
+    app: &SheetsApp,
+    state: &Rc<GuiState>,
+    what: &str,
+    mut done: impl FnMut() -> bool,
+) {
+    let menu = Arc::new(NativeMenuBar::new());
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !done() {
+        crate::close_operations::process_worker_tick(app, state, &menu);
+        assert!(
+            Instant::now() < deadline,
+            "{what} did not settle; status: {}",
+            app.get_status_left()
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn a_dirty_protected_workbook_saves_an_encrypted_copy_before_new_replaces_it() {
+    set_platform();
+    let app = SheetsApp::new().expect("create SheetsApp");
+    let scratch = std::env::temp_dir().join(format!(
+        "loom-sheets-replace-save-{}-{}",
+        std::process::id(),
+        NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(&scratch).expect("scratch directory");
+    let output = scratch.join("protected-copy.xlsx");
+    let dialogs = Rc::new(loom_desktop::ScriptedFileDialogs::new(
+        [],
+        [Some(output.clone())],
+    ));
+    let state = cross_sheet_state_with_dialogs(dialogs);
+    let journey = Journey::new(&state);
+    journey.fixtures.borrow_mut().push(scratch.clone());
+    let recovery = scratch.join("recovery");
+    std::fs::create_dir_all(&recovery).expect("recovery directory");
+    let recovery = journey.recovery(recovery);
+    // The export completions reach the state only through this attachment.
+    super::close_operation_journeys::attach_worker(&app, &state, &recovery, true);
+    let menu = Arc::new(NativeMenuBar::new());
+    register_cell_edit_action(&app, &state, &menu);
+    crate::close_operations::wire_save_changes_callbacks(&app, &state, &menu);
+    password_prompt::wire(&app, &state);
+    protect_on_screen(&app, &state, "pass one");
+    settle(&state);
+
+    app.set_selected_cell("A1".into());
+    app.invoke_commit_selected_cell("edited secret".into());
+    assert!(
+        state.is_dirty(),
+        "control: the protected workbook is unsaved"
+    );
+    assert!(
+        request_replacement_after_dialog(&app, &state, PendingReplacement::NewWorkbook),
+        "New asks about the unsaved protected workbook"
+    );
+    assert!(app.get_save_changes_open());
+
+    app.invoke_save_changes_save();
+    pump_close_and_replace_until(&app, &state, "Save before New", || {
+        !password_prompt::is_protected_now()
+    });
+
+    let bytes = std::fs::read(&output).expect("the encrypted copy exists before New");
+    let imported = loom_sheets_core::xlsx::import_protected_xlsx(&bytes, "pass one")
+        .expect("the copy opens with the workbook's password");
+    assert_eq!(
+        imported.sheets[0].raw(CellRef::parse("A1").expect("cell")),
+        Some("edited secret"),
+        "the copy holds the unsaved protected edit"
+    );
+    assert!(!app.get_save_changes_open(), "the Save choice is closed");
+    assert!(
+        !recovery_holds(&recovery, "edited secret"),
+        "the protected edit reached recovery"
+    );
+}
+
+#[test]
+fn a_protected_open_discards_the_unprotected_draft_before_it_becomes_current() {
+    set_platform();
+    let app = SheetsApp::new().expect("create SheetsApp");
+    let state = cross_sheet_state();
+    let journey = Journey::new(&state);
+    let recovery = journey.recovery(attach_test_worker(&app, &state, "protected-open-discard"));
+    let menu = Arc::new(NativeMenuBar::new());
+    register_cell_edit_action(&app, &state, &menu);
+    password_prompt::wire(&app, &state);
+    let path = encrypted_xlsx(&journey, "discard-first", "right one");
+
+    // An unprotected, unsaved draft is on disk when the protected file opens.
+    app.set_selected_cell("A1".into());
+    app.invoke_commit_selected_cell("earlier unprotected draft".into());
+    settle(&state);
+    assert!(
+        recovery_holds(&recovery, "earlier unprotected draft"),
+        "control: the unprotected draft is recovered"
+    );
+
+    // Hold the worker so the draft's discard cannot finish until it is released.
+    let release = super::export_operation_journeys::hold_worker(&state);
+    let releaser = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(1500));
+        let _ = release.send(());
+    });
+
+    let authorized = state.worker_revision.get();
+    open_operations::open_workbook_at_path(&app, &state, path, Some(authorized));
+    let dialog = app.global::<PasswordState>();
+    wait_until(&app, &state, || dialog.get_open());
+    dialog.invoke_submit("right one".into(), "".into());
+    wait_until(&app, &state, || state.current.borrow().name == "Secret");
+
+    assert!(
+        !recovery_holds(&recovery, "earlier unprotected draft"),
+        "the protected workbook became current before the unprotected draft was discarded"
+    );
+    releaser.join().expect("release thread");
 }
