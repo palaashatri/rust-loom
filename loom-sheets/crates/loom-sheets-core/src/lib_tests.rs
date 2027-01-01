@@ -1184,6 +1184,44 @@ fn extract_xlsx_grid_resolves_shared_inline_numeric_and_boolean_cells() {
 }
 
 #[test]
+fn extract_xlsx_grid_shared_strings_skip_phonetic_and_extension_text() {
+    let xlsx = build_xlsx(&[
+        (
+            "xl/sharedStrings.xml",
+            r#"<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:x14="urn:ext" xmlns:o="urn:other">
+                <si><r><t>Kanji</t></r><rPh sb="0" eb="1"><t>kana</t></rPh></si>
+                <si><t>Alpha</t><x14:t>ext-run</x14:t></si>
+                <si><t>Beta</t><o:extLst><o:t>junk</o:t></o:extLst></si>
+            </sst>"#,
+        ),
+        (
+            "xl/worksheets/sheet1.xml",
+            r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+                <sheetData>
+                    <row r="1">
+                        <c r="A1" t="s"><v>0</v></c>
+                        <c r="B1" t="s"><v>1</v></c>
+                        <c r="C1" t="s"><v>2</v></c>
+                        <c r="D1" t="inlineStr"><is><r><t>Ink</t></r><rPh sb="0" eb="1"><t>ink-ruby</t></rPh></is></c>
+                    </row>
+                </sheetData>
+            </worksheet>"#,
+        ),
+    ]);
+
+    let grid = extract_xlsx_grid(&xlsx).expect("extraction succeeds");
+    assert_eq!(
+        grid,
+        vec![vec![
+            "Kanji".to_string(),
+            "Alpha".to_string(),
+            "Beta".to_string(),
+            "Ink".to_string()
+        ]]
+    );
+}
+
+#[test]
 fn extract_xlsx_grid_resolves_shared_formula_members_with_relative_offsets() {
     // The member appears before the master to cover the two-pass index.
     let sheet = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">

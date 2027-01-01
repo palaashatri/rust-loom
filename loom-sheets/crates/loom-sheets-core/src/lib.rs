@@ -3138,7 +3138,7 @@ pub fn extract_xlsx_grid(xlsx_bytes: &[u8]) -> Result<Vec<Vec<String>>, String> 
         Some(bytes) => {
             let xml = std::str::from_utf8(bytes)
                 .map_err(|_| "xl/sharedStrings.xml is not valid UTF-8".to_string())?;
-            parse_shared_strings(xml)
+            crate::xlsx::parse_shared_strings(xml)?.items
         }
         None => Vec::new(),
     };
@@ -3163,7 +3163,7 @@ pub fn extract_xlsx_workbook(xlsx_bytes: &[u8]) -> Result<XlsxWorkbookData, Stri
         Some(bytes) => {
             let xml = std::str::from_utf8(bytes)
                 .map_err(|_| "xl/sharedStrings.xml is not valid UTF-8".to_string())?;
-            parse_shared_strings(xml)
+            crate::xlsx::parse_shared_strings(xml)?.items
         }
         None => Vec::new(),
     };
@@ -3438,40 +3438,6 @@ fn first_formula_descriptor(body: &str) -> Option<(Option<u32>, Option<String>)>
     Some((shared_id, Some(xml_unescape(&inner[..formula_end]))))
 }
 
-/// Builds the shared-string table by concatenating the `<t>` runs of every
-/// `<si>` block. Self-closing `<si/>` yields an empty entry so indices stay
-/// aligned with the file's numbering.
-fn parse_shared_strings(xml: &str) -> Vec<String> {
-    let mut items = Vec::new();
-    let mut rest = xml;
-    while let Some(offset) = next_tag_open(rest, "si") {
-        rest = &rest[offset..];
-        let after_name = &rest[1 + "si".len()..];
-        if let Some(stripped) = after_name.strip_prefix('/') {
-            match stripped.find('>') {
-                Some(gt) => {
-                    items.push(String::new());
-                    rest = &stripped[gt + 1..];
-                }
-                None => break,
-            }
-            continue;
-        }
-        let Some(gt) = after_name.find('>') else {
-            break;
-        };
-        let body = &after_name[gt + 1..];
-        match body.find("</si>") {
-            Some(end) => {
-                items.push(rich_text(&body[..end]));
-                rest = &body[end + "</si>".len()..];
-            }
-            None => break,
-        }
-    }
-    items
-}
-
 /// Offset of the next opening tag named `tag`, requiring the name to be
 /// followed by `>`, whitespace, or `/` so `<cols>` never matches `<c>`.
 fn next_tag_open(xml: &str, tag: &str) -> Option<usize> {
@@ -3542,10 +3508,31 @@ fn first_element_block<'a>(xml: &'a str, tag: &str) -> Option<&'a str> {
     Some(&body[..end])
 }
 
-/// Concatenated, unescaped `<t>` run text of an `<si>` or `<is>` block.
+/// Concatenated, unescaped `<t>` run text of an `<is>` block. Phonetic
+/// guides (`<rPh>`) are not cell text, so their runs are dropped first.
 fn rich_text(block: &str) -> String {
     let mut out = String::new();
-    for raw in element_texts(block, "t") {
+    let mut visible = String::new();
+    let mut rest = block;
+    while let Some(at) = next_tag_open(rest, "rPh") {
+        visible.push_str(&rest[..at]);
+        let after = &rest[at..];
+        let Some(gt) = after.find('>') else {
+            rest = "";
+            break;
+        };
+        // A self-closing `<rPh/>` carries no runs; otherwise skip to its end tag.
+        rest = if after[..gt].ends_with('/') {
+            &after[gt + 1..]
+        } else {
+            match after.find("</rPh>") {
+                Some(end) => &after[end + "</rPh>".len()..],
+                None => "",
+            }
+        };
+    }
+    visible.push_str(rest);
+    for raw in element_texts(&visible, "t") {
         out.push_str(&xml_unescape(raw));
     }
     out
