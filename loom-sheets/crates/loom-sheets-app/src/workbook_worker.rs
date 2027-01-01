@@ -877,15 +877,14 @@ fn run_worker(
                         #[cfg(test)]
                         let journal_started = Instant::now();
                         match package {
-                            // A fresh store starts from the blank or example
-                            // workbook, which has no file.
+                            // Only a recovered copy can have a file here.
                             Ok(payload) => {
                                 if let Err(error) = checkpoint_covered(
                                     &shared,
                                     &startup_error,
                                     payload,
                                     false,
-                                    None,
+                                    worker_protection::offered_source(&shared).as_deref(),
                                     init_covered,
                                 ) {
                                     recovery_error = Some(error);

@@ -1109,6 +1109,55 @@ fn a_kept_copy_is_offered_as_the_recovered_draft_at_startup_and_removed_once_sto
     );
 }
 
+/// A copy that cannot be opened is not offered, and stays on disk even after a
+/// first workbook is stored.
+#[test]
+fn a_kept_copy_that_does_not_open_is_not_offered_or_removed() {
+    let scratch = Scratch::new();
+    crate::protection_copies::write_new(&scratch.0, None, b"not a workbook").expect("copy");
+    let (worker, startup, _saves, _exports) = start_with_startup(&scratch);
+    assert!(
+        startup.restored_payload.is_none(),
+        "an unreadable copy was offered"
+    );
+    assert!(
+        startup.recovery_error.is_some(),
+        "the unreadable copy was not reported"
+    );
+    worker
+        .initialize_workbook(1, 0, vec![Sheet::new("Blank")])
+        .expect("initialize");
+    worker.wait_for_result(1).expect("initial result");
+    assert_eq!(
+        kept_copies(&scratch).len(),
+        1,
+        "the unreadable copy was removed"
+    );
+}
+
+/// A recovered copy keeps the file it saves to across another restart.
+#[test]
+fn a_recovered_copy_keeps_its_file_in_the_recovery_store() {
+    let scratch = Scratch::new();
+    let file = scratch.0.with_file_name("budget.xlsx");
+    let mut sheet = Sheet::new("Kept");
+    sheet.set_raw(cell("A1"), "KEPT draft");
+    let package = crate::workbook_io::workbook_package_bytes(&[sheet], 0).expect("package");
+    crate::protection_copies::write_new(&scratch.0, Some(&file), &package).expect("copy");
+    {
+        let (worker, startup, _saves, _exports) = start_with_startup(&scratch);
+        let payload = startup.restored_payload.expect("the copy is offered");
+        let recovered = crate::workbook_io::restore_workbook_from_snapshot(&payload)
+            .expect("the offered draft opens");
+        worker
+            .initialize_workbook(1, recovered.active, recovered.sheets)
+            .expect("initialize");
+        worker.wait_for_result(1).expect("initial result");
+    }
+    let (_worker, startup, _saves, _exports) = start_with_startup(&scratch);
+    assert_eq!(startup.restored_source, Some(file));
+}
+
 /// Two kept copies: the oldest is offered, and the newer one is kept on disk.
 #[test]
 fn startup_offers_the_oldest_kept_copy_and_keeps_the_others() {

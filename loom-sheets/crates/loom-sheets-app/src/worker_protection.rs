@@ -23,7 +23,7 @@ use super::{
 };
 use crate::cell_edit_recovery::CellEditRecovery;
 use crate::protection_copies;
-use crate::workbook_io::workbook_package_bytes;
+use crate::workbook_io::{restore_workbook_from_snapshot, workbook_package_bytes};
 use crate::workbook_worker::WorkerStartup;
 
 #[cfg(test)]
@@ -105,8 +105,9 @@ pub(crate) struct ProtectionState {
     /// Copies not yet resolved: kept by a refused change in this session, or
     /// found at startup. While any stands, Set Password is refused.
     leftover_copies: Mutex<Vec<PathBuf>>,
-    /// The copy offered as the recovered draft. Removed once its checkpoint is durable.
-    offered_copy: Mutex<Option<PathBuf>>,
+    /// The copy offered as the recovered draft, with the file it saves to.
+    /// Removed once its checkpoint is durable.
+    offered_copy: Mutex<Option<(PathBuf, Option<PathBuf>)>>,
     /// Test-only: failure points armed for the changes that reach them.
     #[cfg(test)]
     faults: Mutex<Vec<ProtectionFault>>,
@@ -413,15 +414,22 @@ fn offer_kept_copies(shared: &Shared, legacy: &Path, startup: &mut WorkerStartup
         return;
     }
     let oldest = &copies[0];
-    match protection_copies::read(oldest) {
+    let opened = protection_copies::read(oldest).and_then(|(source, package)| {
+        // A copy that does not open is never offered: the blank workbook shown
+        // in its place would be checkpointed and the copy removed.
+        restore_workbook_from_snapshot(&package)
+            .map(|_| (source, package))
+            .ok_or_else(|| format!("{} could not be opened; it is kept", oldest.display()))
+    });
+    match opened {
         Ok((source, package)) => {
             startup.restored_payload = Some(package);
-            startup.restored_source = source;
+            startup.restored_source = source.clone();
             *shared
                 .protection_state
                 .offered_copy
                 .lock()
-                .unwrap_or_else(PoisonError::into_inner) = Some(oldest.clone());
+                .unwrap_or_else(PoisonError::into_inner) = Some((oldest.clone(), source));
         }
         Err(error) => {
             startup.recovery_error.get_or_insert(error);
@@ -429,10 +437,17 @@ fn offer_kept_copies(shared: &Shared, legacy: &Path, startup: &mut WorkerStartup
     }
 }
 
+/// The file the offered copy saves to, so its checkpoint records it.
+pub(super) fn offered_source(shared: &Shared) -> Option<PathBuf> {
+    let offered = &shared.protection_state.offered_copy;
+    let offered = offered.lock().unwrap_or_else(PoisonError::into_inner);
+    offered.as_ref().and_then(|(_, source)| source.clone())
+}
+
 /// Removes the copy startup offered, once its checkpoint is in the recovery
 /// store. A copy that cannot be removed stays offered and unresolved.
 pub(super) fn resolve_offered_copy(shared: &Shared) -> Result<(), String> {
-    let Some(copy) = shared
+    let Some((copy, source)) = shared
         .protection_state
         .offered_copy
         .lock()
@@ -456,7 +471,7 @@ pub(super) fn resolve_offered_copy(shared: &Shared) -> Result<(), String> {
                 .protection_state
                 .offered_copy
                 .lock()
-                .unwrap_or_else(PoisonError::into_inner) = Some(copy);
+                .unwrap_or_else(PoisonError::into_inner) = Some((copy, source));
             Err(error)
         }
     }
