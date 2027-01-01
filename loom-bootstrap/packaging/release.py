@@ -427,7 +427,7 @@ def wix_source(
                         Name="{xml_escape(display)}" Target="[INSTALLFOLDER]loom-{app}.exe"
                         WorkingDirectory="INSTALLFOLDER" Icon="Icon_{app}.ico" IconIndex="0" />
               <RemoveFolder Id="RemoveFolder_{app}" Directory="ApplicationProgramsFolder" On="uninstall" />
-              <RegistryValue Root="HKLM" Key="Software\\Loom\\Loom Creator Suite\\Shortcuts"
+              <RegistryValue Root="HKCU" Key="Software\\Loom\\Loom Creator Suite\\Shortcuts"
                              Name="{app}" Value="1" Type="integer" KeyPath="yes" />
             </Component>'''
         )
