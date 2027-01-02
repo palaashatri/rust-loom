@@ -100,7 +100,9 @@ pub(crate) fn insert_picture(app: &WriterApp, state: &GuiState, path: &Path) -> 
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| "picture".into());
-    let bytes = std::fs::read(path).map_err(|error| format!("Could not read {name}: {error}"))?;
+    let file =
+        std::fs::File::open(path).map_err(|error| format!("Could not read {name}: {error}"))?;
+    let bytes = InlineImage::read_bytes(file)?;
     let image = InlineImage::from_bytes(&name, bytes)?;
     let mut next = state.current.borrow().clone();
     let caret = next.selection().anchor;

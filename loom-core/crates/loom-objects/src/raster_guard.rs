@@ -9,7 +9,7 @@
 //! words its own error messages from [`RasterRefusal`].
 
 use image::{DynamicImage, ImageFormat, ImageReader, Limits};
-use std::io::{BufRead, Seek, SeekFrom};
+use std::io::{BufRead, Read, Seek, SeekFrom};
 
 /// Limits one application applies to a raster it did not produce itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -120,6 +120,31 @@ pub fn decode_checked<R: BufRead + Seek>(
     reader
         .decode()
         .map_err(|error| RasterRefusal::DecodeFailed(error.to_string()))
+}
+
+/// Reads `source` to its end, refusing it once it is longer than `max_bytes`.
+/// At most `max_bytes + 1` bytes are read, so an oversized file or stream is
+/// never loaded whole. `None` reads the whole source. On refusal, `bytes` is
+/// the number read, which is `max_bytes + 1` and a lower bound on the length.
+pub fn read_bounded<R: Read>(source: R, max_bytes: Option<u64>) -> Result<Vec<u8>, RasterRefusal> {
+    let mut bytes = Vec::new();
+    match max_bytes {
+        Some(max) => {
+            source
+                .take(max.saturating_add(1))
+                .read_to_end(&mut bytes)
+                .map_err(unreadable)?;
+            let length = bytes.len() as u64;
+            if length > max {
+                return Err(RasterRefusal::TooManyBytes { bytes: length, max });
+            }
+        }
+        None => {
+            let mut source = source;
+            source.read_to_end(&mut bytes).map_err(unreadable)?;
+        }
+    }
+    Ok(bytes)
 }
 
 fn unreadable(error: std::io::Error) -> RasterRefusal {

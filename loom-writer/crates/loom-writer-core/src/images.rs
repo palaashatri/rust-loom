@@ -127,6 +127,12 @@ impl InlineImage {
         })
     }
 
+    /// Reads a picture file's bytes from `source`, refusing one longer than
+    /// `MAX_IMAGE_BYTES` without reading the rest of it.
+    pub fn read_bytes(source: impl std::io::Read) -> Result<Vec<u8>, String> {
+        raster_guard::read_bounded(source, Some(MAX_IMAGE_BYTES as u64)).map_err(refusal_message)
+    }
+
     /// Decodes the picture to straight RGBA, scaled down (keeping its aspect
     /// ratio) when either side exceeds `max_side`. Used for drawing; the
     /// stored bytes are untouched.

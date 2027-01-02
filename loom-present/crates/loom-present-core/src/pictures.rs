@@ -130,6 +130,12 @@ impl ImageAsset {
             bytes: Arc::new(bytes),
         })
     }
+    /// Reads a picture file's bytes from `source`, refusing one longer than
+    /// `MAX_IMAGE_BYTES` without reading the rest of it.
+    pub fn read_bytes(source: impl std::io::Read) -> Result<Vec<u8>, String> {
+        raster_guard::read_bounded(source, Some(MAX_IMAGE_BYTES as u64)).map_err(refusal_message)
+    }
+
     /// Decodes the picture to straight RGBA, scaled down (keeping its aspect ratio) when
     /// either side exceeds `max_side`. Used for drawing; the stored bytes are untouched.
     pub fn preview_rgba(&self, max_side: u32) -> Result<(u32, u32, Vec<u8>), String> {
@@ -388,4 +394,22 @@ pub(crate) fn pdf_image(asset: &ImageAsset) -> Result<loom_pdf::PdfImage, String
     }
     let alpha = alpha.iter().any(|a| *a != 255).then_some(alpha);
     loom_pdf::PdfImage::rgb(width, height, rgb, alpha)
+}
+
+#[cfg(test)]
+mod read_tests {
+    use super::*;
+
+    #[test]
+    fn an_endless_file_is_refused_at_the_deck_byte_cap_without_being_read_whole() {
+        // `repeat` never ends: refusal proves the read stopped one byte past the cap.
+        let error = ImageAsset::read_bytes(std::io::repeat(0)).unwrap_err();
+        assert_eq!(error, "the image is larger than 64 MB");
+    }
+
+    #[test]
+    fn a_picture_file_within_the_cap_is_read_whole() {
+        let bytes = vec![1u8, 2, 3, 4];
+        assert_eq!(ImageAsset::read_bytes(Cursor::new(&bytes)), Ok(bytes));
+    }
 }

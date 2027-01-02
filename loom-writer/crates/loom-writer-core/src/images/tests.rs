@@ -399,3 +399,17 @@ fn a_picture_scales_keeps_its_ratio_resets_and_takes_alt_text() {
         .unwrap();
     assert_eq!(image.name, "A red square");
 }
+
+#[test]
+fn an_endless_file_is_refused_at_the_writer_byte_cap_without_being_read_whole() {
+    // `repeat` never ends: refusal proves the read stopped one byte past the cap.
+    let error = InlineImage::read_bytes(std::io::repeat(0)).unwrap_err();
+    assert_eq!(error, "the image is larger than 32 MB");
+}
+
+#[test]
+fn a_picture_file_within_the_cap_is_read_whole() {
+    let bytes = png(3, 2, 9);
+    let read = InlineImage::read_bytes(Cursor::new(&bytes)).expect("within the cap");
+    assert_eq!(read, bytes);
+}
