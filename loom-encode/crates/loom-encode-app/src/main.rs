@@ -684,11 +684,15 @@ struct ResponsiveToolbarState {
 fn responsive_toolbar_state(app: &EncodeApp, width: u32) -> ResponsiveToolbarState {
     let policy = ResponsivePolicy::get(app);
     let width = width as f32;
+    // Labels show whenever the measured labeled row fits (contract labeled-fit).
+    let scale = Theme::get(app).get_text_scale().max(1.0);
+    let labeled = width
+        >= policy.get_labeled_fit_encode() + policy.get_labeled_fit_encode_step() * (scale - 1.0);
     ResponsiveToolbarState {
         icon_only: width < policy.get_priority_1_icon_only_below(),
-        // P2 commands move to the overflow menu below their own contract breakpoint.
-        overflow: width < policy.get_priority_2_overflow_below(),
-        labeled: width >= policy.get_priority_2_overflow_below(),
+        // Low-priority commands move to the overflow menu when the labels do not fit.
+        overflow: !labeled,
+        labeled,
     }
 }
 

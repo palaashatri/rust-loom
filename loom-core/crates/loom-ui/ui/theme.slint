@@ -287,6 +287,18 @@ export global ResponsivePolicy {
     in-out property <length> context-toolbar-height: 40px;
     in-out property <length> labeled-toolbar-min-height: 48px;
     in-out property <length> labeled-toolbar-max-height: 52px;
+    // Creative-suite labeled rows fit by measured width, not by the window
+    // breakpoint above. A row needs `base + step * (text-scale - 1)` px; the
+    // values are the measured minimum fit plus a small margin, recorded in
+    // loom-design-bible/contracts/desktop-ui.toml [responsive.labeled-fit].
+    in-out property <length> labeled-fit-studio: 458px;
+    in-out property <length> labeled-fit-studio-step: 274px;
+    in-out property <length> labeled-fit-video: 442px;
+    in-out property <length> labeled-fit-video-step: 484px;
+    in-out property <length> labeled-fit-encode: 446px;
+    in-out property <length> labeled-fit-encode-step: 494px;
+    in-out property <length> labeled-fit-motion: 754px;
+    in-out property <length> labeled-fit-motion-step: 392px;
     /// Extra row height for the shared scaled caption line and 18 px toolbar
     /// icon, so the label and icon keep their full token-sized geometry.
     out property <length> toolbar-label-extra:

@@ -120,11 +120,13 @@ struct ResponsiveToolbarState {
 fn responsive_toolbar_state(app: &VideoApp, width: u32) -> ResponsiveToolbarState {
     let policy = ResponsivePolicy::get(app);
     let width = width as f32;
+    let fit = policy.get_labeled_fit_video()
+        + policy.get_labeled_fit_video_step() * (Theme::get(app).get_text_scale().max(1.0) - 1.0);
+    let labeled = width >= fit;
     ResponsiveToolbarState {
         icon_only: width < policy.get_priority_1_icon_only_below(),
-        // P2 commands move to the overflow menu below their own contract breakpoint.
-        overflow: width < policy.get_priority_2_overflow_below(),
-        labeled: width >= policy.get_priority_2_overflow_below(),
+        overflow: !labeled,
+        labeled,
     }
 }
 

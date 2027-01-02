@@ -34,6 +34,7 @@ export component MotionApp inherits Window {
     in property <bool> compact-layout: false;
     in property <bool> icon-only-toolbar: false;
     in property <bool> labeled-toolbar: false;
+    in property <bool> icon-only-items: false;
     in property <bool> overflow-toolbar: false;
     in property <bool> inspector-action-labeled: false;
 
@@ -242,6 +243,7 @@ export component MotionApp inherits Window {
             MotionActionToolbar {
                 rtl: root.rtl;
                 compact-layout: root.compact-layout;
+                icon-only-items: root.icon-only-items;
                 overflow: root.overflow-toolbar;
                 show-guides <=> root.show-guides;
                 show-safe-area <=> root.show-safe-area;

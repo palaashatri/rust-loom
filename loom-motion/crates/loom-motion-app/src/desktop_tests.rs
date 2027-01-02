@@ -37,17 +37,23 @@ pub(crate) fn test_state() -> GuiState {
 
 #[test]
 fn responsive_policy_transition_probes_are_exact() {
+    // Labels follow the measured labeled-row fit (contract labeled-fit.motion),
+    // so 754 px is the text-scale 1.0 boundary rather than the old 1320 px one.
     set_platform();
     let app = MotionApp::new().expect("create MotionApp");
     let expected = [
-        (1179, true, true, false, true),
-        (1180, false, true, true, false),
-        (1279, false, true, true, false),
-        (1280, false, true, true, false),
-        (1319, false, true, true, false),
-        (1320, false, false, true, false),
+        (700, true, true, false, true, true),
+        (753, true, true, false, true, true),
+        (754, true, false, true, true, false),
+        (1179, true, false, true, true, false),
+        (1180, false, false, true, false, false),
+        (1279, false, false, true, false, false),
+        (1280, false, false, true, false, false),
+        (1319, false, false, true, false, false),
+        (1320, false, false, true, false, false),
     ];
-    for (width, icon_only, overflow, labeled, inspector_action_labeled) in expected {
+    for (width, icon_only, overflow, labeled, inspector_action_labeled, icon_only_items) in expected
+    {
         assert_eq!(
             responsive_toolbar_state(&app, width),
             ResponsiveToolbarState {
@@ -55,6 +61,7 @@ fn responsive_policy_transition_probes_are_exact() {
                 overflow,
                 labeled,
                 inspector_action_labeled,
+                icon_only_items,
             }
         );
         configure_responsive_layout(&app, width);
@@ -62,6 +69,7 @@ fn responsive_policy_transition_probes_are_exact() {
         assert_eq!(app.get_overflow_toolbar(), overflow);
         assert_eq!(app.get_labeled_toolbar(), labeled);
         assert_eq!(app.get_inspector_action_labeled(), inspector_action_labeled);
+        assert_eq!(app.get_icon_only_items(), icon_only_items);
         assert_eq!(compact_layout_for_width(&app, width), icon_only);
     }
 }
@@ -945,4 +953,98 @@ fn window_minimum_matches_the_creative_suite_minimum() {
     let window = &window[..window.find("preferred-width").expect("preferred width")];
     assert!(window.contains("min-width: 920px;"), "{window}");
     assert!(window.contains("min-height: 680px;"), "{window}");
+}
+
+/// Labeled-row fit (#161): the labeled row is used whenever it fits the window
+/// at the contract's measured width, and its primary action never leaves the
+/// window at any probe, text scale or direction. Labels never overlap or clip.
+#[test]
+fn labeled_toolbar_fits_the_window_at_every_probe() {
+    use i_slint_backend_testing::{AccessibleRole, ElementQuery};
+    set_platform();
+    let app = MotionApp::new().expect("create MotionApp");
+    const LABELS: [&str; 11] = [
+        "Add Motion Layer",
+        "Add Particle Emitter Layer",
+        "Toggle Composition Guides",
+        "Toggle Action Safe Area",
+        "Step Backward (Left Arrow)",
+        "Play Composition (Space)",
+        "Step Forward (Right Arrow)",
+        "Toggle Looped Playback",
+        "Export SVG Frame (Cmd/Ctrl+E)",
+        "Zoom: 100%",
+        "Inspector",
+    ];
+    const PRIMARY: [&str; 1] = ["Export SVG Frame (Cmd/Ctrl+E)"];
+    for scale in [1.0_f32, 1.25, 1.5, 2.0] {
+        for rtl in [false, true] {
+            for width in [920_u32, 1180, 1280] {
+                app.global::<Theme>().set_text_scale(scale);
+                app.set_rtl(rtl);
+                configure_responsive_layout(&app, width);
+                let _ = snapshot_component(&app, width as f32, 800.0, 1.0).expect("render");
+                let window = width as f32;
+                let mut items: Vec<(String, i64, i64)> = ElementQuery::from_root(&app)
+                    .match_descendants()
+                    .find_all()
+                    .into_iter()
+                    .filter(|e| {
+                        e.accessible_role() == Some(AccessibleRole::Button)
+                            && e.absolute_position().y < 240.0
+                            && e.size().width > 0.0
+                    })
+                    .filter_map(|e| {
+                        let left = e.absolute_position().x.round() as i64;
+                        e.accessible_label().map(|label| {
+                            (
+                                label.to_string(),
+                                left,
+                                left + e.size().width.round() as i64,
+                            )
+                        })
+                    })
+                    .collect();
+                items.sort();
+                items.dedup();
+                let context = format!(
+                    "scale {scale}, rtl {rtl}, width {width}, labeled {}",
+                    app.get_labeled_toolbar()
+                );
+                for name in PRIMARY {
+                    let found: Vec<_> = items.iter().filter(|item| item.0 == name).collect();
+                    assert!(!found.is_empty(), "{name} is missing at {context}");
+                    for item in found {
+                        assert!(
+                            item.1 >= 0 && item.2 as f32 <= window + 0.5,
+                            "{name} leaves the window at {context}: {item:?}"
+                        );
+                    }
+                }
+                if app.get_labeled_toolbar() {
+                    let mut last_right = i64::MIN;
+                    for name in LABELS {
+                        let found: Vec<_> = items.iter().filter(|item| item.0 == name).collect();
+                        assert!(!found.is_empty(), "{name} label is missing at {context}");
+                        for item in &found {
+                            assert!(
+                                item.1 >= 0 && item.2 as f32 <= window + 0.5,
+                                "{name} clips at {context}: {item:?}"
+                            );
+                        }
+                    }
+                    let mut row: Vec<(i64, i64)> = items
+                        .iter()
+                        .filter(|item| LABELS.contains(&item.0.as_str()))
+                        .map(|item| (item.1, item.2))
+                        .collect();
+                    row.sort();
+                    for (left, right) in row {
+                        assert!(left >= last_right, "labeled actions overlap at {context}");
+                        last_right = right;
+                    }
+                }
+            }
+        }
+    }
 }
