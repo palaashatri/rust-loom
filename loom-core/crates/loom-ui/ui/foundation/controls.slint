@@ -396,6 +396,8 @@ export component LoomSegmentedControl inherits Rectangle {
                 clicked => { focus.focus(); root.current = rel; root.selected(rel); }
             }
             accessible-role: button;
+            accessible-checkable: true;
+            accessible-checked: rel == root.current;
             accessible-label: root.items[rel];
             accessible-description: root.items[rel];
             accessible-action-default => {

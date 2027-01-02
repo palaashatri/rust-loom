@@ -1,6 +1,6 @@
 import { Theme } from "theme.slint";
 import {
-    LoomButton, LoomButtonGroup, LoomButtonGroupItemData,
+    LoomButton, LoomButtonGroup, LoomButtonGroupItemData, LoomSegmentedControl,
     LoomSearchField, LoomInputGroup, LoomKbd,
     LoomSplitHandle, LoomToastStack, LoomToastItem,
     LoomTabStrip, LoomFontPicker, LoomPerfHud, LoomPerfHudState,
@@ -23,6 +23,7 @@ export component GpuiPrimitivesProbeWindow inherits Window {
     in-out property <length> split-committed-width: 0px;
     in-out property <int> dismissed-toast-id: -1;
     in-out property <int> tab-current: 0;
+    in-out property <int> segment-current: 1;
     in-out property <[string]> fonts: [];
     in-out property <string> selected-font: "Inter";
     in-out property <bool> font-open: false;
@@ -67,6 +68,12 @@ export component GpuiPrimitivesProbeWindow inherits Window {
             items: ["Style", "Text", "Arrange"];
             current <=> root.tab-current;
             label: "Probe tabs";
+        }
+
+        LoomSegmentedControl {
+            items: ["Seg alpha", "Seg beta", "Seg gamma"];
+            current: root.segment-current;
+            label: "Probe view mode";
         }
 
         LoomSplitHandle {
