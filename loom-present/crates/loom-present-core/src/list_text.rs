@@ -17,11 +17,16 @@ pub struct ListParagraph {
     pub style: ListStyle,
     #[serde(default)]
     pub indent_level: u8,
+    /// The number a numbered run starts at when it is not 1; read from the
+    /// run's first paragraph.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_at: Option<u16>,
 }
 
 /// Parses plain text into `ListParagraph`s, preserving any existing `• ` or `N. ` prefixes.
 pub fn parse_list_paragraphs(text: &str) -> Vec<ListParagraph> {
-    text.lines()
+    let mut paragraphs: Vec<ListParagraph> = text
+        .lines()
         .map(|line| {
             let trimmed_start = line.trim_start_matches("  ");
             let spaces = line.len() - trimmed_start.len();
@@ -31,6 +36,7 @@ pub fn parse_list_paragraphs(text: &str) -> Vec<ListParagraph> {
                     text: rest.to_string(),
                     style: ListStyle::Bullet,
                     indent_level,
+                    start_at: None,
                 }
             } else if let Some((num, rest)) = trimmed_start.split_once(". ") {
                 if !num.is_empty() && num.chars().all(|c| c.is_ascii_digit()) {
@@ -38,22 +44,40 @@ pub fn parse_list_paragraphs(text: &str) -> Vec<ListParagraph> {
                         text: rest.to_string(),
                         style: ListStyle::Numbered,
                         indent_level,
+                        start_at: num.parse().ok(),
                     };
                 }
                 ListParagraph {
                     text: trimmed_start.to_string(),
                     style: ListStyle::None,
                     indent_level,
+                    start_at: None,
                 }
             } else {
                 ListParagraph {
                     text: trimmed_start.to_string(),
                     style: ListStyle::None,
                     indent_level,
+                    start_at: None,
                 }
             }
         })
-        .collect()
+        .collect();
+    keep_run_starts(&mut paragraphs);
+    paragraphs
+}
+
+/// Only the first paragraph of a numbered run says where it starts, and only
+/// when that is not 1.
+pub(crate) fn keep_run_starts(paragraphs: &mut [ListParagraph]) {
+    let mut in_run = false;
+    for paragraph in paragraphs {
+        let numbered = paragraph.style == ListStyle::Numbered;
+        if !numbered || in_run || paragraph.start_at == Some(1) {
+            paragraph.start_at = None;
+        }
+        in_run = numbered;
+    }
 }
 
 /// Renders a list prefix for a paragraph at `index_in_run` (1-based for Numbered).
@@ -75,7 +99,10 @@ pub fn paragraph_prefixes(paragraphs: &[ListParagraph]) -> Vec<String> {
         .iter()
         .map(|p| {
             if p.style == ListStyle::Numbered {
-                num_counter += 1;
+                num_counter = match num_counter {
+                    0 => usize::from(p.start_at.unwrap_or(1)),
+                    previous => previous + 1,
+                };
             } else {
                 num_counter = 0;
             }

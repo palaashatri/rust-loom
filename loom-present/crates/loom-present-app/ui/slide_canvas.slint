@@ -389,6 +389,8 @@ export component PresentSlideCanvas inherits Rectangle {
                     key-pressed(event) => {
                         if (event.text == Key.Escape) {
                             if (self.in-cell) { root.table-text-edit-ended(); }
+                            // Forget the selection: later styling is for the whole object.
+                            root.text-selection-changed(-1, 0, 0);
                             root.editing-idx = -1;
                             element-focus.focus();
                             return accept;

@@ -43,12 +43,18 @@ pub(crate) fn load_session(path: &Path) -> Result<PresentationSession, String> {
     Ok(session)
 }
 
+/// Every Open XML presentation: slideshows and templates are the same package
+/// as `.pptx`, and so are the macro-enabled forms, whose macros the import
+/// reports and drops.
+pub(crate) const EXTENSIONS: [&str; 6] = ["pptx", "pptm", "ppsx", "ppsm", "potx", "potm"];
+
 pub(crate) fn is_pptx_path(path: &Path) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
-        // .pptm is the same package plus macros, which the import reports and drops.
         .is_some_and(|extension| {
-            extension.eq_ignore_ascii_case("pptx") || extension.eq_ignore_ascii_case("pptm")
+            EXTENSIONS
+                .iter()
+                .any(|known| extension.eq_ignore_ascii_case(known))
         })
 }
 
@@ -66,6 +72,22 @@ pub(crate) fn warning_message_with_error(warnings: &[String], error: &str) -> St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_open_xml_presentation_variant_is_read_as_powerpoint() {
+        for name in ["a.pptx", "a.pptm", "a.ppsx", "a.PPSM", "a.potx", "a.potm"] {
+            assert!(is_pptx_path(Path::new(name)), "{name}");
+            assert_eq!(
+                crate::start_hub::format_badge(Path::new(name)),
+                ".pptx",
+                "{name}"
+            );
+        }
+        // The legacy binary formats are not this package format.
+        for name in ["a.ppt", "a.pps", "a.pot", "a.loomdeck"] {
+            assert!(!is_pptx_path(Path::new(name)), "{name}");
+        }
+    }
 
     #[test]
     fn an_inspection_error_is_the_same_fatal_package_error_as_import() {

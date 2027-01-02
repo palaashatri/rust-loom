@@ -36,6 +36,8 @@ export struct ObjectPart {
     has-image: bool,
     img: image,
     shape-kind: string,
+    /// One run of a line that was measured and placed: no inset, never elided.
+    flow: bool,
 }
 
 export struct BuildOrderEntry {
@@ -418,10 +420,11 @@ export component ObjectPartView inherits Rectangle {
     }
 
     txt := Text {
-        x: root.part.pad ? Theme.tokens.space.sm * root.text-scale
+        x: root.part.flow ? 0px : root.part.pad ? Theme.tokens.space.sm * root.text-scale
             : root.part.shape-kind != "" ? 12px * root.text-scale : 4px;
         y: root.part.pad ? Theme.tokens.space.xs * root.text-scale : 0px;
-        width: root.part.pad ? max(1px, parent.width - Theme.tokens.space.lg * 2 * root.text-scale)
+        width: root.part.flow ? max(parent.width, self.preferred-width)
+            : root.part.pad ? max(1px, parent.width - Theme.tokens.space.lg * 2 * root.text-scale)
             : root.part.shape-kind != "" ? max(1px, parent.width - 24px * root.text-scale)
             : max(1px, parent.width - 8px);
         height: root.part.pad ? max(1px, parent.height - Theme.tokens.space.sm * 2 * root.text-scale)
@@ -438,7 +441,7 @@ export component ObjectPartView inherits Rectangle {
         horizontal-alignment: root.part.align == 1 ? center : root.part.align == 2 ? right : left;
         vertical-alignment: root.part.vanchor == 0 ? top : root.part.vanchor == 2 ? bottom : center;
         wrap: root.part.wrap ? word-wrap : no-wrap;
-        overflow: elide;
+        overflow: root.part.flow ? clip : elide;
         accessible-role: none;
     }
 

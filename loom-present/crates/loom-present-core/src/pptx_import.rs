@@ -387,12 +387,18 @@ fn parse_shape_paragraphs(sp_xml: &str, kind: &ElementType) -> Vec<ListParagraph
         } else {
             ListStyle::None
         };
+        let start_at = find_tag_start(p_xml, "a:buAutoNum").and_then(|pos| {
+            let end = p_xml[pos..].find('>').map_or(p_xml.len(), |e| pos + e);
+            extract_attr(&p_xml[pos..end], "startAt")?.parse().ok()
+        });
         paragraphs.push(ListParagraph {
             text,
             style,
             indent_level,
+            start_at,
         });
     }
+    crate::list_text::keep_run_starts(&mut paragraphs);
     paragraphs
 }
 

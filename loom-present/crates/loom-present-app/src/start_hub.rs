@@ -16,14 +16,10 @@ fn settings_path() -> PathBuf {
 }
 
 pub(crate) fn format_badge(path: &Path) -> &'static str {
-    match path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|s| s.to_ascii_lowercase())
-        .as_deref()
-    {
-        Some("pptx") => ".pptx",
-        _ => ".loomdeck",
+    if crate::pptx_import::is_pptx_path(path) {
+        ".pptx"
+    } else {
+        ".loomdeck"
     }
 }
 
