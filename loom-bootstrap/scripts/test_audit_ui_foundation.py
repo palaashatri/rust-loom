@@ -351,19 +351,20 @@ class UiFoundationPaletteAuditTests(unittest.TestCase):
 
     def test_shape_label_contrast_is_checked_for_each_theme(self):
         token_path = self.root / "loom-design-bible/tokens/loom.toml"
-        theme_path = self.root / "loom-core/crates/loom-ui/ui/theme.slint"
+        theme_dir = self.root / "loom-core/crates/loom-ui/ui"
         original_tokens = token_path.read_text(encoding="utf-8")
-        original_theme = theme_path.read_text(encoding="utf-8")
-        theme_ranges = {
-            "light": ("export global Theme {", "export global ThemeDark {"),
-            "dark": ("export global ThemeDark {", "export global ThemeHighContrast {"),
-            "high-contrast": ("export global ThemeHighContrast {", None),
+        originals = {
+            path: path.read_text(encoding="utf-8")
+            for path in (theme_dir / "theme.slint", theme_dir / "themes.slint")
         }
+        themes = re.findall(r"^\[palette\.([a-z-]+)\]$", original_tokens, flags=re.M)
+        self.assertEqual(len(themes), 11, "every shipped palette is mutated")
 
-        for theme, (opening, next_opening) in theme_ranges.items():
+        for theme in themes:
             with self.subTest(theme=theme):
                 token_path.write_text(original_tokens, encoding="utf-8")
-                theme_path.write_text(original_theme, encoding="utf-8")
+                for path, source in originals.items():
+                    path.write_text(source, encoding="utf-8")
                 token_start = original_tokens.index(f"[palette.{theme}]")
                 token_end = original_tokens.find("\n[", token_start + 1)
                 if token_end < 0:
@@ -381,13 +382,15 @@ class UiFoundationPaletteAuditTests(unittest.TestCase):
                     encoding="utf-8",
                 )
 
-                theme_source = theme_path.read_text(encoding="utf-8")
-                theme_start = theme_source.index(opening)
-                theme_end = (
-                    theme_source.index(next_opening, theme_start + len(opening))
-                    if next_opening
-                    else len(theme_source)
+                name = "" if theme == "light" else "".join(w.title() for w in theme.split("-"))
+                opening = f"export global Theme{name} {{"
+                theme_path, theme_source = next(
+                    (path, source) for path, source in originals.items() if opening in source
                 )
+                theme_start = theme_source.index(opening)
+                theme_end = theme_source.find("export global ", theme_start + len(opening))
+                if theme_end < 0:
+                    theme_end = len(theme_source)
                 theme_block = theme_source[theme_start:theme_end]
                 changed_theme, theme_count = re.subn(
                     r"(\bpaper-ink:\s*)#[0-9a-fA-F]{6}(?=\s*,)",
@@ -407,8 +410,7 @@ class UiFoundationPaletteAuditTests(unittest.TestCase):
                     0,
                     f"low-contrast shape label ink must fail in the {theme} theme",
                 )
-                self.assertIn("shape fill", result.stderr.lower())
-                self.assertIn(theme, result.stderr.lower())
+                self.assertIn(f"sheets shape fill 0 in {theme} paper-ink contrast", result.stderr.lower())
 
     def test_runtime_ink_must_match_the_dark_token(self):
         baseline = self.run_audit()
