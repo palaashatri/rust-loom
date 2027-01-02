@@ -11,6 +11,8 @@ import { Theme } from "theme.slint";
 export component MotionActionToolbar inherits LoomLabeledToolbar {
     in property <bool> rtl: Theme.rtl;
     in property <bool> compact-layout: false;
+    // Item captions follow the measured labeled-row fit, not the panel layout.
+    in property <bool> icon-only-items: false;
     in property <bool> overflow: false;
     in-out property <bool> show-guides: true;
     in-out property <bool> show-safe-area: true;
@@ -32,52 +34,52 @@ export component MotionActionToolbar inherits LoomLabeledToolbar {
 
     // Tool & Composition Affordances Group
     LoomToolbarGroup {
-        if root.compact-layout : LoomIconButton {
+        if root.icon-only-items : LoomIconButton {
             icon: "plus";
             label: "Add Motion Layer";
             tooltip: "Add Layer";
             clicked => { root.add-layer(); }
         }
-        if !root.compact-layout : LoomToolbarItem {
+        if !root.icon-only-items : LoomToolbarItem {
             icon: "plus";
             label: "Add Layer";
             accessible-name: "Add Motion Layer";
             clicked => { root.add-layer(); }
         }
-        if root.compact-layout : LoomIconButton {
+        if root.icon-only-items : LoomIconButton {
             icon: "wand";
             label: "Add Particle Emitter Layer";
             tooltip: "Emitter";
             clicked => { root.add-particle-emitter(); }
         }
-        if !root.compact-layout : LoomToolbarItem {
+        if !root.icon-only-items : LoomToolbarItem {
             icon: "wand";
             label: "Emitter";
             accessible-name: "Add Particle Emitter Layer";
             clicked => { root.add-particle-emitter(); }
         }
-        if root.compact-layout : LoomIconButton {
+        if root.icon-only-items : LoomIconButton {
             icon: "grid";
             label: "Toggle Composition Guides";
             tooltip: "Guides";
             selected: root.show-guides;
             clicked => { root.show-guides = !root.show-guides; }
         }
-        if !root.compact-layout : LoomToolbarItem {
+        if !root.icon-only-items : LoomToolbarItem {
             icon: "grid";
             label: "Guides";
             accessible-name: "Toggle Composition Guides";
             checked: root.show-guides;
             clicked => { root.show-guides = !root.show-guides; }
         }
-        if root.compact-layout : LoomIconButton {
+        if root.icon-only-items : LoomIconButton {
             icon: "eye";
             label: "Toggle Action Safe Area";
             tooltip: "Safe Area";
             selected: root.show-safe-area;
             clicked => { root.show-safe-area = !root.show-safe-area; }
         }
-        if !root.compact-layout : LoomToolbarItem {
+        if !root.icon-only-items : LoomToolbarItem {
             icon: "eye";
             label: "Safe Area";
             accessible-name: "Toggle Action Safe Area";
@@ -90,52 +92,52 @@ export component MotionActionToolbar inherits LoomLabeledToolbar {
 
     // Transport Controls Group
     LoomToolbarGroup {
-        if root.compact-layout : LoomIconButton {
+        if root.icon-only-items : LoomIconButton {
             icon: "chevron-left";
             label: "Step Backward (Left Arrow)";
             tooltip: "Back";
             clicked => { root.step-back(); }
         }
-        if !root.compact-layout : LoomToolbarItem {
+        if !root.icon-only-items : LoomToolbarItem {
             icon: "chevron-left";
             label: "Back";
             accessible-name: "Step Backward (Left Arrow)";
             clicked => { root.step-back(); }
         }
-        if root.compact-layout : LoomIconButton {
+        if root.icon-only-items : LoomIconButton {
             icon: root.is-playing ? "pause" : "play";
             label: root.is-playing ? "Pause Playback (Space)" : "Play Composition (Space)";
             tooltip: root.is-playing ? "Pause" : "Play";
             selected: root.is-playing;
             clicked => { root.play-pause(); }
         }
-        if !root.compact-layout : LoomToolbarItem {
+        if !root.icon-only-items : LoomToolbarItem {
             icon: root.is-playing ? "pause" : "play";
             label: root.is-playing ? "Pause" : "Play";
             accessible-name: root.is-playing ? "Pause Playback (Space)" : "Play Composition (Space)";
             checked: root.is-playing;
             clicked => { root.play-pause(); }
         }
-        if root.compact-layout : LoomIconButton {
+        if root.icon-only-items : LoomIconButton {
             icon: "chevron-right";
             label: "Step Forward (Right Arrow)";
             tooltip: "Forward";
             clicked => { root.step-forward(); }
         }
-        if !root.compact-layout : LoomToolbarItem {
+        if !root.icon-only-items : LoomToolbarItem {
             icon: "chevron-right";
             label: "Forward";
             accessible-name: "Step Forward (Right Arrow)";
             clicked => { root.step-forward(); }
         }
-        if root.compact-layout : LoomIconButton {
+        if root.icon-only-items : LoomIconButton {
             icon: "redo";
             label: "Toggle Looped Playback";
             tooltip: "Loop";
             selected: root.is-looping;
             clicked => { root.toggle-loop(); }
         }
-        if !root.compact-layout : LoomToolbarItem {
+        if !root.icon-only-items : LoomToolbarItem {
             icon: "redo";
             label: "Loop";
             accessible-name: "Toggle Looped Playback";
@@ -170,38 +172,38 @@ export component MotionActionToolbar inherits LoomLabeledToolbar {
 
     // Actions & Zoom Group
     LoomToolbarGroup {
-        if root.compact-layout : LoomIconButton {
+        if root.icon-only-items : LoomIconButton {
             icon: "export";
             label: "Export SVG Frame (Cmd/Ctrl+E)";
             tooltip: "Export";
             clicked => { root.export-frame(); }
         }
-        if !root.compact-layout : LoomToolbarItem {
+        if !root.icon-only-items : LoomToolbarItem {
             icon: "export";
             label: "Export";
             accessible-name: "Export SVG Frame (Cmd/Ctrl+E)";
             clicked => { root.export-frame(); }
         }
-        if root.compact-layout : LoomIconButton {
+        if root.icon-only-items : LoomIconButton {
             icon: "zoom-in";
             label: "Zoom: " + Math.round(root.zoom-value) + "%";
             tooltip: Math.round(root.zoom-value) + "%";
             clicked => { root.zoom-value = root.zoom-value >= 150 ? 100 : root.zoom-value + 25; }
         }
-        if !root.compact-layout : LoomToolbarItem {
+        if !root.icon-only-items : LoomToolbarItem {
             icon: "zoom-in";
             label: Math.round(root.zoom-value) + "%";
             accessible-name: "Zoom: " + Math.round(root.zoom-value) + "%";
             clicked => { root.zoom-value = root.zoom-value >= 150 ? 100 : root.zoom-value + 25; }
         }
-        if root.compact-layout : LoomIconButton {
+        if root.icon-only-items : LoomIconButton {
             icon: "settings";
             label: "Inspector";
             tooltip: "Inspector";
             selected: root.inspector-visible;
             clicked => { root.toggle-inspector(); }
         }
-        if !root.compact-layout : LoomToolbarItem {
+        if !root.icon-only-items : LoomToolbarItem {
             icon: "settings";
             label: "Inspector";
             accessible-name: "Inspector";

@@ -54,10 +54,11 @@ fn toggle_loop_command_flips_the_loop_state() {
 
 #[test]
 fn toggle_loop_chosen_in_the_overflow_palette_flips_the_loop_state() {
-    // Narrow windows hide the toolbar button; overflow opens this palette.
+    // Below the measured labeled-row fit (458 px at 1.0 text scale) the toolbar
+    // button is hidden; overflow opens this palette.
     let (app, _state) = test_app_and_state(ScriptedFileDialogs::default());
     wire_palette(&app);
-    configure_responsive_layout(&app, 1280);
+    configure_responsive_layout(&app, 400);
     assert!(app.get_overflow_toolbar());
     let before = app.get_is_looping();
     app.invoke_open_palette();
@@ -182,11 +183,13 @@ fn responsive_policy_transition_probes_are_exact() {
     set_platform();
     let app = StudioApp::new().expect("create StudioApp");
     let expected = [
-        (1179, true, true, false),
-        (1180, false, true, false),
-        (1279, false, true, false),
-        (1280, false, true, false),
-        (1319, false, true, false),
+        (457, true, true, false),
+        (458, true, false, true),
+        (1179, true, false, true),
+        (1180, false, false, true),
+        (1279, false, false, true),
+        (1280, false, false, true),
+        (1319, false, false, true),
         (1320, false, false, true),
     ];
     for (width, icon_only, overflow, labeled) in expected {
@@ -1001,4 +1004,94 @@ fn ui_section_headings_use_title_case_not_all_caps() {
     let ui = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui");
     let labels = all_caps_ui_labels(&ui);
     assert!(labels.is_empty(), "ALL CAPS headings remain: {labels:?}");
+}
+
+/// Labeled-row fit (#161): the labeled row is used whenever it fits the window
+/// at the contract's measured width, and its primary action never leaves the
+/// window at any probe, text scale or direction. Labels never overlap or clip.
+#[test]
+fn labeled_toolbar_fits_the_window_at_every_probe() {
+    use i_slint_backend_testing::{AccessibleRole, ElementQuery};
+    set_platform();
+    let app = StudioApp::new().expect("create StudioApp");
+    const LABELS: [&str; 7] = [
+        "Play",
+        "Stop",
+        "Record",
+        "Loop",
+        "Metronome",
+        "Add Track",
+        "Bounce WAV",
+    ];
+    const PRIMARY: [&str; 2] = ["Play", "Bounce WAV"];
+    for scale in [1.0_f32, 1.25, 1.5, 2.0] {
+        for rtl in [false, true] {
+            for width in [920_u32, 1180, 1280] {
+                app.global::<Theme>().set_text_scale(scale);
+                app.set_rtl(rtl);
+                configure_responsive_layout(&app, width);
+                let _ = snapshot_component(&app, width as f32, 800.0, 1.0).expect("render");
+                let window = width as f32;
+                let mut items: Vec<(String, i64, i64)> = ElementQuery::from_root(&app)
+                    .match_descendants()
+                    .find_all()
+                    .into_iter()
+                    .filter(|e| {
+                        e.accessible_role() == Some(AccessibleRole::Button)
+                            && e.absolute_position().y < 240.0
+                            && e.size().width > 0.0
+                    })
+                    .filter_map(|e| {
+                        let left = e.absolute_position().x.round() as i64;
+                        e.accessible_label().map(|label| {
+                            (
+                                label.to_string(),
+                                left,
+                                left + e.size().width.round() as i64,
+                            )
+                        })
+                    })
+                    .collect();
+                items.sort();
+                items.dedup();
+                let context = format!(
+                    "scale {scale}, rtl {rtl}, width {width}, labeled {}",
+                    app.get_labeled_toolbar()
+                );
+                for name in PRIMARY {
+                    let found: Vec<_> = items.iter().filter(|item| item.0 == name).collect();
+                    assert!(!found.is_empty(), "{name} is missing at {context}");
+                    for item in found {
+                        assert!(
+                            item.1 >= 0 && item.2 as f32 <= window + 0.5,
+                            "{name} leaves the window at {context}: {item:?}"
+                        );
+                    }
+                }
+                if app.get_labeled_toolbar() {
+                    let mut last_right = i64::MIN;
+                    for name in LABELS {
+                        let found: Vec<_> = items.iter().filter(|item| item.0 == name).collect();
+                        assert!(!found.is_empty(), "{name} label is missing at {context}");
+                        for item in &found {
+                            assert!(
+                                item.1 >= 0 && item.2 as f32 <= window + 0.5,
+                                "{name} clips at {context}: {item:?}"
+                            );
+                        }
+                    }
+                    let mut row: Vec<(i64, i64)> = items
+                        .iter()
+                        .filter(|item| LABELS.contains(&item.0.as_str()))
+                        .map(|item| (item.1, item.2))
+                        .collect();
+                    row.sort();
+                    for (left, right) in row {
+                        assert!(left >= last_right, "labeled actions overlap at {context}");
+                        last_right = right;
+                    }
+                }
+            }
+        }
+    }
 }

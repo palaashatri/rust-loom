@@ -55,6 +55,18 @@ transition-probes = [1179, 1180, 1279, 1280, 1319, 1320]
 text-scale-probes = [1.0, 1.25, 1.5, 2.0]
 direction-probes = ["ltr", "rtl"]
 
+# Creative-suite labeled toolbars (#161) fit by measured width. A labeled row
+# is shown when the window width is at least base + step * (text-scale - 1).
+# Values are the headless minimum fit per app (Studio, Video, Encode, Motion at
+# text scales 1.0, 1.25, 1.5, 2.0; LTR) plus a 4 px margin at 1.0 and 8 px at 2.0.
+# Shared priority-2 breakpoints above still govern the office apps. Below a
+# row's fit width its actions stay icon-only behind the overflow control.
+[responsive.labeled-fit]
+studio = { base = 458, step = 274 }
+video = { base = 442, step = 484 }
+encode = { base = 446, step = 494 }
+motion = { base = 754, step = 392 }
+
 # Geometry is validated independently of screenshot hashes. The audit builds
 # a deterministic shell manifest for each responsive probe and rejects
 # overlap, clipping, wrapped toolbars, and starvation of the primary surface.

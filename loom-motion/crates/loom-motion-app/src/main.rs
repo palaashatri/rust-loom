@@ -633,17 +633,23 @@ struct ResponsiveToolbarState {
     overflow: bool,
     labeled: bool,
     inspector_action_labeled: bool,
+    icon_only_items: bool,
 }
 
 fn responsive_toolbar_state(app: &MotionApp, width: u32) -> ResponsiveToolbarState {
     let policy = ResponsivePolicy::get(app);
     let width = width as f32;
+    // Labels show whenever the measured labeled row fits (contract labeled-fit).
+    let scale = Theme::get(app).get_text_scale().max(1.0);
+    let labeled = width
+        >= policy.get_labeled_fit_motion() + policy.get_labeled_fit_motion_step() * (scale - 1.0);
     ResponsiveToolbarState {
         icon_only: width < policy.get_priority_1_icon_only_below(),
-        // Low-priority commands move to overflow on the separate priority-2 contract value.
-        overflow: width < policy.get_priority_2_overflow_below(),
-        labeled: width >= policy.get_priority_1_icon_only_below(),
+        // Low-priority commands move to overflow when the labels do not fit.
+        overflow: !labeled,
+        labeled,
         inspector_action_labeled: width < policy.get_priority_1_icon_only_below(),
+        icon_only_items: !labeled,
     }
 }
 
@@ -658,6 +664,7 @@ fn configure_responsive_layout(app: &MotionApp, width: u32) {
     app.set_icon_only_toolbar(state.icon_only);
     app.set_overflow_toolbar(state.overflow);
     app.set_labeled_toolbar(state.labeled);
+    app.set_icon_only_items(state.icon_only_items);
     app.set_inspector_action_labeled(state.inspector_action_labeled);
 }
 
