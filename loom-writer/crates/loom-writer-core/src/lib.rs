@@ -60,7 +60,7 @@ pub use caret_move::{visual_caret_move, CaretTarget, VisualMove};
 pub use charts::*;
 pub use doc_layout_types::*;
 pub use docx::{export_docx, DocxExport};
-pub use epub::export_epub;
+pub use epub::{export_epub, EpubExport};
 pub use equations::{render_latex_math, EQUATION_BLOCK_KIND};
 pub use export::{export_document_as_docx, export_pdf};
 pub use export_table::editor_column_widths;
@@ -77,7 +77,9 @@ pub use layout::{
 };
 pub use layout::{FootnoteLinePlacement, FootnoteReferencePlacement};
 pub use loom_objects;
-pub use mail_merge::{merge_records, MAX_MERGE_RECORDS};
+pub use mail_merge::{
+    describe_data, merge_records, merged_record_text, MergeData, MAX_MERGE_RECORDS,
+};
 pub use page_setup::{CustomPageGeometry, PageAppearance, PageSetup};
 use paragraph_match::{exact_paragraph_matches, metadata_matches};
 pub use replace::FindOptions;

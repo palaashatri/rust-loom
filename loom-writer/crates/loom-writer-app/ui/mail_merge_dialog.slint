@@ -1,0 +1,187 @@
+import { ScrollView } from "std-widgets.slint";
+import { LoomButton } from "foundation.slint";
+import { Theme } from "theme.slint";
+
+/// State of the Mail Merge dialog. The Rust side owns the data file and the
+/// preview; these properties only show them and report the user's choices.
+export global MailMergeState {
+    in-out property <bool> open: false;
+    in-out property <string> source-name: "";
+    in-out property <int> record-count: 0;
+    /// The record shown in the preview, counted from 1; 0 when none is shown.
+    in-out property <int> record-position: 0;
+    in-out property <[string]> fields: [];
+    in-out property <string> preview: "";
+    in-out property <string> error: "";
+
+    callback open-dialog();
+    callback choose-source();
+    callback insert-field(string);
+    callback previous-record();
+    callback next-record();
+    callback create-documents();
+    callback close-dialog();
+}
+
+/// Choose a data file, insert its fields into the document, preview each record
+/// and write one Word document per record.
+export component MailMergeDialog inherits FocusScope {
+    public function focus-initial() {
+        choose-button.grab-focus();
+    }
+
+    init => { root.focus-initial(); }
+    key-pressed(event) => {
+        if (event.text == Key.Escape) {
+            MailMergeState.close-dialog();
+            return accept;
+        }
+        return reject;
+    }
+
+    Rectangle {
+        width: root.width;
+        height: root.height;
+        background: Theme.palette().scrim;
+        TouchArea { }
+
+        Rectangle {
+            width: min(640px * max(1.0, Theme.text-scale), root.width - 48px);
+            height: min(layout.preferred-height, root.height - 48px);
+            x: (root.width - self.width) / 2;
+            y: (root.height - self.height) / 2;
+            border-radius: Theme.tokens.metrics.radius-large;
+            border-width: 1px;
+            border-color: Theme.palette().border;
+            background: Theme.palette().surface;
+            drop-shadow-blur: 24px;
+            drop-shadow-offset-y: 8px;
+            drop-shadow-color: Theme.palette().shadow;
+
+            layout := VerticalLayout {
+                padding: Theme.tokens.space.xl;
+                spacing: Theme.tokens.space.md;
+
+                Text {
+                    text: "Mail Merge";
+                    font-size: Theme.type.heading;
+                    font-weight: 700;
+                    color: Theme.palette().ink;
+                    horizontal-alignment: Theme.rtl ? right : left;
+                }
+                Text {
+                    text: "Choose a CSV file whose first row names the fields. Insert a field where the caret is, then create one document per record.";
+                    font-size: Theme.type.body;
+                    color: Theme.palette().ink-secondary;
+                    wrap: word-wrap;
+                }
+
+                HorizontalLayout {
+                    spacing: Theme.tokens.space.sm;
+                    choose-button := LoomButton {
+                        label: "Choose data file…";
+                        variant: "secondary";
+                        accessible-name: "Choose the CSV data file";
+                        clicked => { MailMergeState.choose-source(); }
+                    }
+                    Text {
+                        text: MailMergeState.source-name == ""
+                            ? "No data file chosen"
+                            : MailMergeState.source-name + " · " + MailMergeState.record-count + " records";
+                        color: Theme.palette().ink-secondary;
+                        font-size: Theme.type.body;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+
+                Text {
+                    text: "Fields";
+                    font-size: Theme.type.body;
+                    font-weight: 700;
+                    color: Theme.palette().ink;
+                }
+                ScrollView {
+                    height: 120px;
+                    VerticalLayout {
+                        spacing: Theme.tokens.space.xs;
+                        if MailMergeState.fields.length == 0 : Text {
+                            text: "Choose a data file to list its fields.";
+                            color: Theme.palette().ink-secondary;
+                            font-size: Theme.type.caption;
+                        }
+                        for field in MailMergeState.fields : LoomButton {
+                            label: "{{" + field + "}}";
+                            accessible-name: "Insert merge field " + field;
+                            variant: "secondary";
+                            clicked => { MailMergeState.insert-field(field); }
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: Theme.tokens.space.sm;
+                    LoomButton {
+                        label: "Previous record";
+                        variant: "secondary";
+                        enabled: MailMergeState.record-position > 1;
+                        clicked => { MailMergeState.previous-record(); }
+                    }
+                    LoomButton {
+                        label: "Next record";
+                        variant: "secondary";
+                        enabled: MailMergeState.record-position > 0
+                            && MailMergeState.record-position < MailMergeState.record-count;
+                        clicked => { MailMergeState.next-record(); }
+                    }
+                    Text {
+                        text: MailMergeState.record-position == 0
+                            ? "No record to preview"
+                            : "Record " + MailMergeState.record-position + " of " + MailMergeState.record-count;
+                        color: Theme.palette().ink-secondary;
+                        font-size: Theme.type.body;
+                        vertical-alignment: center;
+                    }
+                }
+                ScrollView {
+                    height: 160px;
+                    VerticalLayout {
+                        Text {
+                            text: MailMergeState.preview;
+                            color: Theme.palette().ink;
+                            font-size: Theme.type.body;
+                            wrap: word-wrap;
+                            accessible-role: AccessibleRole.text;
+                            accessible-label: "Merged record preview";
+                        }
+                    }
+                }
+
+                if MailMergeState.error != "" : Text {
+                    text: MailMergeState.error;
+                    color: Theme.palette().danger;
+                    font-size: Theme.type.caption;
+                    accessible-role: AccessibleRole.text;
+                    accessible-label: MailMergeState.error;
+                    wrap: word-wrap;
+                }
+                Rectangle {
+                    height: Theme.scaled-control-height;
+                    create-button := LoomButton {
+                        label: "Create documents…";
+                        variant: "primary";
+                        enabled: MailMergeState.record-count > 0;
+                        x: Theme.rtl ? cancel-button.width + Theme.tokens.space.sm : parent.width - self.width;
+                        clicked => { MailMergeState.create-documents(); }
+                    }
+                    cancel-button := LoomButton {
+                        label: "Close";
+                        variant: "secondary";
+                        x: Theme.rtl ? 0px : create-button.x - Theme.tokens.space.sm - self.width;
+                        clicked => { MailMergeState.close-dialog(); }
+                    }
+                }
+            }
+        }
+    }
+}

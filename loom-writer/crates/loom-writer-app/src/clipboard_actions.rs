@@ -316,7 +316,7 @@ fn selection_contains_unsupported_object(document: &loom_writer_core::WriterDocu
 /// Replaces the selected range (or inserts at the caret) with `insert` and puts
 /// the caret after it, leaving the rest of the document alone. `false` when the
 /// edit did not apply.
-fn replace_selection(doc: &mut loom_writer_core::WriterDocument, insert: &str) -> bool {
+pub(crate) fn replace_selection(doc: &mut loom_writer_core::WriterDocument, insert: &str) -> bool {
     let selection = doc.selection();
     let old = doc.editor_text();
     let start = selection.anchor.min(selection.focus).min(old.len());

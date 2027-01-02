@@ -7,12 +7,29 @@ use crate::{FindOptions, MergeTemplate, WriterDocument};
 /// Most records one merge will produce.
 pub const MAX_MERGE_RECORDS: usize = 1000;
 
-/// Merges `doc` with `csv`, whose first row names the fields. Refuses rather
-/// than produce letters that are not what the data file says.
-pub fn merge_records(doc: &WriterDocument, csv: &str) -> Result<Vec<WriterDocument>, String> {
-    if !doc.tracked_changes.revisions().is_empty() {
-        return Err("accept or reject the tracked changes before merging".into());
-    }
+/// The field names and record count of a data file: what the dialog offers
+/// before any document is merged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MergeData {
+    /// Column names, in header order.
+    pub fields: Vec<String>,
+    /// Number of records below the header.
+    pub records: usize,
+}
+
+/// Reads the data file's field names and record count.
+pub fn describe_data(csv: &str) -> Result<MergeData, String> {
+    let (fields, records) = parse_data(csv)?;
+    Ok(MergeData {
+        fields,
+        records: records.len(),
+    })
+}
+
+/// The header row and the records of a data file, checked against the rules
+/// every merge needs: a header, at least one record, no repeated column name,
+/// rows as wide as the header, and no more than `MAX_MERGE_RECORDS` records.
+fn parse_data(csv: &str) -> Result<(Vec<String>, Vec<Vec<String>>), String> {
     let mut rows = csv_rows(csv.strip_prefix('\u{feff}').unwrap_or(csv))?;
     rows.retain(|row| row.iter().any(|value| !value.is_empty()));
     if rows.len() < 2 {
@@ -39,6 +56,25 @@ pub fn merge_records(doc: &WriterDocument, csv: &str) -> Result<Vec<WriterDocume
             header.len()
         ));
     }
+    Ok((header, rows))
+}
+
+/// The text of record `index` (counted from zero) of a merge, for the preview.
+pub fn merged_record_text(doc: &WriterDocument, csv: &str, index: usize) -> Result<String, String> {
+    let merged = merge_records(doc, csv)?;
+    merged
+        .get(index)
+        .map(WriterDocument::editor_text)
+        .ok_or_else(|| format!("there is no record {}", index + 1))
+}
+
+/// Merges `doc` with `csv`, whose first row names the fields. Refuses rather
+/// than produce letters that are not what the data file says.
+pub fn merge_records(doc: &WriterDocument, csv: &str) -> Result<Vec<WriterDocument>, String> {
+    if !doc.tracked_changes.revisions().is_empty() {
+        return Err("accept or reject the tracked changes before merging".into());
+    }
+    let (header, rows) = parse_data(csv)?;
     let used: Vec<String> = doc
         .blocks
         .iter()
@@ -150,6 +186,32 @@ mod tests {
     use crate::hyperlinks::HyperlinkSpan;
     use crate::RichBlock;
     use loom_objects::{Hyperlink, HyperlinkTarget};
+
+    #[test]
+    fn describe_data_names_the_fields_and_counts_the_records() {
+        let data = describe_data("\u{feff}name,city\r\nAnn,Rome\r\n\r\nBo,Oslo\r\n").expect("data");
+        assert_eq!(data.fields, ["name", "city"]);
+        assert_eq!(data.records, 2);
+    }
+
+    #[test]
+    fn describe_data_refuses_what_a_merge_would_refuse() {
+        assert!(describe_data("name\n").is_err(), "no record");
+        assert!(
+            describe_data("name,name\nAnn,Bo\n").is_err(),
+            "repeated column"
+        );
+        assert!(describe_data("name,city\nAnn\n").is_err(), "short record");
+    }
+
+    #[test]
+    fn merged_record_text_picks_one_record_and_refuses_a_missing_one() {
+        let mut doc = WriterDocument::new("letter", "Letter");
+        doc.blocks = vec![RichBlock::new(1, "paragraph", "Hi {{name}}")];
+        let csv = "name\nAnn\nBo\n";
+        assert_eq!(merged_record_text(&doc, csv, 1).expect("second"), "Hi Bo");
+        assert!(merged_record_text(&doc, csv, 2).is_err());
+    }
 
     #[test]
     fn each_record_gets_its_own_copy() {

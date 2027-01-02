@@ -14,6 +14,7 @@ import { PictureAlt, PictureAltDialog, WriterTableCellRect, WriterPageImage, Pag
 import { Theme } from "theme.slint";
 import { WriterTextColorDialog } from "writer_text_color_dialog.slint";
 import { WriterHeaderFooterDialog, WriterHeaderFooterState, WriterHeaderFooterLine } from "writer_header_footer.slint";
+import { MailMergeDialog, MailMergeState } from "mail_merge_dialog.slint";
 import { WriterFootnoteDialog, WriterFootnoteState, WriterFootnoteLine, WriterFootnoteReference } from "writer_footnotes.slint";
 import { WriterReviewPanel, WriterReviewState } from "writer_review.slint";
 import { WriterPdfExportDialog } from "writer_pdf_export_dialog.slint";
@@ -28,7 +29,7 @@ import {
 
 export {
     WriterFormatState, DocxSaveWarningState,
-    WriterHeaderFooterState, WriterHeaderFooterLine,
+    WriterHeaderFooterState, WriterHeaderFooterLine, MailMergeState,
     WriterFootnoteState, WriterFootnoteLine, WriterFootnoteReference,
     WriterReviewState, FindBar, FindRect, WriterTemplateCatalog,
     WriterTableCellRect, WriterPageImage, PageImages, PictureAlt, WriterPageGeometry,
@@ -93,7 +94,7 @@ export component WriterOverlays inherits Rectangle {
         || DocxSaveWarningState.dialog-open || WriterHeaderFooterState.dialog-open
         || WriterFootnoteState.dialog-open || WriterFormatState.color-dialog-open
         || PictureAlt.open || WriterReviewState.pdf-export-open
-        || WriterFormatState.hyperlink-open || PasswordState.open;
+        || WriterFormatState.hyperlink-open || PasswordState.open || MailMergeState.open;
 
     public function focus-palette() {
         palette-host.grab-focus();
@@ -116,6 +117,10 @@ PictureAltDialog {}
         height: root.height;
     }
     if WriterFootnoteState.dialog-open : WriterFootnoteDialog {
+        width: root.width;
+        height: root.height;
+    }
+    if MailMergeState.open : MailMergeDialog {
         width: root.width;
         height: root.height;
     }
