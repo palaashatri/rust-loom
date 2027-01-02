@@ -15,6 +15,8 @@ export global FormViewState {
     in-out property <bool> open: false;
     in-out property <int> record: 0;
     in-out property <int> total: 0;
+    // Columns of the table that have no field in the form.
+    in-out property <int> hidden-columns: 0;
     in-out property <string> message: "";
     // A save was refused because recovery is paused; offer the retry here.
     in-out property <bool> recovery-paused: false;
@@ -67,6 +69,11 @@ export component FormViewModal inherits Rectangle {
                     font-size: Theme.type.heading;
                     font-weight: 700;
                     color: Theme.palette().ink;
+                }
+                if FormViewState.hidden-columns > 0 : Text {
+                    text: "Showing the first 50 columns; " + FormViewState.hidden-columns + " more can be edited in the grid.";
+                    color: Theme.palette().ink;
+                    wrap: word-wrap;
                 }
                 ScrollView {
                     VerticalLayout {
