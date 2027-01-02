@@ -909,3 +909,18 @@ fn ui_section_headings_use_title_case_not_all_caps() {
     let labels = all_caps_ui_labels(&ui);
     assert!(labels.is_empty(), "ALL CAPS headings remain: {labels:?}");
 }
+
+/// One suite minimum (#162): 920 x 680 logical px fits a 1280 x 720 display
+/// with platform chrome. Source-checked so the declared window cannot drift.
+#[test]
+fn window_minimum_matches_the_creative_suite_minimum() {
+    let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/ui/app.slint"))
+        .expect("read root window source");
+    let start = source
+        .find("export component EncodeApp inherits Window")
+        .expect("root window");
+    let window = &source[start..];
+    let window = &window[..window.find("preferred-width").expect("preferred width")];
+    assert!(window.contains("min-width: 920px;"), "{window}");
+    assert!(window.contains("min-height: 680px;"), "{window}");
+}

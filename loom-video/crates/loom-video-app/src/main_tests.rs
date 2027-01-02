@@ -1625,3 +1625,7 @@ fn ui_section_headings_use_title_case_not_all_caps() {
     let labels = all_caps_ui_labels(&ui);
     assert!(labels.is_empty(), "ALL CAPS headings remain: {labels:?}");
 }
+
+#[cfg(test)]
+#[path = "primary_toolbar_tests.rs"]
+mod primary_toolbar_tests;
