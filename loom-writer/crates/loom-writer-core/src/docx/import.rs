@@ -719,7 +719,7 @@ fn parse_picture(p_xml: &str, id: u64, archive: &PackageArchive) -> Option<RichB
         .map(|b| String::from_utf8_lossy(b).to_string())
         .unwrap_or_default();
     let target = parse_rels(&rels_xml).get(&rid)?.clone();
-    let path = super::header_footer::resolve_target(&target).ok()?;
+    let path = super::part_path::resolve_relationship_target(&target).ok()?;
     let name = extract_attribute_value(drawing, "descr")
         .filter(|descr| !descr.trim().is_empty())
         .or_else(|| path.rsplit('/').next().map(str::to_string))
@@ -1338,7 +1338,7 @@ fn parse_paragraph(
                         .unwrap_or_default();
                     let rels = parse_rels(&rels_xml);
                     if let Some(target) = rels.get(&rid) {
-                        let chart_path = super::header_footer::resolve_target(target);
+                        let chart_path = super::part_path::resolve_relationship_target(target);
                         if let Some(chart_bytes) =
                             chart_path.ok().and_then(|path| archive.get(path.as_str()))
                         {

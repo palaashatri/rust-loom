@@ -292,7 +292,7 @@ pub(super) fn validate_tracked_paragraph_properties(
                 &["left", "right", "start", "end", "firstLine", "hanging"],
             ),
             "jc" => ("jc", &["val"]),
-            "rPr" if allow_paragraph_mark_revisions => {
+            "rPr" if allow_paragraph_mark_revisions || proofing_only(property) => {
                 validate_paragraph_mark_properties(property)?;
                 continue;
             }
@@ -347,11 +347,27 @@ fn validate_property_attributes(
     Ok(())
 }
 
+/// Whether a paragraph-mark `w:rPr` holds only proofing language or
+/// "no proofing", which change nothing that is drawn.
+fn proofing_only(node: Node<'_, '_>) -> bool {
+    node.children().filter(Node::is_element).all(|child| {
+        child.has_tag_name((super::xml::W_NS, "lang"))
+            || child.has_tag_name((super::xml::W_NS, "noProof"))
+    })
+}
+
 fn validate_paragraph_mark_properties(node: Node<'_, '_>) -> Result<(), String> {
     if node.attributes().next().is_some() {
         return Err("tracked DOCX paragraph-mark properties are unsupported".into());
     }
     for revision in node.children().filter(Node::is_element) {
+        // Proofing language and "no proofing" draw nothing, so they import
+        // as no change, as they do for tracked runs.
+        if revision.has_tag_name((super::xml::W_NS, "lang"))
+            || revision.has_tag_name((super::xml::W_NS, "noProof"))
+        {
+            continue;
+        }
         if !revision.has_tag_name((super::xml::W_NS, "ins"))
             && !revision.has_tag_name((super::xml::W_NS, "del"))
         {
@@ -474,6 +490,12 @@ pub(super) fn parse_tracked_paragraph_format_change(
     }
     let before_kind = paragraph_kind_from_docx(previous_xml, archive, true)?;
     let before_style = paragraph_style_from_docx(previous_xml)?;
+    // A change that only touches properties outside the model (proofing
+    // language) leaves the kind and style as they were: nothing is drawn
+    // differently, so there is no format revision to record.
+    if before_kind == current_kind && before_style == *current_style {
+        return Ok(None);
+    }
     let id = properties
         .revision_id
         .ok_or_else(|| "DOCX pPrChange is missing its revision ID".to_string())?;

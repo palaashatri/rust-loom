@@ -442,39 +442,11 @@ pub(super) fn footnotes_part_path(archive: &PackageArchive) -> Result<Option<Str
     let target = relationship
         .attribute("Target")
         .ok_or_else(|| "DOCX footnotes relationship is missing Target".to_string())?;
-    let path = resolve_part_target(target)?;
+    let path = super::part_path::resolve_relationship_target(target)?;
     if archive.get(&path).is_none() {
         return Err(format!(
             "DOCX footnotes relationship points to missing {path}"
         ));
     }
     Ok(Some(path))
-}
-
-fn resolve_part_target(target: &str) -> Result<String, String> {
-    if target.is_empty() || target.contains(['?', '#', '\\']) {
-        return Err("DOCX footnotes relationship has an invalid Target".into());
-    }
-    let mut components = Vec::new();
-    let relative = target.strip_prefix('/').unwrap_or(target);
-    let source = if target.starts_with('/') {
-        relative.to_string()
-    } else {
-        format!("word/{relative}")
-    };
-    for component in source.split('/') {
-        match component {
-            "" | "." => {}
-            ".." => {
-                if components.pop().is_none() {
-                    return Err("DOCX footnotes relationship escapes the package".into());
-                }
-            }
-            value => components.push(value),
-        }
-    }
-    if components.is_empty() {
-        return Err("DOCX footnotes relationship has an invalid Target".into());
-    }
-    Ok(components.join("/"))
 }

@@ -265,3 +265,95 @@ fn reserved_relocation_names_skip_every_spelled_number() {
     assert!(!out.contains("xmlns:loom_ns_12="), "{out}");
     roxmltree::Document::parse(&out).expect("relocated part is well-formed");
 }
+
+fn with_header(header_body: &str) -> Vec<u8> {
+    let doc = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="{W}" xmlns:r="{R}"><w:body><w:p><w:r><w:t>Body</w:t></w:r></w:p><w:sectPr><w:headerReference w:type="default" r:id="rIdH"/><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>"#
+    );
+    let header_kind = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/header";
+    let header = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:hdr xmlns:w="{W}">{header_body}</w:hdr>"#
+    );
+    pack(&[
+        ("word/document.xml", doc),
+        (
+            "word/_rels/document.xml.rels",
+            rels(&[("rIdH", header_kind, "header1.xml")]),
+        ),
+        ("word/header1.xml", header),
+    ])
+}
+
+#[test]
+fn header_text_moved_away_by_a_tracked_move_is_not_imported() {
+    let bytes = with_header(
+        r#"<w:p><w:moveFrom w:id="1" w:author="A"><w:r><w:t>MoveOut</w:t></w:r></w:moveFrom><w:r><w:t>Stay</w:t></w:r></w:p>"#,
+    );
+    let doc = import_docx(&bytes).expect("header with a tracked move imports");
+    assert_eq!(doc.header_footer.header_text, "Stay");
+}
+
+#[test]
+fn header_empty_paragraphs_and_tracked_deletions_import_only_current_text() {
+    let bytes = with_header(
+        r#"<w:p><w:r><w:t>A</w:t></w:r></w:p><w:p/><w:p><w:r><w:t>Keep</w:t></w:r><w:del w:id="1" w:author="X"><w:r><w:delText>Gone</w:delText></w:r></w:del></w:p>"#,
+    );
+    let doc = import_docx(&bytes).expect("header with deletions imports");
+    assert_eq!(doc.header_footer.header_text, "A Keep");
+}
+
+#[test]
+fn default_namespace_redeclarations_do_not_repeat_an_in_scope_canonical_prefix() {
+    let xml = format!(
+        r#"<w:document xmlns:w="{W}"><w:body><p xmlns="{W}"><r><t>a</t></r></p><p xmlns="{W}"><r><t>b</t></r></p></w:body></w:document>"#
+    );
+    let out = super::import::normalize_for_test(&xml);
+    assert_eq!(out.matches("xmlns:w=").count(), 1, "{out}");
+    let parsed = roxmltree::Document::parse(&out).expect("normalized part is well-formed");
+    let paragraphs = parsed
+        .descendants()
+        .filter(|node| node.has_tag_name((W, "p")))
+        .count();
+    assert_eq!(paragraphs, 2, "{out}");
+}
+
+#[test]
+fn tracked_paragraph_mark_proofing_language_imports_as_no_change() {
+    let bytes = body_with_paragraph(
+        r#"<w:pPr><w:rPr><w:lang w:val="fr-FR"/><w:noProof/></w:rPr><w:pPrChange w:id="1" w:author="A"><w:pPr><w:rPr><w:lang w:val="en-US"/></w:rPr></w:pPr></w:pPrChange></w:pPr><w:r><w:t>Language only</w:t></w:r>"#,
+    );
+    let doc = import_docx(&bytes).expect("paragraph-mark proofing change imports");
+    assert!(doc.editor_text().contains("Language only"));
+}
+
+#[test]
+fn footnote_and_comment_part_targets_resolve_the_same_way() {
+    for target in [
+        "footnotes.xml",
+        "./footnotes.xml",
+        "../word/footnotes.xml",
+        "/word/footnotes.xml",
+    ] {
+        let notes = format!(
+            r#"{NOTE_SPECIALS}<w:footnote w:id="1"><w:p><w:r><w:t>Body</w:t></w:r></w:p></w:footnote>"#
+        );
+        let doc = document(
+            r#"<w:p><w:r><w:t>Text</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>"#,
+        );
+        let notes_part = format!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:footnotes xmlns:w="{W}">{notes}</w:footnotes>"#
+        );
+        let bytes = pack(&[
+            ("word/document.xml", doc),
+            (
+                "word/_rels/document.xml.rels",
+                rels(&[("rIdF", FOOTNOTES_REL, target)]),
+            ),
+            ("word/footnotes.xml", notes_part),
+        ]);
+        let imported = import_docx(&bytes)
+            .unwrap_or_else(|error| panic!("footnote target {target:?} fails: {error}"));
+        assert_eq!(imported.footnotes[0].body, "Body", "target {target:?}");
+    }
+}

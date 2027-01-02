@@ -302,7 +302,7 @@ fn resolve_reference(
         // without this variant (inspect warns) loses no body text.
         return Ok(None);
     }
-    let path = resolve_target(&relationship.target)?;
+    let path = super::super::part_path::resolve_relationship_target(&relationship.target)?;
     Ok(archive.get(&path).is_some().then_some(path))
 }
 
@@ -352,37 +352,6 @@ fn read_reference(
     parse_part(part_xml).map(Some)
 }
 
-pub(in crate::docx) fn resolve_target(target: &str) -> Result<String, String> {
-    if target.is_empty()
-        || target
-            .chars()
-            .any(|character| matches!(character, '\\' | '%' | ':' | '?' | '#'))
-    {
-        return Err("invalid header/footer relationship target".into());
-    }
-    let absolute = target.starts_with('/');
-    let mut components: Vec<String> = if absolute {
-        Vec::new()
-    } else {
-        vec!["word".into()]
-    };
-    for component in target.trim_start_matches('/').split('/') {
-        match component {
-            "" | "." => {}
-            ".." => {
-                if components.pop().is_none() {
-                    return Err("header/footer relationship escapes the package".into());
-                }
-            }
-            value => components.push(value.to_string()),
-        }
-    }
-    if components.is_empty() {
-        return Err("invalid header/footer relationship target".into());
-    }
-    Ok(components.join("/"))
-}
-
 #[derive(Debug)]
 struct Field {
     instruction: String,
@@ -411,6 +380,9 @@ fn parse_part(source: &str) -> Result<PartContent, String> {
     let mut in_instruction = false;
     // Text a tracked deletion removed: it is not part of the header any more.
     let mut in_deleted = false;
+    // Text a tracked move removed from its original place (`w:moveFrom`)
+    // is not part of the header either; the moved copy is `w:moveTo`.
+    let mut move_from_depth = 0usize;
     let mut fields: Vec<Field> = Vec::new();
     let mut root_seen = false;
     let mut root_closed = false;
@@ -445,6 +417,7 @@ fn parse_part(source: &str) -> Result<PartContent, String> {
                     }
                     b"w:t" => in_text = true,
                     b"w:delText" | b"w:delInstrText" => in_deleted = true,
+                    b"w:moveFrom" => move_from_depth += 1,
                     b"w:instrText" => in_instruction = true,
                     b"w:jc" => set_alignment(
                         &mut paragraph_alignment,
@@ -507,7 +480,7 @@ fn parse_part(source: &str) -> Result<PartContent, String> {
                     .map_err(|_| "invalid header/footer text encoding".to_string())?;
                 let text = quick_xml::escape::unescape(decoded.as_ref())
                     .map_err(|_| "invalid XML entity in header/footer text".to_string())?;
-                if in_deleted {
+                if in_deleted || move_from_depth > 0 {
                     continue;
                 }
                 if in_instruction {
@@ -532,6 +505,7 @@ fn parse_part(source: &str) -> Result<PartContent, String> {
                 b"w:pPr" | b"w:rPr" => properties_depth = properties_depth.saturating_sub(1),
                 b"w:t" => in_text = false,
                 b"w:delText" | b"w:delInstrText" => in_deleted = false,
+                b"w:moveFrom" => move_from_depth = move_from_depth.saturating_sub(1),
                 b"w:instrText" => in_instruction = false,
                 b"w:fldSimple" => {
                     if let Some(field) = fields.pop() {
