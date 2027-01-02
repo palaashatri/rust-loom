@@ -6,9 +6,11 @@ import { DataToolsState } from "data_tools.slint";
 export component DataValidationSection inherits VerticalLayout {
     spacing: Theme.tokens.space.md;
 
+    // The heading keeps the full panel width so its title never elides at 2x text;
+    // the toggle sits on its own row beneath it, like the other action rows.
+    SheetHeading { title: "Data Validation"; }
     HorizontalLayout {
-        spacing: Theme.tokens.space.xs;
-        SheetHeading { title: "Data Validation"; horizontal-stretch: 1; }
+        alignment: Theme.rtl ? end : start;
         LoomButton {
             label: DataToolsState.val-expanded ? "Hide" : "Configure";
             clicked => { DataToolsState.val-expanded = !DataToolsState.val-expanded; }

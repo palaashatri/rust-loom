@@ -143,19 +143,21 @@ export component WriterFormatTab inherits VerticalLayout {
                 cross-axis-alignment: center;
                 min-height: max(Theme.scaled-control-height, 28px * max(1.0, Theme.text-scale));
 
-                if !Theme.rtl : LoomIconButton {
-                    text-scale: Theme.text-scale;
-                    icon: "minus";
-                    label: "Smaller";
-                    tooltip: "Decrease font size";
-                    clicked => { root.decrease-font-size(); }
-                }
+                // Stepper order matches the Sheets inspector: field, then minus, then plus
+                // (mirrored right-to-left, so the field stays at the reading start).
                 if Theme.rtl : LoomIconButton {
                     text-scale: Theme.text-scale;
                     icon: "plus";
                     label: "Larger";
                     tooltip: "Increase font size";
                     clicked => { root.increase-font-size(); }
+                }
+                if Theme.rtl : LoomIconButton {
+                    text-scale: Theme.text-scale;
+                    icon: "minus";
+                    label: "Smaller";
+                    tooltip: "Decrease font size";
+                    clicked => { root.decrease-font-size(); }
                 }
 
                 LoomNumericField {
@@ -176,17 +178,17 @@ export component WriterFormatTab inherits VerticalLayout {
 
                 if !Theme.rtl : LoomIconButton {
                     text-scale: Theme.text-scale;
-                    icon: "plus";
-                    label: "Larger";
-                    tooltip: "Increase font size";
-                    clicked => { root.increase-font-size(); }
-                }
-                if Theme.rtl : LoomIconButton {
-                    text-scale: Theme.text-scale;
                     icon: "minus";
                     label: "Smaller";
                     tooltip: "Decrease font size";
                     clicked => { root.decrease-font-size(); }
+                }
+                if !Theme.rtl : LoomIconButton {
+                    text-scale: Theme.text-scale;
+                    icon: "plus";
+                    label: "Larger";
+                    tooltip: "Increase font size";
+                    clicked => { root.increase-font-size(); }
                 }
             }
 

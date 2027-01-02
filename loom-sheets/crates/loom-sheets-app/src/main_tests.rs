@@ -8,6 +8,8 @@ mod template_chooser_tests;
 
 mod inspector_tests;
 
+mod inspector_grouping_tests;
+
 #[path = "main_tests/hostile_visual_tests.rs"]
 mod hostile_visual_tests;
 

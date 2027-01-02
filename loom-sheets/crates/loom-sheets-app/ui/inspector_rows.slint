@@ -9,13 +9,15 @@ import {
 import { Theme } from "theme.slint";
 import { CellInk } from "grid_pointer.slint";
 
-component SheetRowLabel inherits Text {
-    min-width: 84px;
-    max-width: 100px;
+// The one label placement in the Sheets inspector: every caption sits above its
+// control, starts at the control's edge and wraps rather than clipping, at every
+// text scale.
+export component SheetRowLabel inherits Text {
+    horizontal-stretch: 1;
+    min-width: 0px;
     font-size: Theme.type.caption;
     color: Theme.palette().ink-secondary;
     wrap: word-wrap;
-    vertical-alignment: center;
     horizontal-alignment: Theme.rtl ? right : left;
     accessible-role: AccessibleRole.text;
 }
@@ -69,7 +71,7 @@ component SheetValueBox inherits Rectangle {
 
 /// A label with one field: an editable field gets the shared input; a read-only
 /// value gets the subdued well.
-export component SheetFieldRow inherits Rectangle {
+export component SheetFieldRow inherits VerticalLayout {
     in property <string> label: "";
     in property <string> field-label: "";
     in property <string> value: "";
@@ -77,14 +79,13 @@ export component SheetFieldRow inherits Rectangle {
     in property <bool> placeholder: false;
     callback edited(string);
 
+    spacing: Theme.tokens.space.xs;
     min-width: 0px;
     vertical-stretch: 0;
-    min-height: Theme.scaled-control-height;
-    if !Theme.rtl : HorizontalLayout {
-        spacing: Theme.tokens.space.sm;
-        cross-axis-alignment: center;
-        SheetRowLabel { text: root.label; accessible-label: root.label; }
+    SheetRowLabel { text: root.label; accessible-label: root.label; }
+    HorizontalLayout {
         if root.editable : LoomTextField {
+            horizontal-stretch: 1;
             label: root.field-label;
             value: root.value;
             edited(text) => { root.edited(text); }
@@ -94,27 +95,12 @@ export component SheetFieldRow inherits Rectangle {
             value: root.value;
             placeholder: root.placeholder;
         }
-    }
-    if Theme.rtl : HorizontalLayout {
-        spacing: Theme.tokens.space.sm;
-        cross-axis-alignment: center;
-        if root.editable : LoomTextField {
-            label: root.field-label;
-            value: root.value;
-            edited(text) => { root.edited(text); }
-        }
-        if !root.editable : SheetValueBox {
-            field-label: root.field-label;
-            value: root.value;
-            placeholder: root.placeholder;
-        }
-        SheetRowLabel { text: root.label; accessible-label: root.label; }
     }
 }
 
 /// A label and one editable numeric field with a unit and validation. The
 /// field reports acceptance so a rejected value can stay visible for repair.
-export component SheetNumericRow inherits Rectangle {
+export component SheetNumericRow inherits VerticalLayout {
     in property <string> label: "";
     in property <string> field-label: "";
     in property <string> description: "";
@@ -125,37 +111,19 @@ export component SheetNumericRow inherits Rectangle {
     callback cancelled;
 
     min-width: 0px;
-    min-height: Theme.scaled-control-height;
     vertical-stretch: 0;
-    if !Theme.rtl : HorizontalLayout {
-        spacing: Theme.tokens.space.sm;
-        cross-axis-alignment: center;
-        SheetRowLabel { text: root.label; accessible-label: root.label; }
-        field := LoomNumericField {
-            label: root.field-label;
-            description: root.description;
-            unit: root.unit;
-            value <=> root.value;
-            invalid <=> root.invalid;
-            edited(_) => { root.invalid = false; }
-            accepted(text) => { root.invalid = !root.accepted(text); }
-            cancelled => { root.cancelled(); }
-        }
-    }
-    if Theme.rtl : HorizontalLayout {
-        spacing: Theme.tokens.space.sm;
-        cross-axis-alignment: center;
-        field-rtl := LoomNumericField {
-            label: root.field-label;
-            description: root.description;
-            unit: root.unit;
-            value <=> root.value;
-            invalid <=> root.invalid;
-            edited(_) => { root.invalid = false; }
-            accepted(text) => { root.invalid = !root.accepted(text); }
-            cancelled => { root.cancelled(); }
-        }
-        SheetRowLabel { text: root.label; accessible-label: root.label; }
+    spacing: Theme.tokens.space.xs;
+    SheetRowLabel { text: root.label; accessible-label: root.label; }
+    field := LoomNumericField {
+        horizontal-stretch: 1;
+        label: root.field-label;
+        description: root.description;
+        unit: root.unit;
+        value <=> root.value;
+        invalid <=> root.invalid;
+        edited(_) => { root.invalid = false; }
+        accepted(text) => { root.invalid = !root.accepted(text); }
+        cancelled => { root.cancelled(); }
     }
 }
 
@@ -182,7 +150,7 @@ component SheetStepButtons inherits HorizontalLayout {
 }
 
 /// A label, a read-only value and two step buttons (decrease, increase).
-export component SheetStepperRow inherits Rectangle {
+export component SheetStepperRow inherits VerticalLayout {
     in property <string> label: "";
     in property <string> field-label: "";
     in property <string> value: "";
@@ -201,53 +169,39 @@ export component SheetStepperRow inherits Rectangle {
     callback accepted(string) -> bool;
     callback cancelled;
 
-    // Stack when the label, the field's 112 px minimum and both full-size
-    // buttons cannot share a line. Scaling also gives the label its own line.
-    private property <bool> stacked: root.width < 100px + Theme.tokens.space.sm
-        + 112px + 2 * Theme.tokens.metrics.control-height + 2 * Theme.tokens.space.xs
-        || Theme.text-scale > 1;
+    // Label above, then the field with its step buttons after it: minus, then plus.
+    // Right-to-left mirrors the order so the field stays at the reading start.
     min-width: 0px;
-    height: row-layout.preferred-height;
     vertical-stretch: 0;
-    row-layout := GridLayout {
-        width: root.width;
-        spacing: Theme.tokens.space.sm;
-        SheetRowLabel {
-            row: 0;
-            col: !root.stacked && Theme.rtl ? 1 : 0;
-            text: root.label;
-            accessible-label: root.label;
-            horizontal-stretch: root.stacked ? 1 : 0;
-            max-width: root.stacked ? root.width : 100px;
+    spacing: Theme.tokens.space.xs;
+    SheetRowLabel { text: root.label; accessible-label: root.label; }
+    HorizontalLayout {
+        spacing: Theme.tokens.space.xs;
+        cross-axis-alignment: center;
+        if Theme.rtl : SheetStepButtons {
+            decrease-label: root.decrease-label; decrease-tip: root.decrease-tip;
+            increase-label: root.increase-label; increase-tip: root.increase-tip;
+            decrease => { root.decrease(); }
+            increase => { root.increase(); }
         }
-        HorizontalLayout {
-            row: root.stacked ? 1 : 0;
-            col: root.stacked || Theme.rtl ? 0 : 1;
-            spacing: Theme.tokens.space.xs;
-            if Theme.rtl : SheetStepButtons {
-                decrease-label: root.decrease-label; decrease-tip: root.decrease-tip;
-                increase-label: root.increase-label; increase-tip: root.increase-tip;
-                decrease => { root.decrease(); }
-                increase => { root.increase(); }
-            }
-            if root.editable : LoomNumericField {
-                field-min-width: 112px;
-                label: root.field-label;
-                description: root.edit-description;
-                unit: root.edit-unit;
-                value <=> root.edit-value;
-                invalid <=> root.invalid;
-                edited(text) => { root.edited(text); }
-                accepted(text) => { root.invalid = !root.accepted(text); }
-                cancelled => { root.cancelled(); }
-            }
-            if !root.editable : SheetValueBox { field-label: root.field-label; value: root.value; }
-            if !Theme.rtl : SheetStepButtons {
-                decrease-label: root.decrease-label; decrease-tip: root.decrease-tip;
-                increase-label: root.increase-label; increase-tip: root.increase-tip;
-                decrease => { root.decrease(); }
-                increase => { root.increase(); }
-            }
+        if root.editable : LoomNumericField {
+            horizontal-stretch: 1;
+            field-min-width: 112px;
+            label: root.field-label;
+            description: root.edit-description;
+            unit: root.edit-unit;
+            value <=> root.edit-value;
+            invalid <=> root.invalid;
+            edited(text) => { root.edited(text); }
+            accepted(text) => { root.invalid = !root.accepted(text); }
+            cancelled => { root.cancelled(); }
+        }
+        if !root.editable : SheetValueBox { field-label: root.field-label; value: root.value; }
+        if !Theme.rtl : SheetStepButtons {
+            decrease-label: root.decrease-label; decrease-tip: root.decrease-tip;
+            increase-label: root.increase-label; increase-tip: root.increase-tip;
+            decrease => { root.decrease(); }
+            increase => { root.increase(); }
         }
     }
 }
@@ -297,10 +251,7 @@ export component SheetTextColorRow inherits VerticalLayout {
     spacing: Theme.tokens.space.xs;
     alignment: start;
 
-    HorizontalLayout {
-    spacing: Theme.tokens.space.sm;
-    cross-axis-alignment: center;
-    if !Theme.rtl : SheetRowLabel { text: "Text color"; accessible-label: "Text color"; }
+    SheetRowLabel { text: "Text color"; accessible-label: "Text color"; }
     well := LoomColorWell {
         label: "Text Color";
         accessible-name: "Text Color";
@@ -318,9 +269,6 @@ export component SheetTextColorRow inherits VerticalLayout {
             }
         }
     }
-    if Theme.rtl : SheetRowLabel { text: "Text color"; accessible-label: "Text color"; }
-    }
-
     if CellInk.palette-open : LoomColorPalette {
         preview-kind: "text";
         swatches: CellInk.swatches;

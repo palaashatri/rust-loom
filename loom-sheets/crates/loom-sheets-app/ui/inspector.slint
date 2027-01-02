@@ -3,7 +3,7 @@ import {
     LoomPanel, LoomToggle, LoomButton, LoomIconButton, LoomSplitHandle, LoomPanelLayout,
 } from "foundation.slint";
 import { Theme } from "theme.slint";
-import { SheetFieldRow, SheetStepperRow, SheetFillRow, SheetChoiceRow, SheetHeading } from "inspector_rows.slint";
+import { SheetFieldRow, SheetStepperRow, SheetFillRow, SheetChoiceRow, SheetHeading, SheetRowLabel } from "inspector_rows.slint";
 import { SheetFontStyleSection } from "font_style_section.slint";
 import { SheetInspectorActions, SheetObjectGeometry, SheetObjectGeometryFields } from "object_inspector.slint";
 import { SheetChartConfig, SheetChartActions, SheetChartInspectorFields } from "chart_inspector.slint";
@@ -324,68 +324,32 @@ export component SheetInspector inherits LoomPanel {
                         }
                     }
                     // The caption names the chosen swatch, "None" included.
-                    Text {
+                    SheetRowLabel {
                         text: "Fill: " + (root.cell-fill >= 0 && root.cell-fill < 7
                             ? ["Red", "Orange", "Yellow", "Green", "Blue", "Purple", "Gray"][root.cell-fill]
                             : "None");
-                        font-size: Theme.type.caption;
-                        color: Theme.palette().ink-secondary;
-                        horizontal-alignment: Theme.rtl ? right : left;
-                        accessible-role: AccessibleRole.text;
                         accessible-label: self.text;
                     }
                     SheetFillRow { cell-fill: root.cell-fill; set-fill(idx) => { root.set-fill(idx); } }
-                    if !Theme.rtl : HorizontalLayout {
+                    // One border picker: full-width presets in two columns, so every
+                    // label, including "Bottom" at 2x text, fits the panel.
+                    GridLayout {
                         spacing: Theme.tokens.space.xs;
-                        alignment: start;
                         for preset in [
-                            { key: "all", label: "All" },
-                            { key: "outer", label: "Outer" },
-                            { key: "top", label: "Top" },
-                            { key: "bottom", label: "Bottom" },
+                            { key: "all", label: "All", row: 0, col: 0, span: 1 },
+                            { key: "outer", label: "Outer", row: 0, col: 1, span: 1 },
+                            { key: "top", label: "Top", row: 1, col: 0, span: 1 },
+                            { key: "bottom", label: "Bottom", row: 1, col: 1, span: 1 },
+                            { key: "left", label: "Left", row: 2, col: 0, span: 1 },
+                            { key: "right", label: "Right", row: 2, col: 1, span: 1 },
+                            { key: "none", label: "None", row: 3, col: 0, span: 2 },
                         ] : LoomButton {
                             label: preset.label;
                             variant: "secondary";
-                            clicked => { CellRichFormat.apply-border-preset(preset.key); }
-                        }
-                    }
-                    if !Theme.rtl : HorizontalLayout {
-                        spacing: Theme.tokens.space.xs;
-                        alignment: start;
-                        for preset in [
-                            { key: "left", label: "Left" },
-                            { key: "right", label: "Right" },
-                            { key: "none", label: "None" },
-                        ] : LoomButton {
-                            label: preset.label;
-                            variant: "secondary";
-                            clicked => { CellRichFormat.apply-border-preset(preset.key); }
-                        }
-                    }
-                    if Theme.rtl : HorizontalLayout {
-                        spacing: Theme.tokens.space.xs;
-                        alignment: end;
-                        for preset in [
-                            { key: "bottom", label: "Bottom" },
-                            { key: "top", label: "Top" },
-                            { key: "outer", label: "Outer" },
-                            { key: "all", label: "All" },
-                        ] : LoomButton {
-                            label: preset.label;
-                            variant: "secondary";
-                            clicked => { CellRichFormat.apply-border-preset(preset.key); }
-                        }
-                    }
-                    if Theme.rtl : HorizontalLayout {
-                        spacing: Theme.tokens.space.xs;
-                        alignment: end;
-                        for preset in [
-                            { key: "none", label: "None" },
-                            { key: "right", label: "Right" },
-                            { key: "left", label: "Left" },
-                        ] : LoomButton {
-                            label: preset.label;
-                            variant: "secondary";
+                            row: preset.row;
+                            col: Theme.rtl && preset.span == 1 ? 1 - preset.col : preset.col;
+                            colspan: preset.span;
+                            horizontal-stretch: 1;
                             clicked => { CellRichFormat.apply-border-preset(preset.key); }
                         }
                     }
