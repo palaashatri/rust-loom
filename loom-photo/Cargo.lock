@@ -3126,7 +3126,6 @@ dependencies = [
  "loom-production",
  "loom-storage",
  "loom-test-support",
- "loom-ui",
  "slint",
  "slint-build",
 ]
@@ -3178,14 +3177,6 @@ dependencies = [
  "image",
  "serde_json",
  "slint",
-]
-
-[[package]]
-name = "loom-ui"
-version = "0.1.0"
-dependencies = [
- "slint",
- "slint-build",
 ]
 
 [[package]]
