@@ -16,6 +16,8 @@ use crate::{
 };
 
 #[cfg(test)]
+mod evaluation_budget_tests;
+#[cfg(test)]
 mod evaluation_regression_tests;
 mod foreign_offset;
 pub(crate) mod indirect_rewrite;
@@ -573,16 +575,6 @@ fn eval_node(
         } else {
             foreign_range_occupied(&sheets[target], &results[target], start, end)
         };
-        if !dense && occupied.is_empty() {
-            rewritten = substitute_range_with(
-                &rewritten,
-                &name,
-                &start,
-                &end,
-                Expr::ArrayConst { rows: Vec::new() },
-            );
-            continue;
-        }
         let (min_row, min_col) = (top, left);
         let max_row = occupied.iter().map(|c| c.row).max().unwrap_or(bottom);
         let max_col = occupied.iter().map(|c| c.col).max().unwrap_or(right);
