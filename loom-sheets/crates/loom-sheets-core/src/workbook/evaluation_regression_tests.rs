@@ -295,3 +295,21 @@ fn unary_plus_is_accepted_as_a_no_op() {
     assert_eq!(number(&values, 0, "B2"), 3.0);
     assert_eq!(number(&values, 0, "B3"), 2.0);
 }
+
+#[test]
+fn criteria_and_products_over_two_differently_occupied_columns_keep_positions() {
+    // A5 and B5 are the only values in A and B; B1 sits beside a blank A1.
+    let mut data = Sheet::new("Data");
+    data.set_str("A5", "5");
+    data.set_str("B5", "10");
+    data.set_str("B1", "3");
+    let mut report = Sheet::new("Report");
+    report.set_str("A1", "=SUMIF(Data!A1:A10,\">0\",Data!B1:B10)");
+    report.set_str("A2", "=SUMIF(Data!A1:A10,\"\",Data!B1:B10)");
+    report.set_str("A3", "=SUMPRODUCT(Data!A1:A10,Data!B1:B10)");
+    let values = evaluate_workbook(&[data, report]);
+
+    assert_eq!(number(&values, 1, "A1"), 10.0);
+    assert_eq!(number(&values, 1, "A2"), 3.0);
+    assert_eq!(number(&values, 1, "A3"), 50.0);
+}
