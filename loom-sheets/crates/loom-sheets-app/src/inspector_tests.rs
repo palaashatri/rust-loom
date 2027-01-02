@@ -305,8 +305,10 @@ fn cell_inspector_rows_are_evenly_spaced_and_reachable_at_every_size() {
                 (gap_a - gap_b).abs() <= 2.0,
                 "{width}x{height} x{scale}: row pitches differ ({gap_a} vs {gap_b})"
             );
+            // Each row now carries its caption above the control (issue #167), so the
+            // space between a control and the next row holds that caption line too.
             assert!(
-                gap_a - h1 <= 16.0 * scale,
+                gap_a - h1 <= 16.0 * scale + 20.0,
                 "{width}x{height} x{scale}: stray space of {} px between rows",
                 gap_a - h1
             );
@@ -451,10 +453,12 @@ fn the_border_control_is_a_switch_that_reports_and_runs_the_border_action() {
 fn cell_inspector_controls_sit_under_their_own_headings() {
     set_platform();
     let app = SheetsApp::new().expect("create SheetsApp");
-    app.window().set_size(PhysicalSize::new(1920, 1200));
+    // Tall enough for every section: captions above the controls (issue #167) make
+    // the Cell tab longer than the old inline layout.
+    app.window().set_size(PhysicalSize::new(1920, 2000));
     app.set_show_inspector(true);
     app.set_inspector_tab(1);
-    let _ = snapshot_component(&app, 1920.0, 1200.0, 1.0).expect("render Cell inspector");
+    let _ = snapshot_component(&app, 1920.0, 2000.0, 1.0).expect("render Cell inspector");
     let y_of = |label: &str| -> f32 {
         let found: Vec<_> = ElementHandle::find_by_accessible_label(&app, label).collect();
         assert_eq!(found.len(), 1, "one element named {label}");
@@ -912,11 +916,12 @@ fn decimals_stepper_row_is_unclipped_above_the_fold_at_1280x800() {
             && dec_plus.size().height >= 24.0,
         "Decimals step buttons must keep usable hit targets"
     );
+    // Issue #167: one label placement for the panel. The caption sits above the
+    // field at every scale (layout expectation updated from the old inline row).
     assert!(
-        dec_field.absolute_position().x
-            >= dec_label.absolute_position().x + dec_label.size().width - 1.0
-            && (dec_field.absolute_position().y - dec_label.absolute_position().y).abs() < 12.0,
-        "at 1280x800 (1.0x text scale), Decimals stepper row must fit on a single horizontal row"
+        dec_label.absolute_position().y + dec_label.size().height <= dec_field.absolute_position().y + 1.0
+            && (dec_field.absolute_position().x - dec_label.absolute_position().x).abs() < 9.0,
+        "at 1280x800 (1.0x text scale), the Decimals caption must sit above its field and share its left edge"
     );
 
     for (name, elem) in [

@@ -1,6 +1,6 @@
 import { LoomIconButton, LoomToggle, LoomFontPicker } from "foundation.slint";
 import { Theme } from "theme.slint";
-import { SheetStepperRow, SheetTextColorRow, SheetHeading } from "inspector_rows.slint";
+import { SheetStepperRow, SheetTextColorRow, SheetHeading, SheetRowLabel } from "inspector_rows.slint";
 import { CellInk, CellRichFormat } from "grid_pointer.slint";
 
 /// Font Family picker, B/I/U/S buttons, pt size stepper, text colour, and wrap toggle.
@@ -32,6 +32,8 @@ export component SheetFontStyleSection inherits VerticalLayout {
     spacing: Theme.tokens.space.md;
 
     SheetHeading { title: "Font Style"; }
+
+    SheetRowLabel { text: "Font family"; }
 
     LoomFontPicker {
         label: "Font family";

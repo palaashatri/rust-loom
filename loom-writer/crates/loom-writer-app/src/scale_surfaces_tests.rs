@@ -411,6 +411,26 @@ fn inspector_icon_buttons_and_font_stepper_grow_with_text_and_stay_inside_the_wi
     );
 }
 
+/// Issue #167: the Font size stepper reads field, then minus, then plus, the same
+/// order as the Sheets inspector, at both text scales.
+#[test]
+fn font_size_stepper_reads_field_then_minus_then_plus() {
+    let (width, height) = (1280.0f32, 800.0f32);
+    for scale in [1.0f32, 2.0] {
+        let app = editor(width, height, scale);
+        open_surface(&app, "inspector");
+        let _ = snapshot_component(&app, width, height, 1.0).expect("render");
+        let items = rects(&app);
+        let field_x = rightmost(&items, "Font size").1;
+        let minus_x = rightmost(&items, "Smaller").1;
+        let plus_x = rightmost(&items, "Larger").1;
+        assert!(
+            field_x < minus_x && minus_x < plus_x,
+            "Font size stepper must read field, minus, plus at {scale}x ({field_x}, {minus_x}, {plus_x})"
+        );
+    }
+}
+
 #[test]
 fn inspector_tab_strip_keeps_clear_of_the_toolbar_divider() {
     let (width, height) = (1280.0f32, 800.0f32);
