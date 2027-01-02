@@ -280,6 +280,35 @@ fn list_items_and_quotes_keep_their_alignment() {
 }
 
 #[test]
+fn a_tracked_deletion_is_not_published() {
+    let mut doc = WriterDocument::new("draft", "Report");
+    doc.blocks = vec![RichBlock::new(1, "paragraph", "Keep this part.")];
+    doc.tracked_changes.set_author("Reviewer").expect("author");
+    doc.tracked_changes.set_recording(true);
+    let removed = crate::RevisionPayload {
+        text: "secret ".into(),
+        runs: Vec::new(),
+    };
+    doc.record_revision(
+        crate::RevisionKind::Deletion,
+        1,
+        10..10,
+        Some(removed),
+        None,
+    )
+    .expect("tracked deletion")
+    .expect("recorded");
+
+    let export = export_epub(&doc).expect("export");
+    let text = text_of(&assert_valid_package(&export.bytes));
+    assert!(!text.contains("secret"), "{text}");
+    assert_eq!(
+        export.omitted,
+        ["1 tracked change(s), exported as if accepted and without markup"]
+    );
+}
+
+#[test]
 fn content_the_epub_cannot_carry_is_listed_for_the_user() {
     let mut doc = WriterDocument::new("draft", "Report");
     doc.blocks = vec![RichBlock::new(

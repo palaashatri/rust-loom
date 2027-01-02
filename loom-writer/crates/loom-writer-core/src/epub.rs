@@ -247,7 +247,7 @@ fn omitted_content(doc: &WriterDocument) -> Vec<String> {
     let revisions = doc.tracked_changes.revisions().len();
     if revisions > 0 {
         notes.push(format!(
-            "{revisions} tracked change(s), where inserted and deleted text both appear unmarked"
+            "{revisions} tracked change(s), exported as if accepted and without markup"
         ));
     }
     let (mut links, mut objects, mut images, mut tables, mut styled) = (0, 0, 0, 0, false);
