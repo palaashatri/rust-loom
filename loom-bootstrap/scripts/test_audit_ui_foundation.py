@@ -646,6 +646,36 @@ class UiFoundationPaletteAuditTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0, "a split font-size declaration must fail the audit")
         self.assertIn("literal font size", result.stderr)
 
+    def test_extended_themes_must_bind_shared_type_and_metrics_scales(self):
+        baseline = self.run_audit()
+        self.assertEqual(baseline.returncode, 0, baseline.stderr)
+
+        themes_path = self.root / "loom-core/crates/loom-ui/ui/themes.slint"
+        themes = themes_path.read_text(encoding="utf-8")
+        self.assertEqual(themes.count("typography: ThemeSharedScales.typography,"), 8)
+
+        # A literal typography override in one extended theme must not slip past the shared scale.
+        overridden = themes.replace(
+            "typography: ThemeSharedScales.typography,",
+            "typography: { micro: 10px, caption: 12px, body: 13px, body-large: 14px, title: 13px, heading: 20px, display: 24px, display-large: 32px },",
+            1,
+        )
+        themes_path.write_text(overridden, encoding="utf-8")
+        result = self.run_audit()
+        self.assertNotEqual(result.returncode, 0, "a literal typography override must fail the audit")
+        self.assertIn("ThemeSharedScales", result.stderr)
+
+        # A literal metrics override in an extended theme must fail the same way.
+        theme_metrics = themes.replace(
+            "metrics: ThemeSharedScales.metrics,",
+            "metrics: { control-height: 30px },",
+            1,
+        )
+        themes_path.write_text(theme_metrics, encoding="utf-8")
+        result = self.run_audit()
+        self.assertNotEqual(result.returncode, 0, "a literal metrics override must fail the audit")
+        self.assertIn("ThemeSharedScales", result.stderr)
+
 
 class SlintMaskerInterpolationTests(unittest.TestCase):
     def setUp(self):

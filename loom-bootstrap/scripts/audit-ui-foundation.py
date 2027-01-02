@@ -414,12 +414,38 @@ def toolbar_focus_outline_errors(desktop_ui: dict, tokens: dict, theme_source: s
     return result
 
 
+def extended_theme_scale_errors(theme_source: str) -> list[str]:
+    """Extended themes must bind type, leading, spacing and metrics to the shared scales.
+
+    ThemeDark and ThemeHighContrast carry literal scales and are checked by the
+    caption and focus-ring validators above; every other theme global must reference
+    ThemeSharedScales so a literal override cannot drift unnoticed.
+    """
+    code = slint_code_without_comments_or_strings(theme_source)
+    result: list[str] = []
+    literal_themes = {"ThemeSharedScales", "ThemeDark", "ThemeHighContrast"}
+    for match in re.finditer(r"export\s+global\s+(Theme\w+)\s*\{", code):
+        name = match.group(1)
+        if name in literal_themes:
+            continue
+        try:
+            block = braced_block(code, rf"export\s+global\s+{name}\s*\{{", f"{name} theme tokens")
+        except ValueError as error:
+            result.append(str(error))
+            continue
+        for key in ("typography", "leading", "space", "metrics"):
+            if not re.search(rf"\b{key}\s*:\s*ThemeSharedScales\.{key}\s*,", block):
+                result.append(f"runtime theme {name} {key} must bind to ThemeSharedScales.{key}")
+    return result
+
+
 tokens = tomllib.loads(TOKEN_FILE.read_text(encoding="utf-8"))
 desktop_ui = tomllib.loads(DESKTOP_UI.read_text(encoding="utf-8"))
 theme_source = THEME_SOURCE.read_text(encoding="utf-8")
 themes_source_path = THEME_SOURCE.with_name("themes.slint")
 if themes_source_path.exists():
     theme_source = theme_source + "\n" + themes_source_path.read_text(encoding="utf-8")
+errors.extend(extended_theme_scale_errors(theme_source))
 try:
     toolbar_item_source = TOOLBAR_ITEM_SOURCE.read_text(encoding="utf-8")
     toolbar_focus_sources = {

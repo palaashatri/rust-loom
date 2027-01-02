@@ -15,6 +15,24 @@ fn press(window: &GpuiPrimitivesProbeWindow, key: Key) {
 }
 
 #[test]
+fn segmented_control_exposes_the_selected_segment() {
+    loom_test_support::capture::set_platform();
+    let window = GpuiPrimitivesProbeWindow::new().expect("create probe");
+    let _ = loom_test_support::capture::snapshot_component(&window, 640.0, 480.0, 1.0)
+        .expect("render probe");
+
+    // The selected segment must report checked; the others must report unchecked.
+    let beta = ElementHandle::find_by_accessible_label(&window, "Seg beta")
+        .next()
+        .expect("selected segment");
+    assert_eq!(beta.accessible_checked(), Some(true));
+    let alpha = ElementHandle::find_by_accessible_label(&window, "Seg alpha")
+        .next()
+        .expect("unselected segment");
+    assert_eq!(alpha.accessible_checked(), Some(false));
+}
+
+#[test]
 fn wave_a_and_b_primitives_behave_correctly() {
     loom_test_support::capture::set_platform();
     let window = GpuiPrimitivesProbeWindow::new().expect("create probe");

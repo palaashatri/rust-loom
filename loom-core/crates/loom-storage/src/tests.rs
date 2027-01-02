@@ -996,3 +996,25 @@ fn guarded_write_refuses_a_fifo_swapped_in_before_the_guard_opens() {
     );
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn bare_relative_destination_and_journal_resolve_in_current_directory() {
+    // A bare file name has an empty parent. Staging, the directory sync and the
+    // journal's parent creation must accept it instead of failing.
+    let name = format!("loom-audit-196-bare-{}", std::process::id());
+    let path = PathBuf::from(&name);
+    let _ = fs::remove_file(&path);
+    atomic_write(&path, b"bare").expect("atomic_write to a bare relative name");
+    assert_eq!(read_file(&path).unwrap(), b"bare");
+    fs::remove_file(&path).unwrap();
+
+    let journal_name = format!("loom-audit-196-journal-{}", std::process::id());
+    let journal_path = PathBuf::from(&journal_name);
+    let _ = fs::remove_file(&journal_path);
+    let mut journal = RecoveryJournal::open(&journal_path).expect("open bare journal");
+    journal
+        .append("op", b"payload".to_vec())
+        .expect("append to a bare journal path");
+    assert_eq!(RecoveryJournal::open(&journal_path).unwrap().len(), 1);
+    fs::remove_file(&journal_path).unwrap();
+}
