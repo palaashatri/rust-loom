@@ -136,13 +136,15 @@ export component VideoToolbarBody inherits DirectionalLayout {
         }
     }
 
-    if !root.labeled && !root.overflow : ToolbarGroup { labeled-slot: false;
+    // Import and Export are primary actions: they stay on the toolbar at every
+    // icon-only width. Only the Inspector toggle yields to the overflow menu.
+    if !root.labeled : ToolbarGroup { labeled-slot: false;
         IconOnlyToolbarItem {
             icon: "import";
             label: "Import";
             clicked => { root.import-media(root.import-path); }
         }
-        IconOnlyToolbarItem {
+        if !root.overflow : IconOnlyToolbarItem {
             icon: "format";
             label: "Inspector";
             checked: root.show-inspector;

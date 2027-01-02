@@ -931,3 +931,18 @@ fn remapped_keyframe_markers_show_and_move_where_the_key_is_sampled() {
     assert_eq!(layer.position_x_keys[0].time_secs, 3.0);
     assert_eq!(selected_layer_keyframes(&document), vec![2.5]);
 }
+
+/// One suite minimum (#162): 920 x 680 logical px fits a 1280 x 720 display
+/// with platform chrome. Source-checked so the declared window cannot drift.
+#[test]
+fn window_minimum_matches_the_creative_suite_minimum() {
+    let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/ui/app.slint"))
+        .expect("read root window source");
+    let start = source
+        .find("export component MotionApp inherits Window")
+        .expect("root window");
+    let window = &source[start..];
+    let window = &window[..window.find("preferred-width").expect("preferred width")];
+    assert!(window.contains("min-width: 920px;"), "{window}");
+    assert!(window.contains("min-height: 680px;"), "{window}");
+}
