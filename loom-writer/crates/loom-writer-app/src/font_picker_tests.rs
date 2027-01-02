@@ -563,3 +563,31 @@ fn a_pdf_export_status_does_not_claim_unverified_font_substitution() {
     );
     let _ = std::fs::remove_dir_all(&directory);
 }
+
+/// The list tells assistive technology which font the selection is set in.
+#[test]
+fn the_open_list_marks_the_current_font_as_checked() {
+    use i_slint_backend_testing::ElementHandle;
+    let _fonts = test_fonts::install(&[("Wider", 200)]);
+    let (app, _state) = session("Hello world");
+    app.invoke_selection_changed(0, 5);
+    app.set_show_inspector(true);
+    app.set_inspector_quiet_open(true);
+    let _ =
+        loom_test_support::capture::snapshot_component(&app, 1280.0, 800.0, 1.0).expect("render");
+    let picker = app.global::<FontPicker>();
+    picker.invoke_open_requested();
+    picker.invoke_choose(index_of(&app, "Wider"));
+    picker.invoke_open_requested();
+    loom_test_support::capture::advance_time(std::time::Duration::from_secs(1));
+    let _ =
+        loom_test_support::capture::snapshot_component(&app, 1280.0, 800.0, 1.0).expect("render");
+
+    // Row labels carry the list's tag, such as "Wider, in use".
+    let checked: Vec<String> = ElementHandle::find_by_element_type_name(&app, "Rectangle")
+        .filter(|row| row.accessible_checked() == Some(true))
+        .filter_map(|row| row.accessible_label())
+        .map(|label| label.split(',').next().unwrap_or_default().to_owned())
+        .collect();
+    assert_eq!(checked, ["Wider"]);
+}

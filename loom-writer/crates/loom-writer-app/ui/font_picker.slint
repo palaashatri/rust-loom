@@ -113,6 +113,9 @@ export component WriterFontList inherits Rectangle {
         rich-lines: true;
         external-control: true;
         search-placeholder: "Search fonts";
+        // The committed family is the checked option for assistive technology;
+        // "Mixed" matches no row.
+        selected-font: FontPicker.current;
         loading-text: "Looking for installed fonts…";
         max-popup-height: 280px;
         lines: FontPicker.lines;
