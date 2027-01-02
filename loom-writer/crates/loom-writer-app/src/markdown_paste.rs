@@ -217,38 +217,45 @@ pub(crate) fn format_inserted(
         if rows.is_empty() || width == 0 {
             continue;
         }
-        let mut table = Table::new(rows.len(), width);
-        for (row_index, row) in rows.iter().enumerate() {
-            for (col_index, spans) in row.iter().enumerate() {
-                let runs: Vec<TextRun> = spans
-                    .iter()
-                    .map(|span| {
-                        let mut run = TextRun::plain(span.text.clone());
-                        run.bold = span.bold;
-                        run.italic = span.italic;
-                        run
-                    })
-                    .collect();
-                table.set_cell_rich_text(row_index, col_index, runs);
-                let alignment = alignments
-                    .get(col_index)
-                    .copied()
-                    .filter(|align| *align != HorizontalAlign::Left);
-                if let Some(align) = alignment {
-                    if let Some(cell) = table.cell_mut(row_index, col_index) {
-                        cell.style_override
-                            .get_or_insert_with(CellStyleOverride::default)
-                            .horizontal_align = Some(align);
-                    }
-                }
-            }
-        }
+        let table = table_of(rows, alignments);
         // A rejected table leaves its empty line in place, which is harmless.
         let _ = document.insert_table_object(offset, &table);
     }
     let added_by_tables = document.editor_text().len().saturating_sub(before);
     document.set_selection(TextSelection::caret(insert_at + total + added_by_tables));
     summary
+}
+
+/// The typed table of parsed pipe-table rows.
+pub(crate) fn table_of(rows: &[Vec<Vec<Span>>], alignments: &[HorizontalAlign]) -> Table {
+    let width = rows.first().map(Vec::len).unwrap_or(0);
+    let mut table = Table::new(rows.len(), width);
+    for (row_index, row) in rows.iter().enumerate() {
+        for (col_index, spans) in row.iter().enumerate() {
+            let runs: Vec<TextRun> = spans
+                .iter()
+                .map(|span| {
+                    let mut run = TextRun::plain(span.text.clone());
+                    run.bold = span.bold;
+                    run.italic = span.italic;
+                    run
+                })
+                .collect();
+            table.set_cell_rich_text(row_index, col_index, runs);
+            let alignment = alignments
+                .get(col_index)
+                .copied()
+                .filter(|align| *align != HorizontalAlign::Left);
+            if let Some(align) = alignment {
+                if let Some(cell) = table.cell_mut(row_index, col_index) {
+                    cell.style_override
+                        .get_or_insert_with(CellStyleOverride::default)
+                        .horizontal_align = Some(align);
+                }
+            }
+        }
+    }
+    table
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -376,6 +383,7 @@ pub(crate) fn inline(text: &str) -> Vec<Span> {
     let mut bold = false;
     let mut italic = false;
     let mut index = 0;
+    let (mut backtick, mut bracket, mut paren) = (None, None, None);
     while index < chars.len() {
         let c = chars[index];
         if c == '\\' && index + 1 < chars.len() && "*_`[]()#\\!".contains(chars[index + 1]) {
@@ -384,7 +392,7 @@ pub(crate) fn inline(text: &str) -> Vec<Span> {
             continue;
         }
         if c == '`' {
-            if let Some(end) = find_char(&chars, index + 1, '`') {
+            if let Some(end) = find_char(&chars, index + 1, '`', &mut backtick) {
                 buffer.extend(chars[index + 1..end].iter());
                 index = end + 1;
                 continue;
@@ -395,7 +403,7 @@ pub(crate) fn inline(text: &str) -> Vec<Span> {
             continue;
         }
         if c == '[' {
-            if let Some((label, next)) = link_at(&chars, index) {
+            if let Some((label, next)) = link_at(&chars, index, &mut bracket, &mut paren) {
                 buffer.push_str(&label);
                 index = next;
                 continue;
@@ -449,17 +457,37 @@ fn push_span(buffer: &mut String, spans: &mut Vec<Span>, bold: bool, italic: boo
     }
 }
 
-fn find_char(chars: &[char], from: usize, wanted: char) -> Option<usize> {
-    (from..chars.len()).find(|&index| chars[index] == wanted)
+/// The next `wanted` at or after `from`. `found` remembers the answer for one
+/// character: callers only move forward, so the text is scanned once, not once
+/// per unclosed mark.
+fn find_char(
+    chars: &[char],
+    from: usize,
+    wanted: char,
+    found: &mut Option<usize>,
+) -> Option<usize> {
+    let at = match *found {
+        Some(at) if at >= from => at,
+        _ => (from..chars.len())
+            .find(|&index| chars[index] == wanted)
+            .unwrap_or(chars.len()),
+    };
+    *found = Some(at);
+    (at < chars.len()).then_some(at)
 }
 
 /// `[label](url)` starting at `start`: the label and the index after `)`.
-fn link_at(chars: &[char], start: usize) -> Option<(String, usize)> {
-    let close = find_char(chars, start + 1, ']')?;
+fn link_at(
+    chars: &[char],
+    start: usize,
+    bracket: &mut Option<usize>,
+    paren: &mut Option<usize>,
+) -> Option<(String, usize)> {
+    let close = find_char(chars, start + 1, ']', bracket)?;
     if chars.get(close + 1) != Some(&'(') {
         return None;
     }
-    let end = find_char(chars, close + 2, ')')?;
+    let end = find_char(chars, close + 2, ')', paren)?;
     Some((chars[start + 1..close].iter().collect(), end + 1))
 }
 

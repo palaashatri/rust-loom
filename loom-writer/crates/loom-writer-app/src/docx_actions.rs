@@ -30,8 +30,17 @@ pub(crate) struct PreparedDocxImport {
     pub(crate) password: Option<String>,
 }
 
-/// Reads a DOCX once and fails closed if unsupported-content inspection cannot complete.
+/// Reads a DOCX, or a text-like file, once. A DOCX fails closed if unsupported-content inspection cannot complete.
 pub(crate) fn prepare_docx_import(path: &Path) -> Result<PreparedDocxImport, String> {
+    if crate::text_open::is_text_path(path) {
+        let import = crate::text_open::read(path)?;
+        return Ok(PreparedDocxImport {
+            path: path.to_path_buf(),
+            document: import.document,
+            warnings: import.dropped,
+            password: None,
+        });
+    }
     let bytes = std::fs::read(path).map_err(|error| format!("read {}: {error}", path.display()))?;
     prepare_docx_bytes(path, &bytes)
 }
@@ -73,7 +82,7 @@ pub(crate) fn startup_documents_with_prepared_docx(
             .map(crate::template_document)
             .unwrap_or_else(crate::blank_startup_document),
         Some(path) => {
-            if crate::save_flow::is_word_path(&path) {
+            if crate::save_flow::is_import_path(&path) {
                 let prepared = prepare_docx_import(&path)?;
                 let fresh = if prepared.warnings.is_empty() {
                     prepared.document.clone()
@@ -165,8 +174,13 @@ pub(crate) fn open_prepared_docx_import(
     let warning_message = if prepared.warnings.is_empty() {
         None
     } else {
+        let source = if crate::save_flow::is_word_path(&prepared.path) {
+            "This Word document contains elements that Loom Writer cannot fully edit"
+        } else {
+            "Loom Writer will not keep these parts of this file"
+        };
         Some(format!(
-            "This Word document contains elements that Loom Writer cannot fully edit:\n\n• {}\n\nDo you want to continue importing?",
+            "{source}:\n\n• {}\n\nDo you want to continue importing?",
             prepared.warnings.join("\n• ")
         ))
     };
@@ -183,7 +197,7 @@ pub(crate) fn open_prepared_docx_import(
     if let Some(message) = warning_message {
         app.set_docx_import_warning_message(SharedString::from(message));
         app.set_docx_import_warning_open(true);
-        app.set_status_left("Review the Word import warning before replacing this document".into());
+        app.set_status_left("Review the import warning before replacing this document".into());
         false
     } else {
         if guard_before_replace && crate::request_docx_import_replacement(app, state) {
@@ -247,7 +261,7 @@ pub fn open_docx_path(
 pub fn cancel_docx_import(app: &WriterApp) {
     app.set_docx_import_warning_open(false);
     clear_pending_docx_import();
-    app.set_status_left("Word import cancelled".into());
+    app.set_status_left("Import cancelled".into());
     app.invoke_focus_page();
 }
 

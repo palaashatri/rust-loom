@@ -61,6 +61,7 @@ mod revision_actions;
 mod ruler_actions;
 mod save_flow;
 mod start_hub;
+mod text_open;
 mod two_up;
 mod typography_actions;
 use command_dispatch::dispatch_command;
@@ -2272,7 +2273,7 @@ fn open_document_from_picker(
             if protection::prompt_if_encrypted(app, &path) {
                 return;
             }
-            if save_flow::is_word_path(&path) {
+            if save_flow::is_import_path(&path) {
                 match docx_actions::open_docx_path(app, state, path, menu_service) {
                     Ok(_) => {}
                     Err(error) => {
@@ -3673,7 +3674,7 @@ fn run_gui_with_dialogs(args: &Args, dialogs: Rc<dyn FileDialogService>) -> Resu
         None => match open {
             Some(open_str) => {
                 let path = PathBuf::from(open_str);
-                if save_flow::is_word_path(&path) {
+                if save_flow::is_import_path(&path) {
                     prepared_docx
                         .as_ref()
                         .filter(|prepared| prepared.warnings.is_empty())
@@ -3745,7 +3746,7 @@ fn run_gui_with_dialogs(args: &Args, dialogs: Rc<dyn FileDialogService>) -> Resu
     }
     if let Some(open_path) = open {
         let p = Path::new(open_path);
-        if save_flow::is_word_path(p) {
+        if save_flow::is_import_path(p) {
             if let Some(prepared) = prepared_docx {
                 if docx_actions::open_prepared_docx_import(
                     &app,

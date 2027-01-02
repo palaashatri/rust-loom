@@ -54,6 +54,7 @@ mod table_text;
 mod tables;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_fonts;
+mod text_import;
 mod text_metrics;
 
 pub use caret_move::{visual_caret_move, CaretTarget, VisualMove};
@@ -103,6 +104,9 @@ pub use tables::{
     TABLE_BLOCK_KIND, TABLE_CELL_SEPARATOR, TABLE_ROW_SEPARATOR,
 };
 pub use tables::{table_line_count, table_row_height};
+pub use text_import::{
+    decode_text_file, import_plain_text, import_rtf, TextImport, MAX_TEXT_IMPORT_BYTES,
+};
 pub use text_metrics::{line_pitch, offset_at_x, run_size, text_advance};
 
 /// Stable document id.

@@ -37,6 +37,10 @@ thread_local! {
 }
 
 pub(super) fn load_file(path: &Path) -> Result<WriterDocument, String> {
+    // Text-like files are read bounded, and are never encrypted packages.
+    if crate::text_open::is_text_path(path) {
+        return crate::text_open::read(path).map(|import| import.document);
+    }
     let bytes = std::fs::read(path).map_err(|error| format!("read {}: {error}", path.display()))?;
     if loom_package::protect::is_encrypted(&bytes) {
         return Err(format!("{} is password protected", path.display()));
@@ -59,13 +63,18 @@ pub(super) fn save_file(path: &Path, document: &WriterDocument) -> Result<(), St
 }
 
 pub(super) fn writer_open_request(state: &GuiState) -> OpenFileRequest {
-    let docx_filter = FileFilter::new("Word document (.docx, .docm)", ["docx", "docm"])
-        .expect("the built-in Word extensions are valid");
+    let import_filter = FileFilter::new(
+        "Documents (.docx, .docm, .rtf, .txt, .md)",
+        ["docx", "docm"]
+            .into_iter()
+            .chain(crate::text_open::EXTENSIONS),
+    )
+    .expect("the built-in import extensions are valid");
     OpenFileRequest {
         title: "Open Writer Document".into(),
         initial_directory: crate::initial_directory(state.save_path.borrow().as_deref()),
         suggested_name: None,
-        filters: vec![docx_filter, state.document_filter.clone()],
+        filters: vec![import_filter, state.document_filter.clone()],
     }
 }
 
@@ -583,6 +592,12 @@ fn save_format(path: &Path) -> Option<SaveFormat> {
 /// import warns) and is only ever saved under another extension.
 pub(crate) fn is_word_path(path: &Path) -> bool {
     has_extension(path, "docx") || has_extension(path, "docm")
+}
+
+/// Formats Writer converts on open and never writes back. An import that drops
+/// content asks before it replaces the document.
+pub(crate) fn is_import_path(path: &Path) -> bool {
+    is_word_path(path) || crate::text_open::is_text_path(path)
 }
 
 fn has_extension(path: &Path, expected: &str) -> bool {
