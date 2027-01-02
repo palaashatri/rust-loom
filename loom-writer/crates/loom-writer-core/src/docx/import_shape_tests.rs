@@ -140,3 +140,39 @@ fn producer_numbered_footnote_separators_and_formatted_comments_import() {
         "{warnings:?}"
     );
 }
+
+#[test]
+fn textbox_story_is_not_spliced_into_its_host_paragraph() {
+    let doc = import_body(
+        "<w:p><w:r><w:t>before</w:t></w:r><w:r><w:pict><v:shape xmlns:v=\"urn:schemas-microsoft-com:vml\">\
+         <v:textbox><w:txbxContent><w:p><w:r><w:t>in textbox</w:t></w:r></w:p></w:txbxContent>\
+         </v:textbox></v:shape></w:pict></w:r><w:r><w:t>after</w:t></w:r></w:p>\
+         <w:p><w:r><w:t>next</w:t></w:r></w:p>",
+    );
+    assert_eq!(texts(&doc), ["beforeafter", "in textbox", "next"]);
+}
+
+#[test]
+fn textbox_with_a_compatibility_fallback_imports_once_and_stays_in_its_cell() {
+    let story = "<w:txbxContent><w:p><w:r><w:t>boxed</w:t></w:r></w:p></w:txbxContent>";
+    let host = format!(
+        "<w:p><w:r><w:t>host</w:t></w:r><w:r>\
+         <mc:AlternateContent xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\">\
+         <mc:Choice Requires=\"wps\"><w:drawing>{story}</w:drawing></mc:Choice>\
+         <mc:Fallback><w:pict>{story}</w:pict></mc:Fallback></mc:AlternateContent></w:r></w:p>"
+    );
+    let doc = import_body(&host);
+    assert_eq!(texts(&doc), ["host", "boxed"]);
+    let doc = import_body(&format!("<w:tbl><w:tr><w:tc>{host}</w:tc></w:tr></w:tbl>"));
+    assert_eq!(doc.blocks.len(), 1, "{:?}", texts(&doc));
+    let table = doc.blocks[0].table.as_deref().expect("table block");
+    assert_eq!(
+        table.rows[0].cells[0]
+            .content
+            .text()
+            .matches("boxed")
+            .count(),
+        1
+    );
+    assert!(!table.rows[0].cells[0].content.text().contains("hostboxed"));
+}

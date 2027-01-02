@@ -28,6 +28,7 @@ mod revision_markup;
 mod run_content;
 mod run_style;
 mod table;
+mod textbox;
 use revision_markup::{
     collect_revision_runs, revision_markup, validate_revision_markup_scope, RevisionMarkup,
 };
@@ -373,7 +374,8 @@ fn parse_document_body_and_references(
         .map(|pos| body_start + pos)
         .unwrap_or(xml.len());
 
-    let body_xml = &xml[body_start..body_end];
+    let body_xml = textbox::hoist_textbox_stories(&xml[body_start..body_end]);
+    let body_xml = body_xml.as_str();
     let mut blocks = Vec::new();
     let mut references = Vec::new();
     let mut revisions: Vec<RevisionRecord> = Vec::new();
