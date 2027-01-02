@@ -17,6 +17,7 @@ mod inline_style;
 mod numbering;
 mod package;
 mod paragraph_style_import;
+mod part_path;
 mod xml;
 
 pub use import::{import_docx, inspect_docx_unsupported};

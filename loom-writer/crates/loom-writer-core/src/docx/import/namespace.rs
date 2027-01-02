@@ -199,6 +199,9 @@ struct Frame {
     source_qname: String,
     output_qname: String,
     bindings: Vec<Binding>,
+    /// The `xmlns` declarations this element wrote to the output. A
+    /// descendant that needs one of them in scope does not repeat it.
+    output_xmlns: Vec<String>,
 }
 
 /// Rewrites element and attribute prefixes in `xml` to the conventional
@@ -514,6 +517,9 @@ fn rewrite_tag(
                 if !own
                     .iter()
                     .any(|b| !b.source_prefix.is_empty() && b.output_prefix == canonical)
+                    && !frames
+                        .iter()
+                        .any(|frame| frame.output_xmlns.contains(&declaration))
                 {
                     out.push_str(&format!(" {declaration}=\"{}\"", binding.uri));
                     seen_output_xmlns.push(declaration);
@@ -564,6 +570,7 @@ fn rewrite_tag(
             source_qname: qname.to_string(),
             output_qname,
             bindings: own,
+            output_xmlns: seen_output_xmlns,
         });
     }
     Ok(out)

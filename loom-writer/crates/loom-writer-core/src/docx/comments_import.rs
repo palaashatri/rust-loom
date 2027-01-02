@@ -295,39 +295,13 @@ pub(super) fn related_part_text(
     let target = relation
         .attribute("Target")
         .ok_or_else(|| format!("DOCX relationship for {conventional_path} is missing Target"))?;
-    let path = resolve_target(target)?;
+    let path = super::part_path::resolve_relationship_target(target)?;
     let bytes = archive
         .get(&path)
         .ok_or_else(|| format!("DOCX relationship target {path} is missing"))?;
     let text =
         std::str::from_utf8(bytes).map_err(|_| format!("DOCX part {path} is not valid UTF-8"))?;
     Ok(Some(text.to_owned()))
-}
-
-fn resolve_target(target: &str) -> Result<String, String> {
-    if target.contains('%') || target.contains('?') || target.contains('#') {
-        return Err("escaped or parameterized DOCX comment part paths are unsupported".into());
-    }
-    let mut parts: Vec<&str> = if target.starts_with('/') {
-        Vec::new()
-    } else {
-        vec!["word"]
-    };
-    for part in target.trim_start_matches('/').split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                if parts.pop().is_none() {
-                    return Err("DOCX comment relationship escapes the package root".into());
-                }
-            }
-            value => parts.push(value),
-        }
-    }
-    if parts.is_empty() {
-        return Err("DOCX comment relationship has an empty part path".into());
-    }
-    Ok(parts.join("/"))
 }
 
 fn parse_comments(xml: &str) -> Result<Vec<CommentRecord>, String> {
