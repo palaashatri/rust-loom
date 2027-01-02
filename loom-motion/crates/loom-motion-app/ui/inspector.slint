@@ -238,6 +238,7 @@ export component MotionInspector inherits LoomPanel {
                 enabled: root.wiggle-enabled;
                 context: root.layer-context;
                 changed(val) => { root.wiggle-changed("wiggle-frequency", val); }
+                typed-committed => { root.transform-commit(); }
             }
 
             MotionSliderRow {
@@ -250,6 +251,7 @@ export component MotionInspector inherits LoomPanel {
                 enabled: root.wiggle-enabled;
                 context: root.layer-context;
                 changed(val) => { root.wiggle-changed("wiggle-amplitude", val); }
+                typed-committed => { root.transform-commit(); }
             }
 
             VerticalLayout {
@@ -297,6 +299,7 @@ export component MotionInspector inherits LoomPanel {
                 enabled: root.emitter-enabled;
                 context: root.layer-context;
                 changed(val) => { root.emitter-changed("emitter-birth-rate", val); }
+                typed-committed => { root.transform-commit(); }
             }
 
             MotionSliderRow {
@@ -309,6 +312,7 @@ export component MotionInspector inherits LoomPanel {
                 enabled: root.emitter-enabled;
                 context: root.layer-context;
                 changed(val) => { root.emitter-changed("emitter-lifetime", val); }
+                typed-committed => { root.transform-commit(); }
             }
 
             MotionSliderRow {
@@ -321,6 +325,7 @@ export component MotionInspector inherits LoomPanel {
                 enabled: root.emitter-enabled;
                 context: root.layer-context;
                 changed(val) => { root.emitter-changed("emitter-gravity", val); }
+                typed-committed => { root.transform-commit(); }
             }
 
             MotionSliderRow {
@@ -333,6 +338,7 @@ export component MotionInspector inherits LoomPanel {
                 enabled: root.emitter-enabled;
                 context: root.layer-context;
                 changed(val) => { root.emitter-changed("emitter-size", val); }
+                typed-committed => { root.transform-commit(); }
             }
 
             MotionSliderRow {
@@ -344,6 +350,7 @@ export component MotionInspector inherits LoomPanel {
                 enabled: root.emitter-enabled;
                 context: root.layer-context;
                 changed(val) => { root.emitter-changed("emitter-spread", val); }
+                typed-committed => { root.transform-commit(); }
             }
 
             MotionSliderRow {
@@ -355,6 +362,7 @@ export component MotionInspector inherits LoomPanel {
                 enabled: root.emitter-enabled;
                 context: root.layer-context;
                 changed(val) => { root.emitter-changed("emitter-speed", val); }
+                typed-committed => { root.transform-commit(); }
             }
 
             MotionSliderRow {
@@ -366,6 +374,7 @@ export component MotionInspector inherits LoomPanel {
                 enabled: root.emitter-enabled;
                 context: root.layer-context;
                 changed(val) => { root.emitter-changed("emitter-direction", val); }
+                typed-committed => { root.transform-commit(); }
             }
 
             MotionSliderRow {
@@ -376,6 +385,7 @@ export component MotionInspector inherits LoomPanel {
                 enabled: root.emitter-enabled;
                 context: root.layer-context;
                 changed(val) => { root.emitter-changed("emitter-max-particles", val); }
+                typed-committed => { root.transform-commit(); }
             }
 
             VerticalLayout {
@@ -452,6 +462,7 @@ export component MotionInspector inherits LoomPanel {
                 enabled: root.time-remap-enabled;
                 context: root.layer-context;
                 changed(val) => { root.time-remap-changed("time-remap-speed", val); }
+                typed-committed => { root.transform-commit(); }
             }
 
             MotionSliderRow {
@@ -464,6 +475,7 @@ export component MotionInspector inherits LoomPanel {
                 enabled: root.time-remap-enabled;
                 context: root.layer-context;
                 changed(val) => { root.time-remap-changed("time-remap-offset", val); }
+                typed-committed => { root.transform-commit(); }
             }
 
             LoomSectionHeader { inset: false; title: "Handheld Camera"; }
@@ -483,6 +495,7 @@ export component MotionInspector inherits LoomPanel {
                 maximum: 50.0;
                 enabled: root.handheld-enabled;
                 changed(val) => { root.handheld-changed("handheld-amplitude", val); }
+                typed-committed => { root.transform-commit(); }
             }
 
             MotionSliderRow {
@@ -494,6 +507,7 @@ export component MotionInspector inherits LoomPanel {
                 maximum: 3.0;
                 enabled: root.handheld-enabled;
                 changed(val) => { root.handheld-changed("handheld-frequency", val); }
+                typed-committed => { root.transform-commit(); }
             }
 
             LoomSectionHeader { inset: false; title: "Shutter (Motion Blur)"; }
@@ -506,6 +520,7 @@ export component MotionInspector inherits LoomPanel {
                 minimum: 0.0;
                 maximum: 100.0;
                 changed(val) => { root.shutter-changed("shutter-fraction", val); }
+                typed-committed => { root.transform-commit(); }
             }
 
             MotionSliderRow {
@@ -516,6 +531,7 @@ export component MotionInspector inherits LoomPanel {
                 minimum: 1.0;
                 maximum: 16.0;
                 changed(val) => { root.shutter-changed("shutter-samples", val); }
+                typed-committed => { root.transform-commit(); }
             }
 
             Text {
@@ -539,6 +555,7 @@ export component MotionInspector inherits LoomPanel {
                     maximum: Math.max(0.001, root.duration-secs);
                     context: root.layer-context + "/" + root.selected-keyframe-property;
                     changed(val) => { root.edit-keyframe-time(root.selected-keyframe-property, val); }
+                    typed-committed => { root.transform-commit(); }
                 }
                 Text {
                     text: "Use Shift + Arrow in the timeline to nudge keyframes.";

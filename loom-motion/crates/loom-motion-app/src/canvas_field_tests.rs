@@ -327,3 +327,49 @@ fn typed_position_allows_off_canvas_values_inside_the_range() {
     assert_eq!(document_x(&state), -1000.0);
     assert_eq!(app.get_pos_x(), -1000.0);
 }
+
+/// Scrolls the inspector until the row with this spoken name is on screen.
+fn reveal(app: &MotionApp, name: &str) {
+    for _ in 0..40 {
+        if ElementHandle::find_by_accessible_label(app, name)
+            .any(|element| element.type_name().as_deref() == Some("TextInput"))
+        {
+            return;
+        }
+        app.window().dispatch_event(WindowEvent::PointerScrolled {
+            position: slint::LogicalPosition::new(1100.0, 400.0),
+            delta_x: 0.0,
+            delta_y: -80.0,
+        });
+        settle(app);
+    }
+}
+
+/// Two typed values on one emitter or timing row are two undo steps, the same
+/// as on the transform rows.
+#[test]
+fn each_typed_emitter_and_time_remap_commit_is_its_own_undo_step() {
+    let (app, state) = controlled_app(1920, 1080, 0.0, 100.0);
+    crate::procedural_controls::wire_procedural_callbacks(&app, &state);
+    {
+        let mut document = state.current.borrow_mut();
+        document.layers[0].emitter.enabled = true;
+        document.layers[0].time_remap.enabled = true;
+    }
+    refresh_motion(&app, &state);
+    settle(&app);
+
+    reveal(&app, "Emitter birth rate");
+    commit_typed(&app, "Emitter birth rate", "100");
+    commit_typed(&app, "Emitter birth rate", "200");
+    assert_eq!(state.current.borrow().layers[0].emitter.birth_rate, 200.0);
+    assert_eq!(state.history.borrow().undo.len(), 2, "emitter commits");
+
+    app.set_inspector_tab(1);
+    settle(&app);
+    reveal(&app, "Time remap offset");
+    commit_typed(&app, "Time remap offset", "0.25");
+    commit_typed(&app, "Time remap offset", "0.5");
+    assert_eq!(state.current.borrow().layers[0].time_remap.offset_secs, 0.5);
+    assert_eq!(state.history.borrow().undo.len(), 4, "timing commits");
+}
