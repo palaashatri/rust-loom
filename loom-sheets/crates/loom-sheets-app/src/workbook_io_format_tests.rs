@@ -27,3 +27,12 @@ fn tsv_and_xlsm_files_open_and_macros_are_reported() {
 
     std::fs::remove_dir_all(dir).ok();
 }
+
+#[test]
+fn a_tsv_wider_than_the_grid_is_refused_not_cut() {
+    let path = std::env::temp_dir().join(format!("loom-sheets-wide-{}.tsv", std::process::id()));
+    std::fs::write(&path, "x\t".repeat(16_385)).expect("write tsv");
+    let error = load_workbook(&path).expect_err("too wide");
+    std::fs::remove_file(&path).ok();
+    assert!(error.contains("16384 columns"), "{error}");
+}
