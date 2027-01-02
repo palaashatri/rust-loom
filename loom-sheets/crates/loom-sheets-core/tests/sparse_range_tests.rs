@@ -147,8 +147,12 @@ fn cross_sheet_literal_indirect_resolves_in_workbook() {
     assert_eq!(get("A9"), Some(Value::Number(42.0)), "own-sheet name form");
     assert_eq!(
         get("A10"),
-        Some(Value::Number(1.0)),
-        "scalar range top-left"
+        Some(Value::Array(
+            [1.0, 2.0, 3.0, 4.0].map(Value::Number).to_vec(),
+            4,
+            1
+        )),
+        "a plain range spills"
     );
     assert_eq!(
         get("B1"),
@@ -298,8 +302,8 @@ fn dynamic_cross_sheet_indirect_resolves_in_workbook() {
     );
     assert_eq!(
         get("A9"),
-        Some(Value::Number(1.0)),
-        "scalar dynamic range top-left"
+        Some(Value::Error(CalcError::Spill)),
+        "a dynamic plain range spills, and A10 is in its way"
     );
     assert_eq!(
         get("A10"),
@@ -348,8 +352,12 @@ fn huge_dynamic_cross_sheet_indirect_whole_column_stays_sparse() {
     );
     assert_eq!(
         vals[1].get(&CellRef::parse("A3").unwrap()),
-        Some(&Value::Number(5.0)),
-        "scalar dynamic whole-col is sparse top-left, not a dense #NUM!"
+        Some(&Value::Array(
+            vec![Value::Number(5.0), Value::Number(7.0)],
+            2,
+            1
+        )),
+        "dynamic whole-col spills the used rows, not a dense #NUM!"
     );
     assert_ne!(
         vals[1].get(&CellRef::parse("A3").unwrap()),

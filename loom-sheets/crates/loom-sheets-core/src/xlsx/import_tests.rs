@@ -691,3 +691,21 @@ fn shape_label_keeps_every_paragraph_and_run() {
         .collect();
     assert_eq!(labels, vec!["First run\nSecond"]);
 }
+
+#[test]
+fn plain_range_formulas_keep_their_excel_meaning() {
+    // A dynamic `=C1:C2` round-trips as a spill. An ordinary `=C1:C3` in row 2
+    // is Excel's implicit intersection, not a spill.
+    let imported = import_with_sheet_xml(
+        "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">\
+         <sheetData><row r=\"1\"><c r=\"A1\"><f t=\"array\" ref=\"A1:A2\">C1:C2</f><v>5</v></c>\
+         <c r=\"C1\"><v>5</v></c></row>\
+         <row r=\"2\"><c r=\"A2\"><v>6</v></c><c r=\"B2\"><f>C1:C3</f><v>6</v></c>\
+         <c r=\"C2\"><v>6</v></c></row></sheetData></worksheet>",
+    );
+    let sheet = &imported.sheets[0];
+    assert_eq!(raw(sheet, "A1"), Some("=C1:C2"));
+    assert_eq!(raw(sheet, "A2"), None);
+    assert_eq!(raw(sheet, "B2"), Some("=C2"));
+    assert!(imported.warnings.is_empty(), "{:?}", imported.warnings);
+}

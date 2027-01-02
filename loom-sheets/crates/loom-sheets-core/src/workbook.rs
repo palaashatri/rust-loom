@@ -14,12 +14,18 @@ use crate::{
     collect_dep_targets, eval_context, eval_expr, parse_formula, parse_literal, CalcError, CellRef,
     Expr, Sheet, Value,
 };
+use foreign_ranges::{
+    contain_over_budget, memoize_aggregates, only_blank_aware_consumers, substitute_cell,
+    substitute_foreign, substitute_range, substitute_range_with, substitute_sparse_range,
+    AggregateMemo, SyntheticCells,
+};
 
 #[cfg(test)]
 mod evaluation_budget_tests;
 #[cfg(test)]
 mod evaluation_regression_tests;
 mod foreign_offset;
+mod foreign_ranges;
 pub(crate) mod indirect_rewrite;
 #[cfg(test)]
 mod indirect_spill_tests;
@@ -100,7 +106,7 @@ pub fn evaluate_workbook(sheets: &[Sheet]) -> Vec<HashMap<CellRef, Value>> {
     // spill into an otherwise blank cell after another formula read it.
     let mut track_spill_dependencies = parsed
         .values()
-        .any(|formula| expression_may_spill(&formula.root));
+        .any(|formula| operand_may_spill(&formula.root));
     // The COUNTIF histogram cache (#131) must not hide reads from the
     // spill-phase dirty detection below.
     eval_context::set_criteria_cache_enabled(!track_spill_dependencies);
@@ -140,7 +146,7 @@ pub fn evaluate_workbook(sheets: &[Sheet]) -> Vec<HashMap<CellRef, Value>> {
             results = pre_pass_results.clone();
             track_spill_dependencies = parsed
                 .values()
-                .any(|formula| expression_may_spill(&formula.root));
+                .any(|formula| operand_may_spill(&formula.root));
             eval_context::set_criteria_cache_enabled(!track_spill_dependencies);
             eval_context::clear_spilled_cells();
             eval_context::reset_ops();
@@ -165,6 +171,9 @@ pub fn evaluate_workbook(sheets: &[Sheet]) -> Vec<HashMap<CellRef, Value>> {
         pending.sort();
         let phase_cap = pending.len() + 2;
         let mut phases = 0usize;
+        // Whole-column sums repeated down a column are computed once per
+        // pass; only sound while no spill can move a value under them.
+        let memo = (!track_spill_dependencies).then(AggregateMemo::default);
         enum Frame {
             Expand(Node),
             Eval(Node),
@@ -237,7 +246,11 @@ pub fn evaluate_workbook(sheets: &[Sheet]) -> Vec<HashMap<CellRef, Value>> {
                                 node.0,
                                 &formula.root,
                                 track_spill_dependencies,
+                                memo.as_ref(),
                             );
+                            if self_referring_spill(sheets, node, &formula.root, &value) {
+                                value = Value::Error(CalcError::Circular);
+                            }
                             if matches!(value, Value::Error(CalcError::Parse | CalcError::Name)) {
                                 if let Some(cached) = sheets[node.0]
                                     .cells
@@ -482,11 +495,21 @@ pub(crate) fn eval_workbook_node(
     root: &Expr,
     track_reads: bool,
 ) -> (Value, Option<HashMap<Node, Value>>) {
-    eval_node(sheets, names, results, index, root, track_reads, false)
+    eval_node(
+        sheets,
+        names,
+        results,
+        index,
+        root,
+        track_reads,
+        false,
+        None,
+    )
 }
 
 /// Evaluate a formula's own root, where a top-level foreign `OFFSET` area
-/// must spill as an array.
+/// or a plain range (`=A1:A3`) must spill as an array.
+#[allow(clippy::too_many_arguments)]
 fn eval_formula_root(
     sheets: &[Sheet],
     names: &HashMap<String, usize>,
@@ -494,10 +517,12 @@ fn eval_formula_root(
     index: usize,
     root: &Expr,
     track_reads: bool,
+    memo: Option<&AggregateMemo>,
 ) -> (Value, Option<HashMap<Node, Value>>) {
-    eval_node(sheets, names, results, index, root, track_reads, true)
+    eval_node(sheets, names, results, index, root, track_reads, true, memo)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn eval_node(
     sheets: &[Sheet],
     names: &HashMap<String, usize>,
@@ -506,6 +531,7 @@ fn eval_node(
     root: &Expr,
     track_reads: bool,
     top: bool,
+    memo: Option<&AggregateMemo>,
 ) -> (Value, Option<HashMap<Node, Value>>) {
     let seen = track_reads.then(|| RefCell::new(HashMap::<Node, Value>::new()));
     // An `OFFSET` over another sheet with computed arguments names its range
@@ -521,6 +547,13 @@ fn eval_node(
         })
     });
     let root = resolved.as_ref().unwrap_or(root);
+    let memoized = memo.map(|memo| {
+        memoize_aggregates(root, memo, &|call| {
+            eval_workbook_node(sheets, names, results, index, call, false).0
+        })
+    });
+    let root = memoized.as_ref().unwrap_or(root);
+    let plain_range = top && matches!(root, Expr::Range { .. } | Expr::SheetRange { .. });
     let mut range_blocks: Vec<(String, CellRef, CellRef)> = Vec::new();
     let mut single_cells: Vec<(String, CellRef)> = Vec::new();
     collect_foreign_nodes(root, &mut range_blocks, &mut single_cells);
@@ -532,13 +565,13 @@ fn eval_node(
             }
             spill_anchor_scalar(value)
         };
-        let value = formula_result(eval_expr(root, &lookup));
+        let value = evaluate_root(root, plain_range, &lookup);
         return (value, seen.map(RefCell::into_inner));
     }
     // Resolve every foreign cell up front.
     let mut overlay: HashMap<CellRef, Value> = HashMap::new();
-    let mut taken: BTreeSet<(u32, u32)> =
-        sheets[index].cells.keys().map(|c| (c.row, c.col)).collect();
+    let mut synthetic = SyntheticCells::default();
+    let mut over_budget = Vec::new();
     let mut rewritten = root.clone();
     // One substitution covers every repeat of a range, and all full-shape
     // ranges share a total, so many large ones cannot multiply the memory.
@@ -580,67 +613,101 @@ fn eval_node(
         let max_col = occupied.iter().map(|c| c.col).max().unwrap_or(right);
         let height = (max_row - min_row + 1) as usize;
         let width = (max_col - min_col + 1) as usize;
-        if height.saturating_mul(width) > limit {
+        let trimmed_fits = height.saturating_mul(width) <= limit;
+        // Over the budget, a range read only by aggregates that skip empty
+        // cells keeps its full shape with just the occupied cells behind it,
+        // so COUNTBLANK and COUNTIF(..., "") count the whole reference. A
+        // wholly empty one stays the budget error for those.
+        let full_shape = !dense
+            && !plain_range
+            && !occupied.is_empty()
+            && occupied.len() <= eval_context::MAX_DENSE_RANGE_CELLS
+            && only_blank_aware_consumers(&rewritten, &name, &start, &end);
+        if !full_shape && !trimmed_fits {
             // Sparse far-apart occupied cells: flatten-based aggregates
             // (SUM and kin) iterate occupied cells only; shape-needing
             // consumers keep the dense #NUM! budget error.
-            if occupied.len() > eval_context::MAX_DENSE_RANGE_CELLS {
-                return (Value::Error(CalcError::Num), seen.map(RefCell::into_inner));
+            let sparse = (occupied.len() <= eval_context::MAX_DENSE_RANGE_CELLS)
+                .then(|| {
+                    let values: Vec<Value> = occupied
+                        .iter()
+                        .map(|&cell| resolve_foreign(names, results, &name, cell))
+                        .collect();
+                    if let Some(seen) = &seen {
+                        for (&cell, value) in occupied.iter().zip(&values) {
+                            seen.borrow_mut().insert((target, cell), value.clone());
+                        }
+                    }
+                    Expr::ArrayConst {
+                        rows: vec![values
+                            .into_iter()
+                            .map(|value| Expr::Constant(spill_anchor_scalar(value)))
+                            .collect::<Vec<Expr>>()],
+                    }
+                })
+                .and_then(|sparse| {
+                    substitute_sparse_range(&rewritten, &name, &start, &end, &sparse)
+                });
+            match sparse {
+                Some(next) => rewritten = next,
+                // Contained below, so IF and IFERROR can still handle it.
+                None => over_budget.push((name, start, end)),
             }
-            let values: Vec<Value> = occupied
-                .iter()
-                .map(|&cell| resolve_foreign(names, results, &name, cell))
-                .collect();
-            if let Some(seen) = &seen {
-                for (&cell, value) in occupied.iter().zip(&values) {
-                    seen.borrow_mut().insert((target, cell), value.clone());
-                }
-            }
-            let sparse = Expr::ArrayConst {
-                rows: vec![values
-                    .into_iter()
-                    .map(|value| Expr::Constant(spill_anchor_scalar(value)))
-                    .collect::<Vec<Expr>>()],
-            };
-            match substitute_sparse_range(&rewritten, &name, &start, &end, &sparse) {
-                Some(next) => {
-                    rewritten = next;
-                    continue;
-                }
-                None => return (Value::Error(CalcError::Num), seen.map(RefCell::into_inner)),
-            }
+            continue;
         }
-        dense_left = dense_left.saturating_sub(height * width);
-        let (block_row, block_col) = claim_block(&mut taken, width, height);
+        let (shape_rows, shape_cols) = if full_shape {
+            ((bottom - top) + 1, (right - left) + 1)
+        } else {
+            dense_left = dense_left.saturating_sub(height * width);
+            (height as u32, width as u32)
+        };
+        let Some(block_row) = synthetic.claim(shape_rows) else {
+            over_budget.push((name, start, end));
+            continue;
+        };
         // `target` is the sheet this range resolved to, so its cells are
         // read directly; the name lookup would otherwise repeat per cell.
-        for dr in 0..height {
-            for dc in 0..width {
-                let row = min_row + dr as u32;
-                let col = min_col + dc as u32;
-                let cell = CellRef { row, col };
-                let value = results[target].get(&cell).cloned().unwrap_or(Value::Empty);
-                if let Some(seen) = &seen {
-                    seen.borrow_mut().insert((target, cell), value.clone());
+        let mut place = |cell: CellRef| {
+            let value = results[target].get(&cell).cloned().unwrap_or(Value::Empty);
+            if let Some(seen) = &seen {
+                seen.borrow_mut().insert((target, cell), value.clone());
+            }
+            overlay.insert(
+                CellRef {
+                    row: block_row + (cell.row - min_row),
+                    col: cell.col - min_col,
+                },
+                spill_anchor_scalar(value),
+            );
+        };
+        if full_shape {
+            for &cell in &occupied {
+                place(cell);
+            }
+        }
+        // Blank positions are reads too while a spill could still fill them.
+        if !full_shape || (seen.is_some() && trimmed_fits) {
+            for row in min_row..=max_row {
+                for col in min_col..=max_col {
+                    let cell = CellRef { row, col };
+                    if !full_shape || !occupied.contains(&cell) {
+                        place(cell);
+                    }
                 }
-                overlay.insert(
-                    CellRef {
-                        row: block_row + dr as u32,
-                        col: block_col + dc as u32,
-                    },
-                    spill_anchor_scalar(value),
-                );
             }
         }
         let new_start = CellRef {
             row: block_row,
-            col: block_col,
+            col: 0,
         };
         let new_end = CellRef {
-            row: block_row + height as u32 - 1,
-            col: block_col + width as u32 - 1,
+            row: block_row + shape_rows - 1,
+            col: shape_cols - 1,
         };
         rewritten = substitute_range(&rewritten, &name, &start, &end, new_start, new_end);
+    }
+    if !over_budget.is_empty() {
+        rewritten = contain_over_budget(&rewritten, &over_budget);
     }
     for (name, cell) in single_cells {
         // Substitution replaces every matching node at once, so a repeated
@@ -649,7 +716,10 @@ fn eval_node(
         if let (Some(seen), Some(&target)) = (&seen, names.get(&name.to_lowercase())) {
             seen.borrow_mut().insert((target, cell), value.clone());
         }
-        let fresh = claim_cell(&mut taken);
+        let Some(row) = synthetic.claim(1) else {
+            return (Value::Error(CalcError::Num), seen.map(RefCell::into_inner));
+        };
+        let fresh = CellRef { row, col: 0 };
         overlay.insert(fresh, spill_anchor_scalar(value));
         rewritten = substitute_cell(&rewritten, &name, &cell, fresh);
     }
@@ -664,9 +734,55 @@ fn eval_node(
         spill_anchor_scalar(value)
     };
     eval_context::set_temp_overlay(overlay.keys().copied());
-    let value = formula_result(eval_expr(&rewritten, &lookup));
+    let value = evaluate_root(&rewritten, plain_range, &lookup);
     eval_context::clear_temp_overlay();
     (value, seen.map(RefCell::into_inner))
+}
+
+/// Evaluate a rewritten root. A plain range spills as in Excel 365: every
+/// cell of it, a blank one as 0.
+fn evaluate_root(root: &Expr, plain_range: bool, lookup: &dyn Fn(CellRef) -> Value) -> Value {
+    let Expr::Range { start, end } = root else {
+        return formula_result(eval_expr(root, lookup));
+    };
+    if !plain_range {
+        return formula_result(eval_expr(root, lookup));
+    }
+    let spilled = Expr::IndirectRange {
+        start: *start,
+        end: *end,
+    };
+    match formula_result(eval_expr(&spilled, lookup)) {
+        Value::Array(items, rows, cols) => {
+            Value::Array(items.into_iter().map(formula_result).collect(), rows, cols)
+        }
+        other => other,
+    }
+}
+
+/// Whether a plain local range would spill over blank cells it reads itself
+/// (`=A2:A4` in A1): Excel calls that circular. Occupied cells in the way are
+/// left to report `#SPILL!`.
+fn self_referring_spill(sheets: &[Sheet], owner: Node, root: &Expr, value: &Value) -> bool {
+    let (Expr::Range { start, end }, Value::Array(_, rows, cols)) = (root, value) else {
+        return false;
+    };
+    let (at, rows, cols) = (owner.1, *rows as u32, *cols as u32);
+    let overlaps = at.row <= start.row.max(end.row)
+        && at.row.saturating_add(rows - 1) >= start.row.min(end.row)
+        && at.col <= start.col.max(end.col)
+        && at.col.saturating_add(cols - 1) >= start.col.min(end.col);
+    overlaps
+        && (0..rows)
+            .flat_map(|dr| (0..cols).map(move |dc| (dr, dc)))
+            .skip(1)
+            .all(|(dr, dc)| {
+                let cell = CellRef {
+                    row: at.row.saturating_add(dr),
+                    col: at.col.saturating_add(dc),
+                };
+                sheets[owner.0].raw(cell).unwrap_or_default().is_empty()
+            })
 }
 
 /// The value a reader sees in a spill anchor. An anchor keeps its whole
@@ -816,48 +932,6 @@ fn place_spill(
     }
 }
 
-/// Claim one address absent from the sheet for synthetic overlay use.
-fn claim_cell(taken: &mut BTreeSet<(u32, u32)>) -> CellRef {
-    let (row, col) = claim_block(taken, 1, 1);
-    CellRef { row, col }
-}
-
-/// Claim a `width` x `height` block absent from the sheet, scanning down
-/// from the top of the address space (collisions are near-impossible and
-/// the scan terminates on the first free block).
-fn claim_block(taken: &mut BTreeSet<(u32, u32)>, width: usize, height: usize) -> (u32, u32) {
-    let width = width.max(1) as u32;
-    let height = height.max(1) as u32;
-    let mut row = u32::MAX.saturating_sub(height);
-    loop {
-        let mut col: u32 = 0;
-        loop {
-            // Keep col + dc in bounds for every dc below.
-            if col > u32::MAX - width {
-                break;
-            }
-            let free =
-                (0..height).all(|dr| (0..width).all(|dc| !taken.contains(&(row + dr, col + dc))));
-            if free {
-                for dr in 0..height {
-                    for dc in 0..width {
-                        taken.insert((row + dr, col + dc));
-                    }
-                }
-                return (row, col);
-            }
-            match col.checked_add(width) {
-                Some(next) => col = next,
-                None => break,
-            }
-        }
-        match row.checked_sub(height) {
-            Some(prev) => row = prev,
-            None => return (u32::MAX.saturating_sub(height), 0),
-        }
-    }
-}
-
 /// Collect every foreign cell touched by an expression, ranges expanded.
 #[cfg(test)]
 fn collect_foreign_refs(root: &Expr) -> Vec<(String, CellRef)> {
@@ -972,168 +1046,6 @@ fn foreign_range_occupied(
             .copied(),
     );
     occupied
-}
-
-/// Replace one foreign range node with a synthetic local range.
-fn substitute_range(
-    root: &Expr,
-    name: &str,
-    start: &CellRef,
-    end: &CellRef,
-    new_start: CellRef,
-    new_end: CellRef,
-) -> Expr {
-    substitute_range_with(
-        root,
-        name,
-        start,
-        end,
-        Expr::Range {
-            start: new_start,
-            end: new_end,
-        },
-    )
-}
-
-/// Replace every foreign node `replace` claims, honouring reference-aware
-/// functions and traversing array constants.
-fn substitute_foreign(root: &Expr, replace: &dyn Fn(&Expr) -> Option<Expr>) -> Expr {
-    if let Some(replacement) = replace(root) {
-        return replacement;
-    }
-    match root {
-        Expr::Unary(inner) => Expr::Unary(Box::new(substitute_foreign(inner, replace))),
-        Expr::Binary { lhs, op, rhs } => Expr::Binary {
-            lhs: Box::new(substitute_foreign(lhs, replace)),
-            rhs: Box::new(substitute_foreign(rhs, replace)),
-            op: *op,
-        },
-        Expr::Func { name, .. } if is_reference_aware(name) => root.clone(),
-        // #130 (surgical): ROWS/COLUMNS of a direct foreign reference
-        // keep the original coordinates (see `collect_foreign_nodes`);
-        // other arguments (SEQUENCE(foreign), ...) still substitute.
-        Expr::Func { name, args }
-            if matches!(name.as_str(), "ROWS" | "COLUMNS")
-                && args.len() == 1
-                && matches!(&args[0], Expr::SheetCell { .. } | Expr::SheetRange { .. }) =>
-        {
-            root.clone()
-        }
-        Expr::Func { name, args } => Expr::Func {
-            name: name.clone(),
-            args: args
-                .iter()
-                .map(|arg| substitute_foreign(arg, replace))
-                .collect(),
-        },
-        Expr::ArrayConst { rows } => Expr::ArrayConst {
-            rows: rows
-                .iter()
-                .map(|row| row.iter().map(|e| substitute_foreign(e, replace)).collect())
-                .collect(),
-        },
-        other => other.clone(),
-    }
-}
-
-/// Replace every matching foreign range node with `replacement`.
-fn substitute_range_with(
-    root: &Expr,
-    name: &str,
-    start: &CellRef,
-    end: &CellRef,
-    replacement: Expr,
-) -> Expr {
-    substitute_foreign(root, &|expr| match expr {
-        Expr::SheetRange {
-            sheet,
-            start: s,
-            end: e,
-        } if sheet == name && s == start && e == end => Some(replacement.clone()),
-        _ => None,
-    })
-}
-
-/// Functions whose result depends only on the flattened values of a range
-/// argument, never on its shape or blank positions.
-const SPARSE_AGGREGATES: [&str; 20] = [
-    "SUM", "AVERAGE", "COUNT", "COUNTA", "MAX", "MIN", "PRODUCT", "SUMSQ", "GCD", "LCM", "STDEV.P",
-    "STDEV.S", "STDEVP", "STDEV", "VAR.P", "VAR.S", "VARP", "VAR", "SUBTOTAL", "MEDIAN",
-];
-
-/// Sparse replacement only as a direct aggregate argument (or verbatim in a
-/// reference-aware function); `None` keeps the dense `#NUM!` budget error.
-fn substitute_sparse_range(
-    root: &Expr,
-    name: &str,
-    start: &CellRef,
-    end: &CellRef,
-    replacement: &Expr,
-) -> Option<Expr> {
-    fn walk(
-        node: &Expr,
-        parent: Option<&str>,
-        name: &str,
-        start: &CellRef,
-        end: &CellRef,
-        replacement: &Expr,
-    ) -> Option<Expr> {
-        match node {
-            Expr::SheetRange {
-                sheet,
-                start: s,
-                end: e,
-            } if sheet == name && s == start && e == end => match parent {
-                Some(func) if SPARSE_AGGREGATES.contains(&func) => Some(replacement.clone()),
-                Some(func) if is_reference_aware(func) => Some(node.clone()),
-                _ => None,
-            },
-            Expr::Unary(inner) => Some(Expr::Unary(Box::new(walk(
-                inner,
-                None,
-                name,
-                start,
-                end,
-                replacement,
-            )?))),
-            Expr::Binary { lhs, op, rhs } => Some(Expr::Binary {
-                lhs: Box::new(walk(lhs, None, name, start, end, replacement)?),
-                op: *op,
-                rhs: Box::new(walk(rhs, None, name, start, end, replacement)?),
-            }),
-            Expr::Func { name: func, args } => {
-                let mut out = Vec::with_capacity(args.len());
-                for arg in args {
-                    out.push(walk(arg, Some(func), name, start, end, replacement)?);
-                }
-                Some(Expr::Func {
-                    name: func.clone(),
-                    args: out,
-                })
-            }
-            Expr::ArrayConst { rows } => {
-                let mut out_rows = Vec::with_capacity(rows.len());
-                for row in rows {
-                    let mut out_row = Vec::with_capacity(row.len());
-                    for elem in row {
-                        out_row.push(walk(elem, None, name, start, end, replacement)?);
-                    }
-                    out_rows.push(out_row);
-                }
-                Some(Expr::ArrayConst { rows: out_rows })
-            }
-            other => Some(other.clone()),
-        }
-    }
-    walk(root, None, name, start, end, replacement)
-}
-
-/// Replace one foreign cell node with a synthetic local cell.
-fn substitute_cell(root: &Expr, name: &str, cell: &CellRef, fresh: CellRef) -> Expr {
-    substitute_foreign(root, &|expr| match expr {
-        Expr::SheetCell { sheet, cell: c } if sheet == name && c == cell => Some(Expr::Cell(fresh)),
-        _ => None,
-    })
 }
 
 #[cfg(test)]
