@@ -149,7 +149,10 @@ fn scripted_dialog_request_uses_the_current_document_directory() {
     };
     let request = writer_open_request(&state);
     assert_eq!(request.initial_directory, Some(PathBuf::from("/tmp")));
-    assert_eq!(request.filters[0].extensions, vec!["docx", "docm"]);
+    assert_eq!(
+        request.filters[0].extensions,
+        vec!["docx", "docm", "rtf", "txt", "md", "markdown"]
+    );
     assert_eq!(request.filters[1].extensions, vec!["loomdoc"]);
     assert_eq!(
         state.dialogs.open_file(&request).expect("open"),

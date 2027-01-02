@@ -679,14 +679,17 @@ impl Reader<'_> {
 
     fn paragraph_style(&mut self, para: Para, is_list: bool) -> ParagraphStyle {
         let points = |twips: i32| twips.clamp(-31_680, 31_680) as f32 / 20.0;
-        let mut style = ParagraphStyle::default();
         // `Start` is the left of a left-to-right paragraph and the right of a
         // right-to-left one.
-        style.alignment = match (para.alignment, para.rtl) {
+        let alignment = match (para.alignment, para.rtl) {
             (None, _) | (Some(Alignment::Left), false) | (Some(Alignment::Right), true) => {
                 Alignment::Start
             }
             (Some(alignment), _) => alignment,
+        };
+        let mut style = ParagraphStyle {
+            alignment,
+            ..ParagraphStyle::default()
         };
         if para.rtl {
             style.direction = ParagraphDirection::RightToLeft;
