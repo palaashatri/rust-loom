@@ -207,3 +207,68 @@ fn borrowed_source_is_left_usable_after_a_check() {
     // The same cursor can still be decoded, because the check only read the header.
     assert!(decode_checked(&mut source, &limits(None, 100)).is_ok());
 }
+
+#[test]
+fn every_truncation_of_a_valid_header_is_refused_without_a_panic() {
+    // The PNG signature (8) plus IHDR (length, type, 13 data bytes, CRC) is 33
+    // bytes; width and height sit at offsets 16..24. Any cut before the two
+    // dimensions exist must be refused, never read as a picture.
+    let bytes = solid_png(2, 2);
+    let open = limits(None, 36_000_000);
+    for cut in 0..24 {
+        assert!(
+            check_header(Cursor::new(&bytes[..cut]), &open).is_err(),
+            "a header cut at {cut} bytes must be refused"
+        );
+        assert!(
+            decode_checked(Cursor::new(&bytes[..cut]), &open).is_err(),
+            "a header cut at {cut} bytes must not decode"
+        );
+    }
+}
+
+#[test]
+fn a_header_declaring_the_largest_dimensions_is_refused_without_overflow() {
+    // u32::MAX x u32::MAX is about 1.8e19 pixels; the product must not wrap.
+    // The decoder's own header limit may refuse this before the pixel cap is
+    // reached. Either refusal happens from the header, with nothing allocated.
+    let header = png_declaring(u32::MAX, u32::MAX);
+    assert!(matches!(
+        check_header(Cursor::new(&header), &limits(None, 36_000_000)),
+        Err(RasterRefusal::TooManyPixels { .. } | RasterRefusal::MalformedHeader(_))
+    ));
+}
+
+#[test]
+fn read_bounded_accepts_a_source_exactly_at_the_cap() {
+    let bytes = vec![7u8; 10];
+    assert_eq!(
+        read_bounded(Cursor::new(&bytes), Some(10)),
+        Ok(bytes.clone())
+    );
+    assert_eq!(read_bounded(Cursor::new(&bytes), None), Ok(bytes));
+}
+
+#[test]
+fn read_bounded_refuses_an_endless_source_after_one_byte_over_the_cap() {
+    // `repeat` never ends. Refusal proves that reading stopped at the cap
+    // instead of loading the whole source first.
+    assert_eq!(
+        read_bounded(std::io::repeat(7), Some(10)),
+        Err(RasterRefusal::TooManyBytes { bytes: 11, max: 10 })
+    );
+}
+
+#[test]
+fn read_bounded_reports_a_failing_source_as_unreadable() {
+    struct Broken;
+    impl Read for Broken {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::other("disk gone"))
+        }
+    }
+    assert!(matches!(
+        read_bounded(Broken, Some(10)),
+        Err(RasterRefusal::Unreadable(message)) if message.contains("disk gone")
+    ));
+}

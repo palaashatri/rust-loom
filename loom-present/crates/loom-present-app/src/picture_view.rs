@@ -550,8 +550,9 @@ pub(crate) fn load_asset(path: &Path) -> Result<ImageAsset, String> {
         || "Picture".to_string(),
         |name| name.to_string_lossy().into_owned(),
     );
-    let bytes = std::fs::read(path)
+    let file = std::fs::File::open(path)
         .map_err(|error| format!("could not read '{}': {error}", path.display()))?;
+    let bytes = ImageAsset::read_bytes(file)?;
     ImageAsset::from_bytes(&name, bytes)
 }
 
