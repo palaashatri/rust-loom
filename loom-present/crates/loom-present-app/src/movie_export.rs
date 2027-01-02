@@ -143,19 +143,30 @@ pub(crate) fn cancel() {
 }
 
 /// What a movie or GIF leaves out of this deck, for the status line.
-fn movie_omissions(document: &PresentationDocument, gif: bool) -> &'static str {
+fn movie_omissions(document: &PresentationDocument, gif: bool) -> String {
     let clips = document
         .slides
         .iter()
         .flat_map(|s| &s.elements)
         .any(|e| document.media_for(e).is_some());
     let sound = document.soundtrack.is_some() || !document.narrations.is_empty();
-    match (gif, clips, sound) {
+    let mut omitted = String::from(match (gif, clips, sound) {
         (false, true, _) => "; slide clips are still pictures, without their sound or video",
         (true, true, _) => "; a GIF has no sound, and slide clips are still pictures",
         (true, false, true) => "; a GIF has no sound, so narration and soundtrack are left out",
         _ => "",
+    });
+    // The export draws with the software renderer, which cannot turn content.
+    let turned = document
+        .slides
+        .iter()
+        .filter(|slide| !slide.hidden)
+        .flat_map(|slide| &slide.elements)
+        .any(|e| loom_present_core::normalize_angle_degrees(e.rotation_deg) != 0.0);
+    if turned {
+        omitted += "; text and pictures on rotated objects are drawn upright";
     }
+    omitted
 }
 
 /// What a PowerPoint export leaves out of this deck, for the status line.
@@ -692,6 +703,8 @@ mod tests {
         assert!(pptx_omissions(&session.document).contains("soundtrack"));
         assert!(movie_omissions(&session.document, true).contains("GIF"));
         assert_eq!(movie_omissions(&session.document, false), "");
+        session.document.slides[0].elements[0].rotation_deg = 30.0;
+        assert!(movie_omissions(&session.document, false).contains("upright"));
     }
 
     #[test]

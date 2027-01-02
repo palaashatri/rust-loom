@@ -938,6 +938,34 @@ fn rotated_rounded_rect_draws_its_rotated_fill_on_the_canvas() {
         PAPER,
         "unrotated corner must stay paper for a rotated fill"
     );
+
+    // A shadow follows the turned outline: a point just past the right end of
+    // the shape is paper without a shadow and shaded with one.
+    let (ux, uy) = rotated(220.0, 0.0);
+    let (x, y) = to_px(ux, uy);
+    assert_eq!(image.get_pixel(x, y).0, PAPER);
+    s.state.session.borrow_mut().document.slides[0]
+        .elements
+        .iter_mut()
+        .filter(|element| element.id == "shape-1")
+        .for_each(|element| {
+            element.effects = Some(loom_present_core::ElementEffects {
+                shadow: Some(loom_present_core::DropShadowConfig {
+                    offset_x: 30.0,
+                    offset_y: 30.0,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            });
+        });
+    refresh(&s.app, &s.state);
+    show_unselected_slide(&s);
+    let shadowed = snapshot_component(&s.app, 1280.0, 800.0, 1.0).expect("canvas render");
+    assert_ne!(
+        shadowed.get_pixel(x, y).0,
+        PAPER,
+        "a rotated object lost its shadow"
+    );
 }
 
 #[test]

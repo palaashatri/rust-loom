@@ -198,6 +198,7 @@ fn element_meta(e: &SlideElement) -> crate::ElementVisualMeta {
         stroke_commands: spec.stroke_commands.into(),
         selection_commands: spec.selection_commands.into(),
         uses_path: spec.uses_path,
+        rotation: e.rotation_deg,
         anim_opacity: 1.0,
         anim_dx: 0.0,
         anim_dy: 0.0,

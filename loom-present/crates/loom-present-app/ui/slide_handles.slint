@@ -255,10 +255,12 @@ export component RotatedSelectionOverlay inherits Rectangle {
     property <float> rot-sin: Math.sin(self.rot-deg * 1deg);
     property <float> abs-cos: self.rot-cos >= 0 ? self.rot-cos : -self.rot-cos;
     property <float> abs-sin: self.rot-sin >= 0 ? self.rot-sin : -self.rot-sin;
-    property <length> box-w: root.element-widths[root.active-index] * root.slide-width / 1000.0;
-    property <length> box-h: root.element-heights[root.active-index] * root.slide-height / 562.5;
-    property <length> aabb-w: self.box-w * self.abs-cos + self.box-h * self.abs-sin;
-    property <length> aabb-h: self.box-w * self.abs-sin + self.box-h * self.abs-cos;
+    // The outline is turned in slide units (1000 x 562.5) and then stretched to
+    // the slide, so on a 4:3 slide the box must be measured the same way.
+    property <float> box-w: root.element-widths[root.active-index];
+    property <float> box-h: root.element-heights[root.active-index];
+    property <length> aabb-w: (self.box-w * self.abs-cos + self.box-h * self.abs-sin) * root.slide-width / 1000.0;
+    property <length> aabb-h: (self.box-w * self.abs-sin + self.box-h * self.abs-cos) * root.slide-height / 562.5;
     property <length> center-x: (root.element-xs[root.active-index] + root.element-widths[root.active-index] / 2 + root.anim-dx) * root.slide-width / 1000.0;
     property <length> center-y: (root.element-ys[root.active-index] + root.element-heights[root.active-index] / 2 + root.anim-dy) * root.slide-height / 562.5;
 
