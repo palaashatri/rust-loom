@@ -21,6 +21,13 @@ fn table(sheet: &Sheet) -> Option<(u32, std::ops::RangeInclusive<u32>, u32)> {
     Some((min_row, min_col..=max_col, max_row - min_row))
 }
 
+/// Table columns past the ones the form shows.
+fn hidden_columns(sheet: &Sheet) -> u32 {
+    sheet.used_range().map_or(0, |(min_col, _, max_col, _)| {
+        (max_col - min_col + 1).saturating_sub(MAX_FIELDS)
+    })
+}
+
 fn record_fields(sheet: &Sheet, record: u32) -> Vec<(String, String)> {
     let Some((header, columns, _)) = table(sheet) else {
         return Vec::new();
@@ -72,6 +79,7 @@ fn show_record(app: &SheetsApp, state: &GuiState, record: u32) {
         .collect();
     form.set_total(table(&sheet).map_or(0, |(_, _, total)| total as i32));
     form.set_record(record as i32);
+    form.set_hidden_columns(hidden_columns(&sheet) as i32);
     form.set_message(Default::default());
     // Recovery may already be paused when the form opens; Retry must show then.
     form.set_recovery_paused(app.get_recovery_paused());
@@ -255,6 +263,17 @@ pub(super) fn wire(app: &SheetsApp, state: &Rc<GuiState>, menu_service: &Arc<Nat
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn columns_past_the_field_limit_are_counted() {
+        let mut sheet = Sheet::new("Wide");
+        assert_eq!(hidden_columns(&sheet), 0);
+        for col in [1, MAX_FIELDS + 3] {
+            sheet.set_raw(CellRef { row: 0, col }, "h");
+        }
+        assert_eq!(hidden_columns(&sheet), 3);
+        assert_eq!(record_fields(&sheet, 0).len(), MAX_FIELDS as usize);
+    }
 
     #[test]
     fn records_read_below_the_header_and_only_edits_are_written() {

@@ -42,6 +42,60 @@ fn is_spill_formula(body: &str) -> bool {
         .any(|function| name.starts_with(&format!("{function}(")))
 }
 
+/// The two corners of a formula that is nothing but a range on its own sheet.
+fn plain_range(body: &str) -> Option<(CellRef, CellRef)> {
+    let formula = crate::formula::parse_formula(body.trim()).ok()?;
+    let crate::Expr::Range { start, end } = formula.root else {
+        return None;
+    };
+    let at = |row, col| CellRef { row, col };
+    Some((
+        at(start.row.min(end.row), start.col.min(end.col)),
+        at(start.row.max(end.row), start.col.max(end.col)),
+    ))
+}
+
+/// Whether Loom spills this array formula over exactly the cells the file
+/// says it covers, so their stored values need not be imported.
+fn spills_its_reference(body: &str, array_ref: &str) -> bool {
+    if is_spill_formula(body) {
+        return true;
+    }
+    let corners = array_ref
+        .split_once(':')
+        .and_then(|(a, b)| Some((parse_cell_ref(a)?, parse_cell_ref(b)?)));
+    match (plain_range(body), corners) {
+        (Some((from, to)), Some((first, last))) => {
+            to.row - from.row == last.row.saturating_sub(first.row)
+                && to.col - from.col == last.col.saturating_sub(first.col)
+        }
+        _ => false,
+    }
+}
+
+/// An ordinary (not array) formula that is only a one-column or one-row range
+/// means Excel's implicit intersection: the cell of the range in the
+/// formula's own row or column. Loom would spill the range instead, so that
+/// one cell is named. Anything without an intersection is left as written.
+fn intersected(body: &str, at: CellRef) -> Option<String> {
+    let (from, to) = plain_range(body)?;
+    let cell = if from.col == to.col && from.row != to.row && (from.row..=to.row).contains(&at.row)
+    {
+        CellRef {
+            row: at.row,
+            col: from.col,
+        }
+    } else if from.row == to.row && from.col != to.col && (from.col..=to.col).contains(&at.col) {
+        CellRef {
+            row: from.row,
+            col: at.col,
+        }
+    } else {
+        return None;
+    };
+    Some(cell.to_a1())
+}
+
 /// Parsed worksheet model plus known features that will be omitted by import.
 #[derive(Debug, Clone)]
 pub struct XlsxImport {
@@ -154,7 +208,10 @@ fn fill_sheet(
         ) else {
             continue;
         };
-        let spills = is_spill_formula(body);
+        let spills = formula
+            .array_ref
+            .as_deref()
+            .is_some_and(|reference| spills_its_reference(body, reference));
         if let (true, Some(a), Some(b)) = (spills, parse_cell_ref(first), parse_cell_ref(last)) {
             // A tiny file can claim the whole grid, so the cells a sheet's
             // array formulas cover are budgeted like a dense range.
@@ -192,7 +249,8 @@ fn fill_sheet(
                 && formula
                     .body
                     .as_deref()
-                    .is_some_and(|body| !is_spill_formula(body))
+                    .zip(formula.array_ref.as_deref())
+                    .is_some_and(|(body, reference)| !spills_its_reference(body, reference))
             {
                 warnings.insert(XlsxImportWarning::ArrayFormulas);
             }
@@ -200,7 +258,15 @@ fn fill_sheet(
                 (FormulaKind::Shared, Some(id), _) => shared_formulas
                     .resolve(id, cell.at)
                     .map(|text| text.trim_start_matches('=').to_string()),
-                (_, _, Some(body)) => Some(loom_formula(body, names)),
+                (kind, _, Some(body)) => {
+                    let body = loom_formula(body, names);
+                    // A cached `#SPILL!` is a dynamic formula that was blocked.
+                    let blocked = matches!(&cell.value, Cached::Error(e) if e == "#SPILL!");
+                    let single = (kind != FormulaKind::Array && !blocked)
+                        .then(|| intersected(&body, cell.at))
+                        .flatten();
+                    Some(single.unwrap_or(body))
+                }
                 _ => None,
             }
         });

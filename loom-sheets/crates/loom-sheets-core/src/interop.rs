@@ -64,7 +64,8 @@ pub fn parse_csv_records(csv: &str, delimiter: char) -> Vec<Vec<String>> {
             } else {
                 field.push(c);
             }
-        } else if c == '"' {
+        } else if c == '"' && field.is_empty() {
+            // A quote later in a field is ordinary text (`5" pipe`).
             in_quotes = true;
         } else if c == delimiter {
             current_row.push(field.clone());
@@ -334,6 +335,12 @@ mod tests {
             assert_eq!(sheet.raw(CellRef::parse("B1").unwrap()), Some("Zoë"));
             assert_eq!(sheet.raw(CellRef::parse("A2").unwrap()), Some("1"));
         }
+    }
+
+    #[test]
+    fn a_quote_inside_a_field_is_text_not_a_quoted_field() {
+        let rows = parse_csv_records("5\" pipe\t2\n\"a\tb\"\t3", '\t');
+        assert_eq!(rows, [["5\" pipe", "2"], ["a\tb", "3"]]);
     }
 
     #[test]

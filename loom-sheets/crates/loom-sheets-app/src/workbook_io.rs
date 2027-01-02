@@ -482,6 +482,17 @@ pub(crate) fn load_workbook_bytes(path: &Path, bytes: &[u8]) -> Result<LoadedWor
         } else {
             from_csv_sniffed("Sheet 1", text)
         };
+        // Cells past the grid could not be shown, so the file is refused
+        // rather than opened with part of it out of sight.
+        if let Some((_, _, col, row)) = sheet.used_range() {
+            if loom_sheets_core::CellRef::parse(&loom_sheets_core::CellRef { row, col }.to_a1())
+                .is_none()
+            {
+                return Err(format!(
+                    "{extension} has more than 1048576 rows or 16384 columns; nothing was opened"
+                ));
+            }
+        }
         return Ok(LoadedWorkbook {
             workbook: WorkbookFile {
                 sheets: vec![sheet],
