@@ -567,7 +567,7 @@ fn a_pdf_export_status_does_not_claim_unverified_font_substitution() {
 /// The list tells assistive technology which font the selection is set in.
 #[test]
 fn the_open_list_marks_the_current_font_as_checked() {
-    use i_slint_backend_testing::ElementHandle;
+    use i_slint_backend_testing::{AccessibleRole, ElementHandle};
     let _fonts = test_fonts::install(&[("Wider", 200)]);
     let (app, _state) = session("Hello world");
     app.invoke_selection_changed(0, 5);
@@ -585,6 +585,8 @@ fn the_open_list_marks_the_current_font_as_checked() {
 
     // Row labels carry the list's tag, such as "Wider, in use".
     let checked: Vec<String> = ElementHandle::find_by_element_type_name(&app, "Rectangle")
+        // Segmented controls elsewhere in the window are checked too.
+        .filter(|row| row.accessible_role() == Some(AccessibleRole::ListItem))
         .filter(|row| row.accessible_checked() == Some(true))
         .filter_map(|row| row.accessible_label())
         .map(|label| label.split(',').next().unwrap_or_default().to_owned())
