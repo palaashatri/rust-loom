@@ -7,13 +7,23 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use loom_objects::HyperlinkTarget;
 use loom_objects::TextRun;
 use loom_package::zip::{ArchiveError, PackageArchive};
-use loom_text::FontWeight;
+use loom_text::{Alignment, FontWeight, ParagraphDirection};
 
 use crate::tables::TableTextMap;
 use crate::{FootnoteEntry, RichBlock, WriterDocument};
 
-/// The document as an `.epub` file.
-pub fn export_epub(doc: &WriterDocument) -> Result<Vec<u8>, ArchiveError> {
+/// An EPUB file and the document content it could not carry.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EpubExport {
+    /// The `.epub` file bytes.
+    pub bytes: Vec<u8>,
+    /// One sentence per kind of content left out or changed, for the user to read.
+    /// Empty when the EPUB carries everything the document holds.
+    pub omitted: Vec<String>,
+}
+
+/// The document as an `.epub` file, with what the format cannot carry.
+pub fn export_epub(doc: &WriterDocument) -> Result<EpubExport, ArchiveError> {
     let mut book = PackageArchive::new();
     let mut body = String::new();
     let mut toc = String::new();
@@ -25,6 +35,7 @@ pub fn export_epub(doc: &WriterDocument) -> Result<Vec<u8>, ArchiveError> {
 
     for block in &doc.blocks {
         let kind = block.kind.as_str();
+        let attrs = paragraph_attrs(block);
         let list = match kind {
             "list-bulleted" => Some("ul"),
             "list-numbered" => Some("ol"),
@@ -37,7 +48,7 @@ pub fn export_epub(doc: &WriterDocument) -> Result<Vec<u8>, ArchiveError> {
         }
         if let Some(tag) = list {
             if lists.len() == depth {
-                body.push_str("</li>\n<li>");
+                body.push_str(&format!("</li>\n<li{attrs}>"));
             }
             while lists.len() < depth {
                 // A level entered without a parent item is only a wrapper. It
@@ -46,9 +57,9 @@ pub fn export_epub(doc: &WriterDocument) -> Result<Vec<u8>, ArchiveError> {
                 let wrapper = lists.len() + 1 < depth;
                 lists.push(tag);
                 let item = if wrapper {
-                    "<li style=\"display:block;list-style:none\">"
+                    "<li style=\"display:block;list-style:none\">".to_string()
                 } else {
-                    "<li>"
+                    format!("<li{attrs}>")
                 };
                 body.push_str(&format!("<{tag}>{item}"));
             }
@@ -71,7 +82,7 @@ pub fn export_epub(doc: &WriterDocument) -> Result<Vec<u8>, ArchiveError> {
             .and_then(|level| level.parse::<u8>().ok())
         {
             let id = format!("h{}", block.id);
-            body.push_str(&format!("<h{level} id=\"{id}\">{text}</h{level}>\n"));
+            body.push_str(&format!("<h{level} id=\"{id}\"{attrs}>{text}</h{level}>\n"));
             let label = escape(block.text.as_str().trim());
             if !label.is_empty() {
                 toc.push_str(&format!(
@@ -126,9 +137,9 @@ pub fn export_epub(doc: &WriterDocument) -> Result<Vec<u8>, ArchiveError> {
                 block_refs(doc, block, &mut note_number, &mut notes)
             ));
         } else if kind == "quote" {
-            body.push_str(&format!("<blockquote><p>{text}</p></blockquote>\n"));
+            body.push_str(&format!("<blockquote><p{attrs}>{text}</p></blockquote>\n"));
         } else {
-            body.push_str(&format!("<p>{text}</p>\n"));
+            body.push_str(&format!("<p{attrs}>{text}</p>\n"));
         }
     }
     while let Some(tag) = lists.pop() {
@@ -177,7 +188,119 @@ pub fn export_epub(doc: &WriterDocument) -> Result<Vec<u8>, ArchiveError> {
         page(&format!("<nav epub:type=\"toc\"><ol>\n{toc}</ol></nav>\n")).into(),
     )?;
     book.add("OEBPS/text.xhtml", page(&format!("{body}{notes}")).into())?;
-    book.to_bytes_with_first("mimetype")
+    Ok(EpubExport {
+        bytes: book.to_bytes_with_first("mimetype")?,
+        omitted: omitted_content(doc),
+    })
+}
+
+/// The paragraph's `dir` and `text-align` attributes. Left alignment and
+/// left-to-right text are the defaults and need no attribute.
+fn paragraph_attrs(block: &RichBlock) -> String {
+    let text = block.text.as_str();
+    let direction = block.style.direction;
+    let rtl = match direction {
+        ParagraphDirection::Auto => loom_text::starts_rtl(text),
+        ParagraphDirection::LeftToRight => false,
+        ParagraphDirection::RightToLeft => true,
+    };
+    let mut attrs = String::new();
+    if rtl {
+        attrs.push_str(" dir=\"rtl\"");
+    }
+    let align = match block
+        .style
+        .alignment
+        .resolve_with_direction(text, direction)
+    {
+        Alignment::Center => "center",
+        Alignment::Right => "right",
+        Alignment::Justify => "justify",
+        Alignment::Start | Alignment::End | Alignment::Left => "",
+    };
+    if !align.is_empty() {
+        attrs.push_str(&format!(" style=\"text-align:{align}\""));
+    }
+    attrs
+}
+
+/// What the EPUB leaves out or changes, in the order a reader meets it.
+fn omitted_content(doc: &WriterDocument) -> Vec<String> {
+    let mut notes = Vec::new();
+    let header = &doc.header_footer;
+    if [
+        &header.header_text,
+        &header.footer_text,
+        &header.watermark_text,
+    ]
+    .iter()
+    .any(|text| !text.trim().is_empty())
+    {
+        notes.push("headers, footers and watermark text".into());
+    }
+    if doc.layout_settings.columns != crate::ColumnCount::Single {
+        notes.push("multi-column layout (text flows in one column)".into());
+    }
+    if !doc.comments.is_empty() {
+        notes.push(format!("{} comment thread(s)", doc.comments.len()));
+    }
+    let revisions = doc.tracked_changes.revisions().len();
+    if revisions > 0 {
+        notes.push(format!(
+            "{revisions} tracked change(s), exported as if accepted and without markup"
+        ));
+    }
+    let (mut links, mut objects, mut images, mut tables, mut styled) = (0, 0, 0, 0, false);
+    for block in &doc.blocks {
+        links += doc
+            .hyperlinks
+            .for_block(block.id)
+            .iter()
+            .filter(|span| !exported_link(&span.link.target))
+            .count();
+        if block.typed_table().is_some() {
+            tables += 1;
+        } else if block.image.is_some() {
+            images += 1;
+        } else if block.object_placeholder().is_some() {
+            objects += 1;
+        }
+        styled |= block.runs.iter().any(|run| {
+            let style = &run.style;
+            style.color.is_some() || style.background.is_some() || style.explicit_size
+        });
+    }
+    if links > 0 {
+        notes.push(format!(
+            "{links} link(s) other than web and mail addresses, shown as plain text"
+        ));
+    }
+    if objects > 0 {
+        notes.push(format!(
+            "{objects} chart, equation or object(s), shown as text placeholders"
+        ));
+    }
+    if images > 0 {
+        notes.push("image size, wrapping and borders".into());
+    }
+    if tables > 0 {
+        notes.push("table borders, shading and column widths".into());
+    }
+    if styled {
+        notes.push("font colour, highlight and size".into());
+    }
+    notes
+}
+
+/// Whether the EPUB keeps a link live: only web and mail addresses do.
+fn exported_link(target: &HyperlinkTarget) -> bool {
+    match target {
+        HyperlinkTarget::Url(url) => url.starts_with("https://") || url.starts_with("http://"),
+        HyperlinkTarget::Email(_) => true,
+        HyperlinkTarget::Bookmark(_)
+        | HyperlinkTarget::Slide(_)
+        | HyperlinkTarget::CellRange(_) => false,
+    }
 }
 
 /// The block's text with its formatting, links and footnote references.

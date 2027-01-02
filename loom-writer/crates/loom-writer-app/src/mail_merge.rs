@@ -4,23 +4,18 @@
 use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use loom_command::{CommandInvocation, InvocationSource};
-use loom_desktop::{FileFilter, OpenFileRequest, SaveFileRequest};
 use loom_writer_core::{export_docx, merge_records, WriterDocument};
-use slint::ComponentHandle;
 
-use super::{docx_export, initial_directory, GuiState, WriterApp};
-
+/// Command id of the mail merge, shared by the menu, palette and dialog.
 pub(crate) const COMMAND_ID: &str = "file.mail_merge";
 
 /// What a merge wrote, and the staging entries it could not remove or that earlier
 /// merges left behind. Staging holds plaintext copies of the merged documents, so
 /// those are reported by name.
-struct Merged {
-    written: Vec<PathBuf>,
+pub(crate) struct Merged {
+    pub(crate) written: Vec<PathBuf>,
     notes: Leftovers,
 }
 
@@ -71,7 +66,11 @@ impl Leftovers {
 /// Writes `name-1.docx`, `name-2.docx`, … next to `base`. Existing files are
 /// never replaced: the dialog only confirmed `base` itself. Each export is staged
 /// on disk as soon as it is made, so only one serialized document is in memory.
-fn merge_to_files(doc: &WriterDocument, csv: &Path, base: &Path) -> Result<Merged, String> {
+pub(crate) fn merge_to_files(
+    doc: &WriterDocument,
+    csv: &Path,
+    base: &Path,
+) -> Result<Merged, String> {
     let data =
         std::fs::read_to_string(csv).map_err(|error| format!("read {}: {error}", csv.display()))?;
     let merged = merge_records(doc, &data)?;
@@ -593,28 +592,8 @@ fn kept_outputs(created: &[PathBuf], error: &str) -> String {
     ))
 }
 
-fn run(state: &GuiState) -> Result<String, String> {
-    let directory = initial_directory(state.save_path.borrow().as_deref());
-    let data = OpenFileRequest {
-        title: "Mail Merge: choose the data file".into(),
-        initial_directory: directory.clone(),
-        suggested_name: None,
-        filters: vec![FileFilter::new("CSV data", ["csv"]).map_err(|e| e.to_string())?],
-    };
-    let Some(csv) = state.dialogs.open_file(&data).map_err(|e| e.to_string())? else {
-        return Ok("Mail merge cancelled".into());
-    };
-    let title = state.current.borrow().title.clone();
-    let save = SaveFileRequest {
-        title: "Mail Merge: name the merged documents".into(),
-        initial_directory: directory,
-        suggested_name: Some(format!("{}.docx", docx_export::file_stem(&title))),
-        filters: vec![FileFilter::new("Word document", ["docx"]).map_err(|e| e.to_string())?],
-    };
-    let Some(base) = state.dialogs.save_file(&save).map_err(|e| e.to_string())? else {
-        return Ok("Mail merge cancelled".into());
-    };
-    let merged = merge_to_files(&state.current.borrow(), &csv, &base)?;
+/// The status line after a merge: how many documents, where, and what was left behind.
+pub(crate) fn merged_status(merged: &Merged, base: &Path) -> String {
     let folder = base.parent().unwrap_or(Path::new("."));
     let status = format!(
         "Merged {} documents into {}",
@@ -622,32 +601,10 @@ fn run(state: &GuiState) -> Result<String, String> {
         folder.display()
     );
     if merged.notes.is_empty() {
-        Ok(crate::protection::unprotected(status))
+        crate::protection::unprotected(status)
     } else {
-        Ok(crate::protection::unprotected(format!(
-            "{status}. {}",
-            merged.notes.describe()
-        )))
+        crate::protection::unprotected(format!("{status}. {}", merged.notes.describe()))
     }
-}
-
-/// Connect the mail-merge callback.
-pub(crate) fn wire(app: &WriterApp, state: &Rc<GuiState>) {
-    let (state, weak) = (state.clone(), app.as_weak());
-    app.on_mail_merge(move || {
-        let Some(app) = weak.upgrade() else { return };
-        let allowed = state
-            .registry
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .invoke(&CommandInvocation::new(COMMAND_ID, InvocationSource::Menu));
-        if allowed.is_err() {
-            app.set_status_right("Add content before running a mail merge".into());
-            return;
-        }
-        let status = run(&state).unwrap_or_else(|error| format!("Mail merge failed: {error}"));
-        app.set_status_left(status.into());
-    });
 }
 
 #[cfg(test)]

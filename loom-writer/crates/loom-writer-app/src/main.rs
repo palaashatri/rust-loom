@@ -37,6 +37,7 @@ mod list_keys;
 mod list_level_actions;
 mod local_menu;
 mod mail_merge;
+mod mail_merge_dialog;
 mod markdown_export;
 mod markdown_paste;
 mod multi_click;
@@ -3135,7 +3136,7 @@ fn wire_writer_shared_callbacks(
         });
     }
     markdown_export::wire(app, state);
-    mail_merge::wire(app, state);
+    mail_merge_dialog::register(app, state);
     {
         let state = state.clone();
         let app_ref = app.as_weak();
