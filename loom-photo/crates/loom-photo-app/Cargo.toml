@@ -15,8 +15,7 @@ loom-photo-core = { path = "../loom-photo-core" }
 loom-production = { path = "../../../loom-core/crates/loom-production" }
 loom-storage = { path = "../../../loom-core/crates/loom-storage" }
 loom-test-support.workspace = true
-loom-ui.workspace = true
-slint = { version = "1.17.1", features = ["raw-window-handle-06"] }
+slint = { version = "1.17.1", features = ["raw-window-handle-06", "backend-winit", "renderer-femtovg", "renderer-software"] }
 i-slint-backend-winit = { version = "=1.17.1", default-features = false }
 
 [build-dependencies]
