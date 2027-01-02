@@ -93,7 +93,7 @@ fn run_with(
         "export-pptx" => {
             let in_path = args.get(2).ok_or("export-pptx requires <input.loomdeck>")?;
             let out_path = args.get(3).ok_or("export-pptx requires <out.pptx>")?;
-            cmd_export_pptx(in_path, out_path, stdout)?;
+            cmd_export_pptx(in_path, out_path, stdout, stderr)?;
         }
         "import-pptx" => {
             let in_path = args.get(2).ok_or("import-pptx requires <input.pptx>")?;
@@ -242,8 +242,20 @@ fn cmd_export_pdf(in_path: &str, out_path: &str, stdout: &mut impl Write) -> Res
     writeln!(stdout, "Exported PDF: {out_path}").map_err(|e| e.to_string())
 }
 
-fn cmd_export_pptx(in_path: &str, out_path: &str, stdout: &mut impl Write) -> Result<(), String> {
+fn cmd_export_pptx(
+    in_path: &str,
+    out_path: &str,
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+) -> Result<(), String> {
     let doc = read_deck(in_path)?;
+    if doc.soundtrack.is_some() || !doc.narrations.is_empty() {
+        writeln!(
+            stderr,
+            "warning: narration and soundtrack are not exported to PowerPoint"
+        )
+        .map_err(|e| e.to_string())?;
+    }
     let session = PresentationSession::new(doc);
     let pptx_bytes = export_pptx(&session)?;
     write_output(out_path, &pptx_bytes).map_err(|e| format!("write pptx error: {e}"))?;
@@ -505,6 +517,22 @@ mod tests {
         assert!(out.contains("Imported PPTX:"));
         assert!(reimported.exists());
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pptx_export_warns_about_show_audio_it_leaves_out() {
+        let dir = temp_dir("show-audio");
+        let deck = dir.join("deck.loomdeck").to_string_lossy().into_owned();
+        let out = dir.join("out.pptx").to_string_lossy().into_owned();
+        let mut session = PresentationSession::new(PresentationDocument::new("d", "D"));
+        let tune = loom_present_core::MediaAsset::from_bytes("t.mp3", vec![1]).unwrap();
+        session.set_soundtrack(Some(tune));
+        write_deck(&deck, &session.document).unwrap();
+
+        let (res, _, err) = run_cli(&["loom-present", "export-pptx", &deck, &out]);
+        assert_eq!(res, Ok(0));
+        assert!(err.contains("soundtrack are not exported"), "{err}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

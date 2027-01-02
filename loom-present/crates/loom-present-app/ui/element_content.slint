@@ -1,0 +1,118 @@
+import { Theme } from "theme.slint";
+import { ObjectPart, ElementVisualMeta, ObjectPartView, DocumentInk } from "object_part.slint";
+import { SlidePlaceholderText } from "slide_placeholder.slint";
+import { SlideTooSmallBars } from "slide_overlays.slint";
+
+/// What an element draws inside its box: text, table and chart parts, picture.
+/// It turns with the object. The software renderer has no rotation, so movie
+/// export draws it upright and says so.
+export component ElementContent inherits Rectangle {
+    in property <int> element-type;
+    in property <string> content;
+    in property <[ObjectPart]> parts;
+    in property <image> picture;
+    in property <ElementVisualMeta> meta;
+    in property <bool> has-meta;
+    /// The fill and outline are drawn by the rotated path layer.
+    in property <bool> uses-path;
+    in property <bool> editing;
+    in property <string> placeholder;
+    in property <bool> fit-screen;
+    in property <length> slide-height;
+    in property <float> text-scale;
+    in property <bool> show-active-cell;
+    in property <ObjectPart> active-cell;
+
+    // A fit-screen line under 4 px is drawn as a bar. Thumbnails are the
+    // exception: they draw real text so slides stay tellable apart (#111).
+    property <length> text-px: (root.element-type == 0 ? Theme.tokens.typography.display
+        : root.element-type == 5 ? Theme.tokens.typography.heading : Theme.tokens.typography.body-large) * root.text-scale;
+    property <bool> too-small: root.fit-screen && root.text-px < 4px;
+
+    // Turned on an inner item: a component's own root is not transformed.
+    turned := Rectangle {
+        width: 100%;
+        height: 100%;
+        transform-rotation: root.has-meta ? root.meta.rotation * 1deg : 0deg;
+
+        if root.too-small && root.element-type != 6 : SlideTooSmallBars {
+            width: 100%;
+            height: 100%;
+            content: root.content;
+            text-px: root.text-px;
+            too-small: root.too-small;
+        }
+
+        Text {
+            // The object's button carries its name; its text is not a second label.
+            accessible-role: none;
+            visible: !root.editing && root.element-type != 6 && root.element-type != 7 && root.element-type != 8 && !root.too-small
+                && !(root.parts.length > 0);
+            property <bool> is-shape: (root.element-type >= 3 && root.element-type <= 5) || root.element-type >= 9;
+            x: (self.is-shape ? 14px : Theme.tokens.space.sm) * root.text-scale;
+            y: Theme.tokens.space.xs * root.text-scale;
+            width: max(1px, parent.width - (self.is-shape ? 28px : Theme.tokens.space.lg * 2) * root.text-scale);
+            height: max(1px, parent.height - Theme.tokens.space.sm * 2 * root.text-scale);
+            text: root.content;
+            font-family: Theme.document-font-family;
+            font-size: root.text-px;
+            font-weight: root.element-type == 0 || root.element-type == 5 ? 700 : 400;
+            color: root.element-type == 1 || root.element-type == 2 ? DocumentInk.muted
+                : DocumentInk.ink;
+            horizontal-alignment: root.element-type == 0 || root.element-type == 5 ? center : left;
+            vertical-alignment: center;
+            wrap: word-wrap;
+            overflow: elide;
+        }
+
+        if !root.editing && root.placeholder != "" : SlidePlaceholderText {
+            x: Theme.tokens.space.sm * root.text-scale;
+            y: Theme.tokens.space.xs * root.text-scale;
+            width: max(1px, parent.width - Theme.tokens.space.lg * 2 * root.text-scale);
+            height: max(1px, parent.height - Theme.tokens.space.sm * 2 * root.text-scale);
+            text: root.placeholder;
+            is-title: root.element-type == 0;
+            vanchor: root.has-meta ? root.meta.vanchor : 1;
+            scale: root.text-scale;
+        }
+
+        // Tables and charts: cells, bars and labels laid out by the element.
+        for part in root.parts : ObjectPartView {
+            x: part.fx * parent.width;
+            y: part.fy * parent.height;
+            width: part.fw * parent.width;
+            height: part.fh * parent.height;
+            part: part;
+            slide-height: root.slide-height;
+            text-scale: root.text-scale;
+            hide-bg: root.uses-path;
+            flip-h: root.has-meta && root.meta.flip-h;
+            flip-v: root.has-meta && root.meta.flip-v;
+            has-gradient: root.has-meta && root.meta.has-gradient;
+            grad-start: root.has-meta ? root.meta.grad-start : transparent;
+            grad-end: root.has-meta ? root.meta.grad-end : transparent;
+            grad-angle: root.has-meta ? root.meta.grad-angle : 180.0;
+            has-stroke: root.has-meta && root.meta.has-stroke;
+            stroke-color: root.has-meta ? root.meta.stroke-color : transparent;
+            stroke-width: root.has-meta ? max(1px, root.meta.stroke-width * root.slide-height / 562.5) : 0px;
+        }
+
+        if root.show-active-cell : Rectangle {
+            x: root.active-cell.fx * parent.width;
+            y: root.active-cell.fy * parent.height;
+            width: root.active-cell.fw * parent.width;
+            height: root.active-cell.fh * parent.height;
+            border-width: 2px;
+            border-color: Theme.palette().accent;
+            accessible-role: none;
+        }
+
+        if root.element-type == 6 : Image {
+            width: 100%;
+            height: 100%;
+            source: root.picture;
+            image-fit: fill;
+            accessible-role: none;
+        }
+    }
+}

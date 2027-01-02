@@ -82,6 +82,7 @@ export component SlideElementPath inherits Rectangle {
     in property <bool> editing-enabled: true;
     in property <int> element-type: 0;
     in property <bool> selected: false;
+    in property <bool> focused: false;
     in property <ElementVisualMeta> meta;
     in property <length> slide-width: 1000px;
     in property <length> slide-height: 562.5px;
@@ -94,6 +95,18 @@ export component SlideElementPath inherits Rectangle {
     background: transparent;
     accessible-role: none;
 
+    // A drop shadow is the same outline, offset; paths have no blur.
+    if root.meta.has-shadow && root.meta.fill-commands != "" && (!root.meta.no-fill || root.meta.has-gradient) : Path {
+        x: root.meta.shadow-dx * root.slide-height / 562.5;
+        y: root.meta.shadow-dy * root.slide-height / 562.5;
+        width: parent.width;
+        height: parent.height;
+        viewbox-width: max(1.0, root.meta.aabb-w);
+        viewbox-height: max(1.0, root.meta.aabb-h);
+        commands: root.meta.fill-commands;
+        fill: Theme.palette().shadow;
+        accessible-role: none;
+    }
     if root.meta.fill-commands != "" && (!root.meta.no-fill || root.meta.has-gradient) && (root.element-type == 3 || root.element-type == 4 || root.element-type == 5 || root.element-type >= 9 || root.meta.has-custom-fill || root.meta.has-gradient) : Path {
         width: 100%;
         height: 100%;
@@ -120,14 +133,14 @@ export component SlideElementPath inherits Rectangle {
         stroke-width: max(1px, root.meta.stroke-width * root.slide-height / 562.5);
         accessible-role: none;
     }
-    if root.editing-enabled && root.selected && root.meta.selection-commands != "" : Path {
+    if root.editing-enabled && (root.selected || root.focused) && root.meta.selection-commands != "" : Path {
         width: 100%;
         height: 100%;
         viewbox-width: max(1.0, root.meta.aabb-w);
         viewbox-height: max(1.0, root.meta.aabb-h);
         commands: root.meta.selection-commands;
         fill: transparent;
-        stroke: Theme.palette().accent;
+        stroke: root.focused ? Theme.palette().focus : Theme.palette().accent;
         stroke-width: 2px;
         accessible-role: none;
     }
