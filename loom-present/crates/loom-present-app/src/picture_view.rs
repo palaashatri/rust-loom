@@ -206,8 +206,16 @@ fn element_meta(e: &SlideElement) -> crate::ElementVisualMeta {
     }
 }
 
+/// Runs change what is drawn without changing the text or the object's style.
+fn hash_runs(element: &loom_present_core::SlideElement, hasher: &mut DefaultHasher) {
+    if !element.runs.is_empty() {
+        format!("{:?}", element.runs).hash(hasher);
+    }
+}
+
 fn fingerprint(document: &PresentationDocument, slide: &Slide, slide_idx: usize) -> String {
     let mut hasher = DefaultHasher::new();
+    document.aspect_ratio_wide.hash(&mut hasher);
     slide.bg_color.hash(&mut hasher);
     slide.hidden.hash(&mut hasher);
     slide.indent_level.hash(&mut hasher);
@@ -223,6 +231,7 @@ fn fingerprint(document: &PresentationDocument, slide: &Slide, slide_idx: usize)
         element.id.hash(&mut hasher);
         element_type_index(&element.element_type).hash(&mut hasher);
         element.content.hash(&mut hasher);
+        hash_runs(element, &mut hasher);
         element.flip_h.hash(&mut hasher);
         element.flip_v.hash(&mut hasher);
         element.locked.hash(&mut hasher);
@@ -301,7 +310,12 @@ pub(crate) fn rows_for_index(
         parts: ModelRc::new(VecModel::from(
             elements
                 .iter()
-                .map(|e| ModelRc::new(VecModel::from(crate::object_parts::parts_for(e))))
+                .map(|e| {
+                    ModelRc::new(VecModel::from(crate::object_parts::parts_for(
+                        e,
+                        document.aspect_ratio_wide,
+                    )))
+                })
                 .collect::<Vec<_>>(),
         )),
         meta: ModelRc::new(VecModel::from(
@@ -357,13 +371,15 @@ thread_local! {
     static PARTS_BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-fn parts_fingerprint(slide: &Slide) -> String {
+fn parts_fingerprint(slide: &Slide, wide: bool) -> String {
     let mut hasher = DefaultHasher::new();
+    wide.hash(&mut hasher);
     slide.id.hash(&mut hasher);
     for element in &slide.elements {
         element.id.hash(&mut hasher);
         element_type_index(&element.element_type).hash(&mut hasher);
         element.content.hash(&mut hasher);
+        hash_runs(element, &mut hasher);
         element.locked.hash(&mut hasher);
         element.flip_h.hash(&mut hasher);
         element.flip_v.hash(&mut hasher);
@@ -406,9 +422,9 @@ pub(crate) fn sync(app: &PresentApp, document: &PresentationDocument) {
         app.get_element_images(),
         images_for(document, document.active_slide()),
     ));
-    let parts_key = document
-        .active_slide()
-        .map_or_else(String::new, parts_fingerprint);
+    let parts_key = document.active_slide().map_or_else(String::new, |slide| {
+        parts_fingerprint(slide, document.aspect_ratio_wide)
+    });
     let parts = app.global::<crate::ObjectParts>();
     if parts.get_parts_key().as_str() != parts_key {
         #[cfg(test)]
@@ -430,7 +446,12 @@ pub(crate) fn sync(app: &PresentApp, document: &PresentationDocument) {
                 .map(|slide| slide.elements.as_slice())
                 .unwrap_or(&[])
                 .iter()
-                .map(|e| ModelRc::new(VecModel::from(crate::object_parts::parts_for(e))))
+                .map(|e| {
+                    ModelRc::new(VecModel::from(crate::object_parts::parts_for(
+                        e,
+                        document.aspect_ratio_wide,
+                    )))
+                })
                 .collect::<Vec<_>>(),
         )));
         parts.set_element_meta(ModelRc::new(VecModel::from(

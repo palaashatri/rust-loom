@@ -141,7 +141,7 @@ fn apply_frame(
                 let mut visual = e.clone();
                 visual.width = item.width;
                 visual.height = item.height;
-                object_parts::parts_for(&visual)
+                object_parts::parts_for(&visual, document.aspect_ratio_wide)
             })
             .unwrap_or_default();
         parts.push(ModelRc::new(VecModel::from(part_row)));

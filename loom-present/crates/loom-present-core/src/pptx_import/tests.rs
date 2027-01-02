@@ -594,3 +594,39 @@ fn single_quoted_and_line_broken_attributes_are_read() {
     let style = parse_shape_style_for_tests(&normalized, &ElementType::ShapeRectangle);
     assert_eq!(style.font_family.as_deref(), Some("Georgia"));
 }
+
+#[test]
+fn a_numbered_list_keeps_its_start_number_through_pptx() {
+    let mut session =
+        crate::PresentationSession::new(crate::PresentationDocument::new("d", "Deck"));
+    session.document.slides[0].elements = vec![crate::SlideElement {
+        id: "body".into(),
+        element_type: ElementType::BodyText,
+        content: "3. three\n4. four\nplain\n7. seven".into(),
+        x: 80.0,
+        y: 150.0,
+        width: 800.0,
+        height: 300.0,
+        ..Default::default()
+    }];
+
+    let bytes = export_pptx(&session).expect("export");
+    let document = import_pptx(&bytes).expect("import");
+    let body = document.slides[0]
+        .elements
+        .iter()
+        .find(|element| element.element_type == ElementType::BodyText)
+        .expect("body element");
+    assert_eq!(body.content, "3. three\n4. four\nplain\n7. seven");
+
+    // A second round trip, now from the structured paragraphs, keeps it too.
+    let mut session = crate::PresentationSession::new(document);
+    session.document.active_index = 0;
+    let again = import_pptx(&export_pptx(&session).expect("export")).expect("import");
+    let body = again.slides[0]
+        .elements
+        .iter()
+        .find(|element| element.element_type == ElementType::BodyText)
+        .expect("body element");
+    assert_eq!(body.content, "3. three\n4. four\nplain\n7. seven");
+}

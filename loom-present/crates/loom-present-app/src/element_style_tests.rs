@@ -9,6 +9,8 @@ use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use loom_desktop::{FileFilter, ScriptedFileDialogs};
 use loom_present_core::{ElementType, SlideElement, VerticalAnchor, PALETTE};
 use slint::platform::Key;
+
+use crate::keyboard_flow_tests::render;
 use slint::{ComponentHandle, Model};
 
 use crate::{
@@ -1253,4 +1255,112 @@ fn vertical_anchor_applies_bottom_as_one_undoable_step_and_reads_back_on_selecti
     ink.invoke_requested("vertical-anchor".into(), 0);
     assert_eq!(style_of(&state, 0).vertical_anchor, VerticalAnchor::Bottom);
     assert_eq!(style_of(&state, 1).vertical_anchor, VerticalAnchor::Top);
+}
+
+#[test]
+fn size_steps_on_a_text_range_start_from_the_range_size() {
+    let (app, state) = fixture(vec![text_element(
+        "t",
+        ElementType::BodyText,
+        "Hello world",
+        100.0,
+        100.0,
+        600.0,
+        120.0,
+    )]);
+    select(&app, &state, "t");
+    app.invoke_element_text_selection_changed(0, 6, 11);
+    let ink = app.global::<ElementInk>();
+    let range_size = || {
+        state
+            .session
+            .borrow()
+            .document
+            .active_slide()
+            .unwrap()
+            .elements[0]
+            .runs[1]
+            .font_size_pt
+            .unwrap()
+    };
+    ink.invoke_requested("size".into(), 1);
+    let first = range_size();
+    ink.invoke_requested("size".into(), 1);
+    assert_eq!(
+        range_size(),
+        loom_present_core::ElementStyle::stepped_size(first, 1),
+        "the second step must start from the range's own size"
+    );
+    crate::element_style_ui::clear_active_text_range();
+}
+
+#[test]
+fn escape_from_the_text_editor_forgets_the_selected_range() {
+    let (app, state) = fixture(vec![text_element(
+        "t",
+        ElementType::BodyText,
+        "Hello world",
+        100.0,
+        100.0,
+        600.0,
+        120.0,
+    )]);
+    app.show().expect("show");
+    select(&app, &state, "t");
+    app.invoke_focus_editor();
+    render(&app);
+    crate::keyboard_flow_tests::press(&app, Key::F2);
+    render(&app);
+    assert!(
+        ElementHandle::find_by_accessible_label(&app, "Edit text")
+            .next()
+            .is_some(),
+        "F2 opens the text editor"
+    );
+    app.invoke_element_text_selection_changed(0, 6, 11);
+    crate::keyboard_flow_tests::press(&app, Key::Escape);
+    render(&app);
+    app.global::<ElementInk>()
+        .invoke_requested("italic".into(), 0);
+
+    let session = state.session.borrow();
+    let element = &session.document.active_slide().unwrap().elements[0];
+    assert!(
+        element.style.italic,
+        "after Escape the whole object is styled again, not the old range: {:?}",
+        element.runs
+    );
+}
+
+#[test]
+fn styling_a_text_range_redraws_the_slide_and_its_thumbnail() {
+    let (app, state) = fixture(vec![text_element(
+        "t",
+        ElementType::BodyText,
+        "Hello world",
+        100.0,
+        100.0,
+        600.0,
+        120.0,
+    )]);
+    select(&app, &state, "t");
+    app.invoke_element_text_selection_changed(0, 6, 11);
+    let thumbnail_key = || {
+        let document = &state.session.borrow().document;
+        crate::picture_view::rows_for_index(document, document.active_slide(), Some(0))
+            .key
+            .to_string()
+    };
+    let before = thumbnail_key();
+    app.global::<ElementInk>()
+        .invoke_requested("bold".into(), 0);
+    assert!(
+        parts_of(&app, 0)
+            .iter()
+            .any(|part| part.bold && part.text.as_str() == "world"),
+        "the canvas must draw the new run: {:?}",
+        parts_of(&app, 0)
+    );
+    assert_ne!(thumbnail_key(), before, "the thumbnail must be redrawn");
+    crate::element_style_ui::clear_active_text_range();
 }

@@ -505,6 +505,18 @@ fn range_all_effective(
     any && all
 }
 
+/// The size set on the first run in `range`, if it has one of its own.
+fn range_size(element: &loom_present_core::SlideElement, range: (usize, usize)) -> Option<f32> {
+    let mut cursor = 0usize;
+    for run in element.effective_runs() {
+        cursor += run.text.len();
+        if cursor > range.0 {
+            return run.font_size_pt;
+        }
+    }
+    None
+}
+
 /// Applies `change` to `range` of one element as one undoable step (through
 /// the session's checkpointing) and reports whether anything changed.
 fn apply_range_change(
@@ -565,7 +577,12 @@ pub(crate) fn apply(state: &GuiState, kind: &str, value: i32) -> Option<String> 
         .and_then(|slot| PALETTE.get(slot));
     let (changed, words) = match kind {
         "size" => {
-            let next = ElementStyle::stepped_size(size, value);
+            // A text selection steps from the size it has, not the object's.
+            let from = range
+                .zip(range_element.as_ref())
+                .and_then(|(range, element)| range_size(element, range))
+                .unwrap_or(size);
+            let next = ElementStyle::stepped_size(from, value);
             let changed = match (range, &range_element) {
                 (Some(range), _) => apply_range_change(
                     &mut session,

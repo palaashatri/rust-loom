@@ -1,6 +1,7 @@
 //! The drawable pieces of a table or chart element, in fractions of the
 //! element's box, so the slide canvas can draw them at any size.
 
+use crate::rich_text_layout::{rich_run_parts, text_width, width_per_font_unit, wrap_spans};
 use crate::ObjectPart;
 use loom_objects::{
     Chart, ChartType, HorizontalAlign, Table, TableStyleCatalog, TableStyleOptions,
@@ -24,7 +25,7 @@ pub(crate) fn color(hex: &str) -> Color {
     Color::from_argb_encoded(0xFF00_0000 | rgb)
 }
 
-fn part(fx: f32, fy: f32, fw: f32, fh: f32) -> ObjectPart {
+pub(crate) fn part(fx: f32, fy: f32, fw: f32, fh: f32) -> ObjectPart {
     ObjectPart {
         fx,
         fy,
@@ -50,6 +51,7 @@ fn part(fx: f32, fy: f32, fw: f32, fh: f32) -> ObjectPart {
         has_image: false,
         img: slint::Image::default(),
         shape_kind: SharedString::default(),
+        flow: false,
     }
 }
 
@@ -59,7 +61,7 @@ pub(crate) const POINTS_PER_UNIT: f32 = 0.96;
 /// What an unstyled text object looks like, so a style that changes one thing
 /// (bold, say) keeps the rest: `(size in pt, bold, ink, centred)`. The sizes
 /// are the canvas's 24, 14 and 20 px tokens on an 840 px slide.
-fn type_defaults(kind: &ElementType) -> Option<(f32, bool, i32, bool)> {
+pub(crate) fn type_defaults(kind: &ElementType) -> Option<(f32, bool, i32, bool)> {
     match kind {
         ElementType::Title => Some((27.43, true, 1, true)),
         ElementType::Subtitle => Some((16.0, false, 2, false)),
@@ -161,10 +163,16 @@ fn shape_kind_tag(kind: &ElementType) -> Option<&'static str> {
     }
 }
 
-const WRAPPED_LINE_HEIGHT_FACTOR: f32 = 1.25;
+pub(crate) const WRAPPED_LINE_HEIGHT_FACTOR: f32 = 1.25;
 const MIN_READABLE_LINE_FS: f32 = 7.5;
+/// Left and right padding of a padded text part, in slide units.
+const PADDING_UNITS: f32 = 29.0;
 
-fn max_visible_wrapped_rows(line_count: usize, elem_height: f32, band_frac: f32) -> usize {
+pub(crate) fn max_visible_wrapped_rows(
+    line_count: usize,
+    elem_height: f32,
+    band_frac: f32,
+) -> usize {
     if line_count == 0 || elem_height <= 0.0 {
         return line_count;
     }
@@ -179,7 +187,11 @@ fn max_visible_wrapped_rows(line_count: usize, elem_height: f32, band_frac: f32)
 /// their scaled line height). Top/Bottom anchor the natural-height block
 /// (short text sits at the box edges like plain text, instead of centred
 /// in a fixed band); Middle centres the same block.
-fn anchored_text_block(anchor: VerticalAnchor, band_frac: f32, natural_frac: f32) -> (f32, f32) {
+pub(crate) fn anchored_text_block(
+    anchor: VerticalAnchor,
+    band_frac: f32,
+    natural_frac: f32,
+) -> (f32, f32) {
     let margin = (1.0 - band_frac) / 2.0;
     let block = if natural_frac.is_finite() && natural_frac > 0.0 {
         natural_frac.min(band_frac)
@@ -194,7 +206,12 @@ fn anchored_text_block(anchor: VerticalAnchor, band_frac: f32, natural_frac: f32
     (top, block)
 }
 
-fn wrapped_row_scale(shown_rows: usize, elem_height: f32, band_frac: f32, max_fs: f32) -> f32 {
+pub(crate) fn wrapped_row_scale(
+    shown_rows: usize,
+    elem_height: f32,
+    band_frac: f32,
+    max_fs: f32,
+) -> f32 {
     if shown_rows == 0 || elem_height <= 0.0 || max_fs <= 0.0 {
         return 1.0;
     }
@@ -202,194 +219,10 @@ fn wrapped_row_scale(shown_rows: usize, elem_height: f32, band_frac: f32, max_fs
     ((row_h / WRAPPED_LINE_HEIGHT_FACTOR) / max_fs).clamp(0.05, 1.0)
 }
 
-fn wrap_paragraph_spans(para: &str, max_chars: usize) -> Vec<(usize, usize)> {
-    let mut spans = Vec::new();
-    let mut line_start = 0usize;
-    let mut line_end = 0usize;
-    let mut line_chars = 0usize;
-    let mut has_word = false;
-    let mut idx = 0usize;
-    while idx < para.len() {
-        let ws_start = idx;
-        while let Some(ch) = para[idx..].chars().next() {
-            if !ch.is_whitespace() {
-                break;
-            }
-            idx += ch.len_utf8();
-        }
-        let word_start = idx;
-        if word_start == para.len() {
-            line_end = para.len();
-            break;
-        }
-        let mut word_chars = 0usize;
-        while let Some(ch) = para[idx..].chars().next() {
-            if ch.is_whitespace() {
-                break;
-            }
-            word_chars += 1;
-            idx += ch.len_utf8();
-        }
-        let word_end = idx;
-        let ws_chars = para[ws_start..word_start].chars().count();
-        if has_word && line_chars + ws_chars + word_chars > max_chars {
-            spans.push((line_start, word_start));
-            line_start = word_start;
-            line_end = word_end;
-            line_chars = word_chars;
-        } else {
-            line_end = word_end;
-            line_chars += ws_chars + word_chars;
-        }
-        has_word = true;
-    }
-    if spans.is_empty() || line_end > line_start {
-        spans.push((line_start, line_end));
-    }
-    spans
-}
-
-struct RichParagraph<'a> {
-    text: String,
-    max_fs: Option<f32>,
-    pieces: Vec<(usize, usize, &'a loom_present_core::StyledTextRun)>,
-}
-
-fn rich_run_parts(element: &SlideElement) -> Vec<ObjectPart> {
-    let Some((size_pt, bold, ink, centred)) = type_defaults(&element.element_type) else {
-        return Vec::new();
-    };
-    let style = &element.style;
-    let default_fs = style.size_or(size_pt) / POINTS_PER_UNIT;
-    let mut paragraphs = vec![RichParagraph {
-        text: String::new(),
-        max_fs: None,
-        pieces: Vec::new(),
-    }];
-    for run in &element.runs {
-        if run.text.is_empty() {
-            continue;
-        }
-        let run_fs = run.font_size_pt.unwrap_or_else(|| style.size_or(size_pt)) / POINTS_PER_UNIT;
-        for (idx, seg) in run.text.split('\n').enumerate() {
-            if idx > 0 {
-                paragraphs.push(RichParagraph {
-                    text: String::new(),
-                    max_fs: None,
-                    pieces: Vec::new(),
-                });
-            }
-            if !seg.is_empty() {
-                let para = paragraphs.last_mut().unwrap();
-                para.max_fs = Some(para.max_fs.map_or(run_fs, |cur| cur.max(run_fs)));
-                let start = para.text.len();
-                para.text.push_str(seg);
-                let end = para.text.len();
-                para.pieces.push((start, end, run));
-            }
-        }
-    }
-    let mut lines: Vec<Vec<(String, &loom_present_core::StyledTextRun)>> = Vec::new();
-    for para in paragraphs {
-        if para.text.is_empty() {
-            lines.push(Vec::new());
-            continue;
-        }
-        let ref_fs = para.max_fs.unwrap_or(default_fs);
-        let max_chars =
-            (((element.width - 24.0).max(40.0) / (ref_fs * 0.56).max(6.0)) as usize).max(1);
-        for (line_start, line_end) in wrap_paragraph_spans(&para.text, max_chars) {
-            let mut line_parts = Vec::new();
-            for &(p_start, p_end, run) in &para.pieces {
-                let ov_start = p_start.max(line_start);
-                let ov_end = p_end.min(line_end);
-                if ov_start < ov_end {
-                    line_parts.push((para.text[ov_start..ov_end].to_string(), run));
-                }
-            }
-            lines.push(line_parts);
-        }
-    }
-    let shown_rows = max_visible_wrapped_rows(lines.len(), element.height, 0.8);
-    if shown_rows < lines.len() {
-        lines.truncate(shown_rows);
-        if let Some((last_text, _)) = lines.iter_mut().rev().find_map(|line| line.last_mut()) {
-            last_text.push('…');
-        }
-    }
-    let max_fs = lines
-        .iter()
-        .flat_map(|line| {
-            line.iter().map(|(_, run)| {
-                run.font_size_pt.unwrap_or_else(|| style.size_or(size_pt)) / POINTS_PER_UNIT
-            })
-        })
-        .fold(0.0f32, f32::max);
-    let fs_scale = wrapped_row_scale(lines.len(), element.height, 0.8, max_fs);
-    let line_count = lines.len().max(1) as f32;
-    // The block is its lines at their natural (scaled) line height; the
-    //anchor positions that block, so a short run hugs the top/bottom edge
-    //instead of sitting at 40%/60% inside a fixed 80% band.
-    let natural_block = if element.height > 0.0 && max_fs > 0.0 {
-        line_count * (max_fs * fs_scale * WRAPPED_LINE_HEIGHT_FACTOR) / element.height
-    } else {
-        0.0
-    };
-    let (block_top, block_height) = anchored_text_block(style.vertical_anchor, 0.8, natural_block);
-    let line_h = block_height / line_count;
-    let mut out = Vec::new();
-    for (line_idx, line) in lines.into_iter().enumerate() {
-        let total_chars: usize = line
-            .iter()
-            .map(|(t, _)| t.chars().count())
-            .sum::<usize>()
-            .max(1);
-        let mut x_cursor = 0.04f32;
-        let max_w = 0.92f32;
-        let fy = block_top + (line_idx as f32) * line_h;
-        for (seg, run) in line {
-            let remaining = (0.96 - x_cursor).max(0.0);
-            let frac = ((seg.chars().count() as f32 / total_chars as f32) * max_w).min(remaining);
-            let mut p = part(x_cursor, fy, frac, line_h);
-            p.text = SharedString::from(seg);
-            p.fs = (run.font_size_pt.unwrap_or_else(|| style.size_or(size_pt)) / POINTS_PER_UNIT)
-                * fs_scale;
-            p.bold = run.bold.unwrap_or_else(|| style.bold.unwrap_or(bold));
-            p.italic = run.italic.unwrap_or(style.italic);
-            p.underline = run.underline.unwrap_or(style.underline);
-            p.strikethrough = run.strikethrough.unwrap_or(style.strikethrough);
-            p.align = match style.align {
-                Some(TextAlign::Left) => 0,
-                Some(TextAlign::Center) => 1,
-                Some(TextAlign::Right) => 2,
-                None => i32::from(centred),
-            };
-            match run.color.as_deref().or(style.color.as_deref()) {
-                Some(hex) => {
-                    p.fg = color(hex);
-                    p.ink = 0;
-                }
-                None => p.ink = ink,
-            }
-            if let Some(family) = run
-                .font_family
-                .as_deref()
-                .or(style.font_family.as_deref())
-                .and_then(|name| loom_present_core::normalize_font_family(name).ok())
-            {
-                p.family = SharedString::from(family);
-            }
-            out.push(p);
-            x_cursor = (x_cursor + frac).min(0.96);
-        }
-    }
-    out
-}
-
 /// Fill and text of a text object or shape whose style overrides its type's
 /// look; nothing for an element that was never styled, which the canvas draws
 /// itself.
-fn styled_parts(element: &SlideElement) -> Vec<ObjectPart> {
+fn styled_parts(element: &SlideElement, wide: bool) -> Vec<ObjectPart> {
     let custom_shape = shape_kind_tag(&element.element_type);
     if element.style.is_default() && element.runs.is_empty() && custom_shape.is_none() {
         return Vec::new();
@@ -422,16 +255,21 @@ fn styled_parts(element: &SlideElement) -> Vec<ObjectPart> {
         }
     }
     if !element.runs.is_empty() {
-        out.extend(rich_run_parts(element));
+        out.extend(rich_run_parts(element, wide));
     } else if let Some(text) = styled_text_part(element) {
         if !element.content.is_empty() {
             if element.style.underline || element.style.strikethrough {
-                let max_chars = (((element.width - 24.0).max(40.0) / (text.fs * 0.56).max(6.0))
-                    as usize)
-                    .max(1);
+                // The box less its padding, as `ObjectPartView` insets it.
+                let available = (element.width - PADDING_UNITS).max(40.0);
+                let aspect = width_per_font_unit(wide);
                 let mut lines: Vec<&str> = Vec::new();
                 for para in element.content.split('\n') {
-                    for (start, end) in wrap_paragraph_spans(para, max_chars) {
+                    let width_of = |from: usize, to: usize| {
+                        let family = Some(text.family.as_str()).filter(|f| !f.is_empty());
+                        text_width(&para[from..to], family, text.bold, text.italic, text.fs)
+                            * aspect
+                    };
+                    for (start, end) in wrap_spans(para, available, false, width_of) {
                         lines.push(&para[start..end]);
                     }
                 }
@@ -476,7 +314,7 @@ fn styled_parts(element: &SlideElement) -> Vec<ObjectPart> {
 }
 
 /// Parts for a table or chart element; empty for every other element.
-pub(crate) fn parts_for(element: &SlideElement) -> Vec<ObjectPart> {
+pub(crate) fn parts_for(element: &SlideElement, wide: bool) -> Vec<ObjectPart> {
     match element.element_type {
         ElementType::Table => element
             .table()
@@ -486,7 +324,7 @@ pub(crate) fn parts_for(element: &SlideElement) -> Vec<ObjectPart> {
             .chart()
             .map(|chart| chart_parts(&chart, element.width, element.height))
             .unwrap_or_default(),
-        _ => styled_parts(element),
+        _ => styled_parts(element, wide),
     }
 }
 
@@ -921,7 +759,7 @@ mod tests {
         table.set_cell_text(0, 0, "Item");
         let parts = {
             let element = SlideElement::new_table("t", 0.0, 0.0, 300.0, 100.0, table);
-            parts_for(&element)
+            parts_for(&element, true)
         };
         assert_eq!(parts.len(), 6);
         let right_edge = parts.iter().map(|p| p.fx + p.fw).fold(0.0, f32::max);
@@ -965,7 +803,7 @@ mod tests {
             chart.categories = vec!["a".into(), "b".into(), "c".into()];
             chart.add_series("s", vec![1.0, 3.0, 2.0], None);
             let element = SlideElement::new_chart("c", 0.0, 0.0, 400.0, 300.0, chart);
-            parts_for(&element)
+            parts_for(&element, true)
         };
         let columns = make(ChartType::Column);
         let line = make(ChartType::Line);
@@ -991,7 +829,7 @@ mod tests {
         chart.categories = vec!["R&D".into(), "Sales".into(), "Ops".into()];
         chart.add_series("Budget", vec![50.0, 30.0, 20.0], None);
         let element = SlideElement::new_chart("c", 0.0, 0.0, 400.0, 300.0, chart);
-        let parts = parts_for(&element);
+        let parts = parts_for(&element, true);
         assert!(
             !parts.iter().any(|p| p.text.contains("drawn as columns")),
             "pie charts must not fall back to columns"
@@ -1023,7 +861,7 @@ mod tests {
         chart.add_series("One", vec![10.0, -5.0, 0.0], Some("#ff0000".into()));
         chart.add_series("Two", vec![-10.0, 5.0, 0.0], Some("#00ff00".into()));
         let element = SlideElement::new_chart("c", 0.0, 0.0, 400.0, 300.0, chart);
-        let parts = parts_for(&element);
+        let parts = parts_for(&element, true);
         let bars: Vec<_> = parts
             .iter()
             .filter(|p| p.has_bg && p.bg.as_argb_encoded() != 0xFF90_9090 && !p.has_border)
@@ -1077,7 +915,7 @@ mod tests {
             },
             ..Default::default()
         };
-        let parts = parts_for(&element);
+        let parts = parts_for(&element, true);
         assert_eq!(parts.len(), 1);
         assert_eq!(parts[0].family.as_str(), "Aptos Display");
         let edit = active_cell_for(&element);
@@ -1104,7 +942,7 @@ mod tests {
             style: Default::default(),
             ..Default::default()
         };
-        assert!(parts_for(&element).is_empty());
+        assert!(parts_for(&element, true).is_empty());
         assert_eq!(active_cell_for(&element).family.as_str(), "");
     }
 
@@ -1129,7 +967,7 @@ mod tests {
         };
         for (anchor, vanchor) in [(VerticalAnchor::Top, 0), (VerticalAnchor::Bottom, 2)] {
             let element = anchored(anchor);
-            let parts = parts_for(&element);
+            let parts = parts_for(&element, true);
             assert_eq!(parts.len(), 1, "{anchor:?} draws as a styled part");
             assert_eq!(parts[0].vanchor, vanchor);
             assert_eq!(
@@ -1139,7 +977,7 @@ mod tests {
             );
         }
         assert!(
-            parts_for(&anchored(VerticalAnchor::Middle)).is_empty(),
+            parts_for(&anchored(VerticalAnchor::Middle), true).is_empty(),
             "the centred default is drawn by the canvas itself"
         );
     }
@@ -1211,7 +1049,7 @@ mod tests {
             ..Default::default()
         };
         elem.style.underline = true;
-        let parts = parts_for(&elem);
+        let parts = parts_for(&elem, true);
         let texts: Vec<&str> = parts.iter().map(|p| p.text.as_str()).collect();
         assert_eq!(texts, vec!["A  B", "C\tD"]);
     }
@@ -1243,7 +1081,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        let parts = parts_for(&elem);
+        let parts = parts_for(&elem, true);
         assert!(
             parts.len() > 2,
             "expected wrapped segments across multiple lines, got {parts:?}"
@@ -1284,7 +1122,7 @@ mod tests {
             ..Default::default()
         };
 
-        let top = parts_for(&rich_elem(VerticalAnchor::Top));
+        let top = parts_for(&rich_elem(VerticalAnchor::Top), true);
         assert_eq!(top.len(), 1);
         assert!(
             (top[0].fy - 0.1).abs() < 0.02 && top[0].fh < 0.4,
@@ -1293,7 +1131,7 @@ mod tests {
             top[0].fh
         );
 
-        let bottom = parts_for(&rich_elem(VerticalAnchor::Bottom));
+        let bottom = parts_for(&rich_elem(VerticalAnchor::Bottom), true);
         assert_eq!(bottom.len(), 1);
         assert!(
             ((bottom[0].fy + bottom[0].fh) - 0.9).abs() < 0.02,
@@ -1302,7 +1140,7 @@ mod tests {
             bottom[0].fh
         );
 
-        let middle = parts_for(&rich_elem(VerticalAnchor::Middle));
+        let middle = parts_for(&rich_elem(VerticalAnchor::Middle), true);
         assert_eq!(middle.len(), 1);
         assert!(
             ((middle[0].fy + middle[0].fh / 2.0) - 0.5).abs() < 0.02,
@@ -1333,7 +1171,7 @@ mod tests {
             ..Default::default()
         };
 
-        let bottom = parts_for(&decorated_elem(VerticalAnchor::Bottom));
+        let bottom = parts_for(&decorated_elem(VerticalAnchor::Bottom), true);
         assert_eq!(bottom.len(), 2, "both lines draw: {bottom:?}");
         assert!(
             (bottom[1].fy - (bottom[0].fy + bottom[0].fh)).abs() < 1e-4,
@@ -1344,7 +1182,7 @@ mod tests {
             "the two-line block must sit together at the bottom: {bottom:?}"
         );
 
-        let top = parts_for(&decorated_elem(VerticalAnchor::Top));
+        let top = parts_for(&decorated_elem(VerticalAnchor::Top), true);
         assert_eq!(top.len(), 2);
         assert!(
             (top[0].fy - 0.08).abs() < 0.02,
@@ -1355,7 +1193,10 @@ mod tests {
     #[test]
     fn soft_wrap_preserves_boundary_whitespace() {
         let para = "AAAA  B";
-        let spans = wrap_paragraph_spans(para, 4);
+        // One unit a character, so the line holds four.
+        let spans = wrap_spans(para, 4.0, false, |from, to| {
+            para[from..to].chars().count() as f32
+        });
         let slices: Vec<&str> = spans.iter().map(|&(s, e)| &para[s..e]).collect();
         assert_eq!(slices, vec!["AAAA  ", "B"]);
         assert_eq!(slices.concat(), para);
@@ -1375,7 +1216,7 @@ mod tests {
             ..Default::default()
         };
         elem.style.underline = true;
-        let parts = parts_for(&elem);
+        let parts = parts_for(&elem, true);
         assert_eq!(parts.len(), 2);
         let rendered: String = parts.iter().map(|p| p.text.as_str()).collect();
         assert_eq!(rendered, "AAAA  B");
@@ -1408,7 +1249,7 @@ mod tests {
             runs: long_runs,
             ..Default::default()
         };
-        let parts = parts_for(&elem);
+        let parts = parts_for(&elem, true);
         assert!(!parts.is_empty());
         for p in &parts {
             let row_units = elem.height * p.fh;
@@ -1441,7 +1282,7 @@ mod tests {
             runs: mixed_tail_runs,
             ..elem
         };
-        let tail_parts = parts_for(&elem_tail);
+        let tail_parts = parts_for(&elem_tail, true);
         assert_eq!(tail_parts.len(), 6);
         assert!(
             tail_parts
@@ -1449,6 +1290,53 @@ mod tests {
                 .all(|p| p.fs >= MIN_READABLE_LINE_FS - 1e-3),
             "truncated 72pt row shrank visible 16pt rows: {:?}",
             tail_parts.iter().map(|p| p.fs).collect::<Vec<_>>()
+        );
+    }
+
+    fn rich_element(texts: &[&str], align: Option<loom_present_core::TextAlign>) -> SlideElement {
+        SlideElement {
+            id: "rich-measured".into(),
+            element_type: ElementType::BodyText,
+            content: texts.concat(),
+            x: 0.0,
+            y: 0.0,
+            width: 800.0,
+            height: 100.0,
+            style: loom_present_core::ElementStyle {
+                align,
+                ..Default::default()
+            },
+            runs: texts
+                .iter()
+                .map(|text| loom_present_core::StyledTextRun::plain(*text))
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn rich_run_segments_are_placed_by_measured_width_not_character_count() {
+        let parts = parts_for(&rich_element(&["iiiiiiiiii ", "WWWWWWWWWW"], None), true);
+        assert_eq!(parts.len(), 2, "{parts:?}");
+        assert!(
+            parts[1].fw > parts[0].fw * 2.0,
+            "ten W are far wider than ten i: {parts:?}"
+        );
+    }
+
+    #[test]
+    fn a_short_centred_rich_line_stays_together_in_the_middle() {
+        let parts = parts_for(
+            &rich_element(
+                &["Hi ", "there"],
+                Some(loom_present_core::TextAlign::Center),
+            ),
+            true,
+        );
+        assert_eq!(parts.len(), 2, "{parts:?}");
+        assert!(
+            parts[0].fx > 0.4 && parts[1].fx < 0.6,
+            "the words must not be spread over the box: {parts:?}"
         );
     }
 }

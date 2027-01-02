@@ -559,31 +559,37 @@ fn structured_bullets_export_semantically_and_round_trip() {
             text: "one".into(),
             style: ListStyle::Bullet,
             indent_level: 0,
+            start_at: None,
         },
         ListParagraph {
             text: "two".into(),
             style: ListStyle::Bullet,
             indent_level: 1,
+            start_at: None,
         },
         ListParagraph {
             text: "three".into(),
             style: ListStyle::Bullet,
             indent_level: 2,
+            start_at: None,
         },
         ListParagraph {
             text: "first".into(),
             style: ListStyle::Numbered,
             indent_level: 0,
+            start_at: None,
         },
         ListParagraph {
             text: "second".into(),
             style: ListStyle::Numbered,
             indent_level: 0,
+            start_at: None,
         },
         ListParagraph {
             text: "plain".into(),
             style: ListStyle::None,
             indent_level: 0,
+            start_at: None,
         },
     ];
     let content = format_list_paragraphs(&paragraphs);
@@ -647,11 +653,13 @@ fn styled_runs_on_bulleted_paragraphs_export_semantically_and_round_trip() {
             text: "one".into(),
             style: ListStyle::Bullet,
             indent_level: 0,
+            start_at: None,
         },
         ListParagraph {
             text: "two".into(),
             style: ListStyle::Bullet,
             indent_level: 1,
+            start_at: None,
         },
     ];
     let mut body = element(
@@ -758,16 +766,19 @@ fn literal_list_prefixes_in_runs_export_semantically() {
                 text: "alpha".into(),
                 style: ListStyle::Bullet,
                 indent_level: 0,
+                start_at: None,
             },
             ListParagraph {
                 text: "first".into(),
                 style: ListStyle::Numbered,
                 indent_level: 0,
+                start_at: None,
             },
             ListParagraph {
                 text: "second".into(),
                 style: ListStyle::Numbered,
                 indent_level: 0,
+                start_at: None,
             },
         ]
     );
@@ -782,6 +793,7 @@ fn paragraph_with_embedded_newline_exports_all_lines() {
         text: "first\nsecond".into(),
         style: ListStyle::Bullet,
         indent_level: 0,
+        start_at: None,
     }];
     let content = format_list_paragraphs(&paragraphs);
     assert_eq!(content, "• first\nsecond");
@@ -851,11 +863,13 @@ fn bulleted_import_preserves_per_run_styling() {
                 text: "one".into(),
                 style: ListStyle::Bullet,
                 indent_level: 0,
+                start_at: None,
             },
             ListParagraph {
                 text: "two".into(),
                 style: ListStyle::Bullet,
                 indent_level: 1,
+                start_at: None,
             },
         ]
     );
